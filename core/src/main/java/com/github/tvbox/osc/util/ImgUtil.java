@@ -223,7 +223,7 @@ public class ImgUtil {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
 
-        Bitmap icon = BitmapFactory.decodeResource(App.getInstance().getResources(), com.github.tvbox.osc.R.drawable.icon_img_placeholder);
+        Bitmap icon = BitmapFactory.decodeResource(App.getInstance().getResources(), com.github.tvbox.osc.core.R.drawable.icon_img_placeholder);
         if (icon != null) {
             float left = (width - icon.getWidth()) / 2f;
             float top = (height - icon.getHeight()) / 2f;

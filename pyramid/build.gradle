@@ -7,11 +7,11 @@ plugins {
 def buildPythonExe = project.findProperty('pythonExe') ?: 'D:/Programs/Python/Python38/python.exe'
 
 android {
-    compileSdk 33
-
+    compileSdk 36
+    namespace 'com.undcover.freedom.pyramid'
     defaultConfig {
-        minSdkVersion 19
-        targetSdkVersion 28
+        minSdk 24
+        targetSdk 28
         python {
             buildPython(buildPythonExe)
             pip {
@@ -58,8 +58,8 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
     }
 
     sourceSets {
@@ -70,8 +70,7 @@ android {
             python.srcDirs = ["src/python"]
         }
     }
-    buildToolsVersion '30.0.3'
-}
+    }
 
 dependencies {
 

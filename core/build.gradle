@@ -3,19 +3,17 @@ plugins {
 }
 
 android {
-    compileSdkVersion 33
-
+    compileSdk 36
+    namespace 'com.github.tvbox.osc.core'
     // 与 app-tv 同包名，不生成 BuildConfig 以免打包期类重复
     buildFeatures {
         buildConfig false
     }
 
     defaultConfig {
-        minSdkVersion 19
-        targetSdkVersion 28
+        minSdk 19
+        targetSdk 28
         multiDexEnabled true
-        // 逻辑层的混淆规则由 core 统一提供，app-tv / app-mobile 都继承
-        consumerProguardFiles 'proguard-rules.pro'
         //设置room的Schema的位置
         javaCompileOptions {
             annotationProcessorOptions {
@@ -28,7 +26,7 @@ android {
     productFlavors {
         java {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 19
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
@@ -36,7 +34,7 @@ android {
         }
         java32 {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 19
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a'
@@ -44,36 +42,33 @@ android {
         }
         java64 {
             dimension "mode"
-            minSdkVersion 21
+            minSdk 21
             ndk {
                 abiFilters 'arm64-v8a'
             }
         }
         python {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 24
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
-            consumerProguardFiles 'proguard-python.pro'
         }
         python32 {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 24
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a'
             }
-            consumerProguardFiles 'proguard-python.pro'
         }
         python64 {
             dimension "mode"
-            minSdkVersion 21
+            minSdk 24
             ndk {
                 abiFilters 'arm64-v8a'
             }
-            consumerProguardFiles 'proguard-python.pro'
         }
     }
 
@@ -106,11 +101,11 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
     }
 
-    lintOptions {
+    lint {
         checkReleaseBuilds false
         abortOnError false
     }
@@ -144,6 +139,8 @@ dependencies {
     annotationProcessor 'com.github.bumptech.glide:compiler:4.16.0'
     api('com.thoughtworks.xstream:xstream:1.4.15') {
         exclude group: 'xmlpull', module: 'xmlpull'
+        // xpp3 的 org.xmlpull.v1 与 Android 框架同名类冲突，R8 会报错；Android 自带 kxml2
+        exclude group: 'xpp3', module: 'xpp3_min'
     }
     api 'org.greenrobot:eventbus:3.2.0'
     api 'com.orhanobut:hawk:2.0.1'
@@ -152,9 +149,6 @@ dependencies {
     api 'org.jsoup:jsoup:1.14.1'
     api 'commons-io:commons-io:2.11.0'
     api 'com.googlecode.juniversalchardet:juniversalchardet:1.0.3'
-    //支持http3
-    api ('com.google.net.cronet:cronet-okhttp:0.1.0')
-    api ('org.chromium.net:cronet-embedded:101.4951.41')
     api 'org.brotli:dec:0.1.2'
 
     api project(":player")

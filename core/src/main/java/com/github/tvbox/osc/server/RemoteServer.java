@@ -10,7 +10,7 @@ import android.os.Environment;
 import android.text.TextUtils;
 import android.util.Base64;
 
-import com.github.tvbox.osc.R;
+import com.github.tvbox.osc.core.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.bean.VodInfo;

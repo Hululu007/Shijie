@@ -9,17 +9,17 @@ if (hasReleaseSigning) {
 }
 
 android {
-    compileSdkVersion 33
-
+    compileSdk 36
+    namespace 'com.github.tvbox.osc.mobile'
     defaultConfig {
         applicationId 'com.koreplay.mobile'
-        targetSdkVersion 28
+        targetSdk 36
         versionCode 1
         versionName '1.0.0'
         multiDexEnabled true
     }
 
-    packagingOptions {
+    packaging {
         exclude 'META-INF/DEPENDENCIES'
         exclude 'META-INF/beans.xml'
     }
@@ -41,55 +41,55 @@ android {
     productFlavors {
         java {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 26
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro')
         }
         java32 {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 26
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro')
         }
         java64 {
             dimension "mode"
-            minSdkVersion 21
+            minSdk 26
             ndk {
                 abiFilters 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro')
         }
         python {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 26
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
         python32 {
             dimension "mode"
-            minSdkVersion 19
+            minSdk 26
             ndk {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
         python64 {
             dimension "mode"
-            minSdkVersion 21
+            minSdk 26
             ndk {
                 abiFilters 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
     }
 
@@ -105,25 +105,27 @@ android {
         }
     }
 
-    applicationVariants.configureEach { variant ->
-        variant.outputs.configureEach { output ->
-            def flavorNames = variant.productFlavors.collect { it.name }.join('-')
-            def fileName = "Koreplay_Mobile_${variant.buildType.name}-${flavorNames}.apk"
-            outputFileName = fileName
-        }
-    }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
     }
 
-    lintOptions {
+    lint {
         checkReleaseBuilds false
         abortOnError false
     }
 }
 
+// AGP 9 的 Variant API：设置 APK 输出文件名
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def fileName = "Koreplay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
+        variant.outputs.forEach { output ->
+            output.outputFileName.set(fileName)
+        }
+    }
+}
 dependencies {
     implementation project(":core")
 }
