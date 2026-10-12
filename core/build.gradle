@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    compileSdk 36
+    compileSdk 37
     namespace 'com.github.tvbox.osc.core'
     // 与 app-tv 同包名，不生成 BuildConfig 以免打包期类重复
     buildFeatures {

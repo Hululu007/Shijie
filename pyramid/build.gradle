@@ -7,7 +7,7 @@ plugins {
 def buildPythonExe = project.findProperty('pythonExe') ?: 'D:/Programs/Python/Python38/python.exe'
 
 android {
-    compileSdk 36
+    compileSdk 37
     namespace 'com.undcover.freedom.pyramid'
     defaultConfig {
         minSdk 24

@@ -1,4 +1,6 @@
 apply plugin: 'com.android.application'
+// AGP 9 内置 Kotlin 支持，不再需要 org.jetbrains.kotlin.android
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 // keystore.properties 不入库；缺失时 release 产出未签名包
 def keystorePropsFile = rootProject.file('keystore.properties')
@@ -9,8 +11,9 @@ if (hasReleaseSigning) {
 }
 
 android {
-    compileSdk 36
+    compileSdk 37
     namespace 'com.github.tvbox.osc.mobile'
+
     defaultConfig {
         applicationId 'com.koreplay.mobile'
         targetSdk 36
@@ -93,6 +96,10 @@ android {
         }
     }
 
+    buildFeatures {
+        compose true
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
@@ -104,7 +111,6 @@ android {
             }
         }
     }
-
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
@@ -126,6 +132,25 @@ androidComponents {
         }
     }
 }
+
 dependencies {
     implementation project(":core")
+
+    implementation platform('androidx.compose:compose-bom:2026.09.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.navigation:navigation-compose:2.10.2'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.0'
+
+    implementation 'dev.chrisbanes.haze:haze:2.0.1'
+    implementation 'dev.chrisbanes.haze:haze-blur:2.0.1'
+    implementation 'dev.chrisbanes.haze:haze-blur-materials:2.0.1'
+    implementation 'dev.chrisbanes.haze:haze-glass:2.0.1'
+
+    debugImplementation 'androidx.compose.ui:ui-tooling'
 }
