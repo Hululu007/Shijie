@@ -3,6 +3,9 @@ plugins {
     id 'com.chaquo.python'
 }
 
+// Chaquopy 12 只支持 Python 3.8，可用 -PpythonExe=... 或 gradle.properties 覆盖
+def buildPythonExe = project.findProperty('pythonExe') ?: 'D:/Programs/Python/Python38/python.exe'
+
 android {
     compileSdk 33
 
@@ -10,7 +13,7 @@ android {
         minSdkVersion 19
         targetSdkVersion 28
         python {
-            buildPython("D:/Programs/Python/Python38/python.exe")
+            buildPython(buildPythonExe)
             pip {
                 install "lxml"
                 install "ujson"
