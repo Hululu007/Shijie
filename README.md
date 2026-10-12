@@ -34,12 +34,12 @@ release 签名读取项目根目录的 `keystore.properties`（不入库）。�
     //采集接口类型		        0:xml 1:json 3:jar 4:remote
     //parses解析类型		0:嗅探,自带播放器 1:解析,返回直链
     //直播参数说明                   ua:用户自定义ua epg:节目网址 logo:台标网址
-    
+
     {
 	"spider": "./your.jar",
 	"wallpaper": "./api/img",
 	"sites": [],
-	"parses": [], 
+	"parses": [],
 	"hosts": [
 		"cache.ott.ystenlive.itv.cmvideo.cn=base-v4-free-mghy.e.cdn.chinamobile.com",
 		"cache.ott.bestlive.itv.cmvideo.cn=ip"
