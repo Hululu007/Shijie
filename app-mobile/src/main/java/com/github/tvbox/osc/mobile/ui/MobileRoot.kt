@@ -28,8 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.github.tvbox.osc.mobile.ui.glass.LiquidGlass
 import com.github.tvbox.osc.mobile.ui.theme.Amber
-import com.github.tvbox.osc.mobile.ui.theme.Ink
-import com.github.tvbox.osc.mobile.ui.theme.InkElevated
+import com.github.tvbox.osc.mobile.ui.theme.Canvas
+import com.github.tvbox.osc.mobile.ui.theme.CanvasTop
+import com.github.tvbox.osc.mobile.ui.theme.Surface
+import com.github.tvbox.osc.mobile.ui.theme.SurfaceAlt
 import com.github.tvbox.osc.mobile.ui.theme.TextPrimary
 import com.github.tvbox.osc.mobile.ui.theme.TextSecondary
 import com.github.tvbox.osc.mobile.ui.theme.TextTertiary
@@ -56,7 +58,7 @@ fun MobileRoot() {
                 .hazeSource(hazeState)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF15151F), Ink)
+                        listOf(CanvasTop, Canvas)
                     )
                 )
         )
@@ -117,7 +119,7 @@ private fun HomePlaceholder() {
                 .clip(RoundedCornerShape(20.dp))
                 .background(
                     Brush.linearGradient(
-                        listOf(Color(0xFF2A2438), Color(0xFF14141C))
+                        listOf(SurfaceAlt, Surface)
                     )
                 )
         )
@@ -135,7 +137,7 @@ private fun HomePlaceholder() {
                         .weight(1f)
                         .height(140.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(InkElevated)
+                        .background(Surface)
                 )
             }
         }
@@ -181,7 +183,7 @@ private fun LiquidGlassNavBar(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
                         .background(
-                            if (selected) Amber.copy(alpha = 0.14f) else Color.Transparent
+                            if (selected) Amber.copy(alpha = 0.12f) else Color.Transparent
                         )
                         .clickable(
                             interactionSource = interaction,

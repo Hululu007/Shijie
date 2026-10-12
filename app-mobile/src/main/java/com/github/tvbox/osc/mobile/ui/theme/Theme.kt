@@ -1,28 +1,28 @@
 package com.github.tvbox.osc.mobile.ui.theme
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 
-// 只做深色，不做浅色主题
-private val KoreplayDarkScheme = darkColorScheme(
+// 只做浅色，不跟随系统深色模式
+private val KoreplayLightScheme = lightColorScheme(
     primary = Amber,
-    onPrimary = Ink,
-    secondary = AmberDim,
-    onSecondary = Ink,
-    background = Ink,
+    onPrimary = Surface,
+    secondary = AmberSoft,
+    onSecondary = TextPrimary,
+    background = Canvas,
     onBackground = TextPrimary,
-    surface = InkElevated,
+    surface = Surface,
     onSurface = TextPrimary,
-    surfaceVariant = InkGlass,
+    surfaceVariant = SurfaceAlt,
     onSurfaceVariant = TextSecondary,
-    outline = InkLine,
+    outline = Line,
 )
 
 @Composable
 fun KoreplayTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = KoreplayDarkScheme,
+        colorScheme = KoreplayLightScheme,
         typography = KoreplayTypography,
         content = content,
     )

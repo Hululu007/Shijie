@@ -2,16 +2,20 @@ package com.github.tvbox.osc.mobile.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// 深色电影感底色
-val Ink = Color(0xFF07070A)
-val InkElevated = Color(0xFF121218)
-val InkGlass = Color(0xFF1C1C26)
-val InkLine = Color(0xFF26262F)
+// 浅色底：带一点冷调，给玻璃留出可折射的层次
+val CanvasTop = Color(0xFFFDFDFF)
+val Canvas = Color(0xFFF2F4F8)
+val Surface = Color(0xFFFFFFFF)
+val SurfaceAlt = Color(0xFFE9ECF3)
+val Line = Color(0xFFE1E4EC)
 
-// 主强调色：暖金，用于选中态与关键操作
-val Amber = Color(0xFFF5C451)
-val AmberDim = Color(0xFFB98F2E)
+// 玻璃基底色
+val GlassBase = Color(0xFFFFFFFF)
 
-val TextPrimary = Color(0xFFF2F2F5)
-val TextSecondary = Color(0xFF9A9AA6)
-val TextTertiary = Color(0xFF63636F)
+// 强调色：深琥珀，保证在浅底上的对比度（浅底不能用亮金，会糊）
+val Amber = Color(0xFFB9821A)
+val AmberSoft = Color(0xFFF3E2BE)
+
+val TextPrimary = Color(0xFF14141A)
+val TextSecondary = Color(0xFF55555F)
+val TextTertiary = Color(0xFF8E8E99)
