@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.glass
 
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.tvbox.osc.mobile.ui.theme.InkGlass
@@ -17,15 +17,17 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
 
 /**
- * 毛玻璃容器。所有玻璃层都走这里，方便统一控制模糊半径与性能档位。
+ * 毛玻璃容器：只做高斯模糊，成本低，适合大面积背景。
  */
 @Composable
 fun GlassSurface(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(24.dp),
     radius: Dp = 24.dp,
     tint: Color = InkGlass.copy(alpha = 0.32f),
     content: @Composable BoxScope.() -> Unit,
@@ -40,6 +42,43 @@ fun GlassSurface(
                     colorEffects(listOf(HazeColorEffect.tint(tint)))
                 },
                 performanceMode = HazePerformanceMode.Default,
+            ),
+        content = content,
+    )
+}
+
+/**
+ * 液态玻璃：折射驱动，边缘会弯折背景、带高光与色散。
+ * 底层是 RenderEffect 着色器，需要 API 31+；低版本 Haze 自行降级为普通模糊。
+ *
+ * 成本明显高于 [GlassSurface]，同屏控制在 1-2 个。
+ */
+@Composable
+fun LiquidGlass(
+    hazeState: HazeState,
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(28.dp),
+    tint: Color = InkGlass.copy(alpha = 0.16f),
+    refractionStrength: Float = 0.55f,
+    chromaticAberration: Float = 0.6f,
+    interactionSource: InteractionSource? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val style = GlassStyle.regular.then {
+        shape(shape)
+        tint(tint)
+        specularIntensity(0.55f)
+        ambientResponse(0.4f)
+        chromaticAberrationStrength(chromaticAberration)
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .hazeGlass(
+                input = HazeInput.Backdrop(hazeState),
+                style = style,
+                performanceMode = HazePerformanceMode.Default,
+                interactionSource = interactionSource,
             ),
         content = content,
     )

@@ -39,7 +39,7 @@ release 签名读取项目根目录的 `keystore.properties`（不入库）。�
 	"spider": "./your.jar",
 	"wallpaper": "./api/img",
 	"sites": [],
-	"parses": [],
+	"parses": [], 
 	"hosts": [
 		"cache.ott.ystenlive.itv.cmvideo.cn=base-v4-free-mghy.e.cdn.chinamobile.com",
 		"cache.ott.bestlive.itv.cmvideo.cn=ip"

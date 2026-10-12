@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,13 +26,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
+import com.github.tvbox.osc.mobile.ui.glass.LiquidGlass
 import com.github.tvbox.osc.mobile.ui.theme.Amber
 import com.github.tvbox.osc.mobile.ui.theme.Ink
 import com.github.tvbox.osc.mobile.ui.theme.InkElevated
 import com.github.tvbox.osc.mobile.ui.theme.TextPrimary
 import com.github.tvbox.osc.mobile.ui.theme.TextSecondary
 import com.github.tvbox.osc.mobile.ui.theme.TextTertiary
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -68,16 +70,16 @@ fun MobileRoot() {
                     Tab.Mine -> CenteredHint("我的页待实现")
                 }
             }
-            Spacer(Modifier.height(96.dp))
+            Spacer(Modifier.height(104.dp))
         }
 
-        GlassBottomBar(
+        LiquidGlassNavBar(
             hazeState = hazeState,
             current = tab,
             onSelect = { tab = it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 28.dp),
         )
     }
 }
@@ -147,36 +149,53 @@ private fun CenteredHint(text: String) {
     }
 }
 
+/**
+ * 液态玻璃导航栏。整条栏是一个折射玻璃节点，
+ * 按下时高光会跟着手指走（由 haze-glass 的 interaction 处理）。
+ */
 @Composable
-private fun GlassBottomBar(
-    hazeState: dev.chrisbanes.haze.HazeState,
+private fun LiquidGlassNavBar(
+    hazeState: HazeState,
     current: Tab,
     onSelect: (Tab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlassSurface(
+    val interaction = remember { MutableInteractionSource() }
+
+    LiquidGlass(
         hazeState = hazeState,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(30.dp),
         modifier = modifier.fillMaxWidth(),
+        interactionSource = interaction,
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Tab.entries.forEach { entry ->
                 val selected = entry == current
-                Text(
-                    text = entry.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selected) Amber else TextTertiary,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onSelect(entry) }
-                        .padding(horizontal = 22.dp, vertical = 10.dp),
-                )
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            if (selected) Amber.copy(alpha = 0.14f) else Color.Transparent
+                        )
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                        ) { onSelect(entry) }
+                        .padding(horizontal = 26.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = entry.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) Amber else TextTertiary,
+                    )
+                }
             }
         }
     }
