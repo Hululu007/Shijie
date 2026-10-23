@@ -23,6 +23,7 @@ public class HawkConfig {
     public static final String LIVE_PLAY_TYPE = "live_play_type";//1 ijk 2 exo 10 MXPlayer
     public static final String PLAY_RENDER = "play_render"; //0 texture 2
     public static final String PLAY_SCALE = "play_scale"; //0 texture 2
+    public static final String PLAY_SPEED = "play_speed";
     public static final String LIVE_PLAY_SCALE = "live_play_scale";
     public static final String PLAY_TIME_STEP = "play_time_step"; //0 texture 2
     public static final String DOH_URL = "doh_url";
@@ -65,6 +66,8 @@ public class HawkConfig {
     public static final String DANMU_ALPHA = "danmu_alpha";
     public static final String DANMU_SIZE_SCALE = "danmu_size_scale";
     public static final String DANMU_RANDOM_COLOR = "danmu_random_color";
+    public static final String DANMU_STROKE = "danmu_stroke";
+    public static final String DANMU_MARGIN = "danmu_margin";
     public static final String DANMU_API = "danmu_api";
     public static boolean hotVodDelete;
 }

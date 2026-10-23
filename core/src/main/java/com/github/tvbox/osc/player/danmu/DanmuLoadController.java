@@ -38,6 +38,8 @@ public class DanmuLoadController {
     private boolean pendingPrepare;
     private boolean temporarilyClosed;
     private LoadCallback loadCallback;
+    /** 上一次解析到的弹幕条数，给播放器提示用 */
+    public volatile int lastDanmakuCount;
     private volatile int seekGeneration;
     private volatile long pendingSeekPosition = -1;
 
@@ -70,8 +72,8 @@ public class DanmuLoadController {
                 .setScrollSpeedFactor(DanmuHelper.getSpeed())
                 .setDanmakuTransparency(DanmuHelper.getAlpha())
                 .setScaleTextSize(DanmuHelper.getSizeScale());
-        danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, 3)
-                .setDanmakuMargin(8);
+        danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, com.github.tvbox.osc.util.DanmuHelper.getStroke())
+                .setDanmakuMargin(com.github.tvbox.osc.util.DanmuHelper.getMargin());
         if (reload && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()) {
             prepare(danmuText);
         }
@@ -200,6 +202,7 @@ public class DanmuLoadController {
             Parser currentParser = new Parser(danmu, () -> seq != loadSeq.get(), initialPosition);
             if (seq != loadSeq.get()) return;
             int danmuCount = currentParser.getDanmuCount();
+            lastDanmakuCount = danmuCount;
             LOG.i("echo-danmu parsed count: " + danmuCount);
             if (danmuView == null) return;
             final Parser preparedParser = currentParser;

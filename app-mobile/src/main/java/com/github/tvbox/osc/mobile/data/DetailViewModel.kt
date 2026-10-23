@@ -112,6 +112,8 @@ class DetailViewModel : ViewModel() {
                     episodeIndex = if (playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty()) 0 else -1,
                 )
             }
+            // 进页面直接放第一集
+            play(_state.value.episodeIndex)
         }
     }
 
@@ -235,14 +237,7 @@ class DetailViewModel : ViewModel() {
         _state.update { it.copy(summaryExpanded = !it.summaryExpanded) }
     }
 
-    fun openFullscreen() {
-        val request = _state.value.inlinePlay ?: return
-        _state.update { it.copy(fullscreenPlay = request) }
-    }
 
-    fun closeFullscreen() {
-        _state.update { it.copy(fullscreenPlay = null) }
-    }
 
     /** 解析某一集的播放地址；parse=1 需要网页解析，这里先不接 */
     fun play(episodeIndex: Int) {
@@ -278,10 +273,24 @@ class DetailViewModel : ViewModel() {
                         title = "${sourceInfo.name} · ${episode.name}",
                         url = url,
                         headers = parseHeaders(result),
+                        danmaku = result.optString("danmaku"),
+                        subtitle = subtitleUrl(result),
                     ),
                 )
             }
         }
+    }
+
+    /** 解析结果里的外挂字幕地址，字段在不同源里叫法不一 */
+    private fun subtitleUrl(json: JSONObject): String {
+        json.optString("subtitle").takeIf { it.isNotBlank() }?.let { return it }
+        val list = json.optJSONArray("subtitles") ?: return ""
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val url = item.optString("url")
+            if (url.isNotBlank()) return url
+        }
+        return ""
     }
 
     private fun parseHeaders(json: JSONObject): Map<String, String> {

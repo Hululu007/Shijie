@@ -1,0 +1,269 @@
+package com.github.tvbox.osc.mobile.ui.player
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LinearScale
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.VideoSettings
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private enum class SettingsPage { Root, Sleep, Url, Repeat, Skip, LongPressSpeed, BottomProgress, PlayerInfo }
+
+/**
+ * 「更多设置」：照 PeekPro 旧版高级设置面板的清单与顺序。
+ * 子项在同一个面板里下钻，不再叠 alert。
+ */
+@Composable
+internal fun PlayerSettingsPanel(
+    session: PlayerSession,
+    fullscreen: Boolean,
+    onOpen: (PlayerSheet) -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onToggleLock: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var page by remember { mutableStateOf(SettingsPage.Root) }
+    val back: (() -> Unit)? = if (page == SettingsPage.Root) null else ({ page = SettingsPage.Root })
+
+    when (page) {
+        SettingsPage.Root -> PlayerPanel(
+            title = "更多设置",
+            subtitle = "播放、画面与高级选项",
+            onDismiss = onDismiss,
+        ) {
+            PanelRow(
+                title = "定时关闭",
+                detail = if (session.sleepMinutes > 0) "${session.sleepMinutes} 分钟" else "未开启",
+                icon = Icons.Rounded.HourglassTop,
+            ) { page = SettingsPage.Sleep }
+            PanelDivider()
+            PanelRow("播放地址", icon = Icons.Rounded.Link) { page = SettingsPage.Url }
+            PanelDivider()
+            PanelRow("重载视频", icon = Icons.Rounded.Refresh) {
+                session.reload()
+                onDismiss()
+            }
+
+            PanelSection("快捷")
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PanelChip("左右翻转", session.mirrored) { session.toggleMirror() }
+                PanelChip("上下翻转", session.flipY) { session.toggleFlipY() }
+                PanelChip("听视频", session.audioOnly) { session.toggleAudioOnly() }
+            }
+
+            PanelRow("播放顺序", detail = session.repeat.label, icon = Icons.Rounded.Repeat) {
+                page = SettingsPage.Repeat
+            }
+            PanelDivider()
+            PanelRow("弹幕加载", icon = Icons.Rounded.CloudDownload) {
+                onDismiss()
+                onOpen(PlayerSheet.DanmakuSearch)
+            }
+            PanelDivider()
+            PanelRow("弹幕设置", icon = Icons.Rounded.Settings) {
+                onDismiss()
+                onOpen(PlayerSheet.DanmakuSettings)
+            }
+            PanelDivider()
+            PanelRow(
+                title = "跳过片头片尾",
+                detail = when {
+                    session.skipIntro > 0 && session.skipOutro > 0 -> "${session.skipIntro}s / ${session.skipOutro}s"
+                    session.skipIntro > 0 -> "${session.skipIntro}s"
+                    session.skipOutro > 0 -> "${session.skipOutro}s"
+                    else -> "未设置"
+                },
+                icon = Icons.Rounded.SkipNext,
+            ) { page = SettingsPage.Skip }
+            PanelDivider()
+            PanelRow("长按倍速", detail = "${session.longPressSpeed}x", icon = Icons.Rounded.Speed) {
+                page = SettingsPage.LongPressSpeed
+            }
+
+            PanelSection("屏显")
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelChip("时间", session.osdTime) { session.setOsd(time = !session.osdTime) }
+                PanelChip("网速", session.osdSpeed) { session.setOsd(speed = !session.osdSpeed) }
+                PanelChip("进度", session.osdProgress) { session.setOsd(progress = !session.osdProgress) }
+                PanelChip("标题", session.osdTitle) { session.setOsd(title = !session.osdTitle) }
+                PanelChip("字号 ${session.osdFontSize}", selected = false) {
+                    val next = if (session.osdFontSize >= 18) 10 else session.osdFontSize + 2
+                    session.updateOsdFontSize(next)
+                }
+            }
+
+            PanelRow(
+                title = "底部进度条展示",
+                detail = when (session.bottomProgress) {
+                    1 -> "仅全屏时隐藏"
+                    2 -> "总是隐藏"
+                    else -> "总是显示"
+                },
+                icon = Icons.Rounded.LinearScale,
+            ) { page = SettingsPage.BottomProgress }
+
+            PanelRow("音轨选择", detail = "${session.tracks(TrackKind.Audio).size} 条", icon = Icons.Rounded.Audiotrack) {
+                onDismiss()
+                onOpen(PlayerSheet.Audio)
+            }
+            PanelDivider()
+            PanelRow("视轨选择", detail = "${session.tracks(TrackKind.Video).size} 条", icon = Icons.Rounded.VideoSettings) {
+                onDismiss()
+                onOpen(PlayerSheet.VideoTrack)
+            }
+            PanelDivider()
+            PanelRow(
+                title = "字幕选择",
+                detail = if (session.subtitleOn) "已开启" else "关闭",
+                icon = Icons.Rounded.Subtitles,
+            ) {
+                onDismiss()
+                onOpen(PlayerSheet.Subtitle)
+            }
+            PanelDivider()
+            PanelRow("字幕设置", detail = "字号、时间轴", icon = Icons.Rounded.TextFields) {
+                onDismiss()
+                onOpen(PlayerSheet.Subtitle)
+            }
+            PanelDivider()
+            PanelRow("播放信息", icon = Icons.Rounded.Info) { page = SettingsPage.PlayerInfo }
+        }
+
+        SettingsPage.Sleep -> PlayerPanel("定时关闭", onBack = back, onDismiss = onDismiss) {
+            val options = listOf(0 to "取消", 15 to "15 分钟", 30 to "30 分钟", 45 to "45 分钟", 60 to "60 分钟")
+            options.forEachIndexed { index, (minutes, label) ->
+                PanelRow(title = label, selected = session.sleepMinutes == minutes) {
+                    session.setSleepTimer(minutes)
+                    page = SettingsPage.Root
+                }
+                if (index != options.lastIndex) PanelDivider()
+            }
+        }
+
+        SettingsPage.Url -> PlayerPanel("播放地址", onBack = back, onDismiss = onDismiss) {
+            PanelInfo("影片", session.title)
+            PanelDivider()
+            PanelInfo("地址", session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty())
+            val headers = session.requestHeaders()
+            if (headers.isNotEmpty()) {
+                PanelDivider()
+                PanelInfo("请求头", "${headers.size} 项")
+                headers.forEach { (key, value) -> PanelInfo(key, value) }
+            }
+        }
+
+        SettingsPage.Repeat -> PlayerPanel("播放顺序", onBack = back, onDismiss = onDismiss) {
+            RepeatMode.entries.forEachIndexed { index, mode ->
+                PanelRow(title = mode.label, selected = session.repeat == mode) {
+                    session.updateRepeat(mode)
+                    page = SettingsPage.Root
+                }
+                if (index != RepeatMode.entries.lastIndex) PanelDivider()
+            }
+        }
+
+        SettingsPage.Skip -> SkipPage(session = session, onBack = back, onDismiss = onDismiss)
+
+        SettingsPage.LongPressSpeed -> PlayerPanel("长按倍速", onBack = back, onDismiss = onDismiss) {
+            listOf(2f, 3f, 4f).forEachIndexed { index, value ->
+                PanelRow(title = "${value.toInt()}.0x", selected = session.longPressSpeed == value) {
+                    session.updateLongPressSpeed(value)
+                    page = SettingsPage.Root
+                }
+                if (index != 2) PanelDivider()
+            }
+        }
+
+        SettingsPage.BottomProgress -> PlayerPanel("底部进度条展示", onBack = back, onDismiss = onDismiss) {
+            listOf(0 to "总是显示", 1 to "仅全屏时隐藏", 2 to "总是隐藏")
+                .forEachIndexed { index, (mode, label) ->
+                    PanelRow(title = label, selected = session.bottomProgress == mode) {
+                        session.updateBottomProgress(mode)
+                        page = SettingsPage.Root
+                    }
+                    if (index != 2) PanelDivider()
+                }
+        }
+
+        SettingsPage.PlayerInfo -> PlayerPanel("播放信息", onBack = back, onDismiss = onDismiss) {
+            session.playerInfo().forEach { (key, value) -> PanelInfo(key, value) }
+        }
+    }
+}
+
+@Composable
+private fun SkipPage(session: PlayerSession, onBack: (() -> Unit)?, onDismiss: () -> Unit) {
+    var intro by remember { mutableStateOf(session.skipIntro) }
+    var outro by remember { mutableStateOf(session.skipOutro) }
+    val currentSeconds = (session.position / 1000).toInt()
+
+    PlayerPanel(
+        title = "跳过片头片尾",
+        subtitle = "记住后本次播放自动跳过",
+        onBack = onBack,
+        onDismiss = onDismiss,
+    ) {
+        PanelSection("片头")
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(0, 15, 30, 60, 90).forEach { value ->
+                PanelChip(if (value == 0) "无" else "${value}s", intro == value) { intro = value }
+            }
+            PanelChip("当前 ${currentSeconds}s", selected = false) { intro = currentSeconds }
+        }
+        PanelSection("片尾")
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(0, 15, 30, 60, 90).forEach { value ->
+                PanelChip(if (value == 0) "无" else "${value}s", outro == value) { outro = value }
+            }
+        }
+        PanelSpacer(8)
+        PanelRow(title = "保存", detail = "片头 ${intro}s · 片尾 ${outro}s") {
+            session.setSkip(intro, outro)
+        }
+        Text(
+            text = "片头到点自动跳转，片尾进区间自动停住",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+        )
+    }
+}

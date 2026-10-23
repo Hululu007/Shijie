@@ -1,0 +1,744 @@
+package com.github.tvbox.osc.mobile.ui.player
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.github.tvbox.osc.api.DanmakuApi
+import com.github.tvbox.osc.bean.DanmuSearchResult
+import com.github.tvbox.osc.cache.CacheManager
+import com.github.tvbox.osc.mobile.data.PlayRequest
+import com.github.tvbox.osc.player.ExoPlayer
+import com.github.tvbox.osc.player.IjkMediaPlayer
+import com.github.tvbox.osc.player.MyVideoView
+import com.github.tvbox.osc.player.TrackInfoBean
+import com.github.tvbox.osc.player.danmu.DanmuLoadController
+import com.github.tvbox.osc.player.danmu.DanmuStateListener
+import com.github.tvbox.osc.subtitle.widget.SimpleSubtitleView
+import com.github.tvbox.osc.util.DanmuHelper
+import com.github.tvbox.osc.util.HawkConfig
+import com.github.tvbox.osc.util.MD5
+import com.github.tvbox.osc.util.PlayerHelper
+import com.orhanobut.hawk.Hawk
+import master.flame.danmaku.ui.widget.DanmakuView
+import org.json.JSONObject
+import xyz.doikki.videoplayer.player.ProgressManager
+import xyz.doikki.videoplayer.player.VideoView
+
+/** 音轨 / 视轨 / 内挂字幕 */
+enum class TrackKind { Audio, Video, Subtitle }
+
+/** 播放顺序 */
+enum class RepeatMode(val label: String) {
+    Order("顺序播放"),
+    Loop("列表循环"),
+    One("单集循环"),
+}
+
+/**
+ * 一个播放会话：视频、弹幕、字幕三块视图都挂在它自己的宿主里。
+ * 内嵌和全屏只是宿主尺寸不同，播放器实例始终是同一个，切全屏不重播。
+ */
+class PlayerSession(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    /** 视频 + 弹幕 + 字幕，交给 Compose 的 AndroidView 承载 */
+    val host = FrameLayout(context)
+
+    val videoView = MyVideoView(context)
+
+    private val danmakuView = DanmakuView(context)
+    private val subtitleView = SimpleSubtitleView(context)
+    private var danmuController: DanmuLoadController? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() {
+            syncProgress()
+            if (playing) main.postDelayed(this, 400)
+        }
+    }
+
+    var title by mutableStateOf("")
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var position by mutableLongStateOf(0L)
+        private set
+    var duration by mutableLongStateOf(0L)
+        private set
+    var buffered by mutableIntStateOf(0)
+        private set
+    var playState by mutableIntStateOf(VideoView.STATE_IDLE)
+        private set
+    var speed by mutableFloatStateOf(Hawk.get<Float>(HawkConfig.PLAY_SPEED, 1f))
+        private set
+    var scale by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_SCALE, 0))
+        private set
+    var engine by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2))
+        private set
+    var message by mutableStateOf("")
+        private set
+    var hasDanmaku by mutableStateOf(false)
+        private set
+    var danmakuOn by mutableStateOf(DanmuHelper.isOpen())
+        private set
+    var subtitleOn by mutableStateOf(false)
+        private set
+    var subtitleDelay by mutableLongStateOf(0L)
+        private set
+    var subtitlePosition by mutableIntStateOf(Hawk.get<Int>("mobile_sub_pos", 0))
+        private set
+    var subtitleColor by mutableIntStateOf(Hawk.get<Int>("mobile_sub_color", 0))
+        private set
+    var subtitleStroke by mutableStateOf(Hawk.get<Boolean>("mobile_sub_stroke", false))
+        private set
+    var danmakuLines by mutableIntStateOf(DanmuHelper.getMaxLine())
+        private set
+    var danmakuScale by mutableFloatStateOf(DanmuHelper.getSizeScale())
+        private set
+    var danmakuSpeed by mutableFloatStateOf(DanmuHelper.getSpeed())
+        private set
+    var danmakuAlpha by mutableFloatStateOf(DanmuHelper.getAlpha())
+        private set
+    var danmakuStroke by mutableIntStateOf(DanmuHelper.getStroke())
+        private set
+    var danmakuMargin by mutableIntStateOf(DanmuHelper.getMargin())
+        private set
+    var muted by mutableStateOf(false)
+    /** 视频本身宽高比，0 表示还没拿到 */
+    var videoAspect by mutableFloatStateOf(0f)
+        private set
+    var videoSizeText by mutableStateOf("")
+        private set
+    /** 实时网速，字节/秒 */
+    var tcpSpeed by mutableLongStateOf(0L)
+        private set
+    var mirrored by mutableStateOf(false)
+        private set
+    var flipY by mutableStateOf(false)
+        private set
+    /** 纯音频：画面变透明，声音继续 */
+    var audioOnly by mutableStateOf(false)
+        private set
+    var sleepMinutes by mutableIntStateOf(0)
+        private set
+    var skipIntro by mutableIntStateOf(0)
+        private set
+    var skipOutro by mutableIntStateOf(0)
+        private set
+    var repeat by mutableStateOf(RepeatMode.Order)
+        private set
+    var longPressSpeed by mutableFloatStateOf(Hawk.get<Float>("mobile_long_press_speed", 3f))
+        private set
+    var boostActive by mutableStateOf(false)
+        private set
+    var osdTime by mutableStateOf(Hawk.get<Boolean>("mobile_osd_time", true))
+        private set
+    var osdSpeed by mutableStateOf(Hawk.get<Boolean>("mobile_osd_speed", true))
+        private set
+    var osdProgress by mutableStateOf(Hawk.get<Boolean>("mobile_osd_progress", true))
+        private set
+    var osdTitle by mutableStateOf(Hawk.get<Boolean>("mobile_osd_title", true))
+        private set
+    var osdFontSize by mutableIntStateOf(Hawk.get<Int>("mobile_osd_font", 14))
+        private set
+    /** 0 总是显示，1 仅非全屏，2 总是隐藏 */
+    var bottomProgress by mutableIntStateOf(Hawk.get<Int>("mobile_btm_progress", 0))
+        private set
+    private var sleepTask: Runnable = Runnable { }
+    private var introApplied = false
+    private var outroStopped = false
+    /** 弹幕解析提示，几秒后自动清空 */
+    var danmakuToast by mutableStateOf("")
+        private set
+
+    /** 播完一集，交给页面决定下一集 */
+    var onCompleted: (() -> Unit)? = null
+
+    private var request: PlayRequest? = null
+    private var resumePosition = 0L
+
+    private val progress = object : ProgressManager() {
+        override fun saveProgress(url: String, progress: Long) {
+            CacheManager.save(MD5.string2MD5(url), progress)
+        }
+
+        override fun getSavedProgress(url: String): Long {
+            val cache = CacheManager.getCache(MD5.string2MD5(url))
+            return when (cache) {
+                is Long -> cache
+                is String -> cache.toLongOrNull() ?: 0L
+                else -> 0L
+            }
+        }
+    }
+
+    init {
+        host.setBackgroundColor(android.graphics.Color.BLACK)
+        host.addView(videoView, FrameLayout.LayoutParams(-1, -1))
+        danmakuView.isClickable = false
+        danmakuView.isFocusable = false
+        host.addView(danmakuView, FrameLayout.LayoutParams(-1, -1))
+        subtitleView.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        subtitleView.setPadding(48, 0, 48, 72)
+        subtitleView.setTextSize(24f)
+        subtitleView.visibility = View.GONE
+        subtitleView.isClickable = false
+        host.addView(
+            subtitleView,
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL),
+        )
+        danmuController = DanmuLoadController(
+            videoView,
+            DanmuStateListener { has -> hasDanmaku = has },
+            danmakuView,
+        )
+        videoView.setProgressManager(progress)
+        videoView.setScreenScaleType(scale)
+        videoView.setSpeed(speed)
+        videoView.addOnStateChangeListener(object : VideoView.OnStateChangeListener {
+            override fun onPlayerStateChanged(playerState: Int) = Unit
+
+            override fun onPlayStateChanged(state: Int) {
+                playState = state
+                playing = state == VideoView.STATE_PLAYING
+                when (state) {
+                    VideoView.STATE_PREPARED -> {
+                        duration = videoView.duration.coerceAtLeast(0L)
+                        syncVideoSize()
+                        bindSubtitle()
+                        danmuController?.startIfReady()
+                        if (resumePosition > 0) {
+                            videoView.seekTo(resumePosition)
+                            resumePosition = 0
+                        }
+                    }
+                    VideoView.STATE_ERROR -> message = "播放出错，换条线路或换播放内核试试"
+                    VideoView.STATE_PLAYBACK_COMPLETED ->
+                        if (repeat == RepeatMode.One) videoView.replay(true) else onCompleted?.invoke()
+                }
+                if (playing) main.post(ticker) else main.removeCallbacks(ticker)
+            }
+        })
+    }
+
+    /** 起播：同一个 videoView 反复换地址，不新建实例 */
+    fun play(request: PlayRequest) {
+        this.request = request
+        title = request.title
+        message = ""
+        PlayerHelper.updateCfg(videoView, JSONObject(), engine)
+        videoView.setScreenScaleType(scale)
+        videoView.setSpeed(speed)
+        videoView.setProgressKey(MD5.string2MD5(request.url))
+        videoView.setUrl(request.url, request.headers)
+        videoView.start()
+        danmuController?.check(request.danmaku, request.title, "")
+        danmakuOn = DanmuHelper.isOpen()
+        introApplied = false
+        outroStopped = false
+        val key = request.title.ifBlank { request.url }
+        skipIntro = Hawk.get<Int>("mobile_skip_intro_$key", 0)
+        skipOutro = Hawk.get<Int>("mobile_skip_outro_$key", 0)
+        repeat = runCatching {
+            RepeatMode.valueOf(Hawk.get<String>("mobile_play_repeat", RepeatMode.Order.name))
+        }.getOrDefault(RepeatMode.Order)
+        main.removeCallbacks(ticker)
+        main.post(ticker)
+    }
+
+    fun togglePlay() {
+        if (videoView.isPlaying) videoView.pause() else videoView.start()
+    }
+
+    fun seekTo(ms: Long) {
+        val target = ms.coerceIn(0L, duration.coerceAtLeast(0L))
+        videoView.seekTo(target)
+        position = target
+    }
+
+    fun skip(ms: Long) = seekTo(videoView.currentPosition + ms)
+
+    fun updateSpeed(value: Float) {
+        speed = value
+        Hawk.put(HawkConfig.PLAY_SPEED, value)
+        videoView.setSpeed(value)
+    }
+
+    /** 画面比例走 doikki 的 scale 类型 */
+    fun updateScale(type: Int) {
+        scale = type
+        Hawk.put(HawkConfig.PLAY_SCALE, type)
+        videoView.setScreenScaleType(type)
+    }
+
+    /**
+     * 换播放内核：core 的 updateCfg 只能在新起播时生效，
+     * 所以记下进度，换完回到原位置。
+     */
+    fun updateEngine(type: Int) {
+        if (type == engine) return
+        engine = type
+        Hawk.put(HawkConfig.PLAY_TYPE, type)
+        val current = request ?: return
+        resumePosition = videoView.currentPosition
+        videoView.release()
+        play(current)
+    }
+
+    fun toggleMute() {
+        muted = !muted
+        videoView.setMute(muted)
+    }
+
+    fun tracks(kind: TrackKind): List<TrackInfoBean> {
+        val player = videoView.mediaPlayer ?: return emptyList()
+        val info = when (player) {
+            is IjkMediaPlayer -> player.trackInfo
+            is ExoPlayer -> player.trackInfo
+            else -> null
+        } ?: return emptyList()
+        return when (kind) {
+            TrackKind.Audio -> info.audio
+            TrackKind.Video -> info.video
+            TrackKind.Subtitle -> info.subtitle
+        }
+    }
+
+    /** 切轨道：ijk 切完会跳几秒，所以记进度再补一次 seek */
+    fun selectTrack(kind: TrackKind, bean: TrackInfoBean) {
+        val player = videoView.mediaPlayer ?: return
+        val at = videoView.currentPosition
+        val key = MD5.string2MD5(request?.url.orEmpty())
+        player.pause()
+        when (player) {
+            is IjkMediaPlayer -> player.setTrack(bean.trackId, key)
+            is ExoPlayer -> player.setTrack(bean, key)
+        }
+        if (kind == TrackKind.Subtitle) showSubtitle(true)
+        main.postDelayed({
+            player.seekTo(at)
+            player.start()
+        }, 200)
+    }
+
+    /** 字幕开关：内挂只切显示，外挂字幕走 SimpleSubtitleView */
+    fun showSubtitle(show: Boolean) {
+        subtitleOn = show
+        subtitleView.visibility = if (show) View.VISIBLE else View.GONE
+        if (show && request?.subtitle.isNullOrBlank()) {
+            val internal = tracks(TrackKind.Subtitle)
+            if (internal.isNotEmpty() && !beanSelected(internal)) {
+                selectTrack(TrackKind.Subtitle, internal.first())
+            }
+        }
+    }
+
+    fun setSubtitleTextSize(size: Int) {
+        subtitleView.setTextSize(size.toFloat())
+    }
+
+    /** 字幕离底部的距离，0 低 / 1 中 / 2 高 */
+    fun applySubtitlePosition(level: Int) {
+        subtitlePosition = level.coerceIn(0, 2)
+        Hawk.put("mobile_sub_pos", subtitlePosition)
+        val bottom = when (subtitlePosition) {
+            0 -> 72
+            1 -> 160
+            else -> 280
+        }
+        subtitleView.setPadding(48, 0, 48, bottom)
+    }
+
+    /** 字幕颜色，0 白 / 1 黄 / 2 粉 */
+    fun applySubtitleColor(style: Int) {
+        subtitleColor = style.coerceIn(0, 2)
+        Hawk.put("mobile_sub_color", subtitleColor)
+        val color = when (subtitleColor) {
+            1 -> android.graphics.Color.parseColor("#FFE873")
+            2 -> android.graphics.Color.parseColor("#FFB6C1")
+            else -> android.graphics.Color.WHITE
+        }
+        subtitleView.setTextColor(color)
+    }
+
+    /** 字幕描边（用阴影近似） */
+    fun toggleSubtitleStroke() {
+        subtitleStroke = !subtitleStroke
+        Hawk.put("mobile_sub_stroke", subtitleStroke)
+        if (subtitleStroke) {
+            subtitleView.setShadowLayer(3f, 0f, 0f, android.graphics.Color.BLACK)
+        } else {
+            subtitleView.setShadowLayer(0f, 0f, 0f, android.graphics.Color.TRANSPARENT)
+        }
+    }
+
+    /** 请求头，播放地址页展示用 */
+    fun requestHeaders(): List<Pair<String, String>> =
+        request?.headers?.map { it.key to it.value }.orEmpty()
+
+    /** 字幕时间轴偏移，正数延后 */
+    fun shiftSubtitle(deltaMs: Long) {
+        subtitleDelay = (subtitleDelay + deltaMs).coerceIn(-10_000L, 10_000L)
+        subtitleView.setSubtitleDelay(subtitleDelay.toInt())
+    }
+
+    fun cycleDanmakuLines() {
+        val next = if (DanmuHelper.getMaxLine() >= 6) 1 else DanmuHelper.getMaxLine() + 1
+        DanmuHelper.setMaxLine(next)
+        danmakuLines = next
+        danmuController?.applySettings(true)
+    }
+
+    fun cycleDanmakuScale() {
+        val steps = listOf(0.6f, 0.8f, 1f, 1.2f, 1.5f, 1.8f)
+        val next = steps.firstOrNull { it > DanmuHelper.getSizeScale() + 0.01f } ?: steps.first()
+        DanmuHelper.setSizeScale(next)
+        danmakuScale = next
+        danmuController?.applySettings(true)
+    }
+
+    fun cycleDanmakuSpeed() {
+        val steps = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
+        val next = steps.firstOrNull { it > DanmuHelper.getSpeed() + 0.01f } ?: steps.first()
+        DanmuHelper.setSpeed(next)
+        danmakuSpeed = next
+        danmuController?.applySettings(true)
+    }
+
+    /** 外部改完 DanmuHelper 后重新应用 */
+    fun refreshDanmakuSettings() {
+        danmakuLines = DanmuHelper.getMaxLine()
+        danmakuScale = DanmuHelper.getSizeScale()
+        danmakuSpeed = DanmuHelper.getSpeed()
+        danmakuAlpha = DanmuHelper.getAlpha()
+        danmakuStroke = DanmuHelper.getStroke()
+        danmakuMargin = DanmuHelper.getMargin()
+        danmuController?.applySettings(true)
+    }
+
+    fun cycleDanmakuStroke() {
+        val steps = listOf(0, 2, 3, 5, 7)
+        val next = steps.firstOrNull { it > DanmuHelper.getStroke() } ?: steps.first()
+        DanmuHelper.setStroke(next)
+        danmakuStroke = next
+        danmuController?.applySettings(true)
+    }
+
+    fun cycleDanmakuMargin() {
+        val steps = listOf(0, 8, 16, 24, 32)
+        val next = steps.firstOrNull { it > DanmuHelper.getMargin() } ?: steps.first()
+        DanmuHelper.setMargin(next)
+        danmakuMargin = next
+        danmuController?.applySettings(true)
+    }
+
+    fun cycleDanmakuAlpha() {
+        val steps = listOf(0.3f, 0.5f, 0.7f, 0.9f, 1f)
+        val next = steps.firstOrNull { it > DanmuHelper.getAlpha() + 0.01f } ?: steps.first()
+        DanmuHelper.setAlpha(next)
+        danmakuAlpha = next
+        danmuController?.applySettings(true)
+    }
+
+    fun toggleDanmaku(): Boolean {
+        val on = danmuController?.toggle() ?: false
+        danmakuOn = on
+        DanmuHelper.setOpen(on)
+        return on
+    }
+
+    /** 当前集名，弹幕搜索带上去匹配更准 */
+    var episodeTitle by mutableStateOf("")
+        private set
+
+    fun updateEpisodeTitle(name: String) {
+        episodeTitle = name
+    }
+
+    /** 当前用的弹幕接口，面板里展示 */
+    fun danmakuApiLabel(): String {
+        val custom = com.github.tvbox.osc.api.DanmakuApi.getDisplayApiUrl()
+        return if (custom.isBlank()) "内置 logvardanmu" else custom
+    }
+
+    /** 搜弹幕，结果和错误都交给 UI */
+    fun searchDanmaku(
+        name: String,
+        episode: String,
+        onResult: (List<DanmuSearchResult>, String) -> Unit,
+    ) {
+        val keyword = name.trim()
+        if (keyword.isEmpty()) {
+            onResult(emptyList(), "片名为空")
+            return
+        }
+        DanmakuApi.searchList(keyword, episode.trim(), object : DanmakuApi.SearchListCallback {
+            override fun onSuccess(results: List<DanmuSearchResult>) = onResult(results, "")
+
+            override fun onError(msg: String) {
+                message = msg
+                onResult(emptyList(), msg.ifBlank { "搜索失败" })
+            }
+        })
+    }
+
+    /** 选中一条搜索结果，拉下弹幕再挂上 */
+    fun useDanmaku(result: DanmuSearchResult) {
+        DanmakuApi.loadSearchResult(result, object : DanmakuApi.SearchResultCallback {
+            override fun onSuccess(danmu: String) {
+                request?.danmaku = danmu
+                danmuController?.check(danmu, title, "")
+                danmakuOn = true
+                DanmuHelper.setOpen(true)
+                notifyDanmaku(result.name)
+            }
+
+            override fun onError(msg: String) {
+                message = msg
+            }
+        })
+    }
+
+    /** 底部“通过 xx · 解析到 N 条弹幕”提示 */
+    fun notifyDanmaku(source: String) {
+        main.postDelayed({
+            val count = danmuController?.lastDanmakuCount ?: 0
+            if (count <= 0) return@postDelayed
+            danmakuToast = if (source.isBlank()) "解析到 $count 条弹幕" else "通过 $source · 解析到 $count 条弹幕"
+            main.postDelayed({ danmakuToast = "" }, 5000)
+        }, 600)
+    }
+
+    fun clearMessage() {
+        message = ""
+    }
+
+    fun release() {
+        main.removeCallbacksAndMessages(null)
+        danmuController?.destroy()
+        danmuController = null
+        runCatching { subtitleView.destroy() }
+        videoView.release()
+    }
+
+    private fun beanSelected(list: List<TrackInfoBean>) = list.any { it.selected }
+
+    private fun bindSubtitle() {
+        val player = videoView.mediaPlayer ?: return
+        subtitleView.bindToMediaPlayer(player)
+        val external = request?.subtitle.orEmpty()
+        if (external.isNotBlank()) {
+            subtitleView.setSubtitlePath(external)
+            subtitleOn = true
+            subtitleView.visibility = View.VISIBLE
+            return
+        }
+        if (player is IjkMediaPlayer) {
+            player.setOnTimedTextListener { _, text ->
+                val body = text?.text ?: return@setOnTimedTextListener
+                subtitleView.post {
+                    val item = com.github.tvbox.osc.subtitle.model.Subtitle()
+                    item.content = body
+                    subtitleView.onSubtitleChanged(item)
+                }
+            }
+        }
+        if (player is ExoPlayer) {
+            player.setOnCuesListener { cues ->
+                val body = cues.orEmpty().mapNotNull { it.text?.toString() }.joinToString("\n")
+                subtitleView.post { subtitleView.text = body }
+            }
+        }
+        val internal = tracks(TrackKind.Subtitle).isNotEmpty()
+        subtitleOn = internal
+        subtitleView.visibility = if (internal && subtitleOn) View.VISIBLE else View.GONE
+    }
+
+    private fun syncVideoSize() {
+        val size = videoView.videoSize
+        if (size != null && size.size >= 2 && size[1] > 0) {
+            val aspect = size[0].toFloat() / size[1]
+            if (aspect > 0f) {
+                videoAspect = aspect
+                videoSizeText = "${size[0]}×${size[1]}"
+            }
+        }
+    }
+
+    /** 截当前画面存相册 */
+    fun screenshot() {
+        val bitmap = runCatching { videoView.doScreenShot() }.getOrNull()
+        if (bitmap == null) {
+            message = "当前渲染方式不支持截图"
+            return
+        }
+        main.post {
+            val ok = runCatching { saveToGallery(bitmap) }.getOrDefault(false)
+            bitmap.recycle()
+            message = if (ok) "截图已保存到相册" else "截图保存失败"
+        }
+    }
+
+    private fun saveToGallery(bitmap: android.graphics.Bitmap): Boolean {
+        val name = "koreplay_${System.currentTimeMillis()}.jpg"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                put(
+                    android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                    android.os.Environment.DIRECTORY_PICTURES + "/Koreplay",
+                )
+            }
+        }
+        val uri = appContext.contentResolver.insert(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            values,
+        ) ?: return false
+        appContext.contentResolver.openOutputStream(uri)?.use { out ->
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+        } ?: return false
+        return true
+    }
+
+    /** 左右镜像 */
+    fun toggleMirror() {
+        mirrored = !mirrored
+        applyFlip()
+    }
+
+    /** 上下镜像：转 180° 再左右镜像就是上下翻 */
+    fun toggleFlipY() {
+        flipY = !flipY
+        applyFlip()
+    }
+
+    private fun applyFlip() {
+        videoView.setRotation(if (flipY) 180f else 0f)
+        videoView.setMirrorRotation(mirrored != flipY)
+    }
+
+    /** 纯音频模式 */
+    fun toggleAudioOnly() {
+        audioOnly = !audioOnly
+        videoView.alpha = if (audioOnly) 0f else 1f
+    }
+
+    /** 重载当前视频，进度归零 */
+    fun reload() {
+        val current = request ?: return
+        videoView.release()
+        play(current)
+    }
+
+    /** 定时关闭，分钟；0 表示取消 */
+    fun setSleepTimer(minutes: Int) {
+        sleepMinutes = minutes
+        main.removeCallbacks(sleepTask)
+        if (minutes > 0) {
+            sleepTask = Runnable {
+                videoView.pause()
+                message = "定时关闭：已暂停"
+                sleepMinutes = 0
+            }
+            main.postDelayed(sleepTask, minutes * 60_000L)
+        }
+    }
+
+    /** 跳过片头片尾，秒 */
+    fun setSkip(introSeconds: Int, outroSeconds: Int) {
+        skipIntro = introSeconds.coerceIn(0, 600)
+        skipOutro = outroSeconds.coerceIn(0, 600)
+        val key = title.ifBlank { request?.url.orEmpty() }
+        if (key.isNotBlank()) {
+            Hawk.put("mobile_skip_intro_$key", skipIntro)
+            Hawk.put("mobile_skip_outro_$key", skipOutro)
+        }
+        message = "已设置片头 ${skipIntro}s / 片尾 ${skipOutro}s"
+    }
+
+    fun updateRepeat(mode: RepeatMode) {
+        repeat = mode
+        Hawk.put("mobile_play_repeat", mode.name)
+    }
+
+    fun updateLongPressSpeed(value: Float) {
+        longPressSpeed = value
+        Hawk.put("mobile_long_press_speed", value)
+    }
+
+    /** 长按临时倍速，松手恢复 */
+    fun applyBoost(active: Boolean) {
+        if (active == boostActive) return
+        boostActive = active
+        videoView.setSpeed(if (active) longPressSpeed else speed)
+        if (active) message = "${longPressSpeed}x 快进中"
+    }
+
+    fun setOsd(time: Boolean? = null, speed: Boolean? = null, progress: Boolean? = null, title: Boolean? = null) {
+        time?.let { osdTime = it; Hawk.put("mobile_osd_time", it) }
+        speed?.let { osdSpeed = it; Hawk.put("mobile_osd_speed", it) }
+        progress?.let { osdProgress = it; Hawk.put("mobile_osd_progress", it) }
+        title?.let { osdTitle = it; Hawk.put("mobile_osd_title", it) }
+    }
+
+    fun updateOsdFontSize(size: Int) {
+        osdFontSize = size.coerceIn(10, 26)
+        Hawk.put("mobile_osd_font", osdFontSize)
+    }
+
+    fun updateBottomProgress(mode: Int) {
+        bottomProgress = mode.coerceIn(0, 2)
+        Hawk.put("mobile_btm_progress", bottomProgress)
+    }
+
+    /** 播放信息，设置面板用 */
+    fun playerInfo(): List<Pair<String, String>> {
+        val player = videoView.mediaPlayer
+        val size = videoView.videoSize
+        val videoLabel = tracks(TrackKind.Video).firstOrNull { it.selected }?.label().orEmpty()
+        return listOf(
+            "内核" to if (engine == 1) "IJK" else "EXO",
+            "分辨率" to if (size != null && size.size >= 2) "${size[0]}x${size[1]}" else "未知",
+            "视轨" to videoLabel.ifBlank { "默认" },
+            "音轨" to (tracks(TrackKind.Audio).size.toString() + " 条"),
+            "字幕" to (tracks(TrackKind.Subtitle).size.toString() + " 条"),
+            "倍速" to formatSpeedLabel(speed),
+            "缓冲" to "$buffered%",
+            "地址" to (request?.url.orEmpty()),
+        )
+    }
+
+    private fun syncProgress() {
+        syncVideoSize()
+        tcpSpeed = videoView.tcpSpeed.coerceAtLeast(0L)
+        duration = videoView.duration.coerceAtLeast(0L)
+        position = videoView.currentPosition.coerceAtLeast(0L)
+        // 片头：起播后跳过去
+        if (!introApplied && skipIntro > 0 && position > 300 && duration > 0) {
+            introApplied = true
+            videoView.seekTo(skipIntro * 1000L)
+        }
+        // 片尾：进区间就停住
+        if (skipOutro > 0 && !outroStopped && duration > 0 &&
+            position >= duration - skipOutro * 1000L
+        ) {
+            outroStopped = true
+            videoView.pause()
+            message = "已到片尾"
+        }
+        buffered = videoView.bufferedPercentage
+        playing = videoView.isPlaying
+    }
+}

@@ -52,7 +52,7 @@ class DetailScrollTest {
                     onToggleReversed = { state = state.copy(reversed = !state.reversed) },
                     onToggleEpisodeLayout = { state = state.copy(episodeGrid = !state.episodeGrid) },
                     onToggleSummary = { state = state.copy(summaryExpanded = !state.summaryExpanded) },
-                    onFullscreen = {}, onLoadRecommend = {}, onQuickSearch = {}, onOpenItem = {},
+                    onLoadRecommend = {}, onQuickSearch = {}, onOpenItem = {},
                 )
             }
         }
@@ -90,7 +90,7 @@ class DetailScrollTest {
         val tabTop = compose.onNodeWithText("简介").fetchSemanticsNode().boundsInRoot.top
         repeat(5) {
             swipeOuterUp()
-            assertClose("播放源限位", viewport.top + 16f * density, sourceTop)
+            assertClose("播放源限位", viewport.top, sourceTop)
         }
         assertClose("页签固定", tabTop, compose.onNodeWithText("简介").fetchSemanticsNode().boundsInRoot.top)
         val firstRowTop = compose.onNodeWithText("第1集").fetchSemanticsNode().boundsInRoot.top
@@ -117,13 +117,13 @@ class DetailScrollTest {
         swipeOuterUp()
         compose.onNodeWithContentDescription("切换为列表").performClick()
         repeat(5) { swipeOuterUp() }
-        assertClose("列表模式限位", viewport.top + 16f * density, sourceTop)
+        assertClose("列表模式限位", viewport.top, sourceTop)
         compose.onNodeWithContentDescription("切换为倒序").performClick()
-        assertClose("倒序限位", viewport.top + 16f * density, sourceTop)
+        assertClose("倒序限位", viewport.top, sourceTop)
         compose.runOnIdle { state = state.copy(summaryExpanded = true) }
         compose.onNodeWithTag("detailIntroSheet").assertIsDisplayed()
         compose.onNodeWithContentDescription("关闭详情").performClick()
-        assertClose("关闭简介面板后保持限位", viewport.top + 16f * density, sourceTop)
+        assertClose("关闭简介面板后保持限位", viewport.top, sourceTop)
     }
 
     @Test fun introClickOpensFullPanelAndSelectedTabHasLargerText() {

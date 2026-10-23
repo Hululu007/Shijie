@@ -77,7 +77,7 @@ class DetailDataTest {
                     onSelectSource = vm::selectSource, onSelectEpisode = vm::selectEpisode,
                     onPlay = {}, onToggleReversed = vm::toggleReversed,
                     onToggleEpisodeLayout = vm::toggleEpisodeLayout,
-                    onToggleSummary = vm::toggleSummary, onFullscreen = {},
+                    onToggleSummary = vm::toggleSummary,
                     onLoadRecommend = vm::loadRecommend, onQuickSearch = vm::quickSearch,
                     onOpenItem = {},
                 )

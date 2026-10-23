@@ -28,6 +28,10 @@ data class PlayRequest(
     val title: String,
     val url: String,
     val headers: Map<String, String>,
+    /** 弹幕地址或已经拉下来的弹幕内容 */
+    var danmaku: String = "",
+    /** 外挂字幕地址 */
+    var subtitle: String = "",
 )
 
 /** 详情页状态 */
@@ -45,8 +49,6 @@ data class DetailUiState(
     val resolving: Boolean = false,
     /** 内嵌播放框里正在播的地址 */
     val inlinePlay: PlayRequest? = null,
-    /** 点了全屏才切到全屏播放页 */
-    val fullscreenPlay: PlayRequest? = null,
     val recommend: List<VodItem> = emptyList(),
     val recommendLoading: Boolean = false,
     val recommendMessage: String = "",

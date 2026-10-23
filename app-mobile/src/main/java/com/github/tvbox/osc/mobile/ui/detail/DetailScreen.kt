@@ -1,5 +1,15 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.github.tvbox.osc.mobile.ui.player.PlayerHost
+import com.github.tvbox.osc.mobile.ui.player.PlayerSession
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,20 +39,16 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material.icons.rounded.Star
@@ -56,8 +62,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -66,9 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +93,7 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
@@ -102,22 +105,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.DetailInfo
 import com.github.tvbox.osc.mobile.data.DetailUiState
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.LoadPhase
-import com.github.tvbox.osc.mobile.data.PlayRequest
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
-import com.github.tvbox.osc.player.MyVideoView
-import com.github.tvbox.osc.util.PlayerHelper
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 private val DetailTabs = listOf("简介", "追更", "剧评", "推荐", "快搜")
 
@@ -133,7 +130,6 @@ fun DetailScreen(
     onToggleReversed: () -> Unit,
     onToggleEpisodeLayout: () -> Unit,
     onToggleSummary: () -> Unit,
-    onFullscreen: () -> Unit,
     onLoadRecommend: () -> Unit,
     onQuickSearch: (String) -> Unit,
     onOpenItem: (VodItem) -> Unit,
@@ -142,6 +138,51 @@ fun DetailScreen(
     val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var posterOpen by remember { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
+    // 0 跟随画面，1 强制横屏，2 强制竖屏
+    var forceOrientation by remember { mutableIntStateOf(0) }
+
+    val session = remember(context) { PlayerSession(context) }
+    LaunchedEffect(state.inlinePlay) {
+        state.inlinePlay?.let { session.play(it) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { session.release() }
+    }
+    SideEffect {
+        val episodes = state.visibleEpisodes
+        val at = episodes.indexOfFirst { it.first == state.episodeIndex }
+        session.updateEpisodeTitle(state.currentEpisode?.name.orEmpty())
+        session.onCompleted = {
+            val next = episodes.getOrNull(at + 1)
+            if (next != null) onPlay(next.first)
+        }
+    }
+
+    LaunchedEffect(fullscreen, forceOrientation, session.videoAspect) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        val window = activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (!fullscreen) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            forceOrientation = 0
+            return@LaunchedEffect
+        }
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        // 全屏方向跟画面走，也可以手动切
+        val landscape = when (forceOrientation) {
+            1 -> true
+            2 -> false
+            else -> session.videoAspect == 0f || session.videoAspect >= 1f
+        }
+        activity.requestedOrientation =
+            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+    BackHandler(enabled = fullscreen) { fullscreen = false }
 
     LaunchedEffect(state.message) {
         if (state.message.isNotBlank()) {
@@ -157,74 +198,101 @@ fun DetailScreen(
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(scheme.background),
-    ) {
-        InlinePlayer(
+    Box(Modifier.fillMaxSize().background(scheme.background)) {
+        Column(Modifier.fillMaxSize()) {
+            // 播放器浮在上面，这里只占出 16:9 的位置
+            Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+            DetailTabRow(
+                selected = tab,
+                onSelect = { tab = it },
+                onStar = { Toast.makeText(context, "收藏还没做", Toast.LENGTH_SHORT).show() },
+                onDanmaku = { Toast.makeText(context, "弹幕在播放器控件里", Toast.LENGTH_SHORT).show() },
+            )
+
+            Box(Modifier.weight(1f)) {
+                when (state.phase) {
+                    LoadPhase.Loading -> Box(Modifier.fillMaxSize())
+
+                    LoadPhase.Error -> Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(state.message.ifBlank { "加载失败" }, color = scheme.onSurfaceVariant)
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(onClick = onRetry) { Text("重试") }
+                    }
+
+                    else -> when (tab) {
+                        0 -> IntroTab(
+                            state = state,
+                            onSelectSource = onSelectSource,
+                            onSelectEpisode = onSelectEpisode,
+                            onPlay = onPlay,
+                            onToggleReversed = onToggleReversed,
+                            onToggleEpisodeLayout = onToggleEpisodeLayout,
+                            onToggleSummary = onToggleSummary,
+                            onShowPoster = { posterOpen = true },
+                        )
+
+                        3 -> ItemGridTab(
+                            items = state.recommend,
+                            loading = state.recommendLoading,
+                            emptyText = state.recommendMessage.ifBlank { "暂无推荐" },
+                            onRetry = onLoadRecommend,
+                            onOpenItem = onOpenItem,
+                        )
+
+                        4 -> QuickSearchTab(
+                            state = state,
+                            onSearch = onQuickSearch,
+                            onOpenItem = onOpenItem,
+                        )
+
+                        else -> EmptyTab(DetailTabs[tab])
+                    }
+                }
+            }
+        }
+
+        PlayerHost(
+            session = session,
+            fullscreen = fullscreen,
             poster = state.info?.pic.orEmpty(),
-            play = state.inlinePlay,
             resolving = state.resolving,
             canPlay = state.currentSource?.episodes.orEmpty().isNotEmpty(),
-            active = state.fullscreenPlay == null,
+            episodes = state.visibleEpisodes,
+            episodeIndex = state.episodeIndex,
+            episodeName = state.currentEpisode?.name.orEmpty(),
+            title = state.info?.name.orEmpty(),
+            meta = detailMeta(state),
+            hasPrev = state.visibleEpisodes.any { it.first < state.episodeIndex },
+            hasNext = state.visibleEpisodes.any { it.first > state.episodeIndex },
             onPlay = { onPlay(state.episodeIndex.coerceAtLeast(0)) },
-            onFullscreen = onFullscreen,
-            onBack = onBack,
+            onBack = { if (fullscreen) fullscreen = false else onBack() },
+            onPrev = {
+                val prev = state.visibleEpisodes.lastOrNull { it.first < state.episodeIndex }
+                if (prev != null) onPlay(prev.first)
+            },
+            onNext = {
+                val next = state.visibleEpisodes.firstOrNull { it.first > state.episodeIndex }
+                if (next != null) onPlay(next.first)
+            },
+            onToggleFullscreen = { fullscreen = !fullscreen },
+            onToggleOrientation = {
+                val portrait = context.resources.configuration.orientation ==
+                    android.content.res.Configuration.ORIENTATION_PORTRAIT
+                forceOrientation = if (portrait) 1 else 2
+            },
+            onSelectEpisode = { index -> onPlay(index) },
+            modifier = if (fullscreen) {
+                Modifier.fillMaxSize().zIndex(2f)
+            } else {
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f).align(Alignment.TopCenter)
+            },
         )
-        DetailTabRow(
-            selected = tab,
-            onSelect = { tab = it },
-            onStar = { Toast.makeText(context, "收藏还没做", Toast.LENGTH_SHORT).show() },
-            onDanmaku = { Toast.makeText(context, "弹幕还没做", Toast.LENGTH_SHORT).show() },
-        )
-
-        Box(Modifier.weight(1f)) {
-        when (state.phase) {
-            LoadPhase.Loading -> Box(Modifier.fillMaxSize())
-
-            LoadPhase.Error -> Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(state.message.ifBlank { "加载失败" }, color = scheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                TextButton(onClick = onRetry) { Text("重试") }
-            }
-
-            else -> when (tab) {
-                0 -> IntroTab(
-                    state = state,
-                    onSelectSource = onSelectSource,
-                    onSelectEpisode = onSelectEpisode,
-                    onPlay = onPlay,
-                    onToggleReversed = onToggleReversed,
-                    onToggleEpisodeLayout = onToggleEpisodeLayout,
-                    onToggleSummary = onToggleSummary,
-                    onShowPoster = { posterOpen = true },
-                )
-
-                3 -> ItemGridTab(
-                    items = state.recommend,
-                    loading = state.recommendLoading,
-                    emptyText = state.recommendMessage.ifBlank { "暂无推荐" },
-                    onRetry = onLoadRecommend,
-                    onOpenItem = onOpenItem,
-                )
-
-                4 -> QuickSearchTab(
-                    state = state,
-                    onSearch = onQuickSearch,
-                    onOpenItem = onOpenItem,
-                )
-
-                else -> EmptyTab(DetailTabs[tab])
-            }
-        }
-        }
     }
 
     if (state.summaryExpanded) {
@@ -272,6 +340,7 @@ private fun IntroTab(
     val gate = remember(pageState) { DetailScrollGate(pageState) }
     val inlineHeight = inlineEpisodeHeight()
     val episodes = state.visibleEpisodes
+    val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("detailIntroViewport")) {
         val viewportHeightPx = constraints.maxHeight
         // 只把简介高度计入外层的可滚动范围。播放源、合集头和选集视口
@@ -293,13 +362,15 @@ private fun IntroTab(
                         )
                     }
                 }
-                Column(Modifier.fillMaxWidth().onGloballyPositioned(gate::setLimit)) {
+                Column(Modifier.fillMaxWidth()) {
                     if (state.sources.isNotEmpty()) {
                         SourceSelector(
                             sources = state.sources,
                             selected = state.sourceIndex,
                             onSelect = onSelectSource,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = ItemTopGap),
+                            modifier = Modifier
+                                .padding(start = 16.dp, end = 16.dp, top = ItemTopGap)
+                                .onGloballyPositioned(gate::setLimit),
                         )
                     }
                     EpisodeHeader(
@@ -313,8 +384,15 @@ private fun IntroTab(
                             val target = episodes.indexOfFirst { it.first == state.episodeIndex }
                             if (target >= 0) scope.launch { episodeState.animateScrollToItem(target) }
                         },
-                        onPlayCurrent = { onPlay(state.episodeIndex) },
-                        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = ItemTopGap),
+                        modifier = Modifier
+                            .padding(start = 16.dp, end = 8.dp, top = ItemTopGap)
+                            .then(
+                                if (state.sources.isEmpty()) {
+                                    Modifier.onGloballyPositioned(gate::setLimit)
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     )
                     // 合集下面这块单独滚，最后一行能滚到第一行的位置
                     Box(
@@ -364,8 +442,8 @@ private fun IntroTab(
             val intro = measurables[0].measure(childConstraints)
             val panel = measurables[1].measure(childConstraints)
             // verticalScroll 的 maxValue 从测量结果得到，拖动、fling、
-            // 程序化滚动都只能到 panel 顶边，不靠事后回拉或列表下标对齐。
-            layout(constraints.maxWidth, intro.height + viewportHeightPx) {
+            // 程序化滚动都只能到「播放源」贴住页签，不靠事后回拉或列表下标对齐。
+            layout(constraints.maxWidth, intro.height + limitGapPx.toInt() + viewportHeightPx) {
                 intro.placeRelative(0, 0)
                 panel.placeRelative(0, intro.height)
             }
@@ -472,225 +550,6 @@ private fun EmptyTab(title: String) {
     }
 }
 
-/** 顶部 16:9 播放框：没播时是剧照 + 播放键，播起来就在框里放 */
-@Composable
-private fun InlinePlayer(
-    poster: String,
-    play: PlayRequest?,
-    resolving: Boolean,
-    canPlay: Boolean,
-    active: Boolean,
-    onPlay: () -> Unit,
-    onFullscreen: () -> Unit,
-    onBack: () -> Unit,
-) {
-    val context = LocalContext.current
-    var controlsVisible by remember { mutableStateOf(true) }
-    var playing by remember { mutableStateOf(false) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var dragging by remember { mutableFloatStateOf(-1f) }
-
-    val videoView = remember(play?.url) {
-        if (play == null) {
-            null
-        } else {
-            MyVideoView(context).apply {
-                PlayerHelper.updateCfg(this, JSONObject())
-                keepScreenOn = true
-                setUrl(play.url, play.headers)
-                start()
-            }
-        }
-    }
-
-    DisposableEffect(videoView) {
-        onDispose { videoView?.release() }
-    }
-
-    LaunchedEffect(playing, controlsVisible) {
-        if (playing && controlsVisible) {
-            delay(4000)
-            controlsVisible = false
-        }
-    }
-
-    LaunchedEffect(videoView, active) {
-        if (videoView == null) return@LaunchedEffect
-        if (!active) {
-            videoView.pause()
-            playing = false
-            return@LaunchedEffect
-        }
-        playing = true
-        videoView.start()
-        while (true) {
-            duration = videoView.duration.coerceAtLeast(0L)
-            position = videoView.currentPosition.coerceAtLeast(0L)
-            playing = videoView.isPlaying
-            delay(500)
-        }
-    }
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .background(Color.Black),
-    ) {
-        if (videoView != null) {
-            AndroidView(factory = { videoView }, modifier = Modifier.fillMaxSize())
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable { controlsVisible = !controlsVisible },
-            )
-            if (controlsVisible) {
-                Box(
-                    Modifier
-                        .align(Alignment.Center)
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.4f))
-                        .clickable {
-                            if (playing) videoView.pause() else videoView.start()
-                            playing = !playing
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                Row(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.55f),
-                            ),
-                        )
-                        .padding(start = 12.dp, end = 4.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = formatTime(if (dragging >= 0f) dragging.toLong() else position),
-                        color = Color.White,
-                        fontSize = 11.sp,
-                    )
-                    Slider(
-                        value = if (dragging >= 0f) dragging else position.toFloat(),
-                        onValueChange = { dragging = it },
-                        onValueChangeFinished = {
-                            if (dragging >= 0f) {
-                                videoView.seekTo(dragging.toLong())
-                                position = dragging.toLong()
-                                dragging = -1f
-                            }
-                        },
-                        valueRange = 0f..(duration.coerceAtLeast(1L)).toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.35f),
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 6.dp)
-                            .height(28.dp),
-                    )
-                    Text(
-                        text = formatTime(duration),
-                        color = Color.White,
-                        fontSize = 11.sp,
-                    )
-                    IconButton(onClick = onFullscreen) {
-                        Icon(
-                            Icons.Rounded.Fullscreen,
-                            contentDescription = "全屏",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-        } else {
-            if (poster.isNotBlank()) {
-                AsyncImage(
-                    model = rememberPicModel(poster),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
-            } else {
-                Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceVariant))
-            }
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.25f),
-                            1f to Color.Black.copy(alpha = 0.45f),
-                        ),
-                    ),
-            )
-            if (resolving) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Center).size(32.dp),
-                )
-            } else {
-                Box(
-                    Modifier
-                        .align(Alignment.Center)
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (canPlay) 0.94f else 0.5f))
-                        .clickable(enabled = canPlay, onClick = onPlay),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = "播放",
-                        tint = Color(0xFF16161C),
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-            }
-        }
-
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(4.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.28f)),
-        ) {
-            Icon(
-                Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
-                tint = Color.White,
-            )
-        }
-    }
-}
-
-private fun formatTime(ms: Long): String {
-    if (ms <= 0) return "00:00"
-    val totalSeconds = (ms / 1000).toInt()
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "%02d:%02d".format(minutes, seconds)
-}
-
-/** 简介 / 追更 / 剧评 / 推荐 / 快搜 + 右侧收藏、弹幕 */
 @Composable
 private fun DetailTabRow(
     modifier: Modifier = Modifier,
@@ -1065,7 +924,6 @@ private fun EpisodeHeader(
     onToggleReversed: () -> Unit,
     onToggleLayout: () -> Unit,
     onLocate: () -> Unit,
-    onPlayCurrent: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1087,15 +945,6 @@ private fun EpisodeHeader(
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(6.dp))
-        } else if (current != null) {
-            IconButton(onClick = onPlayCurrent) {
-                Icon(
-                    Icons.Rounded.PlayArrow,
-                    contentDescription = "播放当前集",
-                    tint = scheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
         }
         IconButton(onClick = onToggleLayout) {
             Icon(
@@ -1197,4 +1046,14 @@ private fun stripHtml(raw: String): String {
         .replace(Regex("[ \\t]{2,}"), " ")
         .replace(Regex("\\n{3,}"), "\n\n")
         .trim()
+}
+
+/** 播放器底部影片卡第二行：备注 / 导演 / 演员 */
+private fun detailMeta(state: DetailUiState): String {
+    val info = state.info ?: return ""
+    return listOfNotNull(
+        info.remarks.takeIf { it.isNotBlank() }?.let { "备注 $it" },
+        info.director.takeIf { it.isNotBlank() }?.let { "导演 $it" },
+        info.actor.takeIf { it.isNotBlank() }?.let { "演员 $it" },
+    ).joinToString("  /  ")
 }

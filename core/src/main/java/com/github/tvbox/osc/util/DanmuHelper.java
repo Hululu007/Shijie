@@ -51,6 +51,22 @@ public class DanmuHelper {
         Hawk.put(HawkConfig.DANMU_SIZE_SCALE, Math.max(0.6f, Math.min(scale, 2.0f)));
     }
 
+    public static int getStroke() {
+        return Hawk.get(HawkConfig.DANMU_STROKE, 3);
+    }
+
+    public static void setStroke(int width) {
+        Hawk.put(HawkConfig.DANMU_STROKE, Math.max(0, Math.min(width, 8)));
+    }
+
+    public static int getMargin() {
+        return Hawk.get(HawkConfig.DANMU_MARGIN, 8);
+    }
+
+    public static void setMargin(int margin) {
+        Hawk.put(HawkConfig.DANMU_MARGIN, Math.max(0, Math.min(margin, 32)));
+    }
+
     public static boolean useRandomColor() {
         return Hawk.get(HawkConfig.DANMU_RANDOM_COLOR, false);
     }

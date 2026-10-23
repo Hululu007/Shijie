@@ -63,7 +63,6 @@ import com.github.tvbox.osc.mobile.data.HomeViewModel
 import com.github.tvbox.osc.mobile.ui.detail.DetailScreen
 import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
 import com.github.tvbox.osc.mobile.ui.home.HomeScreen
-import com.github.tvbox.osc.mobile.ui.player.PlayerScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiPickerDialog
 import com.github.tvbox.osc.mobile.ui.settings.SettingsScreen
@@ -219,7 +218,6 @@ fun MobileRoot() {
                     onToggleReversed = detailVm::toggleReversed,
                     onToggleEpisodeLayout = detailVm::toggleEpisodeLayout,
                     onToggleSummary = detailVm::toggleSummary,
-                    onFullscreen = detailVm::openFullscreen,
                     onLoadRecommend = detailVm::loadRecommend,
                     onQuickSearch = detailVm::quickSearch,
                     onOpenItem = { item -> detailItem = item },
@@ -239,10 +237,6 @@ fun MobileRoot() {
                 )
             }
         }
-    }
-
-    detailState.fullscreenPlay?.let { request ->
-        PlayerScreen(request = request, onBack = { detailVm.closeFullscreen() })
     }
 
     if (showApiPicker) {

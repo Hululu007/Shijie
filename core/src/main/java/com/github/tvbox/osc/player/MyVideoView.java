@@ -73,6 +73,11 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
         return mVideoSize;
     }
 
+    /** 当前画面截图，TextureView 渲染时可用 */
+    public android.graphics.Bitmap doScreenShot() {
+        return mRenderView == null ? null : mRenderView.doScreenShot();
+    }
+
     public long getPlaybackPosition() {
         return mCurrentPosition;
     }
