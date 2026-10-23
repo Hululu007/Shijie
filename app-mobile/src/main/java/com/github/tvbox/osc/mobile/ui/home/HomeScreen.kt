@@ -80,6 +80,7 @@ fun HomeScreen(
     onRefreshApi: () -> Unit,
     onOpenFolder: (VodItem) -> Unit,
     onFolderBack: () -> Unit,
+    onOpenDetail: (VodItem) -> Unit,
     onSelectCategory: (String) -> Unit,
     onSelectFilter: (String, String) -> Unit,
     onToggleFilters: () -> Unit,
@@ -160,6 +161,7 @@ fun HomeScreen(
                 onOpenCategories = { showCategories = true },
                 onOpenFolder = onOpenFolder,
                 onFolderBack = onFolderBack,
+                onOpenDetail = onOpenDetail,
                 onScroll = { _, delta ->
                     if (delta > 5) showTopBar = false
                     else if (delta < -5) showTopBar = true
@@ -208,6 +210,7 @@ private fun HomeBody(
     onScroll: (Boolean, Int) -> Unit,
     onOpenFolder: (VodItem) -> Unit,
     onFolderBack: () -> Unit,
+    onOpenDetail: (VodItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var refreshing by remember { mutableStateOf(false) }
@@ -309,7 +312,7 @@ private fun HomeBody(
                                 onLoadMore = onLoadMore,
                                 gridState = gridState,
                                 listState = listState,
-                                onItemTap = { if (it.isFolder) onOpenFolder(it) },
+                                onItemTap = { if (it.isFolder) onOpenFolder(it) else onOpenDetail(it) },
                             )
                         }
                     }

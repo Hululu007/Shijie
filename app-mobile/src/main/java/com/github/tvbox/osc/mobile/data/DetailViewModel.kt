@@ -1,0 +1,321 @@
+package com.github.tvbox.osc.mobile.data
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.viewModelScope
+import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.bean.AbsXml
+import com.github.tvbox.osc.bean.Movie
+import com.github.tvbox.osc.viewmodel.SourceViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 详情页：详情走 core 的 getDetail，播放地址走 core 的 getPlay */
+class DetailViewModel : ViewModel() {
+
+    private var detailJob: Job? = null
+    private var recommendJob: Job? = null
+    private var searchJob: Job? = null
+    private var playJob: Job? = null
+
+    private val _state = MutableStateFlow(DetailUiState())
+    val state: StateFlow<DetailUiState> = _state.asStateFlow()
+
+    /** 进页面先用列表数据占位，详情回来后再替换，避免整页转圈 */
+    fun load(item: VodItem, sourceName: String) {
+        detailJob?.cancel()
+        recommendJob?.cancel()
+        searchJob?.cancel()
+        playJob?.cancel()
+        _state.value = DetailUiState(
+            phase = LoadPhase.Ready,
+            detailLoading = true,
+            info = DetailInfo(
+                id = item.id,
+                tid = "",
+                name = item.name,
+                pic = item.pic,
+                year = item.year,
+                area = item.area,
+                type = item.type,
+                remarks = item.note,
+                actor = "",
+                director = "",
+                content = "",
+                sourceKey = item.sourceKey,
+                sourceName = sourceName,
+            ),
+        )
+        fetch(item.sourceKey, item.id, sourceName)
+    }
+
+    fun retry() {
+        val info = _state.value.info ?: return
+        _state.update { it.copy(detailLoading = true, message = "") }
+        fetch(info.sourceKey, info.id, info.sourceName)
+    }
+
+    private fun fetch(sourceKey: String, vodId: String, sourceName: String) {
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            val source = SourceViewModel()
+            val xml = source.detailResult.request { withContext(Dispatchers.IO) { source.getDetail(sourceKey, vodId) } }
+            val video = xml?.movie?.videoList?.firstOrNull()
+            if (video == null) {
+                _state.update { it.copy(detailLoading = false, message = "详情加载失败，检查接口或网络") }
+                return@launch
+            }
+            val playSources = video.urlBean?.infoList.orEmpty()
+                .map { urlInfo ->
+                    PlaySource(
+                        flag = urlInfo.flag.orEmpty(),
+                        episodes = urlInfo.beanList.orEmpty().map { bean ->
+                            Episode(bean.name.orEmpty(), bean.url.orEmpty())
+                        },
+                    )
+                }
+                .filter { it.episodes.isNotEmpty() }
+
+            _state.update {
+                it.copy(
+                    detailLoading = false,
+                    info = DetailInfo(
+                        id = video.id.orEmpty().ifEmpty { vodId },
+                        tid = video.tid.takeIf { it > 0 }?.toString().orEmpty(),
+                        name = video.name.orEmpty(),
+                        pic = video.pic.orEmpty(),
+                        year = video.year,
+                        area = video.area.orEmpty(),
+                        type = video.type.orEmpty(),
+                        remarks = video.note.orEmpty(),
+                        actor = video.actor.orEmpty(),
+                        director = video.director.orEmpty(),
+                        content = video.des.orEmpty(),
+                        sourceKey = sourceKey,
+                        sourceName = sourceName,
+                    ),
+                    sources = playSources,
+                    sourceIndex = 0,
+                    episodeIndex = if (playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty()) 0 else -1,
+                )
+            }
+        }
+    }
+
+    /** 优先同分类；分类缺失或空时，按 T4 用首页推荐、首页分类兜底。 */
+    fun loadRecommend() {
+        val info = _state.value.info ?: return
+        if (_state.value.detailLoading || _state.value.recommendLoading || _state.value.recommend.isNotEmpty()) return
+        _state.update { it.copy(recommendLoading = true, recommendMessage = "") }
+        recommendJob = viewModelScope.launch {
+            try {
+                val category = info.tid.takeIf { it.isNotBlank() && it != "0" }
+                val result = category?.let { categoryResult(info.sourceKey, it) }
+                var received = result != null
+                fun eligible(videos: List<Movie.Video>) = videos.filter {
+                    !it.id.isNullOrBlank() && it.id != info.id && it.tag != "folder"
+                }.distinctBy { it.id }
+                var videos = eligible(result?.movie?.videoList.orEmpty())
+                if (videos.isEmpty()) {
+                    val source = SourceViewModel()
+                    val home = source.sortResult.request { withContext(Dispatchers.IO) { source.getSort(info.sourceKey) } }
+                    received = received || home != null
+                    videos = eligible(home?.videoList.orEmpty() + home?.list?.videoList.orEmpty())
+                    if (videos.isEmpty()) {
+                        val fallback = home?.classes?.sortList.orEmpty()
+                            .filter { !it.id.isNullOrBlank() && it.id != "0" && it.id != category }
+                            .let { classes -> classes.firstOrNull { it.name == info.type } ?: classes.firstOrNull() }
+                        if (fallback != null) {
+                            val fallbackResult = categoryResult(info.sourceKey, fallback.id)
+                            received = received || fallbackResult != null
+                            videos = eligible(fallbackResult?.movie?.videoList.orEmpty())
+                        }
+                    }
+                }
+                _state.update {
+                    it.copy(recommend = videos.map { video -> video.toVodItem(info.sourceKey) }, recommendLoading = false,
+                        recommendMessage = if (received) "" else "推荐加载失败，请重试")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(recommendLoading = false, recommendMessage = "推荐加载失败，请重试") }
+            }
+        }
+    }
+
+    /** 快搜页签：按片名在当前站源里搜 */
+    fun quickSearch(keyword: String) {
+        val info = _state.value.info ?: return
+        val word = keyword.trim().ifEmpty { info.name }
+        if (word.isEmpty()) return
+        if (_state.value.searchKeyword == word && _state.value.searchLoading) return
+        searchJob?.cancel()
+        _state.update { it.copy(searchKeyword = word, searchLoading = true, searchResults = emptyList(), searchMessage = "") }
+        searchJob = viewModelScope.launch {
+            try {
+                val source = SourceViewModel()
+                var xml = source.quickSearchResult.request {
+                    withContext(Dispatchers.IO) { source.getQuickSearch(info.sourceKey, word) }
+                }
+                if (xml?.movie?.videoList.isNullOrEmpty()) {
+                    // 部分站源不实现 quick=true，使用 core 的完整搜索回退。
+                    val full = source.detailFallbackSearchResult.request {
+                        withContext(Dispatchers.IO) { source.getDetailFallbackSearch(info.sourceKey, word, "") }
+                    }
+                    xml = full ?: xml
+                }
+                val items = xml?.movie?.videoList.orEmpty()
+                    .filter { !it.id.isNullOrBlank() && it.tag != "folder" }
+                    .distinctBy { it.id }.map { video -> video.toVodItem(info.sourceKey) }
+                _state.update {
+                    it.copy(searchResults = items, searchLoading = false,
+                        searchMessage = if (xml == null) "搜索加载失败，请重试" else "")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(searchLoading = false, searchMessage = "搜索加载失败，请重试") }
+            }
+        }
+    }
+
+    private suspend fun categoryResult(sourceKey: String, categoryId: String): AbsXml? {
+        val source = SourceViewModel()
+        return source.listResult.request { withContext(Dispatchers.IO) { source.getList(sourceKey, categoryId) } }
+    }
+
+    /** 先注册观察者再发请求，避免同步结果/缓存回调丢失；每个请求实例隔离旧回包。 */
+    private suspend fun <T> LiveData<T>.request(start: suspend () -> Unit): T? =
+        withTimeoutOrNull(30_000L) {
+            coroutineScope {
+                val result = async(start = CoroutineStart.UNDISPATCHED) { awaitNext() }
+                start()
+                result.await()
+            }
+        }
+
+    fun selectSource(index: Int) {
+        if (index !in _state.value.sources.indices) return
+        _state.update {
+            it.copy(
+                sourceIndex = index,
+                episodeIndex = if (it.sources[index].episodes.isNotEmpty()) 0 else -1,
+            )
+        }
+    }
+
+    fun selectEpisode(index: Int) {
+        if (index < 0) return
+        _state.update { it.copy(episodeIndex = index) }
+    }
+
+    fun toggleReversed() {
+        _state.update { it.copy(reversed = !it.reversed) }
+    }
+
+    fun toggleEpisodeLayout() {
+        _state.update { it.copy(episodeGrid = !it.episodeGrid) }
+    }
+
+    fun toggleSummary() {
+        _state.update { it.copy(summaryExpanded = !it.summaryExpanded) }
+    }
+
+    fun openFullscreen() {
+        val request = _state.value.inlinePlay ?: return
+        _state.update { it.copy(fullscreenPlay = request) }
+    }
+
+    fun closeFullscreen() {
+        _state.update { it.copy(fullscreenPlay = null) }
+    }
+
+    /** 解析某一集的播放地址；parse=1 需要网页解析，这里先不接 */
+    fun play(episodeIndex: Int) {
+        val current = _state.value
+        val sourceInfo = current.info ?: return
+        val playSource = current.currentSource ?: return
+        val episode = playSource.episodes.getOrNull(episodeIndex) ?: return
+        if (current.resolving) return
+
+        _state.update { it.copy(episodeIndex = episodeIndex, resolving = true) }
+        playJob = viewModelScope.launch {
+            val source = SourceViewModel()
+            val result = source.playResult.request {
+                withContext(Dispatchers.IO) { source.getPlay(sourceInfo.sourceKey, playSource.flag, "", episode.url, "") }
+            }
+            _state.update { it.copy(resolving = false) }
+            if (result == null) {
+                _state.update { it.copy(message = "解析播放地址失败") }
+                return@launch
+            }
+            if (result.optInt("parse", 0) == 1) {
+                _state.update { it.copy(message = "这一集需要网页解析，暂未接入") }
+                return@launch
+            }
+            val url = result.optString("url", "")
+            if (url.isEmpty()) {
+                _state.update { it.copy(message = "没有拿到播放地址") }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    inlinePlay = PlayRequest(
+                        title = "${sourceInfo.name} · ${episode.name}",
+                        url = url,
+                        headers = parseHeaders(result),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun parseHeaders(json: JSONObject): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        fun append(raw: Any?) {
+            when (raw) {
+                is JSONObject -> raw.keys().forEach { key -> headers[key] = raw.optString(key, "") }
+                is JSONArray -> {
+                    for (i in 0 until raw.length()) {
+                        val item = raw.opt(i)
+                        if (item is JSONObject) {
+                            item.keys().forEach { key -> headers[key] = item.optString(key, "") }
+                        }
+                    }
+                }
+            }
+        }
+        append(json.opt("header"))
+        append(json.opt("headers"))
+        return headers
+    }
+
+    /** 站源名，详情页头部标签用 */
+    fun sourceNameOf(key: String): String = ApiConfig.get().getSource(key)?.name.orEmpty()
+
+    private fun com.github.tvbox.osc.bean.Movie.Video.toVodItem(sourceKey: String) = VodItem(
+        id = id.orEmpty(),
+        name = name.orEmpty(),
+        pic = pic.orEmpty(),
+        note = note.orEmpty(),
+        year = year,
+        type = type.orEmpty(),
+        area = area.orEmpty(),
+        sourceKey = sourceKey,
+        tag = tag.orEmpty(),
+    )
+}

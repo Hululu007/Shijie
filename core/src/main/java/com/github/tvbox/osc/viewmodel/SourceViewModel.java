@@ -972,16 +972,9 @@ public class SourceViewModel extends ViewModel {
                 public void run() {
             String extend=sourceBean.getExt();
             extend=getFixUrlDirect(extend);
-            String queryWd = searchWd;
-            try {
-                queryWd=URLEncoder.encode(queryWd, "UTF-8");
-            } catch (UnsupportedEncodingException e) {
-                e.printStackTrace();
-            }
-
             GetRequest<String> request = OkGo.<String>get(sourceBean.getApi())
                     .tag(requestTag)
-                    .params("wd", queryWd)
+                    .params("wd", searchWd)
                     .params("ac" ,"detail")
                     .params("quick" ,"false");
             // 当 extend 不为空且非空字符串时添加参数
@@ -1844,6 +1837,7 @@ public class SourceViewModel extends ViewModel {
             if (searchResult == result) {
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
             } else if (quickSearchResult == result) {
+                postSearchResult(result, data);
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
             } else if (result != null) {
                 if (result == detailResult) {
@@ -1900,6 +1894,7 @@ public class SourceViewModel extends ViewModel {
             if (searchResult == result) {
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
             } else if (quickSearchResult == result) {
+                postSearchResult(result, data);
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
             } else if (result != null) {
                 if (result == detailResult) {
@@ -1967,6 +1962,7 @@ public class SourceViewModel extends ViewModel {
         if (searchResult == result) {
             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
         } else if (quickSearchResult == result) {
+            postSearchResult(result, data);
             EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_QUICK_SEARCH_RESULT, data));
         } else if (result != null) {
             postSearchResult(result, data);

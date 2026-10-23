@@ -57,9 +57,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
+import com.github.tvbox.osc.mobile.data.DetailViewModel
+import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.data.HomeViewModel
+import com.github.tvbox.osc.mobile.ui.detail.DetailScreen
 import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
 import com.github.tvbox.osc.mobile.ui.home.HomeScreen
+import com.github.tvbox.osc.mobile.ui.player.PlayerScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiPickerDialog
 import com.github.tvbox.osc.mobile.ui.settings.SettingsScreen
@@ -81,7 +85,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, ApiList }
+private enum class Page { Tabs, Detail, ApiList }
 
 @Composable
 fun MobileRoot() {
@@ -93,9 +97,12 @@ fun MobileRoot() {
     var tab by remember { mutableStateOf(Tab.Home) }
     var showAbout by remember { mutableStateOf(false) }
     var showApiPicker by remember { mutableStateOf(false) }
+    var detailItem by remember { mutableStateOf<VodItem?>(null) }
 
     val homeVm: HomeViewModel = viewModel()
     val homeState by homeVm.state.collectAsStateWithLifecycle()
+    val detailVm: DetailViewModel = viewModel()
+    val detailState by detailVm.state.collectAsStateWithLifecycle()
     val apiVm: ApiConfigViewModel = viewModel()
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
     val activeApiUrl by apiVm.activeUrl.collectAsStateWithLifecycle()
@@ -148,6 +155,10 @@ fun MobileRoot() {
                                     activity?.let { homeVm.load(it, force = true) }
                                 },
                                 onOpenFolder = { homeVm.openFolder(it.id) },
+                                onOpenDetail = {
+                                    detailItem = it
+                                    page = Page.Detail
+                                },
                                 onFolderBack = homeVm::closeFolder,
                                 onSelectCategory = homeVm::selectCategory,
                                 onSelectFilter = homeVm::selectFilter,
@@ -188,6 +199,33 @@ fun MobileRoot() {
                 )
             }
 
+            Page.Detail -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                LaunchedEffect(detailItem) {
+                    detailItem?.let { item ->
+                        detailVm.load(item, detailVm.sourceNameOf(item.sourceKey))
+                    }
+                }
+                DetailScreen(
+                    state = detailState,
+                    onBack = { page = Page.Tabs },
+                    onRetry = detailVm::retry,
+                    onSelectSource = detailVm::selectSource,
+                    onSelectEpisode = detailVm::selectEpisode,
+                    onPlay = detailVm::play,
+                    onToggleReversed = detailVm::toggleReversed,
+                    onToggleEpisodeLayout = detailVm::toggleEpisodeLayout,
+                    onToggleSummary = detailVm::toggleSummary,
+                    onFullscreen = detailVm::openFullscreen,
+                    onLoadRecommend = detailVm::loadRecommend,
+                    onQuickSearch = detailVm::quickSearch,
+                    onOpenItem = { item -> detailItem = item },
+                )
+            }
+
             Page.ApiList -> Box(
                 Modifier
                     .fillMaxSize()
@@ -201,6 +239,10 @@ fun MobileRoot() {
                 )
             }
         }
+    }
+
+    detailState.fullscreenPlay?.let { request ->
+        PlayerScreen(request = request, onBack = { detailVm.closeFullscreen() })
     }
 
     if (showApiPicker) {

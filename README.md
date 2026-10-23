@@ -44,7 +44,7 @@ release 签名读取项目根目录的 `keystore.properties`（不入库）。�
 		"cache.ott.ystenlive.itv.cmvideo.cn=base-v4-free-mghy.e.cdn.chinamobile.com",
 		"cache.ott.bestlive.itv.cmvideo.cn=ip"
 	],
-	"lives": [],
+	"lives": [], 
 	"rules": [],
 	"doh": [
 		{
@@ -56,7 +56,7 @@ release 签名读取项目根目录的 `keystore.properties`（不入库）。�
 			"url": "https://dns.alidns.com/dns-query"
 		},
 		{
-			"name": "360",
+			"name": "360", 
 			"url": "https://doh.360.cn/dns-query"
 		}
 	]
