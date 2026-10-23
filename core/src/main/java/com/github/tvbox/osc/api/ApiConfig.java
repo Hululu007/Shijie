@@ -88,6 +88,7 @@ public class ApiConfig {
     private String currentPlaySourceKey = "";
     private String loadedLiveConfigUrl = "";
     public String wallpaper = "";
+    public String logo = "";
     private String danmaku = "";
 
     private final SourceBean emptyHome = new SourceBean();
@@ -718,6 +719,7 @@ public class ApiConfig {
     private void resetConfigData() {
         clearSpiderCache();
         currentPlaySourceKey = "";
+        logo = "";
         sourceBeanList.clear();
         liveChannelGroupList.clear();
         parseBeanList.clear();
@@ -748,6 +750,8 @@ public class ApiConfig {
         danmaku = DefaultConfig.safeJsonString(infoJson, "danmaku", "");
         // wallpaper
         wallpaper = DefaultConfig.safeJsonString(infoJson, "wallpaper", "");
+        // logo
+        logo = DefaultConfig.safeJsonString(infoJson, "logo", "");
         // 远端站点源
         SourceBean firstSite = null;
         for (JsonElement opt : infoJson.get("sites").getAsJsonArray()) {

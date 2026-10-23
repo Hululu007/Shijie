@@ -1,0 +1,63 @@
+package com.github.tvbox.osc.mobile.data
+
+/** 首页推荐专用的分类 id */
+const val RECOMMEND_TYPE_ID = "recommend"
+
+/** 加载阶段 */
+enum class LoadPhase { Loading, Ready, Empty, Error, NeedApi }
+
+/** 分类页签 */
+data class CategoryItem(val id: String, val name: String)
+
+/** 筛选项，value 是下发给接口的值，name 是显示名 */
+data class FilterOption(val name: String, val value: String)
+
+/** 筛选组，一组只选一个值 */
+data class FilterGroup(val key: String, val name: String, val options: List<FilterOption>)
+
+/** 站源在接口配置里声明的展示风格：type 是 rect/oval/list，ratio 是宽高比 */
+data class VodStyle(val type: String, val ratio: Float)
+
+/** 影视条目，tag 为 folder 时是「文件夹」，点了要再进一层分类 */
+data class VodItem(
+    val id: String,
+    val name: String,
+    val pic: String,
+    val note: String,
+    val year: Int,
+    val type: String,
+    val area: String,
+    val sourceKey: String,
+    val tag: String,
+) {
+    val isFolder: Boolean get() = tag == "folder"
+}
+
+/** 站源 */
+data class SiteItem(val key: String, val name: String, val searchable: Boolean)
+
+/** 首页状态，界面只读这一份 */
+data class HomeUiState(
+    val phase: LoadPhase = LoadPhase.Loading,
+    val message: String = "",
+    val sourceKey: String = "",
+    val sourceName: String = "",
+    val apiLogo: String = "",
+    val sites: List<SiteItem> = emptyList(),
+    val classes: List<CategoryItem> = emptyList(),
+    val selectedTypeId: String = "",
+    val canGoBack: Boolean = false,
+    val filters: List<FilterGroup> = emptyList(),
+    val selectedFilters: Map<String, String> = emptyMap(),
+    val showFilters: Boolean = true,
+    val displayStyle: ListDisplayStyle = ListDisplayStyle.Grid,
+    val sourceStyle: VodStyle? = null,
+    val items: List<VodItem> = emptyList(),
+    val listPhase: LoadPhase = LoadPhase.Loading,
+    val listMessage: String = "",
+    val page: Int = 1,
+    val pageCount: Int = 1,
+    val loadingMore: Boolean = false,
+) {
+    val hasMore: Boolean get() = page < pageCount
+}

@@ -50,8 +50,8 @@ fun GlassSurface(
 /**
  * 液态玻璃：折射驱动，边缘会弯折背景、带高光与色散。
  *
- * 浅色底上的关键和深色不同：形状靠**边缘高光 + 投影**来定义，而不是靠底色深浅，
- * 所以 tint 用低透明度的白，specular 给足，色散要收敛（浅底上色散过强会显脏）。
+ * 深色底上的关键和浅色不同：玻璃要比背景**更暗**才有浮层感，
+ * 所以 tint 用低透明度近黑，specular 和 ambientResponse 都要压住，否则整片发灰。
  *
  * 底层是 RenderEffect 着色器，需要 API 31+；低版本 Haze 自行降级为普通模糊。
  * 成本明显高于 [GlassSurface]，同屏控制在 1-2 个。
@@ -61,9 +61,10 @@ fun LiquidGlass(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
     shape: RoundedCornerShape = RoundedCornerShape(28.dp),
-    tint: Color = GlassBase.copy(alpha = 0.28f),
-    specularIntensity: Float = 0.85f,
-    chromaticAberration: Float = 0.35f,
+    tint: Color = GlassBase.copy(alpha = 0.62f),
+    specularIntensity: Float = 0.18f,
+    chromaticAberration: Float = 0.12f,
+    ambientResponse: Float = 0.18f,
     interactionSource: InteractionSource? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -71,7 +72,7 @@ fun LiquidGlass(
         shape(shape)
         tint(tint)
         specularIntensity(specularIntensity)
-        ambientResponse(0.6f)
+        ambientResponse(ambientResponse)
         chromaticAberrationStrength(chromaticAberration)
     }
     Box(

@@ -1,7 +1,14 @@
 package com.github.tvbox.osc.mobile.ui.home
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,335 +20,582 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import com.github.tvbox.osc.bean.Movie
-import com.github.tvbox.osc.bean.MovieSort
-import com.github.tvbox.osc.mobile.data.HomeState
+import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.data.CategoryItem
+import com.github.tvbox.osc.mobile.data.HomeUiState
+import com.github.tvbox.osc.mobile.data.ListDisplayStyle
+import com.github.tvbox.osc.mobile.data.LoadPhase
+import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.component.StateHint
-import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
-import com.github.tvbox.osc.mobile.ui.theme.Amber
-import com.github.tvbox.osc.mobile.ui.theme.PagePadding
-import com.github.tvbox.osc.mobile.ui.theme.SpaceLg
-import com.github.tvbox.osc.mobile.ui.theme.SpaceMd
-import com.github.tvbox.osc.mobile.ui.theme.SpaceSm
-import com.github.tvbox.osc.mobile.ui.theme.Surface
-import com.github.tvbox.osc.mobile.ui.theme.SurfaceAlt
-import com.github.tvbox.osc.mobile.ui.theme.TextPrimary
-import com.github.tvbox.osc.mobile.ui.theme.TextTertiary
+import kotlin.math.abs
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** 列表滚到离底还有这么多项时开始加载下一页 */
+private const val LOAD_MORE_AHEAD = 1
+
+/** 内容区左右边距，与参考实现的 _kProContentHorizontalPadding 一致 */
+private val ContentPadding = 16.dp
+
+/** 网格/列表底部的留白，避开底部导航 */
+private val ListBottomPadding = 100.dp
 
 @Composable
 fun HomeScreen(
-    state: HomeState,
+    state: HomeUiState,
     onRetry: () -> Unit,
     onGoSettings: () -> Unit,
-    onPickSite: () -> Unit,
+    onOpenApi: () -> Unit,
+    onRefreshApi: () -> Unit,
+    onOpenFolder: (VodItem) -> Unit,
+    onFolderBack: () -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onSelectFilter: (String, String) -> Unit,
+    onToggleFilters: () -> Unit,
+    onCycleStyle: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
+    onSwitchSite: (String) -> Unit,
 ) {
-    when (state) {
-        is HomeState.Loading -> Centered { CircularProgressIndicator(color = Amber, strokeWidth = 3.dp) }
+    val scheme = MaterialTheme.colorScheme
+    var showSites by remember { mutableStateOf(false) }
+    var showCategories by remember { mutableStateOf(false) }
+    var showTopBar by remember { mutableStateOf(true) }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // 顶栏整块高度：展开是状态栏 + 56dp，收起只剩状态栏高度，和页签栏之间不留缝
+    val topAreaHeight by animateDpAsState(
+        targetValue = if (showTopBar) statusTop + TopBarHeight else statusTop,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "topArea",
+    )
 
-        is HomeState.NeedApi -> Centered {
-            StateHint(
-                title = "还没有配置接口",
-                detail = "去设置里填入一个 TVBox 接口地址就能开始",
-                action = { FilledPill("去设置", onGoSettings) },
-            )
-        }
-
-        is HomeState.Error -> Centered {
-            StateHint(
-                title = state.message,
-                action = { FilledPill("重试", onRetry) },
-            )
-        }
-
-        is HomeState.Ready -> HomeContent(state, onPickSite)
-    }
-}
-
-@Composable
-private fun HomeContent(data: HomeState.Ready, onPickSite: () -> Unit) {
-    val hero = data.videos.firstOrNull { !it.pic.isNullOrBlank() } ?: data.videos.firstOrNull()
-
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { HomeHeader(data.sourceName, onPickSite) }
-
-        if (hero != null) item { HeroCard(hero) }
-
-        if (data.categories.isNotEmpty()) {
-            item { SectionLabel("分类") }
-            item { CategoryRow(data.categories) }
-        }
-
-        if (data.videos.isNotEmpty()) {
-            item { SectionLabel("最近更新", trailing = "${data.videos.size} 部") }
-            item { PosterRail(data.videos) }
-        }
-
-        item { Spacer(Modifier.height(130.dp)) }
-    }
-}
-
-@Composable
-private fun HomeHeader(sourceName: String, onPickSite: () -> Unit) {
-    Row(
+    Column(
         Modifier
+            .fillMaxSize()
+            .background(scheme.surface),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(topAreaHeight)
+                .clipToBounds(),
+        ) {
+            Box(Modifier.align(Alignment.BottomCenter)) {
+                HomeTopBar(
+                    sourceName = state.sourceName,
+                    logoUrl = state.apiLogo,
+                    onLogoClick = onOpenApi,
+                    onLogoLongClick = onRefreshApi,
+                    onTitleClick = { showSites = true },
+                    onSearch = {},
+                )
+            }
+        }
+        val bodyModifier = Modifier
             .fillMaxWidth()
-            .padding(start = PagePadding, end = PagePadding, top = 52.dp, bottom = SpaceLg),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("Koreplay", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Surface)
-                    .clickable(onClick = onPickSite)
-                    .padding(start = 11.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = sourceName.ifBlank { "选择站源" },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 230.dp),
-                )
-                Spacer(Modifier.width(3.dp))
-                Icon(Icons.Rounded.ExpandMore, "切换站源", tint = TextTertiary, modifier = Modifier.size(16.dp))
+            .weight(1f)
+        when (state.phase) {
+            LoadPhase.Loading -> Box(bodyModifier, contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = scheme.primary)
             }
-        }
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(Surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = TextPrimary, modifier = Modifier.size(20.dp))
-        }
-    }
-}
 
-@Composable
-private fun HeroCard(video: Movie.Video) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = PagePadding)
-            .height(212.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(Brush.verticalGradient(listOf(SurfaceAlt, Surface)))
-    ) {
-        AsyncImage(
-            model = rememberPicModel(video.pic),
-            contentDescription = video.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.45f to Color(0x33000000),
-                        1f to Color(0xD908080E),
-                    )
+            LoadPhase.NeedApi -> Box(bodyModifier, contentAlignment = Alignment.Center) {
+                StateHint(
+                    title = "还没有配置接口",
+                    detail = "去设置里填入一个 TVBox 接口地址就能开始",
+                    action = {
+                        FilledTonalButton(onClick = onGoSettings) { Text("去设置") }
+                    },
                 )
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 16.dp, end = 76.dp, bottom = 16.dp)
-        ) {
-            Text(
-                text = video.name,
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            }
+
+            LoadPhase.Error -> ErrorBody(
+                message = state.message,
+                onRetry = onRetry,
+                onSwitchSite = { showSites = true },
+                onOpenApi = onOpenApi,
+                modifier = bodyModifier,
             )
-            val meta = metaLine(video)
-            if (meta.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Box(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(Amber),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(26.dp))
-        }
-    }
-}
 
-@Composable
-private fun CategoryRow(categories: List<MovieSort.SortData>) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = PagePadding),
-        horizontalArrangement = Arrangement.spacedBy(SpaceSm),
-        modifier = Modifier.padding(bottom = SpaceSm),
-    ) {
-        items(categories) { c ->
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Surface)
-                    .padding(horizontal = 15.dp, vertical = 8.dp),
-            ) {
-                Text(c.name, style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PosterRail(videos: List<Movie.Video>) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = PagePadding),
-        horizontalArrangement = Arrangement.spacedBy(SpaceMd),
-    ) {
-        items(videos) { v -> PosterCard(v) }
-    }
-}
-
-@Composable
-private fun PosterCard(video: Movie.Video) {
-    Column(Modifier.width(104.dp)) {
-        Box(
-            Modifier
-                .width(104.dp)
-                .height(156.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Brush.verticalGradient(listOf(SurfaceAlt, Surface)))
-        ) {
-            AsyncImage(
-                model = rememberPicModel(video.pic),
-                contentDescription = video.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+            LoadPhase.Empty, LoadPhase.Ready -> HomeBody(
+                state = state,
+                modifier = bodyModifier,
+                onSelectCategory = onSelectCategory,
+                onSelectFilter = onSelectFilter,
+                onToggleFilters = onToggleFilters,
+                onCycleStyle = onCycleStyle,
+                onLoadMore = onLoadMore,
+                onRefresh = onRefresh,
+                onOpenCategories = { showCategories = true },
+                onOpenFolder = onOpenFolder,
+                onFolderBack = onFolderBack,
+                onScroll = { _, delta ->
+                    if (delta > 5) showTopBar = false
+                    else if (delta < -5) showTopBar = true
+                },
             )
-            badgeOf(video)?.let { badge ->
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xB3000000))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                    )
+        }
+    }
+
+    if (showSites) {
+        SitePickerDialog(
+            sites = state.sites,
+            activeKey = state.sourceKey,
+            onPick = { key ->
+                showSites = false
+                onSwitchSite(key)
+            },
+            onDismiss = { showSites = false },
+        )
+    }
+
+    if (showCategories) {
+        CategorySheet(
+            classes = state.classes,
+            selectedTypeId = state.selectedTypeId,
+            onPick = { typeId ->
+                showCategories = false
+                if (typeId != state.selectedTypeId) onSelectCategory(typeId)
+            },
+            onDismiss = { showCategories = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeBody(
+    state: HomeUiState,
+    modifier: Modifier,
+    onSelectCategory: (String) -> Unit,
+    onSelectFilter: (String, String) -> Unit,
+    onToggleFilters: () -> Unit,
+    onCycleStyle: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenCategories: () -> Unit,
+    onScroll: (Boolean, Int) -> Unit,
+    onOpenFolder: (VodItem) -> Unit,
+    onFolderBack: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var refreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.listPhase) {
+        if (state.listPhase != LoadPhase.Loading) refreshing = false
+    }
+
+    Column(modifier.padding(horizontal = ContentPadding)) {
+        CategoryBar(
+            classes = state.classes,
+            selectedTypeId = state.selectedTypeId,
+            displayStyle = state.displayStyle,
+            showFilters = state.showFilters,
+            hasFilters = state.filters.isNotEmpty(),
+            canGoBack = state.canGoBack,
+            onSelect = onSelectCategory,
+            onBack = onFolderBack,
+            onCycleStyle = onCycleStyle,
+            onToggleFilters = onToggleFilters,
+            onOpenPicker = onOpenCategories,
+        )
+        if (state.showFilters && state.filters.isNotEmpty()) {
+            FilterBar(
+                groups = state.filters,
+                selected = state.selectedFilters,
+                onSelect = onSelectFilter,
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = {
+                    refreshing = true
+                    onRefresh()
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
+            ) {
+                when {
+                    state.listPhase == LoadPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = scheme.primary)
+                    }
+
+                    state.listPhase == LoadPhase.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = state.listMessage.ifBlank { "加载失败" },
+                            color = scheme.onSurface,
+                        )
+                    }
+
+                    state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无数据", color = scheme.onSurface)
+                    }
+
+                    else -> {
+                        // 站源在接口里声明了 style（rect/oval/list）时优先按它排版
+                        val forced = state.sourceStyle
+                        val effectiveStyle = when {
+                            forced == null -> state.displayStyle
+                            forced.type.equals("list", true) -> ListDisplayStyle.List
+                            else -> ListDisplayStyle.Grid
+                        }
+                        val posterRatio = if (forced != null && forced.ratio > 0f) forced.ratio else POSTER_RATIO
+                        val oval = forced?.type.equals("oval", true)
+                        key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
+                            val gridState = rememberLazyGridState()
+                            val listState = rememberLazyListState()
+                            val isGrid = effectiveStyle == ListDisplayStyle.Grid ||
+                                effectiveStyle == ListDisplayStyle.LargeGrid ||
+                                effectiveStyle == ListDisplayStyle.Banner
+                            LaunchedEffect(isGrid) {
+                                var last = -1
+                                val flow = if (isGrid) {
+                                    snapshotFlow {
+                                        gridState.firstVisibleItemIndex * 10000 + gridState.firstVisibleItemScrollOffset
+                                    }
+                                } else {
+                                    snapshotFlow {
+                                        listState.firstVisibleItemIndex * 10000 + listState.firstVisibleItemScrollOffset
+                                    }
+                                }
+                                flow.collect { now ->
+                                    val delta = if (last < 0) 0 else now - last
+                                    last = now
+                                    onScroll(now == 0, delta)
+                                }
+                            }
+                            ContentByStyle(
+                                state = state,
+                                style = effectiveStyle,
+                                posterRatio = posterRatio,
+                                oval = oval,
+                                onLoadMore = onLoadMore,
+                                gridState = gridState,
+                                listState = listState,
+                                onItemTap = { if (it.isFolder) onOpenFolder(it) },
+                            )
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(7.dp))
-        Text(
-            text = video.name,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+    }
+}
+
+@Composable
+private fun ContentByStyle(
+    state: HomeUiState,
+    style: ListDisplayStyle,
+    posterRatio: Float,
+    oval: Boolean,
+    onLoadMore: () -> Unit,
+    gridState: LazyGridState,
+    listState: LazyListState,
+    onItemTap: (VodItem) -> Unit,
+) {
+    when (style) {
+        ListDisplayStyle.Grid -> PosterGrid(
+            state = state,
+            isLarge = false,
+            ratio = posterRatio,
+            oval = oval,
+            onLoadMore = onLoadMore,
+            gridState = gridState,
+            onItemTap = onItemTap,
         )
-        if (!video.type.isNullOrBlank()) {
-            Text(
-                text = video.type,
-                style = MaterialTheme.typography.labelMedium,
-                color = TextTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+
+        ListDisplayStyle.LargeGrid -> PosterGrid(
+            state = state,
+            isLarge = true,
+            ratio = posterRatio,
+            oval = oval,
+            onLoadMore = onLoadMore,
+            gridState = gridState,
+            onItemTap = onItemTap,
+        )
+
+        ListDisplayStyle.Banner -> BannerGrid(state, onLoadMore = onLoadMore, gridState = gridState, onItemTap = onItemTap)
+        ListDisplayStyle.List -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+            ListCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+        }
+
+        ListDisplayStyle.List2 -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+            CompactCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+        }
+
+        ListDisplayStyle.TextList -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+            TextListCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+        }
+
+        ListDisplayStyle.Card -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+            LargeCard(
+                item,
+                modifier = Modifier.padding(bottom = 16.dp),
+                onClick = { onItemTap(item) },
+                onLongClick = {},
             )
         }
     }
 }
 
 @Composable
-private fun SectionLabel(text: String, trailing: String? = null) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = PagePadding, end = PagePadding, top = SpaceLg, bottom = SpaceMd),
-        verticalAlignment = Alignment.CenterVertically,
+private fun PosterGrid(
+    state: HomeUiState,
+    isLarge: Boolean,
+    ratio: Float,
+    oval: Boolean,
+    onLoadMore: () -> Unit,
+    gridState: LazyGridState,
+    onItemTap: (VodItem) -> Unit,
+) {
+    val screenWidth = LocalConfiguration.current.screenWidthDp
+    val columns = gridColumns(
+        screenWidthDp = screenWidth,
+        style = if (isLarge) ListDisplayStyle.LargeGrid else ListDisplayStyle.Grid,
+        isWide = ratio > 1.2f,
+    )
+    LoadMoreEffect(
+        state = state,
+        lastVisibleIndex = { gridState.lastVisibleIndex() },
+        onLoadMore = onLoadMore,
+    )
+    LazyVerticalGrid(
+        state = gridState,
+        columns = GridCells.Fixed(columns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = ListBottomPadding),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.titleLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-        if (trailing != null) {
-            Text(trailing, style = MaterialTheme.typography.labelMedium, color = TextTertiary)
+        gridItems(state.items, key = { it.keyOf() }) { item ->
+            PosterCard(item, ratio = ratio, oval = oval, onClick = { onItemTap(item) }, onLongClick = {})
+        }
+        if (state.loadingMore) {
+            item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
         }
     }
 }
 
 @Composable
-private fun FilledPill(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Amber)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 11.dp),
+private fun BannerGrid(
+    state: HomeUiState,
+    onLoadMore: () -> Unit,
+    gridState: LazyGridState,
+    onItemTap: (VodItem) -> Unit,
+) {
+    val screenWidth = LocalConfiguration.current.screenWidthDp
+    val columns = gridColumns(screenWidth, ListDisplayStyle.Banner)
+    LoadMoreEffect(
+        state = state,
+        lastVisibleIndex = { gridState.lastVisibleIndex() },
+        onLoadMore = onLoadMore,
+    )
+    LazyVerticalGrid(
+        state = gridState,
+        columns = GridCells.Fixed(columns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = ListBottomPadding),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White)
+        gridItems(state.items, key = { it.keyOf() }) { item ->
+            BannerCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+        }
+        if (state.loadingMore) {
+            item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
+        }
     }
 }
 
 @Composable
-private fun Centered(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+private fun CardList(
+    state: HomeUiState,
+    onLoadMore: () -> Unit,
+    listState: LazyListState,
+    itemContent: @Composable (VodItem) -> Unit,
+) {
+    LoadMoreEffect(
+        state = state,
+        lastVisibleIndex = {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        },
+        onLoadMore = onLoadMore,
+    )
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = ListBottomPadding),
+    ) {
+        items(state.items, key = { it.keyOf() }) { item -> itemContent(item) }
+        if (state.loadingMore) {
+            item { LoadingMoreRow() }
+        }
+    }
 }
 
-/** 豆瓣源的 note 是「评分：0」，没意义的就不显示 */
-private fun badgeOf(v: Movie.Video): String? =
-    v.note?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "评分：0" }
+@Composable
+private fun LoadingMoreRow() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            color = MaterialTheme.colorScheme.primary,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
 
-private fun metaLine(v: Movie.Video): String {
-    val parts = ArrayList<String>(4)
-    badgeOf(v)?.let { parts.add(it) }
-    if (v.year > 0) parts.add(v.year.toString())
-    if (!v.type.isNullOrBlank()) parts.add(v.type)
-    if (!v.area.isNullOrBlank()) parts.add(v.area)
-    return parts.joinToString(" · ")
+/** 滚动到接近末尾时请求下一页 */
+@Composable
+private fun LoadMoreEffect(
+    state: HomeUiState,
+    lastVisibleIndex: () -> Int,
+    onLoadMore: () -> Unit,
+) {
+    LaunchedEffect(state.items.size, state.hasMore) {
+        snapshotFlow { lastVisibleIndex() }
+            .distinctUntilChanged()
+            .collect { last ->
+                if (last >= 0 && last >= state.items.size - 1 - LOAD_MORE_AHEAD) onLoadMore()
+            }
+    }
+}
+
+private fun LazyGridState.lastVisibleIndex(): Int =
+    layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+
+private fun VodItem.keyOf(): String = id.ifEmpty { name + pic }
+
+private fun gridColumns(
+    screenWidthDp: Int,
+    style: ListDisplayStyle,
+    isWide: Boolean = false,
+): Int {
+    val available = screenWidthDp - 32
+    // 源给了横图比例时按宽卡片排，手机上两列才不会挤成小横条
+    if (isWide && (style == ListDisplayStyle.Grid || style == ListDisplayStyle.LargeGrid)) {
+        return when {
+            available >= 1200 -> 4
+            available >= 760 -> 3
+            else -> 2
+        }
+    }
+    return when (style) {
+        ListDisplayStyle.Grid -> when {
+            available >= 800 -> 6
+            available >= 600 -> 5
+            available >= 480 -> 4
+            else -> 3
+        }
+
+        ListDisplayStyle.LargeGrid -> when {
+            available >= 600 -> 4
+            available >= 400 -> 3
+            else -> 2
+        }
+
+        ListDisplayStyle.Banner -> when {
+            screenWidthDp >= 900 -> 4
+            screenWidthDp >= 700 -> 3
+            else -> 2
+        }
+
+        else -> 1
+    }
+}
+
+/** 左右快速滑动切换上下一个分类 */
+private fun Modifier.swipeToSwitchCategory(
+    classes: List<CategoryItem>,
+    selectedTypeId: String,
+    onSelect: (String) -> Unit,
+): Modifier = pointerInput(classes, selectedTypeId) {
+    val tracker = VelocityTracker()
+    detectHorizontalDragGestures(
+        onDragStart = { tracker.resetTracking() },
+        onHorizontalDrag = { change, _ ->
+            tracker.addPosition(change.uptimeMillis, change.position)
+        },
+        onDragEnd = {
+            val velocityX = tracker.calculateVelocity().x
+            val index = classes.indexOfFirst { it.id == selectedTypeId }
+            if (abs(velocityX) >= 200f && index >= 0) {
+                if (velocityX < 0f && index < classes.lastIndex) {
+                    onSelect(classes[index + 1].id)
+                } else if (velocityX > 0f && index > 0) {
+                    onSelect(classes[index - 1].id)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ErrorBody(
+    message: String,
+    onRetry: () -> Unit,
+    onSwitchSite: () -> Unit,
+    onOpenApi: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier.padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "重试: ${message.ifBlank { "接口加载失败" }}",
+            color = scheme.onSurface,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(onClick = onRetry) { Text("重试") }
+            OutlinedButton(onClick = onSwitchSite) { Text("切换站源") }
+            OutlinedButton(onClick = onOpenApi) { Text("切换接口") }
+        }
+    }
 }

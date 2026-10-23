@@ -24,6 +24,7 @@ sealed interface ApiStatus {
 /** 一条已保存的接口，存储格式同 core：名字 + 制表符 + 地址 */
 data class ApiLine(val name: String, val url: String, val raw: String)
 
+/** 接口配置列表，交互对齐 T4ApiConfigPage 与 _ApiConfigSelectorDialog */
 class ApiConfigViewModel : ViewModel() {
 
     private val _lines = MutableStateFlow<List<ApiLine>>(emptyList())
@@ -31,12 +32,6 @@ class ApiConfigViewModel : ViewModel() {
 
     private val _activeUrl = MutableStateFlow("")
     val activeUrl: StateFlow<String> = _activeUrl.asStateFlow()
-
-    private val _name = MutableStateFlow("")
-    val name: StateFlow<String> = _name.asStateFlow()
-
-    private val _url = MutableStateFlow("")
-    val url: StateFlow<String> = _url.asStateFlow()
 
     private val _status = MutableStateFlow<ApiStatus>(ApiStatus.Idle)
     val status: StateFlow<ApiStatus> = _status.asStateFlow()
@@ -47,63 +42,75 @@ class ApiConfigViewModel : ViewModel() {
 
     fun refresh() {
         _activeUrl.value = Hawk.get(HawkConfig.API_URL, "")
-        _lines.value = Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>())
-            .filter { it.isNotBlank() }
-            .map { ApiLine(HistoryHelper.getApiLineName(it), HistoryHelper.getApiLineUrl(it), it) }
+        _lines.value = readLines().map { ApiLine(HistoryHelper.getApiLineName(it), HistoryHelper.getApiLineUrl(it), it) }
     }
 
-    /** 进「添加接口」时清空表单 */
-    fun startNew() {
-        _name.value = ""
-        _url.value = ""
-        _status.value = ApiStatus.Idle
-    }
-
-    fun onNameChange(value: String) {
-        _name.value = value
-    }
-
-    fun onUrlChange(value: String) {
-        _url.value = value
-        if (_status.value is ApiStatus.Ok || _status.value is ApiStatus.Fail) {
-            _status.value = ApiStatus.Idle
-        }
-    }
-
-    fun add(activity: Activity, onDone: () -> Unit) {
-        val target = _url.value.trim()
-        if (target.isEmpty()) {
-            _status.value = ApiStatus.Fail("接口地址不能为空")
-            return
-        }
+    /** original 为空是新增，否则是编辑那条 */
+    fun save(
+        original: ApiLine?,
+        name: String,
+        url: String,
+        activity: Activity,
+        onDone: () -> Unit,
+    ) {
+        val wasActive = original != null && original.url == _activeUrl.value
         writeLines { list ->
-            list.removeAll { HistoryHelper.getApiLineUrl(it) == target }
-            list.add(0, HistoryHelper.buildApiLine(_name.value.trim(), target))
+            val line = HistoryHelper.buildApiLine(name, url)
+            if (original == null) {
+                list.removeAll { HistoryHelper.getApiLineUrl(it) == url }
+                list.add(0, line)
+            } else {
+                val index = list.indexOfFirst { it == original.raw }
+                if (index >= 0) list[index] = line else list.add(0, line)
+            }
         }
-        activate(activity, target, onDone)
+        if (original == null || wasActive) activate(activity, url, onDone) else onDone()
     }
 
     /** 切换到某条已保存的接口 */
     fun apply(line: ApiLine, activity: Activity, onDone: () -> Unit) {
+        if (line.url == _activeUrl.value) return
         activate(activity, line.url, onDone)
     }
 
-    fun removeLine(line: ApiLine) {
-        val remaining = mutableListOf<ApiLine>()
+    fun remove(line: ApiLine, activity: Activity, onDone: () -> Unit) {
+        val remaining = mutableListOf<String>()
         writeLines { list ->
             list.remove(line.raw)
-            remaining += list.map { ApiLine(HistoryHelper.getApiLineName(it), HistoryHelper.getApiLineUrl(it), it) }
+            remaining += list
         }
-        // 删掉的是当前接口时，切到剩下的第一条；没有剩下就清空
-        if (line.url == _activeUrl.value) {
-            val next = remaining.firstOrNull()
-            Hawk.put(HawkConfig.API_URL, next?.url.orEmpty())
+        if (line.url != _activeUrl.value) return
+        val next = remaining.firstOrNull()
+        if (next == null) {
+            Hawk.put(HawkConfig.API_URL, "")
+            refresh()
+            onDone()
+        } else {
+            activate(activity, HistoryHelper.getApiLineUrl(next), onDone)
         }
-        refresh()
     }
 
+    /** 拖拽排序，结果立即落盘 */
+    fun move(from: Int, to: Int) {
+        val list = _lines.value
+        if (from !in list.indices || to !in list.indices || from == to) return
+        writeLines { raw ->
+            val moved = raw.removeAt(from)
+            raw.add(to, moved)
+        }
+    }
+
+    fun clearStatus() {
+        _status.value = ApiStatus.Idle
+    }
+
+    private fun readLines(): MutableList<String> =
+        Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>())
+            .filter { it.isNotBlank() }
+            .toMutableList()
+
     private fun writeLines(block: (MutableList<String>) -> Unit) {
-        val list = Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>()).toMutableList()
+        val list = readLines()
         block(list)
         Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(list))
         refresh()

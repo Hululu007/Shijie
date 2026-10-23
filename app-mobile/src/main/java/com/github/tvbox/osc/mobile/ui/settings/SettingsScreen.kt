@@ -1,90 +1,256 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.github.tvbox.osc.mobile.ui.component.SectionCard
-import com.github.tvbox.osc.mobile.ui.component.SectionTitle
-import com.github.tvbox.osc.mobile.ui.component.SettingRow
-import com.github.tvbox.osc.mobile.ui.theme.Amber
-import com.github.tvbox.osc.mobile.ui.theme.PagePadding
-import com.github.tvbox.osc.mobile.ui.theme.SpaceSm
-import com.github.tvbox.osc.mobile.ui.theme.SpaceXxl
-import com.github.tvbox.osc.mobile.ui.theme.TextPrimary
-import com.github.tvbox.osc.mobile.ui.theme.TextTertiary
-import com.github.tvbox.osc.util.HawkConfig
-import com.github.tvbox.osc.util.HistoryHelper
-import com.orhanobut.hawk.Hawk
+import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.theme.ThemeState
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+/** 设置页，对应 T4MyPage：卡片列表，图标方块 + 标题 + 副标题 + 箭头 */
 @Composable
 fun SettingsScreen(
-    apiUrl: String,
-    sourceName: String,
-    siteCount: Int,
     onEditApi: () -> Unit,
     onAbout: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val dark by ThemeState.dark.collectAsStateWithLifecycle()
+    var cacheSize by remember { mutableStateOf<String?>(null) }
+    var showClearCache by remember { mutableStateOf(false) }
+    var showDisclaimer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        cacheSize = withContext(Dispatchers.IO) { formatSize(dirSize(context.cacheDir)) }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, top = 24.dp, end = 16.dp, bottom = 100.dp),
     ) {
-        // 页面标题
-        Column(Modifier.padding(start = PagePadding, end = PagePadding, top = 56.dp, bottom = SpaceXxl)) {
-            Text("设置", style = MaterialTheme.typography.displaySmall, color = TextPrimary)
-            Spacer(Modifier.height(SpaceSm))
-            Text(
-                text = if (siteCount > 0) "当前数据源 $sourceName · $siteCount 个站点" else "尚未加载数据源",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextTertiary,
-            )
-        }
+        SettingCard(
+            icon = Icons.Rounded.Link,
+            title = "接口配置",
+            subtitle = "管理接口链接和线路名称",
+            onClick = onEditApi,
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.Storage,
+            title = "缓存大小",
+            subtitle = cacheSize ?: "计算中...",
+            onClick = {
+                val size = cacheSize
+                if (size == null || size == "0B") {
+                    Toast.makeText(context, "缓存已清空", Toast.LENGTH_SHORT).show()
+                } else {
+                    showClearCache = true
+                }
+            },
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.DarkMode,
+            title = "深色模式",
+            subtitle = if (dark) "已开启" else "已关闭",
+            onClick = { ThemeState.setDark(!dark) },
+            trailing = {
+                Switch(
+                    checked = dark,
+                    onCheckedChange = { ThemeState.setDark(it) },
+                )
+            },
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.Gavel,
+            title = "免责声明",
+            subtitle = "使用前请阅读完整条款",
+            onClick = { showDisclaimer = true },
+        )
+        Spacer(Modifier.height(24.dp))
+        SettingCard(
+            icon = Icons.Rounded.Info,
+            title = "关于 Koreplay",
+            subtitle = "版本 v${versionName(context)}",
+            onClick = onAbout,
+        )
+    }
 
-        SectionTitle("数据源")
-        SectionCard {
-            SettingRow(
-                icon = Icons.Rounded.Storage,
-                title = "接口配置",
-                value = apiDisplayName(apiUrl),
-                tint = Amber,
-                showDivider = false,
-                onClick = onEditApi,
-            )
-        }
+    if (showClearCache) {
+        AlertDialog(
+            onDismissRequest = { showClearCache = false },
+            containerColor = scheme.surface,
+            title = { Text("清除缓存", color = scheme.onSurface) },
+            text = { Text("该操作将清除图片及网络请求缓存数据，确认清除？", color = scheme.onSurfaceVariant) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearCache = false
+                        with(context.cacheDir.listFiles().orEmpty()) {
+                            forEach { it.deleteRecursively() }
+                        }
+                        context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+                        cacheSize = "0B"
+                        Toast.makeText(context, "已清除缓存", Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Text("清除", color = scheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCache = false }) { Text("取消") }
+            },
+        )
+    }
 
-        Spacer(Modifier.height(SpaceXxl))
-
-        SectionTitle("其他")
-        SectionCard {
-            SettingRow(
-                icon = Icons.Rounded.Info,
-                title = "关于 Koreplay",
-                tint = TextTertiary,
-                showDivider = false,
-                onClick = onAbout,
-            )
-        }
-
-        Spacer(Modifier.height(120.dp))
+    if (showDisclaimer) {
+        AlertDialog(
+            onDismissRequest = { showDisclaimer = false },
+            containerColor = scheme.surface,
+            title = { Text("免责声明", color = scheme.onSurface) },
+            text = {
+                Text(
+                    text = "本应用不自带任何影视资源，只提供播放能力；所有内容来自用户自行配置的第三方接口。\n\n" +
+                        "请在遵守当地法律法规的前提下使用，因使用第三方接口产生的内容与版权问题由使用者自行承担。",
+                    color = scheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showDisclaimer = false }) { Text("我知道了") }
+            },
+        )
     }
 }
-/** 优先显示用户起的名字，没起名字就显示地址 */
-private fun apiDisplayName(apiUrl: String): String {
-    if (apiUrl.isBlank()) return "未设置"
-    val named = Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>())
-        .firstOrNull { HistoryHelper.getApiLineUrl(it) == apiUrl }
-        ?.let { HistoryHelper.getApiLineName(it) }
-    return named?.takeIf { it.isNotBlank() && it != apiUrl } ?: apiUrl
+
+@Composable
+private fun SettingCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.primaryContainer.copy(alpha = 0.5f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = scheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        } else {
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+private fun versionName(context: Context): String = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+}.getOrDefault("")
+
+private fun dirSize(dir: File): Long =
+    if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+private fun formatSize(bytes: Long): String {
+    if (bytes <= 0L) return "0B"
+    val units = arrayOf("B", "KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024 && index < units.lastIndex) {
+        value /= 1024
+        index++
+    }
+    return if (index == 0) "${value.toInt()}B" else "%.1f%s".format(value, units[index])
 }

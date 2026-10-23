@@ -45,7 +45,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = TextTertiary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier.padding(start = 22.dp, bottom = SpaceSm),
     )
 }
@@ -61,8 +61,8 @@ fun SectionCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(RadiusLg))
-            .background(Surface)
-            .border(1.dp, Line, RoundedCornerShape(RadiusLg)),
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(RadiusLg)),
         content = content,
     )
 }
@@ -99,14 +99,14 @@ fun SettingRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             if (!value.isNullOrBlank()) {
                 Text(
                     text = value,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextTertiary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 148.dp),
@@ -116,7 +116,7 @@ fun SettingRow(
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = TextTertiary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -124,7 +124,7 @@ fun SettingRow(
             HorizontalDivider(
                 modifier = Modifier.padding(start = 62.dp),
                 thickness = 0.6.dp,
-                color = Line,
+                color = MaterialTheme.colorScheme.outlineVariant,
             )
         }
     }
@@ -143,13 +143,13 @@ fun StateHint(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         if (!detail.isNullOrBlank()) {
             Spacer(Modifier.height(SpaceSm))
             Text(
                 detail,
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextTertiary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 40.dp),
             )
         }

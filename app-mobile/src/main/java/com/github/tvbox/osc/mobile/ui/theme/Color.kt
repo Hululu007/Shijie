@@ -2,7 +2,7 @@ package com.github.tvbox.osc.mobile.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// 浅色底：带一点冷调，给玻璃留出可折射的层次
+// 浅色单主题：冷调白底，内容浮在上面
 val CanvasTop = Color(0xFFFDFDFF)
 val Canvas = Color(0xFFF2F4F8)
 val Surface = Color(0xFFFFFFFF)
@@ -12,10 +12,28 @@ val Line = Color(0xFFE1E4EC)
 // 玻璃基底色
 val GlassBase = Color(0xFFFFFFFF)
 
-// 强调色：深琥珀，保证在浅底上的对比度（浅底不能用亮金，会糊）
+// 强调色：深琥珀，浅底上才有对比度
 val Amber = Color(0xFFB9821A)
 val AmberSoft = Color(0xFFF3E2BE)
+val AmberDeep = Color(0xFF6B4A0E)
 
 val TextPrimary = Color(0xFF14141A)
 val TextSecondary = Color(0xFF55555F)
 val TextTertiary = Color(0xFF8E8E99)
+
+// 底部导航未选中
+val NavInactive = Color(0xFF8E8E99)
+
+// 深色板
+val NightCanvas = Color(0xFF0D0D12)
+val NightSurface = Color(0xFF17171E)
+val NightSurfaceAlt = Color(0xFF22222B)
+val NightLine = Color(0xFF2E2E3A)
+
+val NightAmber = Color(0xFFF5B63F)
+val NightAmberSoft = Color(0xFF3A2C10)
+val NightOnAmber = Color(0xFF1A1206)
+
+val NightTextPrimary = Color(0xFFF2F2F5)
+val NightTextSecondary = Color(0xFFABABB8)
+val NightTextTertiary = Color(0xFF6F6F7C)

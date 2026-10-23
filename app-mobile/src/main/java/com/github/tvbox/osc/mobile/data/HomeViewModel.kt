@@ -7,86 +7,449 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.AbsSortXml
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.MovieSort
-import com.github.tvbox.osc.bean.SourceBean
+import com.github.tvbox.osc.util.DefaultConfig
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.viewmodel.SourceViewModel
+import com.google.gson.JsonParser
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 
-sealed interface HomeState {
-    data object Loading : HomeState
-    data object NeedApi : HomeState
-    data class Error(val message: String) : HomeState
-
-    data class Ready(
-        val sourceName: String,
-        val categories: List<MovieSort.SortData>,
-        val videos: List<Movie.Video>,
-    ) : HomeState
-}
-
+/** 首页数据，交互对齐 PeekPro mode_shell_pro 的首页逻辑 */
 class HomeViewModel : ViewModel() {
 
     private val source = SourceViewModel()
 
-    private val _state = MutableStateFlow<HomeState>(HomeState.Loading)
-    val state: StateFlow<HomeState> = _state.asStateFlow()
+    private val _state = MutableStateFlow(HomeUiState(displayStyle = styleOf()))
+    val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
-    private val _sites = MutableStateFlow<List<SourceBean>>(emptyList())
-    val sites: StateFlow<List<SourceBean>> = _sites.asStateFlow()
+    private var sortDataList: List<MovieSort.SortData> = emptyList()
+    private var recommend: List<Movie.Video> = emptyList()
 
-    private val _activeKey = MutableStateFlow("")
-    val activeKey: StateFlow<String> = _activeKey.asStateFlow()
+    /** 换源或换分类时自增，用来丢掉过期响应 */
+    private var homeRequestId = 0
+    private var listRequestId = 0
+
+    private var loadingMore = false
+
+    /** 文件夹下钻的返回栈，元素是进入前的分类 id */
+    private val folderStack = ArrayDeque<String>()
+    /** 当前正在看的文件夹 id（不在分类列表里） */
+    private var folderTypeId: String? = null
+    
+    /** 分类列表缓存，无筛选时先出缓存 */
+    private val categoryCache = HashMap<String, Feed>()
+
+    /** listResult 是共用的，同一时刻只允许一个分类请求在飞 */
+    private val listMutex = Mutex()
+
+    private class Feed(
+        val page: Int,
+        val pageCount: Int,
+        val limit: Int,
+        val videos: List<Movie.Video>,
+    )
 
     /** force 为真时重新拉取接口配置 */
     fun load(activity: Activity, force: Boolean = false) {
         viewModelScope.launch {
-            _state.value = HomeState.Loading
+            _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
 
             if (Hawk.get(HawkConfig.API_URL, "").isBlank()) {
-                _state.value = HomeState.NeedApi
+                _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList()) }
                 return@launch
             }
             if (force || ApiConfig.get().sourceBeanList.isEmpty()) {
                 if (!initConfig(activity, useCache = !force)) {
-                    _state.value = HomeState.Error("接口加载失败，检查地址或网络")
+                    _state.update { it.copy(phase = LoadPhase.Error, message = "接口加载失败，检查地址或网络") }
                     return@launch
                 }
             }
-            refreshSites()
-            val home = ApiConfig.get().homeSourceBean
-            if (home == null) {
-                _state.value = HomeState.Error("没有可用的首页源")
-                return@launch
+            loadHome()
+        }
+    }
+
+    /** 选中分类，筛选项归零后重拉第一页；重复点当前分类等于刷新 */
+    fun selectCategory(typeId: String) {
+        folderStack.clear()
+        folderTypeId = null
+        sortDataList.firstOrNull { it.id == typeId }?.filterSelect = HashMap()
+        _state.update { it.copy(selectedTypeId = typeId, canGoBack = false) }
+        applyFilters(typeId)
+        viewModelScope.launch { loadCategory(typeId, refresh = true) }
+    }
+
+    /** 点文件夹条目：把当前分类压栈，再按文件夹 id 当分类拉一层 */
+    fun openFolder(id: String) {
+        if (id.isEmpty() || id == _state.value.selectedTypeId) return
+        folderStack.addLast(_state.value.selectedTypeId)
+        folderTypeId = id
+        _state.update {
+            it.copy(
+                selectedTypeId = id,
+                canGoBack = true,
+                filters = emptyList(),
+                selectedFilters = emptyMap(),
+            )
+        }
+        viewModelScope.launch { loadCategory(id, refresh = true) }
+    }
+
+    /** 文件夹里返回上一层分类 */
+    fun closeFolder() {
+        val previous = folderStack.removeLastOrNull() ?: return
+        folderTypeId = null
+        _state.update {
+            it.copy(selectedTypeId = previous, canGoBack = folderStack.isNotEmpty())
+        }
+        applyFilters(previous)
+        viewModelScope.launch { loadCategory(previous, refresh = true) }
+    }
+
+    /** value 为空表示取消这个筛选组 */
+    fun selectFilter(groupKey: String, value: String) {
+        val typeId = _state.value.selectedTypeId
+        val sortData = sortDataList.firstOrNull { it.id == typeId } ?: return
+        val next = HashMap(selectedFiltersOf(sortData))
+        if (value == next[groupKey].orEmpty()) return
+        if (value.isEmpty()) next.remove(groupKey) else next[groupKey] = value
+        sortData.filterSelect = next
+        _state.update { it.copy(selectedFilters = next) }
+        viewModelScope.launch { loadCategory(typeId, refresh = true) }
+    }
+
+    fun toggleFilters() {
+        val next = !_state.value.showFilters
+        _state.update { it.copy(showFilters = next) }
+        val key = _state.value.sourceKey
+        if (key.isNotEmpty()) Hawk.put(showFiltersKey(key), next)
+    }
+
+    /** 点样式按钮：按枚举顺序切到下一个 */
+    fun cycleDisplayStyle() {
+        val styles = ListDisplayStyle.entries
+        val next = styles[(styles.indexOf(_state.value.displayStyle) + 1) % styles.size]
+        setDisplayStyle(next)
+    }
+
+    fun setDisplayStyle(style: ListDisplayStyle) {
+        _state.update { it.copy(displayStyle = style) }
+        Hawk.put(displayStyleKey(), style.key)
+    }
+
+    /** 下拉刷新：丢掉当前分类的缓存再拉第一页 */
+    fun refresh() {
+        val typeId = _state.value.selectedTypeId
+        if (typeId.isEmpty()) return
+        val filters = selectedFiltersOf(sortDataList.firstOrNull { it.id == typeId })
+        categoryCache.remove(cacheKeyOf(typeId, filters))
+        viewModelScope.launch { loadCategory(typeId, refresh = true) }
+    }
+
+    /** 按 key 换首页站源 */
+    fun switchSiteByKey(key: String) {
+        if (key == _state.value.sourceKey) return
+        val bean = ApiConfig.get().getSource(key) ?: return
+        ApiConfig.get().setSourceBean(bean)
+        viewModelScope.launch { loadHome() }
+    }
+
+    fun loadMore() {
+        val snapshot = _state.value
+        if (snapshot.phase != LoadPhase.Ready) return
+        if (snapshot.selectedTypeId.isEmpty() || snapshot.selectedTypeId == RECOMMEND_TYPE_ID) return
+        if (snapshot.page >= snapshot.pageCount) return
+        viewModelScope.launch { loadMoreInternal(snapshot.selectedTypeId) }
+    }
+
+    private suspend fun loadHome() {
+        val requestId = ++homeRequestId
+
+        val bean = ApiConfig.get().homeSourceBean
+        val sites = sitesOf()
+        if (bean.key.isBlank()) {
+            _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites) }
+            return
+        }
+
+        sortDataList = emptyList()
+        folderStack.clear()
+        folderTypeId = null
+        recommend = emptyList()
+        categoryCache.clear()
+        _state.update {
+            it.copy(
+                phase = LoadPhase.Loading,
+                message = "",
+                sites = sites,
+                sourceKey = bean.key,
+                sourceName = bean.name,
+                apiLogo = ApiConfig.get().logo.orEmpty(),
+                sourceStyle = parseSourceStyle(bean.style),
+                classes = emptyList(),
+                selectedTypeId = "",
+                canGoBack = false,
+                filters = emptyList(),
+                selectedFilters = emptyMap(),
+                showFilters = showFiltersOf(bean.key),
+                items = emptyList(),
+                listPhase = LoadPhase.Loading,
+                listMessage = "",
+                page = 1,
+                pageCount = 1,
+                loadingMore = false,
+            )
+        }
+
+        source.getSort(bean.key)
+        val xml = source.sortResult.awaitNext()
+        if (requestId != homeRequestId) return
+
+        if (xml == null) {
+            _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据") }
+            return
+        }
+
+        sortDataList = DefaultConfig.adjustSort(bean.key, xml.classes?.sortList.orEmpty(), false)
+        recommend = homeVideosOf(xml)
+
+        // 有推荐数据但源没给推荐分类时补一个「精选」
+        val classes = ArrayList<CategoryItem>(sortDataList.size + 1)
+        if (recommend.isNotEmpty() && sortDataList.none { it.name == "推荐" || it.name == "精选" }) {
+            classes.add(CategoryItem(RECOMMEND_TYPE_ID, "精选"))
+        }
+        sortDataList.forEach { classes.add(CategoryItem(it.id, it.name)) }
+
+        if (classes.isEmpty()) {
+            _state.update {
+                it.copy(phase = LoadPhase.Empty, message = "这个源没有返回分类", listPhase = LoadPhase.Empty)
             }
-            loadSort(home.key, home.name)
+            return
+        }
+
+        val first = classes.first().id
+        _state.update { it.copy(phase = LoadPhase.Ready, classes = classes, selectedTypeId = first) }
+        applyFilters(first)
+        loadCategory(first, refresh = true)
+    }
+
+    private suspend fun loadCategory(typeId: String, refresh: Boolean) {
+        val requestId = ++listRequestId
+
+        if (refresh) {
+            _state.update {
+                it.copy(page = 1, pageCount = 1, listPhase = LoadPhase.Loading, listMessage = "", items = emptyList())
+            }
+        }
+
+        // 精选直接用首页带的推荐，没有分页
+        if (typeId == RECOMMEND_TYPE_ID) {
+            if (requestId != listRequestId) return
+            _state.update {
+                it.copy(
+                    listPhase = if (recommend.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                    items = recommend.map(::toVodItem),
+                    page = 1,
+                    pageCount = 1,
+                )
+            }
+            return
+        }
+
+        val sortData = sortDataList.firstOrNull { it.id == typeId }
+            ?: if (typeId == folderTypeId) MovieSort.SortData(typeId, typeId) else null
+        if (sortData == null) {
+            _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "这个分类已经不存在了") }
+            return
+        }
+
+        val filters = selectedFiltersOf(sortData)
+        val cacheKey = cacheKeyOf(typeId, filters)
+
+        if (refresh && filters.isEmpty()) {
+            val cached = categoryCache[cacheKey]
+            if (cached != null) {
+                if (requestId != listRequestId) return
+                _state.update {
+                    it.copy(
+                        listPhase = if (cached.videos.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                        items = cached.videos.map(::toVodItem),
+                        page = cached.page,
+                        pageCount = maxOf(cached.pageCount, 1),
+                    )
+                }
+                refreshCategoryInBackground(sortData, cacheKey)
+                return
+            }
+        }
+
+        val page = _state.value.page
+        val movie = fetchList(sortData, page)
+        if (requestId != listRequestId) return
+
+        if (movie == null) {
+            _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "分类内容加载失败") }
+            return
+        }
+
+        val feed = Feed(
+            page = if (movie.page > 0) movie.page else page,
+            pageCount = movie.pagecount,
+            limit = movie.pagesize,
+            videos = movie.videoList.orEmpty(),
+        )
+        if (refresh && filters.isEmpty()) categoryCache[cacheKey] = feed
+
+        if (refresh) {
+            _state.update {
+                it.copy(
+                    listPhase = if (feed.videos.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                    items = feed.videos.map(::toVodItem),
+                    page = feed.page,
+                    pageCount = maxOf(feed.pageCount, 1),
+                )
+            }
+            // 不满一屏又还有下一页时列表滚不动，主动补一页
+            if (feed.limit > 0 && feed.videos.size < feed.limit && feed.page < feed.pageCount) {
+                loadMoreInternal(typeId)
+            }
+        } else {
+            val merged = mergeItems(_state.value.items, feed.videos.map(::toVodItem))
+            _state.update {
+                it.copy(
+                    listPhase = if (merged.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                    items = merged,
+                    page = feed.page,
+                    pageCount = maxOf(feed.pageCount, 1),
+                )
+            }
         }
     }
 
-    /** 切换首页站源 */
-    fun switchSite(bean: SourceBean) {
-        viewModelScope.launch {
-            _state.value = HomeState.Loading
-            ApiConfig.get().setSourceBean(bean)
-            _activeKey.value = bean.key
-            loadSort(bean.key, bean.name)
+    private suspend fun loadMoreInternal(typeId: String) {
+        if (loadingMore) return
+        val snapshot = _state.value
+        if (typeId != snapshot.selectedTypeId) return
+        if (snapshot.page >= snapshot.pageCount) return
+        loadingMore = true
+        _state.update { it.copy(loadingMore = true, page = it.page + 1) }
+        try {
+            loadCategory(typeId, refresh = false)
+        } finally {
+            loadingMore = false
+            _state.update { it.copy(loadingMore = false) }
         }
     }
 
-    private suspend fun loadSort(key: String, name: String) {
-        source.getSort(key)
-        _state.value = source.sortResult.awaitValue().toReady(name)
+    private suspend fun fetchList(sortData: MovieSort.SortData, page: Int): Movie? = listMutex.withLock {
+        source.getList(sortData, page)
+        source.listResult.awaitNext()?.movie
     }
 
-    private fun refreshSites() {
-        _sites.value = ApiConfig.get().switchSourceBeanList
-        _activeKey.value = ApiConfig.get().homeSourceBean?.key.orEmpty()
+    private suspend fun refreshCategoryInBackground(sortData: MovieSort.SortData, cacheKey: String) {
+        val requestId = listRequestId
+        val movie = try {
+            fetchList(sortData, 1)
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        if (requestId != listRequestId) return
+        categoryCache[cacheKey] = Feed(
+            page = if (movie.page > 0) movie.page else 1,
+            pageCount = movie.pagecount,
+            limit = movie.pagesize,
+            videos = movie.videoList.orEmpty(),
+        )
     }
+
+    private fun applyFilters(typeId: String) {
+        val sortData = sortDataList.firstOrNull { it.id == typeId }
+        _state.update {
+            it.copy(filters = filterGroupsOf(sortData), selectedFilters = selectedFiltersOf(sortData))
+        }
+    }
+
+    private fun sitesOf(): List<SiteItem> =
+        ApiConfig.get().getSwitchSourceBeanList().map { SiteItem(it.key, it.name, it.isSearchable()) }
+
+    /** 空 id 不参与跨页去重 */
+    private fun mergeItems(previous: List<VodItem>, incoming: List<VodItem>): List<VodItem> {
+        val merged = ArrayList<VodItem>(previous.size + incoming.size)
+        val seen = HashSet<String>(previous.size + incoming.size)
+        for (item in previous) if (item.id.isEmpty() || seen.add(item.id)) merged.add(item)
+        for (item in incoming) if (item.id.isEmpty() || seen.add(item.id)) merged.add(item)
+        return merged
+    }
+
+    private fun selectedFiltersOf(sortData: MovieSort.SortData?): Map<String, String> {
+        val raw = sortData?.filterSelect ?: return emptyMap()
+        val out = HashMap<String, String>()
+        raw.forEach { (key, value) -> if (!value.isNullOrEmpty()) out[key] = value }
+        return out
+    }
+
+    private fun filterGroupsOf(sortData: MovieSort.SortData?): List<FilterGroup> =
+        sortData?.filters.orEmpty().map { filter ->
+            FilterGroup(
+                key = filter.key.orEmpty(),
+                name = filter.name.orEmpty(),
+                options = filter.values.orEmpty().map { (name, value) -> FilterOption(name, value) },
+            )
+        }
+
+    private fun cacheKeyOf(typeId: String, filters: Map<String, String>): String =
+        if (filters.isEmpty()) typeId else "$typeId:${filters.toSortedMap()}"
+
+    private fun homeVideosOf(xml: AbsSortXml): List<Movie.Video> {
+        val merged = ArrayList<Movie.Video>()
+        xml.videoList?.let(merged::addAll)
+        xml.list?.videoList?.let(merged::addAll)
+        return merged.distinctBy { it.id }
+    }
+
+    private fun toVodItem(video: Movie.Video): VodItem {
+        val id = video.id.orEmpty()
+        return VodItem(
+            id = id,
+            name = video.name.orEmpty(),
+            pic = video.pic.orEmpty(),
+            note = video.note.orEmpty(),
+            year = video.year,
+            type = video.type.orEmpty(),
+            area = video.area.orEmpty(),
+            sourceKey = video.sourceKey.orEmpty().ifEmpty { _state.value.sourceKey },
+            tag = video.tag.orEmpty(),
+        )
+    }
+
+    private fun showFiltersKey(sourceKey: String) = "t4ProShowFilters_$sourceKey"
+
+    private fun displayStyleKey() = "t4ProDisplayStyle"
+    private fun styleOf(): ListDisplayStyle = ListDisplayStyle.of(Hawk.get(displayStyleKey(), "grid"))
+
+    /** 站源声明可能是 {"type":"rect","ratio":1.33} 也可能直接是 "list" */
+    private fun parseSourceStyle(raw: String?): VodStyle? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        if (!text.startsWith("{")) return VodStyle(text.lowercase(), 0f)
+        return runCatching {
+            val obj = JsonParser.parseString(text).asJsonObject
+            val type = obj.get("type")?.asString?.lowercase().orEmpty().ifEmpty { "rect" }
+            val ratio = obj.get("ratio")?.asFloat ?: 0f
+            VodStyle(type, ratio)
+        }.getOrNull()
+    }
+
+    /** 筛选默认展开，展开状态按站源记住 */
+    private fun showFiltersOf(sourceKey: String): Boolean =
+        Hawk.get<Boolean>(showFiltersKey(sourceKey), true) ?: true
 
     /** 对应 TV 端 initData：先 loadConfig，再 loadJar，都完成才能拉首页 */
     private suspend fun initConfig(activity: Activity, useCache: Boolean): Boolean {
@@ -127,16 +490,4 @@ class HomeViewModel : ViewModel() {
                 override fun notice(msg: String) = Unit
             })
         }
-}
-
-/** 首页视频可能在顶层 videoList 或 list.videoList，两边都取 */
-private fun AbsSortXml.toReady(sourceName: String): HomeState.Ready {
-    val merged = ArrayList<Movie.Video>()
-    videoList?.let { merged.addAll(it) }
-    list?.videoList?.let { merged.addAll(it) }
-    return HomeState.Ready(
-        sourceName = sourceName,
-        categories = classes?.sortList.orEmpty(),
-        videos = merged.distinctBy { it.id },
-    )
 }
