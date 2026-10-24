@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
@@ -38,7 +39,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.tvbox.osc.mobile.MainActivity
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.DetailViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
@@ -102,12 +106,70 @@ fun MobileRoot() {
     val homeState by homeVm.state.collectAsStateWithLifecycle()
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()
+    val openingItem by detailVm.openingItem.collectAsStateWithLifecycle()
     val apiVm: ApiConfigViewModel = viewModel()
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
     val activeApiUrl by apiVm.activeUrl.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         if (activity != null) homeVm.load(activity)
+    }
+
+    DisposableEffect(activity, detailVm) {
+        val host = activity as? MainActivity
+        val handler: () -> Boolean = {
+            when {
+                detailVm.cancelOpening() -> true
+                page == Page.Detail -> {
+                    detailVm.close()
+                    page = Page.Tabs
+                    true
+                }
+                else -> false
+            }
+        }
+        host?.onSpiderFinish = handler
+        onDispose {
+            host?.let { if (it.onSpiderFinish === handler) it.onSpiderFinish = null }
+            detailVm.cancelOpening()
+        }
+    }
+
+    // 用户换页/换源时，迟到的详情响应不能再把界面拉回详情。
+    LaunchedEffect(page, tab, homeState.sourceKey, homeState.selectedTypeId) {
+        detailVm.cancelOpening()
+    }
+
+    val openItem: (VodItem) -> Unit = { item ->
+        android.util.Log.i(
+            "MobileVodClick",
+            "tap source=${item.sourceKey} id=${item.id} name=${item.name} tag=${item.tag} action=${item.action}",
+        )
+        // TV GridFragment 的 action/folder/cover 优先级不变；普通项先请求详情。
+        when {
+            item.action != null -> {
+                detailVm.cancelOpening()
+                homeVm.performAction(item)
+            }
+            item.isCategoryEntry -> {
+                detailVm.cancelOpening()
+                homeVm.openFolder(item.id)
+                page = Page.Tabs
+            }
+            else -> {
+                android.util.Log.i("MobileVodClick", "dispatch=detail-request id=${item.id} name=${item.name}")
+                detailVm.open(
+                    item,
+                    detailVm.sourceNameOf(item.sourceKey),
+                    onReady = {
+                        android.util.Log.i("MobileVodClick", "navigate=detail id=${item.id}")
+                        detailItem = item
+                        page = Page.Detail
+                    },
+                    onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                )
+            }
+        }
     }
 
     // spider 扩展动作的提示（对应 TV 端 actionResult 的 msg Toast）
@@ -120,9 +182,13 @@ fun MobileRoot() {
     }
 
     // 系统返回：先退二级页，再退文件夹，再退到首页 tab，最后才交回系统退出
-    BackHandler(enabled = page != Page.Tabs || homeState.canGoBack || tab != Tab.Home) {
+    BackHandler(enabled = openingItem != null || page != Page.Tabs || homeState.canGoBack || tab != Tab.Home) {
         when {
-            page != Page.Tabs -> page = Page.Tabs
+            detailVm.cancelOpening() -> Unit
+            page != Page.Tabs -> {
+                detailVm.close()
+                page = Page.Tabs
+            }
             homeState.canGoBack -> homeVm.closeFolder()
             else -> tab = Tab.Home
         }
@@ -163,16 +229,7 @@ fun MobileRoot() {
                                     activity?.let { homeVm.load(it, force = true) }
                                 },
                                 onOpenFolder = { homeVm.openFolder(it.id) },
-                                onOpenDetail = { item ->
-                                    // 带 action 的站源条目（jar 配置中心入口）不进详情，
-                                    // 交给 spider 处理：TV 端 GridFragment 同款
-                                    if (item.action != null) {
-                                        homeVm.performAction(item)
-                                    } else {
-                                        detailItem = item
-                                        page = Page.Detail
-                                    }
-                                },
+                                onOpenDetail = openItem,
                                 onFolderBack = homeVm::closeFolder,
                                 onSelectCategory = homeVm::selectCategory,
                                 onSelectFilter = homeVm::selectFilter,
@@ -211,6 +268,9 @@ fun MobileRoot() {
                     onSelect = { tab = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+                if (openingItem != null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
+                }
             }
 
             Page.Detail -> Box(
@@ -218,15 +278,13 @@ fun MobileRoot() {
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                LaunchedEffect(detailItem) {
-                    detailItem?.let { item ->
-                        detailVm.load(item, detailVm.sourceNameOf(item.sourceKey))
-                    }
-                }
                 DetailScreen(
                     state = detailState,
                     showKey = detailItem?.let { "${it.sourceKey}#${it.id}" }.orEmpty(),
-                    onBack = { page = Page.Tabs },
+                    onBack = {
+                        detailVm.close()
+                        page = Page.Tabs
+                    },
                     onRetry = detailVm::retry,
                     onSelectSource = detailVm::selectSource,
                     onSelectEpisode = detailVm::selectEpisode,
@@ -236,8 +294,11 @@ fun MobileRoot() {
                     onToggleSummary = detailVm::toggleSummary,
                     onLoadRecommend = detailVm::loadRecommend,
                     onQuickSearch = detailVm::quickSearch,
-                    onOpenItem = { item -> detailItem = item },
+                    onOpenItem = openItem,
                 )
+                if (openingItem != null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
+                }
             }
 
             Page.ApiList -> Box(

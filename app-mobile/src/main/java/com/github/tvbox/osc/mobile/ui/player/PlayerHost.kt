@@ -86,12 +86,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -183,7 +185,22 @@ fun PlayerHost(
     var dragging by remember { mutableFloatStateOf(-1f) }
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val currentOnPrev by rememberUpdatedState(onPrev)
+    val currentOnNext by rememberUpdatedState(onNext)
 
+    DisposableEffect(session, session.backgroundPlayback) {
+        if (session.backgroundPlayback) {
+            BackgroundPlaybackService.enable(context, session, { currentOnPrev() }, { currentOnNext() })
+        } else {
+            BackgroundPlaybackService.disable(context, session)
+        }
+        onDispose {
+            if (session.backgroundPlayback) BackgroundPlaybackService.disable(context, session)
+        }
+    }
+    LaunchedEffect(session.title, session.playing, session.position, session.duration, session.backgroundPlayback) {
+        if (session.backgroundPlayback) BackgroundPlaybackService.update(session)
+    }
     // 画中画进出：系统栏由系统接管，界面只留视频。
     // 用轮询而不是 OnPictureInPictureModeChangedProvider，避免对 androidx.core 版本的依赖
     LaunchedEffect(activity) {
@@ -204,8 +221,8 @@ fun PlayerHost(
     val enterPip: () -> Unit = {
         val act = activity
         if (act != null) {
-            val aspect = if (session.videoAspect > 0f) session.videoAspect.coerceIn(0.42f, 2.39f) else 16f / 9f
             val entered = runCatching {
+                val aspect = if (session.videoAspect > 0f) session.videoAspect.coerceIn(0.42f, 2.39f) else 16f / 9f
                 act.enterPictureInPictureMode(
                     PictureInPictureParams.Builder()
                         .setAspectRatio(Rational((aspect * 1000).toInt(), 1000))
@@ -1421,8 +1438,9 @@ private fun ProSlider(
                 if (introSec > 0) {
                     val labelWidth = with(density) { 54.dp.toPx() }
                     val offsetDp = with(density) {
+                        val maxOffset = (maxWidth.toPx() - labelWidth).coerceAtLeast(0f)
                         ((maxWidth.toPx() * introFraction - labelWidth / 2f)
-                            .coerceIn(0f, maxWidth.toPx() - labelWidth)).toDp()
+                            .coerceIn(0f, maxOffset)).toDp()
                     }
                     SkipBoundaryLabel(
                         label = formatTime(introSec * 1000L),
@@ -1434,8 +1452,9 @@ private fun ProSlider(
                 if (outroSec > 0) {
                     val labelWidth = with(density) { 54.dp.toPx() }
                     val offsetDp = with(density) {
+                        val maxOffset = (maxWidth.toPx() - labelWidth).coerceAtLeast(0f)
                         ((maxWidth.toPx() * outroStart - labelWidth / 2f)
-                            .coerceIn(0f, maxWidth.toPx() - labelWidth)).toDp()
+                            .coerceIn(0f, maxOffset)).toDp()
                     }
                     SkipBoundaryLabel(
                         label = formatTime((duration - outroSec * 1000L).coerceAtLeast(0L)),
@@ -1507,7 +1526,7 @@ private fun ProSlider(
                     drawCircle(
                         Color.White,
                         radius,
-                        Offset((size.width * fraction).coerceIn(radius, size.width - radius), centerY),
+                        Offset(sliderThumbX(fraction, radius), centerY),
                     )
                 }
             }
@@ -1563,11 +1582,20 @@ private fun ProSlider(
                 drawCircle(
                     Color.White,
                     radius,
-                    Offset((size.width * fraction).coerceIn(radius, size.width - radius), centerY),
+                    Offset(sliderThumbX(fraction, radius), centerY),
                 )
             }
         }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.sliderThumbX(
+    fraction: Float,
+    radius: Float,
+): Float {
+    val width = size.width
+    return if (width <= radius * 2f) width / 2f
+    else (width * fraction).coerceIn(radius, width - radius)
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSkipZone(

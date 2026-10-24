@@ -12,7 +12,9 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import com.google.gson.JsonParser
 import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +24,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import kotlin.coroutines.resume
 
 /** 首页数据，交互对齐 PeekPro mode_shell_pro 的首页逻辑 */
@@ -179,16 +180,11 @@ class HomeViewModel : ViewModel() {
      */
     fun performAction(item: VodItem) {
         val action = item.action ?: return
+        android.util.Log.i("MobileVodClick", "dispatch=action source=${item.sourceKey} id=${item.id} name=${item.name} tag=${item.tag} action=$action")
         viewModelScope.launch {
-            val msg = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bean = ApiConfig.get().getSource(item.sourceKey) ?: return@runCatching ""
-                    if (bean.type != 3) return@runCatching ""
-                    val spider = ApiConfig.get().getCSP(bean) ?: return@runCatching ""
-                    val json = spider.action(action).orEmpty()
-                    if (json.isBlank()) "" else JSONObject(json).optString("msg")
-                }.getOrDefault("")
-            }
+            val result = async(start = CoroutineStart.UNDISPATCHED) { source.actionResult.awaitNext() }
+            source.action(item.sourceKey, action)
+            val msg = result.await()?.optString("msg").orEmpty()
             if (msg.isBlank()) return@launch
             _actionMessage.value = msg
             // 精选（推荐流）不重拉，与 TV 端 UserFragment 只 Toast 一致

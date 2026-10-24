@@ -30,36 +30,41 @@ class DetailViewModel : ViewModel() {
     private var recommendJob: Job? = null
     private var searchJob: Job? = null
     private var playJob: Job? = null
+    private var detailRequestId = 0
 
     private val _state = MutableStateFlow(DetailUiState())
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
-    /** 进页面先用列表数据占位，详情回来后再替换，避免整页转圈 */
-    fun load(item: VodItem, sourceName: String) {
+    private val _openingItem = MutableStateFlow<VodItem?>(null)
+    val openingItem: StateFlow<VodItem?> = _openingItem.asStateFlow()
+
+    /**
+     * 没有 action 的配置入口也可能用 detailContent 弹窗并 finish 当前详情宿主。
+     * 先在当前页请求，确认返回影片后才通知界面导航，避免创建空详情/播放器。
+     */
+    fun open(item: VodItem, sourceName: String, onReady: () -> Unit, onError: (String) -> Unit) {
+        if (_openingItem.value != null) return
+        fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
+    }
+
+    /** 对应 TV 关闭临时 DetailActivity；原页面及其播放状态保持在原位。 */
+    fun cancelOpening(): Boolean {
+        val item = _openingItem.value ?: return false
+        android.util.Log.i("MobileVodClick", "detail-request=cancelled source=${item.sourceKey} id=${item.id}")
+        ++detailRequestId
+        _openingItem.value = null
+        detailJob?.cancel()
+        detailJob = null
+        return true
+    }
+
+    fun close() {
+        ++detailRequestId
+        _openingItem.value = null
         detailJob?.cancel()
         recommendJob?.cancel()
         searchJob?.cancel()
         playJob?.cancel()
-        _state.value = DetailUiState(
-            phase = LoadPhase.Ready,
-            detailLoading = true,
-            info = DetailInfo(
-                id = item.id,
-                tid = "",
-                name = item.name,
-                pic = item.pic,
-                year = item.year,
-                area = item.area,
-                type = item.type,
-                remarks = item.note,
-                actor = "",
-                director = "",
-                content = "",
-                sourceKey = item.sourceKey,
-                sourceName = sourceName,
-            ),
-        )
-        fetch(item.sourceKey, item.id, sourceName)
     }
 
     fun retry() {
@@ -68,52 +73,86 @@ class DetailViewModel : ViewModel() {
         fetch(info.sourceKey, info.id, info.sourceName)
     }
 
-    private fun fetch(sourceKey: String, vodId: String, sourceName: String) {
+    private fun fetch(
+        sourceKey: String,
+        vodId: String,
+        sourceName: String,
+        openingItem: VodItem? = null,
+        onReady: (() -> Unit)? = null,
+        onError: ((String) -> Unit)? = null,
+    ) {
+        val requestId = ++detailRequestId
         detailJob?.cancel()
+        _openingItem.value = openingItem
         detailJob = viewModelScope.launch {
-            val source = SourceViewModel()
-            val xml = source.detailResult.request { withContext(Dispatchers.IO) { source.getDetail(sourceKey, vodId) } }
-            val video = xml?.movie?.videoList?.firstOrNull()
-            if (video == null) {
-                _state.update { it.copy(detailLoading = false, message = "详情加载失败，检查接口或网络") }
-                return@launch
-            }
-            val playSources = video.urlBean?.infoList.orEmpty()
-                .map { urlInfo ->
-                    PlaySource(
-                        flag = urlInfo.flag.orEmpty(),
-                        episodes = urlInfo.beanList.orEmpty().map { bean ->
-                            Episode(bean.name.orEmpty(), bean.url.orEmpty())
-                        },
+            try {
+                android.util.Log.i("MobileVodClick", "detail-request=start source=$sourceKey id=$vodId")
+                val source = SourceViewModel()
+                val xml = source.detailResult.request { withContext(Dispatchers.IO) { source.getDetail(sourceKey, vodId) } }
+                if (requestId != detailRequestId) return@launch
+                val video = xml?.movie?.videoList?.firstOrNull()
+                android.util.Log.i("MobileVodClick", "detail-request=result source=$sourceKey id=$vodId hasVideo=${video != null}")
+                if (video == null) {
+                    val message = "详情加载失败，检查接口或网络"
+                    if (openingItem != null) onError?.invoke(message)
+                    else _state.update { it.copy(detailLoading = false, message = message) }
+                    return@launch
+                }
+                val playSources = video.urlBean?.infoList.orEmpty()
+                    .map { urlInfo ->
+                        PlaySource(
+                            flag = urlInfo.flag.orEmpty(),
+                            episodes = urlInfo.beanList.orEmpty().map { bean ->
+                                Episode(bean.name.orEmpty(), bean.url.orEmpty())
+                            },
+                        )
+                    }
+                    .filter { it.episodes.isNotEmpty() }
+
+                if (openingItem != null) {
+                    recommendJob?.cancel()
+                    searchJob?.cancel()
+                    playJob?.cancel()
+                    _state.value = DetailUiState(phase = LoadPhase.Ready)
+                }
+                _state.update {
+                    it.copy(
+                        detailLoading = false,
+                        info = DetailInfo(
+                            id = video.id.orEmpty().ifEmpty { vodId },
+                            tid = video.tid.takeIf { it > 0 }?.toString().orEmpty(),
+                            name = video.name.orEmpty().ifEmpty { openingItem?.name.orEmpty() },
+                            pic = video.pic.orEmpty().ifEmpty { openingItem?.pic.orEmpty() },
+                            year = video.year,
+                            area = video.area.orEmpty(),
+                            type = video.type.orEmpty(),
+                            remarks = video.note.orEmpty(),
+                            actor = video.actor.orEmpty(),
+                            director = video.director.orEmpty(),
+                            content = video.des.orEmpty(),
+                            sourceKey = sourceKey,
+                            sourceName = sourceName,
+                        ),
+                        sources = playSources,
+                        sourceIndex = 0,
+                        episodeIndex = if (playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty()) 0 else -1,
                     )
                 }
-                .filter { it.episodes.isNotEmpty() }
-
-            _state.update {
-                it.copy(
-                    detailLoading = false,
-                    info = DetailInfo(
-                        id = video.id.orEmpty().ifEmpty { vodId },
-                        tid = video.tid.takeIf { it > 0 }?.toString().orEmpty(),
-                        name = video.name.orEmpty(),
-                        pic = video.pic.orEmpty(),
-                        year = video.year,
-                        area = video.area.orEmpty(),
-                        type = video.type.orEmpty(),
-                        remarks = video.note.orEmpty(),
-                        actor = video.actor.orEmpty(),
-                        director = video.director.orEmpty(),
-                        content = video.des.orEmpty(),
-                        sourceKey = sourceKey,
-                        sourceName = sourceName,
-                    ),
-                    sources = playSources,
-                    sourceIndex = 0,
-                    episodeIndex = if (playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty()) 0 else -1,
-                )
+                _openingItem.value = null
+                onReady?.invoke()
+                // 进页面直接放第一集
+                play(_state.value.episodeIndex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (requestId != detailRequestId) return@launch
+                android.util.Log.e("MobileVodClick", "detail-request=failed source=$sourceKey id=$vodId", e)
+                val message = "详情加载失败，检查接口或网络"
+                if (openingItem != null) onError?.invoke(message)
+                else _state.update { it.copy(detailLoading = false, message = message) }
+            } finally {
+                if (requestId == detailRequestId) _openingItem.value = null
             }
-            // 进页面直接放第一集
-            play(_state.value.episodeIndex)
         }
     }
 
@@ -326,5 +365,6 @@ class DetailViewModel : ViewModel() {
         area = area.orEmpty(),
         sourceKey = sourceKey,
         tag = tag.orEmpty(),
+        action = action,
     )
 }

@@ -312,7 +312,7 @@ private fun HomeBody(
                                 onLoadMore = onLoadMore,
                                 gridState = gridState,
                                 listState = listState,
-                                onItemTap = { if (it.isFolder && it.action == null) onOpenFolder(it) else onOpenDetail(it) },
+                                onItemTap = onOpenDetail,
                             )
                         }
                     }

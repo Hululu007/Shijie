@@ -98,7 +98,7 @@ lint/tmp/
 
 *.hprof
 *.md
-!docs/*.md
+docs/
 .temp/
 output-metadata.json
 .py/

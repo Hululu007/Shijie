@@ -140,6 +140,8 @@ class PlayerSession(context: Context) {
     /** 纯音频：画面变透明，声音继续 */
     var audioOnly by mutableStateOf(false)
         private set
+    var backgroundPlayback by mutableStateOf(false)
+        private set
     var sleepMinutes by mutableIntStateOf(0)
         private set
     var skipIntro by mutableIntStateOf(0)
@@ -330,6 +332,22 @@ class PlayerSession(context: Context) {
 
     fun togglePlay() {
         if (videoView.isPlaying) videoView.pause() else videoView.start()
+    }
+
+    fun play() {
+        if (!videoView.isPlaying) videoView.start()
+    }
+
+    fun pause() {
+        if (videoView.isPlaying) videoView.pause()
+    }
+
+    fun toggleBackgroundPlayback() {
+        backgroundPlayback = !backgroundPlayback
+    }
+
+    fun updateBackgroundPlayback(enabled: Boolean) {
+        backgroundPlayback = enabled
     }
 
     fun seekTo(ms: Long) {
@@ -738,6 +756,8 @@ class PlayerSession(context: Context) {
     }
 
     fun release() {
+        backgroundPlayback = false
+        BackgroundPlaybackService.disable(appContext, this)
         EventBus.getDefault().unregister(this)
         main.removeCallbacksAndMessages(null)
         danmuController?.destroy()
