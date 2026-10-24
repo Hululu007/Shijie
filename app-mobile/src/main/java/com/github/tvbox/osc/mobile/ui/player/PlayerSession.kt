@@ -263,7 +263,16 @@ class PlayerSession(context: Context) {
         videoView.setProgressKey(MD5.string2MD5(request.url))
         videoView.setUrl(request.url, request.headers)
         videoView.start()
-        danmuController?.check(applyDanmakuOffset(request.danmaku), request.title, "")
+        val captured = request
+        danmuController?.check(
+            applyDanmakuOffset(request.danmaku),
+            request.title,
+            "",
+            DanmuLoadController.LoadCallback {
+                // 接口推送的弹幕加载失败（空结果/0 条）→ 回退内置弹幕库自动匹配（TV 端同款）
+                if (this@PlayerSession.request === captured) autoMatchDanmaku(captured, fromFallback = true)
+            },
+        )
         autoMatchDanmaku(request)
         danmakuOn = DanmuHelper.isOpen()
         introApplied = false
@@ -631,8 +640,9 @@ class PlayerSession(context: Context) {
      * 接口没带弹幕时，用弹幕接口按剧名+集数自动匹配（TV 端 searchDanmu 同款：
      * 内置/自定义弹幕接口，episodes→anime 多级回退），匹配到就自动挂上。
      */
-    private fun autoMatchDanmaku(request: PlayRequest) {
-        if (request.danmaku.isNotBlank() || !DanmakuApi.canSearch()) return
+    private fun autoMatchDanmaku(request: PlayRequest, fromFallback: Boolean = false) {
+        if (!fromFallback && request.danmaku.isNotBlank()) return
+        if (!DanmakuApi.canSearch()) return
         val showName = request.title.substringBefore(" · ").trim()
         val episodeName = request.title.substringAfter(" · ", "").trim()
         if (showName.isBlank()) return
