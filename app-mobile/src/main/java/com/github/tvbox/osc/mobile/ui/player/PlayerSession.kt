@@ -233,6 +233,10 @@ class PlayerSession(context: Context) {
                     VideoView.STATE_PLAYBACK_COMPLETED ->
                         if (repeat == RepeatMode.One) videoView.replay(true) else onCompleted?.invoke()
                 }
+                // TV 端同款：每次状态变化都推进一次弹幕加载。check() 若发生在起播前
+                // （切集/搜索/自动匹配都是），pendingPrepare 要等到真正播放才开始，
+                // 这里不补刀的话弹幕永远出不来
+                danmuController?.startIfReady()
                 // ticker 只要会话还活着就一直跑，任何状态失同步 400ms 内自愈
                 main.removeCallbacks(ticker)
                 val alive = state != VideoView.STATE_IDLE &&
