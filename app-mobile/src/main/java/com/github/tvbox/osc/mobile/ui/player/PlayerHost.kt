@@ -11,6 +11,7 @@ import android.os.BatteryManager
 import android.os.SystemClock
 import android.util.Rational
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -376,6 +377,8 @@ fun PlayerHost(
 
     // 弹层要压在全屏播放器之上，只有打开时才创建这层，避免空容器挡住控件点击
     if (sheet != PlayerSheet.None) {
+        // 面板打开时系统返回键先关面板，不退出详情页
+        BackHandler { onOpenSheet(PlayerSheet.None) }
         Box(Modifier.fillMaxSize().zIndex(3f)) {
             PlayerSheets(
                 sheet = sheet,

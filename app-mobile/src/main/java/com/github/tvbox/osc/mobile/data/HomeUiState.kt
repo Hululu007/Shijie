@@ -18,7 +18,8 @@ data class FilterGroup(val key: String, val name: String, val options: List<Filt
 /** 站源在接口配置里声明的展示风格：type 是 rect/oval/list，ratio 是宽高比 */
 data class VodStyle(val type: String, val ratio: Float)
 
-/** 影视条目，tag 为 folder 时是「文件夹」，点了要再进一层分类 */
+/** 影视条目，tag 为 folder 时是「文件夹」，点了要再进一层分类；
+ *  action 非空是站源扩展动作（jar 配置中心这类），点击交给 spider 处理、不进详情 */
 data class VodItem(
     val id: String,
     val name: String,
@@ -29,6 +30,7 @@ data class VodItem(
     val area: String,
     val sourceKey: String,
     val tag: String,
+    val action: String? = null,
 ) {
     val isFolder: Boolean get() = tag == "folder"
 }

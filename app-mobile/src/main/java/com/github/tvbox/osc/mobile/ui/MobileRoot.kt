@@ -110,6 +110,15 @@ fun MobileRoot() {
         if (activity != null) homeVm.load(activity)
     }
 
+    // spider 扩展动作的提示（对应 TV 端 actionResult 的 msg Toast）
+    val actionMessage by homeVm.actionMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(actionMessage) {
+        actionMessage?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            homeVm.clearActionMessage()
+        }
+    }
+
     // 系统返回：先退二级页，再退文件夹，再退到首页 tab，最后才交回系统退出
     BackHandler(enabled = page != Page.Tabs || homeState.canGoBack || tab != Tab.Home) {
         when {
@@ -154,9 +163,15 @@ fun MobileRoot() {
                                     activity?.let { homeVm.load(it, force = true) }
                                 },
                                 onOpenFolder = { homeVm.openFolder(it.id) },
-                                onOpenDetail = {
-                                    detailItem = it
-                                    page = Page.Detail
+                                onOpenDetail = { item ->
+                                    // 带 action 的站源条目（jar 配置中心入口）不进详情，
+                                    // 交给 spider 处理：TV 端 GridFragment 同款
+                                    if (item.action != null) {
+                                        homeVm.performAction(item)
+                                    } else {
+                                        detailItem = item
+                                        page = Page.Detail
+                                    }
                                 },
                                 onFolderBack = homeVm::closeFolder,
                                 onSelectCategory = homeVm::selectCategory,

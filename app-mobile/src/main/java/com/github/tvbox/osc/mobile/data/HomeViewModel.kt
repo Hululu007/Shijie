@@ -12,6 +12,7 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import com.google.gson.JsonParser
 import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import kotlin.coroutines.resume
 
 /** 首页数据，交互对齐 PeekPro mode_shell_pro 的首页逻辑 */
@@ -29,6 +32,10 @@ class HomeViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState(displayStyle = styleOf()))
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
+
+    /** spider 扩展动作的提示，对应 TV 端 actionResult 里的 msg，界面负责 Toast 后清掉 */
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     private var sortDataList: List<MovieSort.SortData> = emptyList()
     private var recommend: List<Movie.Video> = emptyList()
@@ -159,6 +166,38 @@ class HomeViewModel : ViewModel() {
         val bean = ApiConfig.get().getSource(key) ?: return
         ApiConfig.get().setSourceBean(bean)
         viewModelScope.launch { loadHome() }
+    }
+
+    fun clearActionMessage() {
+        _actionMessage.value = null
+    }
+
+    /**
+     * 站源条目带 action 时点击不进详情，交给 spider 处理
+     * （TV 端 GridFragment/UserFragment 同款协议）。
+     * spider 返回的 msg 有值时 Toast 并回第 1 页重拉当前分类。
+     */
+    fun performAction(item: VodItem) {
+        val action = item.action ?: return
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bean = ApiConfig.get().getSource(item.sourceKey) ?: return@runCatching ""
+                    if (bean.type != 3) return@runCatching ""
+                    val spider = ApiConfig.get().getCSP(bean) ?: return@runCatching ""
+                    val json = spider.action(action).orEmpty()
+                    if (json.isBlank()) "" else JSONObject(json).optString("msg")
+                }.getOrDefault("")
+            }
+            if (msg.isBlank()) return@launch
+            _actionMessage.value = msg
+            // 精选（推荐流）不重拉，与 TV 端 UserFragment 只 Toast 一致
+            val typeId = _state.value.selectedTypeId
+            if (typeId.isEmpty() || typeId == RECOMMEND_TYPE_ID) return@launch
+            val sortData = sortDataList.firstOrNull { it.id == typeId }
+            categoryCache.remove(cacheKeyOf(typeId, selectedFiltersOf(sortData)))
+            loadCategory(typeId, refresh = true)
+        }
     }
 
     fun loadMore() {
@@ -426,6 +465,7 @@ class HomeViewModel : ViewModel() {
             area = video.area.orEmpty(),
             sourceKey = video.sourceKey.orEmpty().ifEmpty { _state.value.sourceKey },
             tag = video.tag.orEmpty(),
+            action = video.action,
         )
     }
 

@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
@@ -86,6 +87,13 @@ private val ScaleOptions = listOf(
     VideoView.SCREEN_SCALE_ORIGINAL,
     VideoView.SCREEN_SCALE_CENTER_CROP,
 )
+
+/** 非全屏时面板不得越过播放器底边：详情页播放器高 = 屏宽 * 9/16 */
+@Composable
+private fun playerMaxHeight(): Dp {
+    val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    return w * 9f / 16f
+}
 
 @Composable
 internal fun PlayerSheets(
@@ -141,12 +149,17 @@ internal fun PlayerSheets(
         PlayerSheet.Subtitle -> PlayerPanel(
             title = "字幕",
             subtitle = if (session.subtitleOn) "已开启" else "已关闭",
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
             onDismiss = onDismiss,
         ) {
             SubtitleSheetContent(session = session, onDismiss = onDismiss)
         }
 
-        PlayerSheet.Url -> PlayerPanel("播放地址", onDismiss = onDismiss) {
+        PlayerSheet.Url -> PlayerPanel(
+            "播放地址",
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            onDismiss = onDismiss,
+        ) {
             PanelInfo("影片", session.title)
             PanelDivider()
             PanelInfo("地址", session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty())
@@ -158,23 +171,36 @@ internal fun PlayerSheets(
             }
         }
 
-        PlayerSheet.Cast -> PlayerPanel("投屏", onDismiss = onDismiss) {
+        PlayerSheet.Cast -> PlayerPanel(
+            "投屏",
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            onDismiss = onDismiss,
+        ) {
             CastSheet(session = session)
         }
 
         PlayerSheet.DanmakuSearch -> PlayerPanel(
             title = "弹幕搜索",
             scrollable = false,
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
             onDismiss = onDismiss,
         ) {
             DanmakuSearchSheet(session = session, showKey = showKey, onDismiss = onDismiss)
         }
 
-        PlayerSheet.DanmakuSettings -> PlayerPanel("弹幕设置", onDismiss = onDismiss) {
+        PlayerSheet.DanmakuSettings -> PlayerPanel(
+            "弹幕设置",
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            onDismiss = onDismiss,
+        ) {
             DanmakuSettingsContent(session = session)
         }
 
-        PlayerSheet.DanmakuDelay -> PlayerPanel("弹幕时延", onDismiss = onDismiss) {
+        PlayerSheet.DanmakuDelay -> PlayerPanel(
+            "弹幕时延",
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            onDismiss = onDismiss,
+        ) {
             DanmakuDelayContent(session = session, onDismiss = onDismiss)
         }
 
@@ -220,6 +246,7 @@ internal fun PlayerSheets(
         PlayerSheet.Episodes -> PlayerPanel(
             title = null,
             scrollable = false,
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
             onDismiss = onDismiss,
         ) {
             EpisodePanel(
@@ -240,6 +267,7 @@ internal fun PlayerSheets(
             onToggleLock = onToggleLock,
             onToggleOrientation = onToggleOrientation,
             onDismiss = onDismiss,
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
         )
     }
 }

@@ -69,6 +69,7 @@ import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.api.DanmakuApi
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import java.io.IOException
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -129,7 +130,7 @@ internal object DanmakuSearchApi {
     suspend fun search(source: DanmakuApiSource, keyword: String): List<DanmakuSearchItem> =
         withContext(Dispatchers.IO) {
             val url = "${source.url}/api/v2/search/anime?keyword=${encode(keyword)}"
-            val body = DanmakuApi.httpGetString(url)
+            val body = httpGetWithRetry(url)
             val json = JSONObject(body)
             if (!json.optBoolean("success", false)) {
                 throw IllegalStateException(json.optString("errorMessage").ifBlank { "搜索失败" })
@@ -156,7 +157,7 @@ internal object DanmakuSearchApi {
     suspend fun detail(item: DanmakuSearchItem): List<DanmakuSearchEpisode> =
         withContext(Dispatchers.IO) {
             val url = "${item.apiUrl}/api/v2/bangumi/${item.animeId}"
-            val body = DanmakuApi.httpGetString(url)
+            val body = httpGetWithRetry(url)
             val json = JSONObject(body)
             if (!json.optBoolean("success", false)) {
                 throw IllegalStateException(json.optString("errorMessage").ifBlank { "获取详情失败" })
@@ -177,9 +178,21 @@ internal object DanmakuSearchApi {
 
     /** GET {base}/api/v2/comment/{episodeId}?format=xml → 弹幕 XML */
     suspend fun commentXml(item: DanmakuSearchItem, episodeId: Int): String =
-        withContext(Dispatchers.IO) {
-            DanmakuApi.httpGetString("${item.apiUrl}/api/v2/comment/$episodeId?format=xml")
+        httpGetWithRetry("${item.apiUrl}/api/v2/comment/$episodeId?format=xml")
+
+    /** 内置弹幕服务对连续请求限流（HTTP 429）：按 1s/2s 退避重试两次 */
+    private suspend fun httpGetWithRetry(url: String): String {
+        var backoffMs = 1_000L
+        while (true) {
+            try {
+                return withContext(Dispatchers.IO) { DanmakuApi.httpGetString(url) }
+            } catch (e: IOException) {
+                if (backoffMs > 2_000L || !e.message.orEmpty().contains("429")) throw e
+                delay(backoffMs)
+                backoffMs *= 2
+            }
         }
+    }
 
     private fun cleanTitle(raw: String): String = raw
         .replace(Regex("【[^】]*】"), "")
@@ -234,7 +247,7 @@ internal fun DanmakuSearchSheet(
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
 
-    // 打开时按剧绑定记忆态
+    // 初次组合先绑定当前剧：下面各 remember 初始化必须读到绑定后的记忆态
     remember(showKey) { DanmakuSearchMemory.bind(showKey, session.title.substringBefore(" · ").trim()) }
 
     var apiSources by remember { mutableStateOf(DanmakuSearchApi.sources()) }
@@ -255,6 +268,17 @@ internal fun DanmakuSearchSheet(
     var episodePage by remember { mutableStateOf(0) }
     var useSimpleTitle by remember { mutableStateOf(DanmakuSearchMemory.useSimpleTitle) }
     var manageOpen by remember { mutableStateOf(false) }
+
+    // 换剧时上面的 remember(showKey) 已在重组中重绑清空记忆态，
+    // 这里把本地状态同步回来：面板常驻组合时换剧也要清屏并预填新剧名
+    LaunchedEffect(showKey) {
+        keyword = DanmakuSearchMemory.keyword
+        allResults = DanmakuSearchMemory.results
+        availableSources = DanmakuSearchMemory.results.map { it.source }.distinct().sorted()
+        selectedSource = DanmakuSearchMemory.selectedSource
+        selectedItem = DanmakuSearchMemory.selectedItem
+        episodes = DanmakuSearchMemory.episodes
+    }
 
     // 状态变化即写回记忆态（对应 PeekPro 永久 controller 的自动保留）
     LaunchedEffect(keyword) { DanmakuSearchMemory.keyword = keyword }

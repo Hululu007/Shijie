@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBars
@@ -334,7 +335,20 @@ fun DetailScreen(
     }
 
     if (state.summaryExpanded && !pip) {
-        state.info?.let { IntroDetailSheet(it, state.detailLoading, onToggleSummary) }
+        state.info?.let {
+            // 非全屏：顶边不得高过播放器底边（状态栏 + 屏宽 16:9），
+            // 再减导航栏 inset（ModalBottomSheet 会在内容下垫这一段）
+            val config = LocalConfiguration.current
+            val playerBottom = statusTop + config.screenWidthDp.dp * 9f / 16f
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            IntroDetailSheet(
+                info = it,
+                loading = state.detailLoading,
+                onDismiss = onToggleSummary,
+                maxPanelHeight = if (fullscreen) null
+                else config.screenHeightDp.dp - playerBottom - navBottom,
+            )
+        }
     }
 
     if (posterOpen && !pip) {
@@ -790,11 +804,19 @@ private fun IntroCard(
     }
 }
 
-/** T4IntroDetailPanel：70% 屏高，详情正文独立滚动，不改变外层限位。 */
+/** T4IntroDetailPanel：默认 70% 屏高，详情正文独立滚动，不改变外层限位。
+ *  非全屏时传入 maxPanelHeight 压到播放器底边以下。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun IntroDetailSheet(info: DetailInfo, loading: Boolean, onDismiss: () -> Unit) {
+private fun IntroDetailSheet(
+    info: DetailInfo,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    maxPanelHeight: Dp? = null,
+) {
     val scheme = MaterialTheme.colorScheme
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    val panelH = if (maxPanelHeight != null) minOf(screenH * 0.7f, maxPanelHeight) else screenH * 0.7f
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -802,7 +824,7 @@ private fun IntroDetailSheet(info: DetailInfo, loading: Boolean, onDismiss: () -
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         containerColor = scheme.surface,
     ) {
-        Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.7f).dp).testTag("detailIntroSheet")) {
+        Column(Modifier.fillMaxWidth().height(panelH).testTag("detailIntroSheet")) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("详情", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭详情") }

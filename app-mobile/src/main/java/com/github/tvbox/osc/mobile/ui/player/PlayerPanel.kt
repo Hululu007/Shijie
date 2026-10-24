@@ -58,6 +58,8 @@ internal fun PlayerPanel(
     title: String? = null,
     subtitle: String? = null,
     scrollable: Boolean = true,
+    /** 面板最大高度；非全屏（播放器 16:9 内）时由调用方传入，防止面板越过播放器底边 */
+    maxPanelHeight: Dp? = null,
     /** PeekPro 的 showModalBottomSheet 类面板（时延等）：横屏也从底部升，不做右抽屉 */
     alwaysBottom: Boolean = false,
     onBack: (() -> Unit)? = null,
