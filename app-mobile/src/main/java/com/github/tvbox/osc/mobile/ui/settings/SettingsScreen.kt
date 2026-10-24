@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +61,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     onEditApi: () -> Unit,
     onAbout: () -> Unit,
+    onTmdbConfig: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -64,6 +69,7 @@ fun SettingsScreen(
     var cacheSize by remember { mutableStateOf<String?>(null) }
     var showClearCache by remember { mutableStateOf(false) }
     var showDisclaimer by remember { mutableStateOf(false) }
+    val tmdbConfigured = remember { com.github.tvbox.osc.mobile.tmdb.TmdbApi.isConfigured }
 
     LaunchedEffect(Unit) {
         cacheSize = withContext(Dispatchers.IO) { formatSize(dirSize(context.cacheDir)) }
@@ -74,13 +80,20 @@ fun SettingsScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, top = 24.dp, end = 16.dp, bottom = 100.dp),
+            .padding(start = 16.dp, top = 24.dp, end = 16.dp, bottom = 132.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
     ) {
         SettingCard(
             icon = Icons.Rounded.Link,
             title = "接口配置",
             subtitle = "管理接口链接和线路名称",
             onClick = onEditApi,
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.Theaters,
+            title = "TMDB 配置",
+            subtitle = if (tmdbConfigured) "已配置" else "未配置",
+            onClick = onTmdbConfig,
         )
         Spacer(Modifier.height(12.dp))
         SettingCard(

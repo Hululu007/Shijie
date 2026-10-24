@@ -1,0 +1,492 @@
+package com.github.tvbox.osc.mobile.ui.tmdb
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color as AColor
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.bean.Movie
+import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.data.PlaySource
+import com.github.tvbox.osc.mobile.data.awaitNext
+import com.github.tvbox.osc.mobile.tmdb.TmdbApi
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
+import com.github.tvbox.osc.mobile.tmdb.TmdbAggregateCredits
+import com.github.tvbox.osc.mobile.tmdb.TmdbCredits
+import com.github.tvbox.osc.mobile.tmdb.TmdbExternalIds
+import com.github.tvbox.osc.mobile.tmdb.TmdbImages
+import com.github.tvbox.osc.mobile.tmdb.TmdbItem
+import com.github.tvbox.osc.mobile.tmdb.TmdbKeywords
+import com.github.tvbox.osc.mobile.tmdb.TmdbMovieDetail
+import com.github.tvbox.osc.mobile.tmdb.TmdbSeasonDetail
+import com.github.tvbox.osc.mobile.tmdb.TmdbTvDetail
+import com.github.tvbox.osc.mobile.tmdb.TmdbVideos
+import com.github.tvbox.osc.mobile.tmdb.TmdbListResponse
+import com.github.tvbox.osc.viewmodel.SourceViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.lifecycle.LiveData
+import kotlinx.coroutines.CoroutineStart
+import okhttp3.Request
+import kotlin.random.Random
+
+/** TMDB 详情页关联的站源影片（用于播放/选集） */
+data class TmdbVodRef(
+    val sourceKey: String?,
+    val vodId: String,
+    val vodName: String?,
+    val pic: String?,
+)
+
+data class TmdbDetailUiState(
+    val loading: Boolean = true,
+    val error: String = "",
+    val movie: TmdbMovieDetail? = null,
+    val tv: TmdbTvDetail? = null,
+    val credits: TmdbCredits? = null,
+    val images: TmdbImages? = null,
+    val videos: TmdbVideos? = null,
+    val externalIds: TmdbExternalIds? = null,
+    val keywords: TmdbKeywords? = null,
+    val recommendations: TmdbListResponse? = null,
+    val similar: TmdbListResponse? = null,
+    // 精选季（样式二分集）
+    val featuredSeason: TmdbSeasonDetail? = null,
+    val featuredSeasonLoading: Boolean = false,
+    // 当前展示的图片（进入页面随机一次；内联模式取首图并轮播）
+    val backdropPath: String? = null,
+    val posterPath: String? = null,
+    val logoPath: String? = null,
+) {
+    val title: String get() = movie?.title ?: tv?.name ?: "未知"
+    val tagline: String? get() = movie?.tagline ?: tv?.tagline
+    val overview: String? get() = movie?.overview ?: tv?.overview
+    val vote: Double? get() = movie?.voteAverage ?: tv?.voteAverage
+    val date: String? get() = movie?.releaseDate ?: tv?.firstAirDate
+    val runtimeText: String? get() = when {
+        movie?.runtime != null -> "${movie!!.runtime} min"
+        !tv?.episodeRunTime.isNullOrEmpty() -> "${tv!!.episodeRunTime.first()} min"
+        else -> null
+    }
+}
+
+/** 内联播放的 VOD 详情 */
+data class InlineVodState(
+    val loading: Boolean = false,
+    val info: Movie.Video? = null,
+    val sources: List<PlaySource> = emptyList(),
+    val sourceIndex: Int = 0,
+    val episodeIndex: Int = 0,
+)
+
+class TmdbDetailViewModel : ViewModel() {
+
+    var isMovie: Boolean = true
+        private set
+    private var tmdbId: Int = 0
+    var vodRef: TmdbVodRef? = null
+
+    private val _state = MutableStateFlow(TmdbDetailUiState())
+    val state: StateFlow<TmdbDetailUiState> = _state.asStateFlow()
+
+    private val _inline = MutableStateFlow(InlineVodState())
+    val inline: StateFlow<InlineVodState> = _inline.asStateFlow()
+
+    // 海报取色（页面底色渐变），url -> 色板
+    private val _tints = MutableStateFlow<Map<String, List<Color>>>(emptyMap())
+    val tints: StateFlow<Map<String, List<Color>>> = _tints.asStateFlow()
+
+    private val _bottomColors = MutableStateFlow<Map<String, Color>>(emptyMap())
+    val bottomColors: StateFlow<Map<String, Color>> = _bottomColors.asStateFlow()
+
+    private val requested = HashSet<String>()
+    private val random = Random.Default
+
+    private var landscapePaths: List<String> = emptyList()
+    private var portraitPaths: List<String> = emptyList()
+    var hasRefreshableArtwork: Boolean = false
+        private set
+
+    fun start(tmdbId: Int, isMovie: Boolean, vodRef: TmdbVodRef?) {
+        if (this.tmdbId == tmdbId && this.isMovie == isMovie && this.vodRef == vodRef) return
+        this.tmdbId = tmdbId
+        this.isMovie = isMovie
+        this.vodRef = vodRef
+        load()
+    }
+
+    fun load() {
+        val id = tmdbId
+        if (id <= 0) return
+        _state.update { TmdbDetailUiState(loading = true) }
+        viewModelScope.launch {
+            try {
+                coroutineScope {
+                    awaitAll(
+                        async { if (isMovie) _state.update { it.copy(movie = TmdbApi.getMovieDetail(id)) } else _state.update { it.copy(tv = TmdbApi.getTvDetail(id)) } },
+                        async { _state.update { it.copy(credits = if (isMovie) TmdbApi.getMovieCredits(id) else TmdbApi.getTvCredits(id)) } },
+                        async { _state.update { it.copy(images = if (isMovie) TmdbApi.getMovieImages(id, allLanguages = true) else TmdbApi.getTvImages(id, allLanguages = true)) } },
+                        async { _state.update { it.copy(videos = if (isMovie) TmdbApi.getMovieVideos(id) else TmdbApi.getTvVideos(id)) } },
+                        async { _state.update { it.copy(externalIds = if (isMovie) TmdbApi.getMovieExternalIds(id) else TmdbApi.getTvExternalIds(id)) } },
+                        async { _state.update { it.copy(keywords = if (isMovie) TmdbApi.getMovieKeywords(id) else TmdbApi.getTvKeywords(id)) } },
+                        async { _state.update { it.copy(recommendations = if (isMovie) TmdbApi.getMovieRecommendations(id) else TmdbApi.getTvRecommendations(id)) } },
+                        async { _state.update { it.copy(similar = if (isMovie) TmdbApi.getMovieSimilar(id) else TmdbApi.getTvSimilar(id)) } },
+                    )
+                }
+                initializeImages()
+                if (!isMovie) loadFeaturedSeasonIfNeeded()
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: e.toString()) }
+            } finally {
+                _state.update { it.copy(loading = false) }
+            }
+        }
+    }
+
+    // ---------- 图片选择 / 轮播 ----------
+
+    private fun localizedPaths(images: List<com.github.tvbox.osc.mobile.tmdb.TmdbImage>, leading: String?, max: Int = 30): List<String> {
+        val result = LinkedHashSet<String>()
+        if (!leading.isNullOrEmpty()) result.add(leading)
+        val preferred = images.filter { it.iso639_1?.trim()?.lowercase() == "zh" }
+        val fallback = images.filter { it.iso639_1?.trim()?.lowercase() != "zh" }
+        (preferred + fallback).forEach { img ->
+            if (!img.filePath.isNullOrEmpty()) result.add(img.filePath)
+            if (result.size >= max) return@forEach
+        }
+        return result.toList()
+    }
+
+    private fun initializeImages() {
+        val s = _state.value
+        landscapePaths = localizedPaths(s.images?.backdrops.orEmpty(), if (isMovie) s.movie?.backdropPath else s.tv?.backdropPath)
+        portraitPaths = localizedPaths(s.images?.posters.orEmpty(), if (isMovie) s.movie?.posterPath else s.tv?.posterPath)
+        hasRefreshableArtwork = landscapePaths.size > 1 || portraitPaths.size > 1
+        val inlineMode = TmdbStore.inlinePlaybackActive
+        _state.update {
+            it.copy(
+                backdropPath = if (inlineMode) landscapePaths.firstOrNull() else landscapePaths.randomOrNull(random),
+                posterPath = if (inlineMode) portraitPaths.firstOrNull() else portraitPaths.randomOrNull(random),
+                logoPath = pickLogoPath(),
+            )
+        }
+    }
+
+    private fun pickLogoPath(): String? {
+        val logos = _state.value.images?.logos.orEmpty()
+        val zh = mutableListOf<String>()
+        val other = mutableListOf<String>()
+        logos.forEach { img ->
+            val p = img.filePath ?: return@forEach
+            if (p.isEmpty()) return@forEach
+            if (img.iso639_1?.trim()?.lowercase() == "zh") zh.add(p) else other.add(p)
+        }
+        return when {
+            zh.isNotEmpty() -> zh.random(random)
+            other.isNotEmpty() -> other.random(random)
+            else -> null
+        }
+    }
+
+    /** 手动切换海报/背景（返回 toast 文案：已切换海报/已切换背景图） */
+    fun refreshArtwork(portraitScreen: Boolean, preferPoster: Boolean): String? {
+        var changed = false
+        if (portraitPaths.size > 1) {
+            val next = (portraitPaths.indexOf(_state.value.posterPath) + 1).mod(portraitPaths.size)
+            _state.update { it.copy(posterPath = portraitPaths[next]) }
+            changed = true
+        }
+        if (landscapePaths.size > 1) {
+            val next = (landscapePaths.indexOf(_state.value.backdropPath) + 1).mod(landscapePaths.size)
+            _state.update { it.copy(backdropPath = landscapePaths[next]) }
+            changed = true
+        }
+        if (!changed) return null
+        return if (preferPoster) "已切换海报" else "已切换背景图"
+    }
+
+    // ---------- 精选季 ----------
+
+    private var featuredSeasonLoaded: Int? = null
+
+    private fun pickFeaturedSeasonNumber(): Int? {
+        val tv = _state.value.tv ?: return null
+        val valid = tv.seasons.filter { it.seasonNumber > 0 }.sortedByDescending { it.seasonNumber }
+        if (valid.isEmpty()) return null
+        TmdbStore.selectedSeasonFor(tv.id)?.let { preferred ->
+            if (valid.any { it.seasonNumber == preferred }) return preferred
+        }
+        return valid.firstOrNull { (it.episodeCount ?: 0) > 0 }?.seasonNumber ?: valid.first().seasonNumber
+    }
+
+    private fun loadFeaturedSeasonIfNeeded() {
+        if (isMovie || _state.value.featuredSeasonLoading) return
+        val seasonNumber = pickFeaturedSeasonNumber() ?: return
+        if (featuredSeasonLoaded == seasonNumber && _state.value.featuredSeason != null) return
+        _state.update { it.copy(featuredSeasonLoading = true) }
+        viewModelScope.launch {
+            try {
+                val detail = TmdbApi.getTvSeasonDetail(tmdbId, seasonNumber)
+                featuredSeasonLoaded = seasonNumber
+                _state.update { it.copy(featuredSeason = detail, featuredSeasonLoading = false) }
+            } catch (_: Exception) {
+                _state.update { it.copy(featuredSeasonLoading = false) }
+            }
+        }
+    }
+
+    fun selectSeason(seasonNumber: Int) {
+        if (isMovie) return
+        TmdbStore.saveSelectedSeason(tmdbId, seasonNumber)
+        if (featuredSeasonLoaded == seasonNumber && _state.value.featuredSeason != null) return
+        _state.update { it.copy(featuredSeasonLoading = true, featuredSeason = null) }
+        featuredSeasonLoaded = null
+        viewModelScope.launch {
+            try {
+                val detail = TmdbApi.getTvSeasonDetail(tmdbId, seasonNumber)
+                featuredSeasonLoaded = seasonNumber
+                _state.update { it.copy(featuredSeason = detail, featuredSeasonLoading = false) }
+            } catch (_: Exception) {
+                _state.update { it.copy(featuredSeasonLoading = false) }
+            }
+        }
+    }
+
+    // ---------- 取色（页面底色） ----------
+
+    fun artworkTint(url: String, context: Context) {
+        if (url.isEmpty() || !requested.add(url)) return
+        viewModelScope.launch {
+            val colors = extractPalette(url, context)
+            if (colors.isNotEmpty()) _tints.update { it + (url to colors) }
+        }
+    }
+
+    fun artworkBottomColor(url: String, fraction: Float, context: Context) {
+        val bucket = (fraction.coerceIn(0.15f, 1f) * 20).toInt() / 20f
+        val key = "$url|$bucket"
+        if (url.isEmpty() || !requested.add(key)) return
+        viewModelScope.launch {
+            val color = averageBottomColor(url, fraction, context)
+            if (color != null) _bottomColors.update { it + (key to color) }
+        }
+    }
+
+    private suspend fun loadBitmap(url: String, context: Context, width: Int? = null): Bitmap? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val response = okhttp3.OkHttpClient()
+                    .newCall(Request.Builder().url(url).get().build())
+                    .execute()
+                response.use {
+                    val bytes = it.body()?.bytes() ?: return@runCatching null
+                    if (width != null) {
+                        // 先量尺寸，按宽度等比缩小
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        var sample = maxOf(1, bounds.outWidth / width)
+                        // 保证 sample 是 2 的幂，缩小更快
+                        var s = 1
+                        while (s * 2 <= sample) s *= 2
+                        sample = s
+                        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    } else {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        var s = 1
+                        while (bounds.outWidth / (s * 2) >= 96) s *= 2
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
+                    }
+                }
+            }.getOrNull()
+        }
+
+    /** 简化版 vibrant/dominant 取色：量化直方图按饱和度加权取前几个色 */
+    private suspend fun extractPalette(url: String, context: Context): List<Color> {
+        val bitmap = loadBitmap(url, context) ?: return emptyList()
+        return withContext(Dispatchers.Default) {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return@withContext emptyList()
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val counts = HashMap<Int, Int>()
+            val step = maxOf(1, w / 48)
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    val p = pixels[y * w + x]
+                    val key = (AColor.red(p) shr 3 shl 10) or (AColor.green(p) shr 3 shl 5) or (AColor.blue(p) shr 3)
+                    counts[key] = (counts[key] ?: 0) + 1
+                    x += step
+                }
+                y += step
+            }
+            counts.entries
+                .sortedByDescending { it.value }
+                .take(24)
+                .map { (key, _) ->
+                    Color(
+                        red = (((key shr 10) and 0x1F) shl 3) / 255f,
+                        green = (((key shr 5) and 0x1F) shl 3) / 255f,
+                        blue = ((key and 0x1F) shl 3) / 255f,
+                    )
+                }
+                .sortedByDescending { c ->
+                    val max = maxOf(c.red, c.green, c.blue)
+                    val min = minOf(c.red, c.green, c.blue)
+                    (max - min) * 0.6f + max * 0.4f
+                }
+                .distinctBy { listOf((it.red * 32).toInt(), (it.green * 32).toInt(), (it.blue * 32).toInt()) }
+                .take(4)
+        }
+    }
+
+    /** 海报可见底部一条的平均色，按 PeekPro 系数压暗偏暖 */
+    private suspend fun averageBottomColor(url: String, fraction: Float, context: Context): Color? {
+        val bitmap = loadBitmap(url, context, width = 48) ?: return null
+        return withContext(Dispatchers.Default) {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return@withContext null
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val endRow = (h * fraction).toInt().coerceIn(1, h)
+            val startRow = (endRow - h * 0.12).toInt().coerceIn(0, endRow - 1)
+            var r = 0L; var g = 0L; var b = 0L; var count = 0L
+            var y = startRow
+            while (y < endRow) {
+                var x = 0
+                while (x < w) {
+                    val p = pixels[y * w + x]
+                    r += AColor.red(p); g += AColor.green(p); b += AColor.blue(p); count++
+                    x++
+                }
+                y++
+            }
+            if (count == 0L) null
+            else Color(
+                red = ((r / count * 0.45).toInt() / 255f),
+                green = ((g / count * 0.38).toInt() / 255f),
+                blue = ((b / count * 0.38).toInt() / 255f),
+            )
+        }
+    }
+
+    // ---------- 内联播放：后台拉取 VOD 详情 ----------
+
+    fun loadInlineVod() {
+        val ref = vodRef ?: return
+        if (_inline.value.loading || _inline.value.sources.isNotEmpty()) return
+        _inline.update { it.copy(loading = true) }
+        viewModelScope.launch {
+            try {
+                val source = SourceViewModel()
+                val xml = source.detailResult.request {
+                    withContext(Dispatchers.IO) { source.getDetail(ref.sourceKey, ref.vodId) }
+                }
+                val video = xml?.movie?.videoList?.firstOrNull()
+                if (video == null) {
+                    _inline.update { it.copy(loading = false) }
+                    return@launch
+                }
+                val playSources = video.urlBean?.infoList.orEmpty()
+                    .map { urlInfo ->
+                        PlaySource(
+                            flag = urlInfo.flag.orEmpty(),
+                            episodes = urlInfo.beanList.orEmpty().map { Episode(it.name.orEmpty(), it.url.orEmpty()) },
+                        )
+                    }
+                    .filter { it.episodes.isNotEmpty() }
+                _inline.update {
+                    InlineVodState(
+                        loading = false,
+                        info = video,
+                        sources = playSources,
+                        sourceIndex = 0,
+                        episodeIndex = 0,
+                    )
+                }
+            } catch (_: Exception) {
+                _inline.update { it.copy(loading = false) }
+            }
+        }
+    }
+
+    fun selectInlineEpisode(index: Int) {
+        _inline.update { it.copy(episodeIndex = index) }
+    }
+
+    fun selectInlineSource(index: Int) {
+        _inline.update { it.copy(sourceIndex = index, episodeIndex = 0) }
+    }
+
+    /** 解析某一集的播放地址（同 DetailViewModel.play，不带消息状态） */
+    suspend fun resolvePlay(sourceKey: String?, flag: String, episodeUrl: String): com.github.tvbox.osc.mobile.data.PlayRequest? {
+        val key = sourceKey ?: return null
+        return try {
+            val source = SourceViewModel()
+            val result = source.playResult.request {
+                withContext(Dispatchers.IO) { source.getPlay(key, flag, "", episodeUrl, "") }
+            } ?: return null
+            if (result.optInt("parse", 0) == 1) return null
+            val url = result.optString("url", "")
+            if (url.isEmpty()) return null
+            val headers = LinkedHashMap<String, String>()
+            (listOf("header", "headers")).forEach { field ->
+                when (val raw = result.opt(field)) {
+                    is org.json.JSONObject -> raw.keys().forEach { k -> headers[k] = raw.optString(k, "") }
+                    is org.json.JSONArray -> for (i in 0 until raw.length()) {
+                        val item = raw.optJSONObject(i) ?: continue
+                        item.keys().forEach { k -> headers[k] = item.optString(k, "") }
+                    }
+                }
+            }
+            com.github.tvbox.osc.mobile.data.PlayRequest(
+                title = "",
+                url = url,
+                headers = headers,
+                danmaku = result.optString("danmaku"),
+                subtitle = subtitleUrlOf(result),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** 解析结果里的外挂字幕地址，字段在不同源里叫法不一 */
+    private fun subtitleUrlOf(json: org.json.JSONObject): String {
+        json.optString("subtitle").takeIf { it.isNotBlank() }?.let { return it }
+        val list = json.optJSONArray("subtitles") ?: return ""
+        for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val url = item.optString("url")
+            if (url.isNotBlank()) return url
+        }
+        return ""
+    }
+
+    /** 详情页 LiveData 观察包装（先注册再请求），同 DetailViewModel.request */
+    private suspend fun <T> LiveData<T>.request(start: suspend () -> Unit): T? =
+        withTimeoutOrNull(30_000L) {
+            coroutineScope {
+                val result = async(start = CoroutineStart.UNDISPATCHED) { awaitNext() }
+                start()
+                result.await()
+            }
+        }
+}

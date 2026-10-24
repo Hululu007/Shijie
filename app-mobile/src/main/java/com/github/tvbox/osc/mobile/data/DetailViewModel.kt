@@ -44,7 +44,79 @@ class DetailViewModel : ViewModel() {
      */
     fun open(item: VodItem, sourceName: String, onReady: () -> Unit, onError: (String) -> Unit) {
         if (_openingItem.value != null) return
+        pendingTmdbMeta = null
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
+    }
+
+    /** 从 TMDB 详情页播放进入：详情就绪后把 TMDB 元数据并入详情页 */
+    fun openWithTmdb(
+        item: VodItem,
+        sourceName: String,
+        meta: com.github.tvbox.osc.mobile.ui.TmdbPlayMeta,
+        onReady: () -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        if (_openingItem.value != null) return
+        pendingTmdbMeta = DetailTmdbInfo(
+            tmdbId = meta.tmdbId,
+            isMovie = meta.isMovie,
+            title = meta.title,
+            posterPath = meta.posterPath,
+            logoPath = meta.logoPath,
+            overview = meta.overview,
+            rating = meta.rating,
+            year = meta.year,
+            genres = meta.genres,
+        )
+        fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
+    }
+
+    /** TMDB 元数据（从 TMDB 详情页带入），详情加载成功后并入 state */
+    private var pendingTmdbMeta: DetailTmdbInfo? = null
+
+    /** 演员头像缓存：movie:id / tv:id -> cast，避免重试重复请求 */
+    private val tmdbCastCache = HashMap<String, List<DetailTmdbCast>>()
+
+    private fun loadTmdbCast(info: DetailTmdbInfo) {
+        val key = "${if (info.isMovie) "movie" else "tv"}:${info.tmdbId}"
+        tmdbCastCache[key]?.let { cached ->
+            _state.update { it.copy(tmdbCast = cached) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val credits = if (info.isMovie) {
+                    com.github.tvbox.osc.mobile.tmdb.TmdbApi.getMovieCredits(info.tmdbId)
+                } else {
+                    com.github.tvbox.osc.mobile.tmdb.TmdbApi.getTvCredits(info.tmdbId)
+                }
+                val cast = credits.cast.take(12).map {
+                    DetailTmdbCast(it.id, it.name, it.profilePath)
+                }
+                tmdbCastCache[key] = cast
+                if (_state.value.tmdb?.tmdbId == info.tmdbId) {
+                    _state.update { it.copy(tmdbCast = cast) }
+                }
+            } catch (_: Exception) {
+                // 头像条拉不到就保持为空，左下角回退快照卡
+            }
+        }
+    }
+
+    /** 详情加载后按保存的匹配补全 TMDB 信息（决定「剧情」Tab 是否显示） */
+    private fun tmdbInfoFor(sourceKey: String, vodId: String, vodName: String): DetailTmdbInfo? {
+        pendingTmdbMeta?.let { return it }
+        if (!com.github.tvbox.osc.mobile.tmdb.TmdbApi.isConfigured) return null
+        if (!com.github.tvbox.osc.mobile.tmdb.TmdbStore.integrationEnabled) return null
+        if (!com.github.tvbox.osc.mobile.tmdb.TmdbStore.isSourceMatchEnabled(sourceKey)) return null
+        val saved = com.github.tvbox.osc.mobile.tmdb.TmdbStore.getSavedMatch(sourceKey, vodId) ?: return null
+        return DetailTmdbInfo(
+            tmdbId = saved.tmdbId,
+            isMovie = saved.isMovie,
+            title = saved.title,
+            posterPath = saved.posterPath,
+            logoPath = saved.logoPath,
+        )
     }
 
     /** 对应 TV 关闭临时 DetailActivity；原页面及其播放状态保持在原位。 */
@@ -136,8 +208,15 @@ class DetailViewModel : ViewModel() {
                         sources = playSources,
                         sourceIndex = 0,
                         episodeIndex = if (playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty()) 0 else -1,
+                        tmdb = tmdbInfoFor(
+                            sourceKey,
+                            video.id.orEmpty().ifEmpty { vodId },
+                            video.name.orEmpty().ifEmpty { openingItem?.name.orEmpty() },
+                        ),
                     )
                 }
+                // 有匹配时拉演员头像（播放器左下角头像条，PeekPro 取前 12 个）
+                _state.value.tmdb?.let { loadTmdbCast(it) }
                 _openingItem.value = null
                 onReady?.invoke()
                 // 进页面直接放第一集

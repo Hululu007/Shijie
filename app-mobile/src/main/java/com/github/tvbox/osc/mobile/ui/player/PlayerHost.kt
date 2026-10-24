@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -97,11 +99,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,8 +123,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
+import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.util.PlayerHelper
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -175,6 +184,13 @@ fun PlayerHost(
     sheet: PlayerSheet = PlayerSheet.None,
     onOpenSheet: (PlayerSheet) -> Unit = {},
     showKey: String = "",
+    tmdbLogoUrl: String = "",
+    tmdbTitle: String = "",
+    tmdbCast: List<com.github.tvbox.osc.mobile.data.DetailTmdbCast> = emptyList(),
+    onOpenTmdbPerson: (Int, String?) -> Unit = { _, _ -> },
+    /** TMDB 匹配 id（非 0 时 dock 显示「剧情」按钮） */
+    tmdbId: Int = 0,
+    onOpenTmdbPlot: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val started = session.playState != VideoView.STATE_IDLE
@@ -311,6 +327,12 @@ fun PlayerHost(
                         title = title,
                         meta = meta,
                         episodeName = episodeName,
+                        tmdbLogoUrl = tmdbLogoUrl,
+                        tmdbTitle = tmdbTitle,
+                        tmdbCast = tmdbCast,
+                        onOpenTmdbPerson = onOpenTmdbPerson,
+                        tmdbId = tmdbId,
+                        onOpenTmdbPlot = onOpenTmdbPlot,
                         onBack = onBack,
                         onPrev = onPrev,
                         onNext = onNext,
@@ -695,6 +717,12 @@ private fun FullscreenChrome(
     title: String,
     meta: String,
     episodeName: String,
+    tmdbLogoUrl: String = "",
+    tmdbTitle: String = "",
+    tmdbCast: List<com.github.tvbox.osc.mobile.data.DetailTmdbCast> = emptyList(),
+    onOpenTmdbPerson: (Int, String?) -> Unit = { _, _ -> },
+    tmdbId: Int = 0,
+    onOpenTmdbPlot: () -> Unit = {},
     onBack: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
@@ -853,7 +881,23 @@ private fun FullscreenChrome(
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                DetailSnapshotCard(title = title, episode = episodeName, meta = meta)
+                // 左下角：有 TMDB 匹配时是「logo + 演员头像条」（PeekPro pro 控件
+                // _buildTmdbVisualRow），否则回退源站快照卡
+                val isPortraitFs = config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                val previewMaxWidth = (config.screenWidthDp * (if (isPortraitFs) 0.42f else 0.34f))
+                    .coerceIn(120f, if (isPortraitFs) 280f else 420f).dp
+                if (tmdbLogoUrl.isNotEmpty() || tmdbCast.isNotEmpty()) {
+                    TmdbSnapshotRow(
+                        logoUrl = tmdbLogoUrl,
+                        title = tmdbTitle,
+                        cast = tmdbCast,
+                        compact = compact,
+                        maxWidth = previewMaxWidth,
+                        onOpenPerson = onOpenTmdbPerson,
+                    )
+                } else {
+                    DetailSnapshotCard(title = title, episode = episodeName, meta = meta)
+                }
                 Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
@@ -899,6 +943,10 @@ private fun FullscreenChrome(
                         label = "倍速 ${formatSpeedLabel(session.speed)}",
                         compact = compact,
                     ) { onOpen(PlayerSheet.Speed) }
+                    // 有 TMDB 匹配时的剧情按钮（PeekPro pro 控件：倍速和画面之间）
+                    if (tmdbId != 0) {
+                        DockIcon(Icons.Rounded.Info, "剧情", compact) { onOpenTmdbPlot() }
+                    }
                     DockIcon(
                         icon = Icons.Rounded.AspectRatio,
                         label = "画面 ${PlayerHelper.getScaleName(session.scale)}",
@@ -1278,10 +1326,189 @@ private fun DockIcon(
     }
 }
 
+/**
+ * 左下角 TMDB 快照行（PeekPro pro 控件 _buildTmdbVisualRow）：
+ * 50 高一行 = inset + 标题 logo（无 logo 时显示文字标题）+ gap + 圆形演员头像条；
+ * 头像放不下时从尾部裁剪，logo 宽度在 [minLogoWidth, maxLogoWidthWithActors] 内自适应。
+ */
+@Composable
+private fun TmdbSnapshotRow(
+    logoUrl: String,
+    title: String,
+    cast: List<com.github.tvbox.osc.mobile.data.DetailTmdbCast>,
+    compact: Boolean,
+    maxWidth: Dp,
+    onOpenPerson: (Int, String?) -> Unit,
+) {
+    val avatarSize = if (compact) 32.dp else 36.dp
+    val avatarGap = if (compact) 4.dp else 6.dp
+    val logoToAvatarGap = if (compact) 6.dp else 8.dp
+    val minLogoWidth = if (compact) 96.dp else 108.dp
+    val maxLogoWidthWithActors = if (compact) 168.dp else 208.dp
+    val titleGap = if (compact) 8.dp else 10.dp
+    val inset = if (compact) 6.dp else 8.dp
+    val showInlineTitle = logoUrl.isEmpty() && title.isNotEmpty()
+
+    // 头像按剩余宽度裁剪（PeekPro while 循环逐个去掉最后一个）
+    var actors = cast
+    fun avatarsWidth(list: List<com.github.tvbox.osc.mobile.data.DetailTmdbCast>): Dp =
+        if (list.isEmpty()) 0.dp else (avatarSize.value * list.size + avatarGap.value * (list.size - 1)).dp
+    if (logoUrl.isNotEmpty()) {
+        while (actors.isNotEmpty() &&
+            maxWidth - inset - avatarsWidth(actors) - logoToAvatarGap < minLogoWidth
+        ) {
+            actors = actors.dropLast(1)
+        }
+    } else {
+        val reserved = if (showInlineTitle) 72.dp else 0.dp
+        while (actors.isNotEmpty() &&
+            maxWidth - inset - reserved - (if (actors.isNotEmpty() && showInlineTitle) titleGap else 0.dp) - avatarsWidth(actors) < 0.dp
+        ) {
+            actors = actors.dropLast(1)
+        }
+    }
+
+    val currentAvatarsWidth = avatarsWidth(actors)
+    val logoWidth = when {
+        logoUrl.isEmpty() -> 0.dp
+        actors.isEmpty() -> (maxWidth - inset).coerceAtMost(if (compact) 280.dp else 360.dp)
+        else -> (maxWidth - inset - currentAvatarsWidth - logoToAvatarGap).coerceIn(minLogoWidth, maxLogoWidthWithActors)
+    }
+    val logoHeight = if (compact) 42.dp else 48.dp
+
+    // logo 实际宽度按图片宽高比收缩（Fit 后窄 logo 不占满盒子），
+    // 头像紧跟 logo 的真实右缘而不是预留宽度的右缘
+    var logoAspect by remember(logoUrl) { mutableStateOf<Float?>(null) }
+    val logoPainter = if (logoUrl.isNotEmpty()) {
+        coil3.compose.rememberAsyncImagePainter(rememberPicModel(logoUrl))
+    } else null
+    LaunchedEffect(logoPainter) {
+        val size = logoPainter?.intrinsicSize ?: return@LaunchedEffect
+        if (size.width > 0f && size.height > 0f) logoAspect = size.width / size.height
+    }
+    val renderedLogoWidth = logoAspect
+        ?.let { (logoHeight.value * it).dp.coerceAtMost(logoWidth) }
+        ?: logoWidth
+
+    Row(
+        Modifier.height(50.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(inset))
+        if (logoUrl.isNotEmpty()) {
+            TmdbPlayerLogoArt(
+                logoUrl = logoUrl,
+                painter = logoPainter,
+                modifier = Modifier
+                    .width(renderedLogoWidth)
+                    .height(logoHeight),
+            )
+        }
+        if (logoUrl.isNotEmpty() && actors.isNotEmpty()) Spacer(Modifier.width(logoToAvatarGap))
+        if (showInlineTitle) {
+            Text(
+                title,
+                color = Color.White.copy(alpha = 0.96f),
+                fontSize = if (compact) 12.6.sp else 13.4.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.18).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width((maxWidth - inset - currentAvatarsWidth - if (actors.isNotEmpty()) titleGap else 0.dp).coerceAtLeast(72.dp)),
+            )
+            if (actors.isNotEmpty()) Spacer(Modifier.width(titleGap))
+        }
+        actors.forEachIndexed { index, actor ->
+            if (index > 0) Spacer(Modifier.width(avatarGap))
+            TmdbCastAvatar(actor = actor, size = avatarSize, onOpenPerson = onOpenPerson)
+        }
+    }
+}
+
+/** TMDB 标题 logo：上层原图 + 下层黑色剪影模糊投影（PeekPro T4TmdbLogoArt） */
+@Composable
+private fun TmdbPlayerLogoArt(
+    logoUrl: String,
+    painter: coil3.compose.AsyncImagePainter?,
+    modifier: Modifier,
+) {
+    Box(modifier) {
+        val shadowModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = 3.dp.toPx()
+                alpha = 0.3f
+            }
+            .blur(7.dp)
+        if (painter != null) {
+            androidx.compose.foundation.Image(
+                painter = painter,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                colorFilter = ColorFilter.tint(Color.Black, BlendMode.SrcIn),
+                modifier = shadowModifier,
+            )
+            androidx.compose.foundation.Image(
+                painter = painter,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.96f },
+            )
+        } else {
+            AsyncImage(
+                model = rememberPicModel(logoUrl),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+/** 演员头像：圆形 + 白描边 + 投影，点击打开人物弹窗（PeekPro _TmdbCastAvatarStrip） */
+@Composable
+private fun TmdbCastAvatar(
+    actor: com.github.tvbox.osc.mobile.data.DetailTmdbCast,
+    size: Dp,
+    onOpenPerson: (Int, String?) -> Unit,
+) {
+    Box(
+        Modifier
+            .size(size)
+            .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.16f))
+            .clip(CircleShape)
+            .border(1.1.dp, Color(0xCCFFFFFF), CircleShape)
+            .clickable { onOpenPerson(actor.id, actor.name) }
+            .background(Color.White.copy(alpha = 0.12f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val url = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(actor.profilePath, "w185")
+        if (url.isNotEmpty()) {
+            AsyncImage(
+                model = rememberPicModel(url),
+                contentDescription = actor.name,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                Icons.Rounded.Person,
+                contentDescription = actor.name,
+                tint = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(size * 0.46f),
+            )
+        }
+    }
+}
+
 /** 底部左侧影片快照卡（PeekPro 源站信息卡） */
 @Composable
-private fun DetailSnapshotCard(title: String, episode: String, meta: String) {
-    Row(
+private fun DetailSnapshotCard(title: String, episode: String, meta: String) {    Row(
         Modifier
             .widthIn(max = 300.dp)
             .height(50.dp)

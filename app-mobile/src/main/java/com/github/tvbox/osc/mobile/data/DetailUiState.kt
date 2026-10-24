@@ -34,6 +34,24 @@ data class PlayRequest(
     var subtitle: String = "",
 )
 
+/** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */
+data class DetailTmdbInfo(
+    val tmdbId: Int,
+    val isMovie: Boolean,
+    val title: String,
+    val posterPath: String? = null,
+    val logoPath: String? = null,
+    val overview: String? = null,
+    val rating: Double? = null,
+    val year: String? = null,
+    val genres: String? = null,
+    val actors: String? = null,
+    val directors: String? = null,
+)
+
+/** 播放器左下角演员头像条的一枚头像（PeekPro _tmdbCastPreviewFuture 取前 12 个） */
+data class DetailTmdbCast(val id: Int, val name: String, val profilePath: String?)
+
 /** 详情页状态 */
 data class DetailUiState(
     val phase: LoadPhase = LoadPhase.Loading,
@@ -56,6 +74,10 @@ data class DetailUiState(
     val searchResults: List<VodItem> = emptyList(),
     val searchLoading: Boolean = false,
     val searchMessage: String = "",
+    /** TMDB 匹配（保存的记录或从 TMDB 详情页带入），有值时详情页显示「剧情」Tab */
+    val tmdb: DetailTmdbInfo? = null,
+    /** 有匹配时播放器左下角显示的演员头像条 */
+    val tmdbCast: List<DetailTmdbCast> = emptyList(),
 ) {
     val currentSource: PlaySource? get() = sources.getOrNull(sourceIndex)
 
