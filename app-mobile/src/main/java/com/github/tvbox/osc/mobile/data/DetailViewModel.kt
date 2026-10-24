@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.AbsXml
 import com.github.tvbox.osc.bean.Movie
+import com.github.tvbox.osc.bean.VodInfo
+import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -29,8 +32,13 @@ class DetailViewModel : ViewModel() {
     private var detailJob: Job? = null
     private var recommendJob: Job? = null
     private var searchJob: Job? = null
+    private var quickJob: Job? = null
     private var playJob: Job? = null
     private var detailRequestId = 0
+    private var quickSession = 0
+
+    /** 快搜/搜索页共用的多站源并发上限（TVBox 同款 10 并发） */
+    private val searchSemaphore = kotlinx.coroutines.sync.Semaphore(10)
 
     private val _state = MutableStateFlow(DetailUiState())
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
@@ -41,11 +49,19 @@ class DetailViewModel : ViewModel() {
     /**
      * 没有 action 的配置入口也可能用 detailContent 弹窗并 finish 当前详情宿主。
      * 先在当前页请求，确认返回影片后才通知界面导航，避免创建空详情/播放器。
+     * resumeFlag/resumeIndex：从播放历史进来时定位到上次的线路和集（PeekPro episodeIndex 传参）。
      */
-    fun open(item: VodItem, sourceName: String, onReady: () -> Unit, onError: (String) -> Unit) {
+    fun open(
+        item: VodItem,
+        sourceName: String,
+        onReady: () -> Unit,
+        onError: (String) -> Unit,
+        resumeFlag: String? = null,
+        resumeIndex: Int = -1,
+    ) {
         if (_openingItem.value != null) return
         pendingTmdbMeta = null
-        fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
+        fetch(item.sourceKey, item.id, sourceName, item, onReady, onError, resumeFlag, resumeIndex)
     }
 
     /** 从 TMDB 详情页播放进入：详情就绪后把 TMDB 元数据并入详情页 */
@@ -73,6 +89,9 @@ class DetailViewModel : ViewModel() {
 
     /** TMDB 元数据（从 TMDB 详情页带入），详情加载成功后并入 state */
     private var pendingTmdbMeta: DetailTmdbInfo? = null
+
+    /** 详情加载出的完整 VodInfo，收藏/历史（TV 端 Room 逻辑）都以它为载体 */
+    private var lastVodInfo: VodInfo? = null
 
     /** 演员头像缓存：movie:id / tv:id -> cast，避免重试重复请求 */
     private val tmdbCastCache = HashMap<String, List<DetailTmdbCast>>()
@@ -132,10 +151,12 @@ class DetailViewModel : ViewModel() {
 
     fun close() {
         ++detailRequestId
+        ++quickSession
         _openingItem.value = null
         detailJob?.cancel()
         recommendJob?.cancel()
         searchJob?.cancel()
+        quickJob?.cancel()
         playJob?.cancel()
     }
 
@@ -152,6 +173,8 @@ class DetailViewModel : ViewModel() {
         openingItem: VodItem? = null,
         onReady: (() -> Unit)? = null,
         onError: ((String) -> Unit)? = null,
+        resumeFlag: String? = null,
+        resumeIndex: Int = -1,
     ) {
         val requestId = ++detailRequestId
         detailJob?.cancel()
@@ -187,6 +210,18 @@ class DetailViewModel : ViewModel() {
                     playJob?.cancel()
                     _state.value = DetailUiState(phase = LoadPhase.Ready)
                 }
+                // 收藏/历史记录用的完整 VodInfo（TV 端同款：setVideo 建剧集表）
+                lastVodInfo = VodInfo().apply {
+                    setVideo(video)
+                    this.sourceKey = sourceKey
+                }
+                val resumeSource = resumeFlag?.let { flag -> playSources.indexOfFirst { it.flag == flag } }
+                    ?.takeIf { it >= 0 } ?: 0
+                val startEpisode = when {
+                    resumeIndex >= 0 -> resumeIndex
+                    playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty() -> 0
+                    else -> -1
+                }
                 _state.update {
                     it.copy(
                         detailLoading = false,
@@ -206,8 +241,8 @@ class DetailViewModel : ViewModel() {
                             sourceName = sourceName,
                         ),
                         sources = playSources,
-                        sourceIndex = 0,
-                        episodeIndex = if (playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty()) 0 else -1,
+                        sourceIndex = resumeSource,
+                        episodeIndex = startEpisode,
                         tmdb = tmdbInfoFor(
                             sourceKey,
                             video.id.orEmpty().ifEmpty { vodId },
@@ -217,6 +252,7 @@ class DetailViewModel : ViewModel() {
                 }
                 // 有匹配时拉演员头像（播放器左下角头像条，PeekPro 取前 12 个）
                 _state.value.tmdb?.let { loadTmdbCast(it) }
+                checkFavorite()
                 _openingItem.value = null
                 onReady?.invoke()
                 // 进页面直接放第一集
@@ -277,39 +313,72 @@ class DetailViewModel : ViewModel() {
         }
     }
 
-    /** 快搜页签：按片名在当前站源里搜 */
-    fun quickSearch(keyword: String) {
+    /**
+     * 快搜：全站源并发搜索、按源分组（PeekPro _loadQuickSearchData：所有可搜索源，
+     * 首页当前源排最前），结果按返回顺序追加，源 chips 切换查看。
+     */
+    fun quickSearchMulti(keywordRaw: String?) {
         val info = _state.value.info ?: return
-        val word = keyword.trim().ifEmpty { info.name }
+        val word = (keywordRaw ?: info.name).trim()
         if (word.isEmpty()) return
-        if (_state.value.searchKeyword == word && _state.value.searchLoading) return
-        searchJob?.cancel()
-        _state.update { it.copy(searchKeyword = word, searchLoading = true, searchResults = emptyList(), searchMessage = "") }
-        searchJob = viewModelScope.launch {
-            try {
-                val source = SourceViewModel()
-                var xml = source.quickSearchResult.request {
-                    withContext(Dispatchers.IO) { source.getQuickSearch(info.sourceKey, word) }
-                }
-                if (xml?.movie?.videoList.isNullOrEmpty()) {
-                    // 部分站源不实现 quick=true，使用 core 的完整搜索回退。
-                    val full = source.detailFallbackSearchResult.request {
-                        withContext(Dispatchers.IO) { source.getDetailFallbackSearch(info.sourceKey, word, "") }
+        // 同关键词且已在搜/已有结果时不重复发（PeekPro _hasLoadedQuickSearch 标记）
+        val current = _state.value
+        if (word == current.quickKeyword && (current.quickSearching || current.quickResults.isNotEmpty())) return
+        val mySession = ++quickSession
+        quickJob?.cancel()
+        _state.update {
+            it.copy(
+                quickKeyword = word, quickSearching = true,
+                quickResults = emptyList(), quickSelected = 0,
+            )
+        }
+        quickJob = viewModelScope.launch {
+            val beans = runCatching {
+                ApiConfig.get().sourceBeanList.orEmpty().filter { it.isSearchable() }
+            }.getOrDefault(emptyList())
+            val ordered = beans.sortedByDescending { it.key == info.sourceKey }
+            coroutineScope {
+                ordered.map { bean ->
+                    launch {
+                        searchSemaphore.withPermit {
+                            val items = try {
+                                val source = SourceViewModel()
+                                val xml = source.detailFallbackSearchResult.request {
+                                    withContext(Dispatchers.IO) {
+                                        source.getDetailFallbackSearch(bean.key, word, "q$mySession")
+                                    }
+                                }
+                                xml?.movie?.videoList.orEmpty()
+                                    .filter { !it.id.isNullOrBlank() && it.tag != "folder" }
+                                    .distinctBy { it.id }
+                                    .map { video -> video.toVodItem(bean.key) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                            // 搜索页同款：先返回的先回填（当前站源的分组始终排最前）
+                            if (items.isNotEmpty() && mySession == quickSession) {
+                                _state.update { st ->
+                                    val entry = QuickSourceResult(bean.key, bean.name, items)
+                                    val list = st.quickResults.toMutableList()
+                                    if (bean.key == info.sourceKey) list.add(0, entry) else list.add(entry)
+                                    st.copy(quickResults = list)
+                                }
+                            }
+                        }
                     }
-                    xml = full ?: xml
-                }
-                val items = xml?.movie?.videoList.orEmpty()
-                    .filter { !it.id.isNullOrBlank() && it.tag != "folder" }
-                    .distinctBy { it.id }.map { video -> video.toVodItem(info.sourceKey) }
-                _state.update {
-                    it.copy(searchResults = items, searchLoading = false,
-                        searchMessage = if (xml == null) "搜索加载失败，请重试" else "")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _state.update { it.copy(searchLoading = false, searchMessage = "搜索加载失败，请重试") }
+                }.forEach { it.join() }
             }
+            if (mySession == quickSession) {
+                _state.update { it.copy(quickSearching = false) }
+            }
+        }
+    }
+
+    fun selectQuickSource(index: Int) {
+        if (index in _state.value.quickResults.indices) {
+            _state.update { it.copy(quickSelected = index) }
         }
     }
 
@@ -366,6 +435,7 @@ class DetailViewModel : ViewModel() {
         if (current.resolving) return
 
         _state.update { it.copy(episodeIndex = episodeIndex, resolving = true) }
+        saveHistory()
         playJob = viewModelScope.launch {
             val source = SourceViewModel()
             val result = source.playResult.request {
@@ -433,6 +503,64 @@ class DetailViewModel : ViewModel() {
 
     /** 站源名，详情页头部标签用 */
     fun sourceNameOf(key: String): String = ApiConfig.get().getSource(key)?.name.orEmpty()
+
+    // ---- 收藏 / 播放历史（TV 端 Room 逻辑：RoomDataManger） ----
+
+    private fun checkFavorite() {
+        val info = _state.value.info ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val favorited = RoomDataManger.isVodCollect(info.sourceKey, info.id)
+            if (_state.value.info?.id == info.id) {
+                _state.update { it.copy(isFavorite = favorited) }
+            }
+        }
+    }
+
+    fun toggleFavorite() {
+        val info = _state.value.info ?: return
+        val vodInfo = lastVodInfo ?: VodInfo().apply {
+            id = info.id
+            name = info.name
+            pic = info.pic
+            sourceKey = info.sourceKey
+        }
+        val wasFavorite = _state.value.isFavorite
+        // 先切状态再落库，Room 偶发慢时按钮也不卡
+        _state.update { it.copy(isFavorite = !wasFavorite) }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (wasFavorite) {
+                RoomDataManger.deleteVodCollect(info.sourceKey, vodInfo)
+            } else {
+                RoomDataManger.insertVodCollect(info.sourceKey, vodInfo)
+            }
+            if (_state.value.info?.id == info.id) {
+                _state.update { it.copy(isFavorite = RoomDataManger.isVodCollect(info.sourceKey, info.id)) }
+            }
+        }
+    }
+
+    /** 起播就写一条历史（TV DetailActivity autoPlay 同款 insertVodRecord） */
+    private fun saveHistory() {
+        val info = _state.value.info ?: return
+        val current = _state.value.currentSource ?: return
+        val vodInfo = lastVodInfo ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            vodInfo.playFlag = current.flag
+            vodInfo.playIndex = _state.value.episodeIndex.coerceAtLeast(0)
+            RoomDataManger.insertVodRecord(info.sourceKey, vodInfo)
+        }
+    }
+
+    /** 播放器进度回调：把进度回写进历史记录（PeekPro updateFavoriteProgress/addHistory 的进度部分） */
+    fun updateHistoryProgress(position: Long, duration: Long) {
+        val info = _state.value.info ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val vodInfo = RoomDataManger.getVodInfo(info.sourceKey, info.id) ?: return@launch
+            vodInfo.playPosition = position.coerceAtLeast(0L)
+            if (duration > 0) vodInfo.totalDuration = duration
+            RoomDataManger.insertVodRecord(info.sourceKey, vodInfo)
+        }
+    }
 
     private fun com.github.tvbox.osc.bean.Movie.Video.toVodItem(sourceKey: String) = VodItem(
         id = id.orEmpty(),

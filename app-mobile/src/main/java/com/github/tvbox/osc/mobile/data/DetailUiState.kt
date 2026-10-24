@@ -52,6 +52,13 @@ data class DetailTmdbInfo(
 /** 播放器左下角演员头像条的一枚头像（PeekPro _tmdbCastPreviewFuture 取前 12 个） */
 data class DetailTmdbCast(val id: Int, val name: String, val profilePath: String?)
 
+/** 快搜单站源结果（PeekPro QuickSearchSourceResult） */
+data class QuickSourceResult(
+    val sourceKey: String,
+    val sourceName: String,
+    val items: List<VodItem>,
+)
+
 /** 详情页状态 */
 data class DetailUiState(
     val phase: LoadPhase = LoadPhase.Loading,
@@ -78,6 +85,13 @@ data class DetailUiState(
     val tmdb: DetailTmdbInfo? = null,
     /** 有匹配时播放器左下角显示的演员头像条 */
     val tmdbCast: List<DetailTmdbCast> = emptyList(),
+    /** 已收藏（TV 端 RoomDataManger.isVodCollect） */
+    val isFavorite: Boolean = false,
+    /** 快搜：全站源并发结果按源分组（PeekPro _quickSearchState） */
+    val quickKeyword: String = "",
+    val quickSearching: Boolean = false,
+    val quickResults: List<QuickSourceResult> = emptyList(),
+    val quickSelected: Int = 0,
 ) {
     val currentSource: PlaySource? get() = sources.getOrNull(sourceIndex)
 

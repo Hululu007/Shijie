@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -41,7 +43,7 @@ import androidx.compose.ui.unit.sp
 /** 顶栏高度，不含状态栏 */
 val TopBarHeight = 56.dp
 
-/** 顶栏：接口入口 + 站源名 + 搜索，对应 mode_shell_pro 的 AppBar */
+/** 顶栏：接口入口 + 站源名 + 搜索/历史/收藏，对应 mode_shell_pro 的 AppBar actions */
 @Composable
 fun HomeTopBar(
     sourceName: String,
@@ -50,6 +52,8 @@ fun HomeTopBar(
     onLogoLongClick: () -> Unit,
     onTitleClick: () -> Unit,
     onSearch: () -> Unit,
+    onHistory: () -> Unit = {},
+    onFavorite: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -119,6 +123,7 @@ fun HomeTopBar(
                 modifier = Modifier.basicMarquee(velocity = 30.dp),
             )
         }
+        // PeekPro AppBar actions：搜索 / 历史 / 收藏（IconButton 样式）
         Icon(
             Icons.Rounded.Search,
             contentDescription = "搜索",
@@ -127,6 +132,25 @@ fun HomeTopBar(
                 .size(24.dp)
                 .clickable(onClick = onSearch),
         )
+        Spacer(Modifier.width(16.dp))
+        Icon(
+            Icons.Outlined.History,
+            contentDescription = "播放历史",
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(24.dp)
+                .clickable(onClick = onHistory),
+        )
+        Spacer(Modifier.width(16.dp))
+        Icon(
+            Icons.Outlined.FavoriteBorder,
+            contentDescription = "我的收藏",
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(24.dp)
+                .clickable(onClick = onFavorite),
+        )
+        Spacer(Modifier.width(4.dp))
     }
 }
 

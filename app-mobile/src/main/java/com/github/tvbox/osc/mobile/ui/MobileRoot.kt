@@ -105,7 +105,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, TmdbConfig, TmdbSourceMatch }
+private enum class Page { Tabs, Detail, ApiList, TmdbConfig, TmdbSourceMatch, Search, Favorite, History }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -155,6 +155,8 @@ fun MobileRoot() {
     val apiVm: ApiConfigViewModel = viewModel()
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
     val activeApiUrl by apiVm.activeUrl.collectAsStateWithLifecycle()
+    val searchVm: com.github.tvbox.osc.mobile.data.SearchViewModel = viewModel()
+    val libraryVm: com.github.tvbox.osc.mobile.data.LibraryViewModel = viewModel()
 
     LaunchedEffect(Unit) {
         if (activity != null) homeVm.load(activity)
@@ -209,6 +211,31 @@ fun MobileRoot() {
             },
             onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
         )
+    }
+
+    /** 收藏/历史点开：站源还在就走详情（TV CollectActivity 逻辑），源没了退回搜索 */
+    val openLibraryItem: (VodItem, String?, Int) -> Unit = { item, resumeFlag, resumeIndex ->
+        val sourceMissing = item.sourceKey.isNotEmpty() &&
+            com.github.tvbox.osc.api.ApiConfig.get().getSource(item.sourceKey) == null
+        if (sourceMissing) {
+            navForward = true
+            searchVm.onInput(item.name)
+            searchVm.search(item.name)
+            page = Page.Search
+        } else {
+            detailVm.open(
+                item,
+                detailVm.sourceNameOf(item.sourceKey),
+                onReady = {
+                    detailItem = item
+                    navForward = true
+                    page = Page.Detail
+                },
+                onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                resumeFlag = resumeFlag,
+                resumeIndex = resumeIndex,
+            )
+        }
     }
 
     val openTmdbDetail: (Int, Boolean, TmdbVodRef?) -> Unit = { tmdbId, isMovie, vodRef ->
@@ -288,7 +315,8 @@ fun MobileRoot() {
             tmdbPlotVisible -> tmdbPlotVisible = false
             tmdbStack.isNotEmpty() -> popTmdb()
             detailVm.cancelOpening() -> Unit
-            page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList -> {
+            page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
+                page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
             }
@@ -354,6 +382,20 @@ fun MobileRoot() {
                                 onLoadMore = homeVm::loadMore,
                                 onRefresh = homeVm::refresh,
                                 onSwitchSite = homeVm::switchSiteByKey,
+                                onSearch = {
+                                    // PeekPro 每次进搜索页都是新实例：清掉上一次的关键词，回到热搜视图
+                                    searchVm.clearInput()
+                                    navForward = true
+                                    page = Page.Search
+                                },
+                                onHistory = {
+                                    navForward = true
+                                    page = Page.History
+                                },
+                                onFavorite = {
+                                    navForward = true
+                                    page = Page.Favorite
+                                },
                             )
 
                             Tab.Channel -> Placeholder("频道页待实现")
@@ -422,7 +464,8 @@ fun MobileRoot() {
                     onToggleEpisodeLayout = detailVm::toggleEpisodeLayout,
                     onToggleSummary = detailVm::toggleSummary,
                     onLoadRecommend = detailVm::loadRecommend,
-                    onQuickSearch = detailVm::quickSearch,
+                    onQuickSearch = detailVm::quickSearchMulti,
+                    onQuickSelectSource = detailVm::selectQuickSource,
                     onOpenItem = openItem,
                     onOpenTmdbDetail = openTmdbDetail,
                     onOpenPersonSheet = { personId, name -> personSheet = personId to name },
@@ -430,6 +473,9 @@ fun MobileRoot() {
                         tmdbPlotPanel = Triple(tmdbId, isMovie, title)
                         tmdbPlotVisible = true
                     },
+                    isFavorite = detailState.isFavorite,
+                    onToggleFavorite = detailVm::toggleFavorite,
+                    onHistoryProgress = detailVm::updateHistoryProgress,
                 )
                 if (openingItem != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
@@ -466,6 +512,51 @@ fun MobileRoot() {
                     .background(MaterialTheme.colorScheme.background),
             ) {
                 TmdbSourceMatchScreen(onBack = { page = Page.TmdbConfig })
+            }
+
+            Page.Search -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                com.github.tvbox.osc.mobile.ui.search.SearchScreen(
+                    vm = searchVm,
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    onOpenItem = openItem,
+                )
+            }
+
+            Page.Favorite -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                com.github.tvbox.osc.mobile.ui.library.FavoriteScreen(
+                    vm = libraryVm,
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    onOpenItem = { openLibraryItem(it, null, -1) },
+                )
+            }
+
+            Page.History -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                com.github.tvbox.osc.mobile.ui.library.HistoryScreen(
+                    vm = libraryVm,
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    onOpenHistory = { item, flag, index -> openLibraryItem(item, flag, index) },
+                )
             }
         }
         }

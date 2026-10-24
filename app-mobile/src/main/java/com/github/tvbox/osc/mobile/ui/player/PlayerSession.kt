@@ -194,9 +194,13 @@ class PlayerSession(context: Context) {
     private var request: PlayRequest? = null
     private var resumePosition = 0L
 
+    /** 历史记录进度回写（详情页把进度存进 Room 的 VodRecord，见 DetailViewModel） */
+    var onHistoryProgress: ((position: Long, duration: Long) -> Unit)? = null
+
     private val progress = object : ProgressManager() {
         override fun saveProgress(url: String, progress: Long) {
             CacheManager.save(MD5.string2MD5(url), progress)
+            if (duration > 0) onHistoryProgress?.invoke(progress.coerceAtLeast(0L), duration)
         }
 
         override fun getSavedProgress(url: String): Long {

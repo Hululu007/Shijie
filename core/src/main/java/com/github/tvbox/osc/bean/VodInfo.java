@@ -47,6 +47,9 @@ public class VodInfo implements Serializable {
     public String playFlag = null;
     public int playIndex = 0;
     public String playNote = "";
+    // mobile 端历史记录进度（TV 端进度走 CacheManager，不读写这两个字段）
+    public long playPosition = 0;
+    public long totalDuration = 0;
     public String sourceKey;
     public String playerCfg = "";
     public boolean reverseSort = false;

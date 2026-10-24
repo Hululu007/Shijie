@@ -88,6 +88,9 @@ fun HomeScreen(
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onSwitchSite: (String) -> Unit,
+    onSearch: () -> Unit = {},
+    onHistory: () -> Unit = {},
+    onFavorite: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     var showSites by remember { mutableStateOf(false) }
@@ -119,7 +122,9 @@ fun HomeScreen(
                     onLogoClick = onOpenApi,
                     onLogoLongClick = onRefreshApi,
                     onTitleClick = { showSites = true },
-                    onSearch = {},
+                    onSearch = onSearch,
+                    onHistory = onHistory,
+                    onFavorite = onFavorite,
                 )
             }
         }

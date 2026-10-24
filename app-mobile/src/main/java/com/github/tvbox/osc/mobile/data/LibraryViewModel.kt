@@ -1,0 +1,164 @@
+package com.github.tvbox.osc.mobile.data
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.bean.VodInfo
+import com.github.tvbox.osc.cache.RoomDataManger
+import com.github.tvbox.osc.cache.VodCollect
+import com.github.tvbox.osc.cache.VodRecord
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** 收藏条目（TV 端 VodCollect 表） */
+data class FavoriteItem(
+    val rowId: Int,
+    val vodId: String,
+    val sourceKey: String,
+    val name: String,
+    val pic: String,
+    val updateTime: Long,
+    val sourceName: String?,
+) {
+    val vodItem: VodItem
+        get() = VodItem(
+            id = vodId,
+            name = name,
+            pic = pic,
+            note = "",
+            year = 0,
+            type = "",
+            area = "",
+            sourceKey = sourceKey,
+            tag = "",
+        )
+}
+
+/** 历史条目：VodInfo 全量在手（删除/续播定位都要用），time 取 VodRecord.updateTime */
+data class HistoryItem(
+    val vodInfo: VodInfo,
+    val updateTime: Long,
+    val sourceName: String?,
+) {
+    val hasProgress: Boolean
+        get() = vodInfo.playPosition > 0 && vodInfo.totalDuration > 0
+    val progressRatio: Float
+        get() = if (hasProgress) (vodInfo.playPosition.toFloat() / vodInfo.totalDuration).coerceIn(0f, 1f) else 0f
+    val episodeName: String?
+        get() = vodInfo.seriesMap?.get(vodInfo.playFlag)?.getOrNull(vodInfo.playIndex)?.name
+    val vodItem: VodItem
+        get() = VodItem(
+            id = vodInfo.id.orEmpty(),
+            name = vodInfo.name.orEmpty(),
+            pic = vodInfo.pic.orEmpty(),
+            note = vodInfo.note.orEmpty(),
+            year = vodInfo.year,
+            type = vodInfo.type.orEmpty(),
+            area = vodInfo.area.orEmpty(),
+            sourceKey = vodInfo.sourceKey.orEmpty(),
+            tag = "",
+        )
+}
+
+data class LibraryUiState(
+    val favorites: List<FavoriteItem> = emptyList(),
+    val history: List<HistoryItem> = emptyList(),
+    val favoritesLoading: Boolean = true,
+    val historyLoading: Boolean = true,
+)
+
+/** 收藏页/历史页：TV 端 Room 逻辑（RoomDataManger + 两个 DAO） */
+class LibraryViewModel : ViewModel() {
+
+    private val _state = MutableStateFlow(LibraryUiState())
+    val state: StateFlow<LibraryUiState> = _state.asStateFlow()
+
+    private val gson = Gson()
+
+    init {
+        loadFavorites()
+        loadHistory()
+    }
+
+    fun loadFavorites() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = RoomDataManger.getAllVodCollect()
+                .map { it.toItem() }
+                .sortedByDescending { it.updateTime }
+            _state.update { it.copy(favorites = list, favoritesLoading = false) }
+        }
+    }
+
+    fun loadHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val records = AppDataManagerHolder.dao.getAllVodRecords()
+            val list = records.mapNotNull { record ->
+                val info = parseVodInfo(record.dataJson) ?: return@mapNotNull null
+                if (info.name.isNullOrBlank()) return@mapNotNull null
+                info.sourceKey = record.sourceKey
+                HistoryItem(
+                    vodInfo = info,
+                    updateTime = record.updateTime,
+                    sourceName = ApiConfig.get().getSource(record.sourceKey)?.name,
+                )
+            }
+            _state.update { it.copy(history = list, historyLoading = false) }
+        }
+    }
+
+    fun deleteFavorite(item: FavoriteItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            RoomDataManger.deleteVodCollect(item.rowId)
+            _state.update { s -> s.copy(favorites = s.favorites.filterNot { it.rowId == item.rowId }) }
+        }
+    }
+
+    fun clearFavorites() {
+        viewModelScope.launch(Dispatchers.IO) {
+            RoomDataManger.deleteVodCollectAll()
+            _state.update { it.copy(favorites = emptyList()) }
+        }
+    }
+
+    fun deleteHistory(item: HistoryItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            RoomDataManger.deleteVodRecord(item.vodInfo.sourceKey.orEmpty(), item.vodInfo)
+            _state.update { s -> s.copy(history = s.history.filterNot { it.vodInfo.id == item.vodInfo.id }) }
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            RoomDataManger.deleteVodRecordAll()
+            _state.update { it.copy(history = emptyList()) }
+        }
+    }
+
+    private fun parseVodInfo(json: String?): VodInfo? = runCatching {
+        json?.takeIf { it.isNotBlank() }?.let { gson.fromJson<VodInfo>(it, object : TypeToken<VodInfo>() {}.type) }
+    }.getOrNull()
+
+    private fun VodCollect.toItem() = FavoriteItem(
+        rowId = id,
+        vodId = vodId.orEmpty(),
+        sourceKey = sourceKey.orEmpty(),
+        name = name.orEmpty(),
+        pic = pic.orEmpty(),
+        updateTime = updateTime,
+        sourceName = ApiConfig.get().getSource(sourceKey)?.name,
+    )
+}
+
+/** 历史页直接读全部 VodRecord（要 updateTime，RoomDataManger 的返回值不带） */
+private object AppDataManagerHolder {
+    val dao get() = com.github.tvbox.osc.data.AppDataManager.get().getVodRecordDao()
+}
+
+private fun com.github.tvbox.osc.cache.VodRecordDao.getAllVodRecords(): List<VodRecord> =
+    getAll(Int.MAX_VALUE).orEmpty()
