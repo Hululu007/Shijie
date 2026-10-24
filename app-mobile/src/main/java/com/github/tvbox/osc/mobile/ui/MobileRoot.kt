@@ -210,6 +210,7 @@ fun MobileRoot() {
                 }
                 DetailScreen(
                     state = detailState,
+                    showKey = detailItem?.let { "${it.sourceKey}#${it.id}" }.orEmpty(),
                     onBack = { page = Page.Tabs },
                     onRetry = detailVm::retry,
                     onSelectSource = detailVm::selectSource,
@@ -314,13 +315,13 @@ private fun BottomNavBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 40.dp, end = 40.dp, bottom = 14.dp)
-            .height(60.dp)
+            .padding(start = 32.dp, end = 32.dp, bottom = 10.dp)
+            .height(52.dp)
             .shadow(
-                elevation = 20.dp,
+                elevation = 16.dp,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.14f),
-                spotColor = Color.Black.copy(alpha = 0.24f),
+                ambientColor = Color.Black.copy(alpha = 0.12f),
+                spotColor = Color.Black.copy(alpha = 0.2f),
             ),
     ) {
         Box(
@@ -351,9 +352,9 @@ private fun BottomNavBar(
                             imageVector = if (selected) entry.activeIcon else entry.icon,
                             contentDescription = entry.label,
                             tint = tint,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             text = entry.label,
                             fontSize = 10.sp,

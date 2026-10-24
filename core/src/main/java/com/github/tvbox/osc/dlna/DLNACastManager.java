@@ -26,6 +26,7 @@ import org.fourthline.cling.registry.Registry;
 import org.fourthline.cling.support.avtransport.callback.Play;
 import org.fourthline.cling.support.avtransport.callback.Seek;
 import org.fourthline.cling.support.avtransport.callback.SetAVTransportURI;
+import org.fourthline.cling.support.avtransport.callback.Stop;
 import org.fourthline.cling.support.model.SeekMode;
 
 import java.util.ArrayList;
@@ -169,6 +170,27 @@ public class DLNACastManager extends DefaultRegistryListener implements ServiceC
         }
         LOG.i("dlna-cast start device=" + device.getName() + ", id=" + device.getId() + ", url=" + video.getUrl());
         control.execute(uriAction(control, service, video, callback));
+    }
+
+    /** 停止指定设备上的播放（断开投屏） */
+    public void stop(final CastDevice device, final CastCallback callback) {
+        ControlPoint control = upnpService == null ? null : upnpService.getControlPoint();
+        RemoteService service = findAVTransport(device);
+        if (control == null || service == null) {
+            postFail(callback, "设备离线");
+            return;
+        }
+        control.execute(new Stop(service) {
+            @Override
+            public void success(ActionInvocation invocation) {
+                postSuccess(callback);
+            }
+
+            @Override
+            public void failure(ActionInvocation invocation, UpnpResponse operation, String defaultMsg) {
+                postFail(callback, defaultMsg);
+            }
+        });
     }
 
     private RemoteService findAVTransport(CastDevice device) {

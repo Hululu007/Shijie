@@ -3,25 +3,38 @@ package com.github.tvbox.osc.mobile.ui.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,13 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.github.tvbox.osc.util.DanmuHelper
 import androidx.compose.ui.unit.sp
-import com.github.tvbox.osc.bean.DanmuSearchResult
+import androidx.compose.foundation.text.KeyboardOptions
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.player.TrackInfoBean
+import com.github.tvbox.osc.util.DanmuHelper
 import com.github.tvbox.osc.util.PlayerHelper
 import xyz.doikki.videoplayer.player.VideoView
 
@@ -48,15 +64,19 @@ enum class PlayerSheet {
     Audio,
     VideoTrack,
     Subtitle,
+    Url,
+    Cast,
     DanmakuSearch,
     DanmakuSettings,
+    DanmakuDelay,
     Scale,
     Engine,
     Episodes,
     Settings,
 }
 
-private val SpeedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+/** PeekPro 默认档位 */
+private val SpeedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
 
 private val ScaleOptions = listOf(
     VideoView.SCREEN_SCALE_DEFAULT,
@@ -72,9 +92,13 @@ internal fun PlayerSheets(
     sheet: PlayerSheet,
     session: PlayerSession,
     fullscreen: Boolean,
+    sources: List<PlaySource>,
+    sourceIndex: Int,
     episodes: List<Pair<Int, Episode>>,
     episodeIndex: Int,
+    onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
+    showKey: String = "",
     onToggleFullscreen: () -> Unit,
     onToggleLock: () -> Unit,
     onToggleOrientation: () -> Unit,
@@ -84,14 +108,21 @@ internal fun PlayerSheets(
     when (sheet) {
         PlayerSheet.None -> Unit
 
-        PlayerSheet.Speed -> Popover(Alignment.BottomEnd, (-92).dp, onDismiss) {
-            SpeedOptions.forEach { value ->
-                PopoverRow(formatSpeedLabel(value), selected = value == session.speed) {
-                    session.updateSpeed(value)
-                    onDismiss()
-                }
-            }
-        }
+        PlayerSheet.Speed -> ProMenuPopover(
+            alignment = Alignment.BottomEnd,
+            offsetY = (-84).dp,
+            onDismiss = onDismiss,
+            items = SpeedOptions.map { value ->
+                ProOption(
+                    title = formatSpeedLabel(value),
+                    selected = kotlin.math.abs(session.speed - value) < 0.001f,
+                    onClick = {
+                        session.updateSpeed(value)
+                        onDismiss()
+                    },
+                )
+            },
+        )
 
         PlayerSheet.Audio -> TrackPopover(
             tracks = session.tracks(TrackKind.Audio),
@@ -112,114 +143,93 @@ internal fun PlayerSheets(
             subtitle = if (session.subtitleOn) "已开启" else "已关闭",
             onDismiss = onDismiss,
         ) {
-            PanelRow(title = "关闭字幕", selected = !session.subtitleOn) {
-                session.showSubtitle(false)
-                onDismiss()
-            }
+            SubtitleSheetContent(session = session, onDismiss = onDismiss)
+        }
+
+        PlayerSheet.Url -> PlayerPanel("播放地址", onDismiss = onDismiss) {
+            PanelInfo("影片", session.title)
             PanelDivider()
-            val tracks = session.tracks(TrackKind.Subtitle)
-            if (tracks.isEmpty()) {
-                Text(
-                    text = "这个视频没有内挂字幕",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                )
-            } else {
-                tracks.forEachIndexed { index, track ->
-                    PanelRow(title = track.label(), selected = track.selected && session.subtitleOn) {
-                        session.showSubtitle(true)
-                        session.selectTrack(TrackKind.Subtitle, track)
-                        onDismiss()
-                    }
-                    if (index != tracks.lastIndex) PanelDivider()
-                }
+            PanelInfo("地址", session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty())
+            val headers = session.requestHeaders()
+            if (headers.isNotEmpty()) {
+                PanelDivider()
+                PanelInfo("请求头", "${headers.size} 项")
+                headers.forEach { (key, value) -> PanelInfo(key, value) }
             }
-            PanelSection("字号")
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(18 to "小", 24 to "中", 30 to "大").forEach { (size, label) ->
-                    PanelChip(label, selected = false) { session.setSubtitleTextSize(size) }
-                }
-            }
-            PanelSection("位置")
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(0 to "低", 1 to "中", 2 to "高").forEach { (level, label) ->
-                    PanelChip(label, session.subtitlePosition == level) { session.applySubtitlePosition(level) }
-                }
-            }
-            PanelSection("样式")
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(0 to "白", 1 to "黄", 2 to "粉").forEach { (style, label) ->
-                    PanelChip(label, session.subtitleColor == style) { session.applySubtitleColor(style) }
-                }
-                PanelChip("描边", session.subtitleStroke) { session.toggleSubtitleStroke() }
-            }
-            PanelSection("时间轴")
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(-1000 to "-1s", -500 to "-0.5s", 500 to "+0.5s", 1000 to "+1s")
-                    .forEach { (ms, label) -> PanelChip(label, selected = false) { session.shiftSubtitle(ms.toLong()) } }
-            }
+        }
+
+        PlayerSheet.Cast -> PlayerPanel("投屏", onDismiss = onDismiss) {
+            CastSheet(session = session)
         }
 
         PlayerSheet.DanmakuSearch -> PlayerPanel(
             title = "弹幕搜索",
-            subtitle = if (session.danmakuOn) "已开启" else "弹幕未开启",
+            scrollable = false,
             onDismiss = onDismiss,
         ) {
-            DanmakuSearchPanel(session = session, onDismiss = onDismiss)
+            DanmakuSearchSheet(session = session, showKey = showKey, onDismiss = onDismiss)
         }
 
-        PlayerSheet.DanmakuSettings -> PlayerPanel(
-            title = "弹幕设置",
-            subtitle = "显示与样式",
+        PlayerSheet.DanmakuSettings -> PlayerPanel("弹幕设置", onDismiss = onDismiss) {
+            DanmakuSettingsContent(session = session)
+        }
+
+        PlayerSheet.DanmakuDelay -> PlayerPanel("弹幕时延", onDismiss = onDismiss) {
+            DanmakuDelayContent(session = session, onDismiss = onDismiss)
+        }
+
+        PlayerSheet.Scale -> ProMenuPopover(
+            alignment = Alignment.BottomEnd,
+            offsetY = (-84).dp,
             onDismiss = onDismiss,
-        ) {
-            DanmakuSettingsPanel(session = session)
-        }
-        PlayerSheet.Scale -> Popover(Alignment.BottomEnd, (-92).dp, onDismiss) {
-            ScaleOptions.forEach { value ->
-                PopoverRow(PlayerHelper.getScaleName(value), selected = value == session.scale) {
-                    session.updateScale(value)
-                    onDismiss()
-                }
-            }
-        }
+            items = ScaleOptions.map { value ->
+                ProOption(
+                    title = PlayerHelper.getScaleName(value),
+                    selected = session.scale == value,
+                    onClick = {
+                        session.updateScale(value)
+                        onDismiss()
+                    },
+                )
+            },
+        )
 
-        PlayerSheet.Engine -> Popover(Alignment.TopEnd, 60.dp, onDismiss) {
-            val engines = PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 }.toList()
-            engines.forEach { (type, name) ->
-                PopoverRow(name, selected = session.engine == type) {
-                    session.updateEngine(type)
-                    onDismiss()
-                }
-            }
+        PlayerSheet.Engine -> {
+            // 头部按钮正下方展开：避开状态栏 + 标题两行
+            val statusTop = androidx.compose.foundation.layout.WindowInsets.statusBars
+                .asPaddingValues().calculateTopPadding()
+            ProMenuPopover(
+                alignment = Alignment.TopEnd,
+                offsetY = statusTop + 100.dp,
+                onDismiss = onDismiss,
+                items = PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 }.toList()
+                    .map { (type, name) ->
+                        ProOption(
+                            title = name,
+                            selected = session.engine == type,
+                            onClick = {
+                                session.updateEngine(type)
+                                onDismiss()
+                            },
+                            icon = if (type == 1) Icons.Rounded.SmartDisplay else Icons.Rounded.SurroundSound,
+                        )
+                    },
+            )
         }
 
         PlayerSheet.Episodes -> PlayerPanel(
-            title = "选集",
-            subtitle = "共 ${episodes.size} 集",
+            title = null,
+            scrollable = false,
             onDismiss = onDismiss,
         ) {
-            EpisodeGrid(episodes = episodes, current = episodeIndex) {
-                onSelectEpisode(it)
-                onDismiss()
-            }
+            EpisodePanel(
+                sources = sources,
+                sourceIndex = sourceIndex,
+                episodeIndex = episodeIndex,
+                onSelectSource = onSelectSource,
+                onPickEpisode = onSelectEpisode,
+                onDismiss = onDismiss,
+            )
         }
 
         PlayerSheet.Settings -> PlayerSettingsPanel(
@@ -261,105 +271,52 @@ private fun TrackPopover(
     }
 }
 
+/** 字幕面板内容（沿用旧结构） */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DanmakuSearchPanel(session: PlayerSession, onDismiss: () -> Unit) {
-    var keyword by remember { mutableStateOf(session.title.substringBefore(" · ").trim()) }
-    var episode by remember { mutableStateOf(session.episodeTitle.trim()) }
-    var results by remember { mutableStateOf<List<DanmuSearchResult>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    val scheme = MaterialTheme.colorScheme
-
-    Text(
-        text = "接口：${session.danmakuApiLabel()}",
-        fontSize = 11.sp,
-        color = scheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 6.dp),
-    )
-    OutlinedTextField(
-        value = keyword,
-        onValueChange = { keyword = it },
-        singleLine = true,
-        label = { Text("片名", fontSize = 12.sp) },
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-    )
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
-        value = episode,
-        onValueChange = { episode = it },
-        singleLine = true,
-        label = { Text("集数（可空）", fontSize = 12.sp) },
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-    )
-    Spacer(Modifier.height(10.dp))
-    PanelRow(
-        title = if (searching) "搜索中…" else "搜索",
-        detail = if (results.isNotEmpty()) "${results.size} 条" else null,
-    ) {
-        searching = true
-        searched = true
-        error = ""
-        session.searchDanmaku(keyword, episode) { list, err ->
-            results = list
-            error = err
-            searching = false
-        }
-    }
-    if (searching) {
-        Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CircularProgressIndicator(
-                color = scheme.primary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.width(14.dp).height(14.dp),
-            )
-        }
-    }
-    if (error.isNotBlank()) {
-        Text(
-            text = "失败：$error",
-            fontSize = 12.sp,
-            color = scheme.error,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        )
-    }
-    if (results.isEmpty() && searched && !searching && error.isBlank()) {
-        Text(
-            text = "这个片名在内置库里没有，换个名字或补上集数再试",
-            fontSize = 12.sp,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-        )
-    }
-    results.forEach { item ->
-        PanelDivider()
-        PanelRow(title = item.name, detail = if (item.isBuiltIn) "内置" else null) {
-            session.useDanmaku(item)
-            onDismiss()
-        }
-    }
-}
-@Composable
-private fun DanmakuSettingsPanel(session: PlayerSession) {
-    PanelRow("弹幕开关", detail = if (session.danmakuOn) "开" else "关", selected = session.danmakuOn) {
-        session.toggleDanmaku()
+private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) {
+    PanelRow(title = "关闭字幕", selected = !session.subtitleOn) {
+        session.showSubtitle(false)
+        onDismiss()
     }
     PanelDivider()
-    PanelSection("显示")
+    val tracks = session.tracks(TrackKind.Subtitle)
+    if (tracks.isEmpty()) {
+        Text(
+            text = "这个视频没有内挂字幕",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+        )
+    } else {
+        tracks.forEachIndexed { index, track ->
+            PanelRow(title = track.label(), selected = track.selected && session.subtitleOn) {
+                session.showSubtitle(true)
+                session.selectTrack(TrackKind.Subtitle, track)
+                onDismiss()
+            }
+            if (index != tracks.lastIndex) PanelDivider()
+        }
+    }
+    PanelSection("字号")
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PanelChip("行数 ${session.danmakuLines}", selected = false) { session.cycleDanmakuLines() }
-        PanelChip("字号 ${(session.danmakuScale * 100).toInt()}%", selected = false) { session.cycleDanmakuScale() }
-        PanelChip("速度 ${session.danmakuSpeed}", selected = false) { session.cycleDanmakuSpeed() }
-        PanelChip("透明 ${(session.danmakuAlpha * 100).toInt()}%", selected = false) { session.cycleDanmakuAlpha() }
+        listOf(18 to "小", 24 to "中", 30 to "大").forEach { (size, label) ->
+            PanelChip(label, selected = false) { session.setSubtitleTextSize(size) }
+        }
+    }
+    PanelSection("位置")
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(0 to "低", 1 to "中", 2 to "高").forEach { (level, label) ->
+            PanelChip(label, session.subtitlePosition == level) { session.applySubtitlePosition(level) }
+        }
     }
     PanelSection("样式")
     FlowRow(
@@ -367,58 +324,326 @@ private fun DanmakuSettingsPanel(session: PlayerSession) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PanelChip("描边 ${session.danmakuStroke}", selected = false) { session.cycleDanmakuStroke() }
-        PanelChip("间距 ${session.danmakuMargin}", selected = false) { session.cycleDanmakuMargin() }
-        PanelChip("随机色", DanmuHelper.useRandomColor()) {
-            DanmuHelper.setRandomColor(!DanmuHelper.useRandomColor())
-            session.refreshDanmakuSettings()
+        listOf(0 to "白", 1 to "黄", 2 to "粉").forEach { (style, label) ->
+            PanelChip(label, session.subtitleColor == style) { session.applySubtitleColor(style) }
         }
+        PanelChip("描边", session.subtitleStroke) { session.toggleSubtitleStroke() }
     }
-    Text(
-        text = "改动立即生效；引擎是 master.flame，行高/字重/静态时长这类原生参数暂不支持",
-        fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
-    )
-}
-@Composable
-private fun EpisodeGrid(episodes: List<Pair<Int, Episode>>, current: Int, onPick: (Int) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val rows = ((episodes.size + 3) / 4).coerceIn(1, 6)
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
-        modifier = Modifier.height((rows * 48).dp),
+    PanelSection("时间轴")
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(episodes, key = { it.first }) { (index, episode) ->
-            val selected = index == current
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        if (selected) scheme.primary.copy(alpha = 0.12f)
-                        else scheme.surfaceVariant.copy(alpha = 0.4f),
-                    )
-                    .border(
-                        1.dp,
-                        if (selected) scheme.primary.copy(alpha = 0.5f) else Color.Transparent,
-                        RoundedCornerShape(8.dp),
-                    )
-                    .clickable { onPick(index) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = episode.name,
-                    fontSize = 12.sp,
-                    color = if (selected) scheme.primary else scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        listOf(-1000 to "-1s", -500 to "-0.5s", 500 to "+0.5s", 1000 to "+1s")
+            .forEach { (ms, label) -> PanelChip(label, selected = false) { session.shiftSubtitle(ms.toLong()) } }
+    }
+}
+
+/** 弹幕设置：开关 + 带重置的滑条（对应 PeekPro _showSetDanmaku），拖动实时预览、松手持久化 */
+@Composable
+private fun DanmakuSettingsContent(session: PlayerSession) {
+    val scheme = MaterialTheme.colorScheme
+    var randomColor by remember { mutableStateOf(DanmuHelper.useRandomColor()) }
+    // 拖动期间的全部当前值：任何一根滑条变化都用整组值做引擎预览
+    var lines by remember { mutableStateOf(DanmuHelper.getMaxLine()) }
+    var scale by remember { mutableStateOf(DanmuHelper.getSizeScale()) }
+    var speed by remember { mutableStateOf(DanmuHelper.getSpeed()) }
+    var alpha by remember { mutableStateOf(DanmuHelper.getAlpha()) }
+    var stroke by remember { mutableStateOf(DanmuHelper.getStroke()) }
+
+    fun preview() = session.previewDanmakuSettings(lines, scale, speed, alpha, stroke)
+    fun commit() = session.commitDanmakuSettings(lines, scale, speed, alpha, stroke)
+
+    Column {
+        Text(
+            text = "拖动实时生效，松手保存",
+            fontSize = 11.sp,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
+        )
+        ProSwitchRow(
+            title = "随机彩色",
+            checked = randomColor,
+        ) { value ->
+            randomColor = value
+            DanmuHelper.setRandomColor(value)
+            session.refreshDanmakuSettings()
+        }
+
+        ProSettingSlider(
+            label = "显示行数",
+            value = lines.toFloat(),
+            range = 1f..10f,
+            valueLabel = "$lines 行",
+            onReset = {
+                lines = 6
+                preview()
+                commit()
+            },
+            onChange = {
+                lines = it.toInt()
+                preview()
+            },
+            onCommit = { commit() },
+        )
+
+        ProSettingSlider(
+            label = "字体大小",
+            value = scale,
+            range = 0.5f..2f,
+            valueLabel = "${(scale * 100).toInt()}%",
+            onReset = {
+                scale = 1f
+                preview()
+                commit()
+            },
+            onChange = {
+                scale = it
+                preview()
+            },
+            onCommit = { commit() },
+        )
+
+        ProSettingSlider(
+            label = "弹幕速度",
+            value = speed,
+            range = 0.5f..2.5f,
+            valueLabel = "${(speed * 100).toInt()}%",
+            onReset = {
+                speed = 1f
+                preview()
+                commit()
+            },
+            onChange = {
+                speed = it
+                preview()
+            },
+            onCommit = { commit() },
+        )
+
+        ProSettingSlider(
+            label = "不透明度",
+            value = alpha,
+            range = 0.1f..1f,
+            valueLabel = "${(alpha * 100).toInt()}%",
+            onReset = {
+                alpha = 1f
+                preview()
+                commit()
+            },
+            onChange = {
+                alpha = it
+                preview()
+            },
+            onCommit = { commit() },
+        )
+
+        ProSettingSlider(
+            label = "弹幕描边",
+            value = stroke.toFloat(),
+            range = 0f..7f,
+            valueLabel = stroke.toString(),
+            onReset = {
+                stroke = 0
+                preview()
+                commit()
+            },
+            onChange = {
+                stroke = it.toInt()
+                preview()
+            },
+            onCommit = { commit() },
+        )
+
+        Text(
+            text = "引擎是 master.flame，行高/字重/渐变色这类原生参数暂不支持",
+            fontSize = 11.sp,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+        )
+    }
+}
+
+/** 弹幕时延：提前/延后 + 分钟/秒微调 + 快捷档（对应 PeekPro t4_danmaku_delay_sheet） */
+@Composable
+private fun DanmakuDelayContent(session: PlayerSession, onDismiss: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val initial = session.danmakuOffsetMs
+    var ahead by remember { mutableStateOf(initial >= 0) }
+    var minutes by remember { mutableStateOf((kotlin.math.abs(initial) / 60_000L).toInt()) }
+    var seconds by remember {
+        mutableStateOf(String.format("%.1f", (kotlin.math.abs(initial) % 60_000L) / 1000f))
+    }
+
+    fun currentOffsetMs(): Long {
+        val total = (minutes.coerceIn(0, 120) * 60_000L) + ((seconds.toFloatOrNull() ?: 0f) * 1000).toLong()
+        return (if (ahead) total else -total).coerceIn(-7_200_000L, 7_200_000L)
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = "可以直接按分钟和秒调整整体弹幕时间，正值提前，负值延后。",
+            fontSize = 12.sp,
+            color = scheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+        // 当前值卡
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.surfaceContainerHighest)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = session.formatDanmakuOffset(currentOffsetMs()),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "支持 0 到 120 分钟，秒数精确到 0.1 秒",
+                fontSize = 12.sp,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = ahead,
+                onClick = { ahead = true },
+                shape = SegmentedButtonDefaults.itemShape(0, 2),
+            ) { Text("提前", fontSize = 13.sp) }
+            SegmentedButton(
+                selected = !ahead,
+                onClick = { ahead = false },
+                shape = SegmentedButtonDefaults.itemShape(1, 2),
+            ) { Text("延后", fontSize = 13.sp) }
+        }
+        Spacer(Modifier.height(12.dp))
+        DelayAdjustCard(
+            title = "分钟",
+            subtitle = "可以直接输入自定义分钟数",
+            valueLabel = "$minutes 分钟",
+            onMinus = { if (minutes > 0) minutes-- },
+            onPlus = { if (minutes < 120) minutes++ },
+        ) { value -> minutes = (value.toIntOrNull() ?: 0).coerceIn(0, 120) }
+        Spacer(Modifier.height(12.dp))
+        DelayAdjustCard(
+            title = "秒",
+            subtitle = "可以直接输入自定义秒数",
+            valueLabel = "$seconds 秒",
+            onMinus = {
+                val current = ((seconds.toFloatOrNull() ?: 0f) - 0.1f).coerceAtLeast(0f)
+                seconds = String.format("%.1f", current)
+            },
+            onPlus = {
+                val current = ((seconds.toFloatOrNull() ?: 0f) + 0.1f).coerceAtMost(59.9f)
+                seconds = String.format("%.1f", current)
+            },
+        ) { value ->
+            seconds = String.format("%.1f", (value.toFloatOrNull() ?: 0f).coerceIn(0f, 59.9f))
+        }
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                "延后1分" to -60_000L,
+                "延后10秒" to -10_000L,
+                "重置" to 0L,
+                "提前10秒" to 10_000L,
+                "提前1分" to 60_000L,
+            ).forEach { (label, offset) ->
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.secondaryContainer)
+                        .clickable {
+                            if (offset == 0L) {
+                                ahead = true
+                                minutes = 0
+                                seconds = "0.0"
+                            } else {
+                                ahead = offset > 0
+                                minutes = (kotlin.math.abs(offset) / 60_000L).toInt()
+                                seconds = String.format("%.1f", (kotlin.math.abs(offset) % 60_000L) / 1000f)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(label, fontSize = 13.sp, color = scheme.onSecondaryContainer)
+                }
             }
         }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                Text("取消", fontSize = 13.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Button(
+                onClick = {
+                    session.setDanmakuOffset(currentOffsetMs())
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("确认", fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+/** 分钟/秒微调卡：标题 + 当前值 + 加减钮 + 数字输入框 */
+@Composable
+private fun DelayAdjustCard(
+    title: String,
+    subtitle: String,
+    valueLabel: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    onInput: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(valueLabel, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = onMinus, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = "减少", modifier = Modifier.size(22.dp))
+            }
+            IconButton(onClick = onPlus, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.AddCircleOutline, contentDescription = "增加", modifier = Modifier.size(22.dp))
+            }
+        }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { value ->
+                text = value
+                onInput(value)
+            },
+            singleLine = true,
+            placeholder = { Text(if (title == "分钟") "输入分钟数" else "输入秒数，可带小数", fontSize = 13.sp) },
+            suffix = { Text(if (title == "分钟") "分" else "秒", fontSize = 13.sp) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

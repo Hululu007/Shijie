@@ -120,7 +120,8 @@ internal fun PlayerSettingsPanel(
                 PanelChip("进度", session.osdProgress) { session.setOsd(progress = !session.osdProgress) }
                 PanelChip("标题", session.osdTitle) { session.setOsd(title = !session.osdTitle) }
                 PanelChip("字号 ${session.osdFontSize}", selected = false) {
-                    val next = if (session.osdFontSize >= 18) 10 else session.osdFontSize + 2
+                    // PeekPro 范围 8-24，+2 循环
+                    val next = if (session.osdFontSize >= 24) 8 else session.osdFontSize + 2
                     session.updateOsdFontSize(next)
                 }
             }

@@ -1,0 +1,283 @@
+package com.github.tvbox.osc.mobile.ui.player
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+
+/**
+ * PeekPro pro 控件的小面板组件。
+ *
+ * ProMenuPopover：贴着触发按钮的最小弹出菜单（倍速/画面/切换播放器这类单项选择），
+ * 深色 0xF014171B、圆角 18，一行一项，克制到只装得下内容本身。
+ * ProSettingRow/ProSettingSlider：弹幕设置面板的开关行和滑条行。
+ */
+
+/** 菜单选中蓝 */
+internal val ProSelectedBlue = Color(0xFF8EC5FF)
+
+/**
+ * 最小弹出菜单：不占满屏、不带遮罩，点空白处关闭。
+ * 对应 PeekPro 播放器头部 PopupMenu 的观感（深色圆角 18）。
+ * 横屏全屏屏高只有 360dp：菜单限高可滚动（修从顶部溢出），
+ * 选项多且屏够宽时排两列，避免一列竖条顶出屏幕。
+ */
+@Composable
+internal fun ProMenuPopover(
+    alignment: Alignment,
+    offsetY: Dp,
+    items: List<ProOption>,
+    onDismiss: () -> Unit,
+) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val screenH = configuration.screenHeightDp.dp
+    val screenW = configuration.screenWidthDp.dp
+    // 菜单底边留 offsetY 的空间，顶上再留 24dp，超出的部分内部滚动
+    val maxMenuH = (screenH - 140.dp).coerceAtLeast(160.dp)
+    val twoColumns = items.size > 5 && screenW >= 420.dp
+
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = MutableInteractionSource(),
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+        Column(
+            Modifier
+                .align(alignment)
+                .offset(y = offsetY)
+                .padding(horizontal = 12.dp)
+                .widthIn(min = 148.dp, max = 240.dp)
+                .heightIn(max = maxMenuH)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xF014171B))
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
+        ) {
+            if (twoColumns) {
+                items.chunked(2).forEach { rowItems ->
+                    Row(Modifier.fillMaxWidth()) {
+                        rowItems.forEach { item ->
+                            ProMenuCell(item, modifier = Modifier.weight(1f))
+                        }
+                        repeat(2 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+                items.forEach { item -> ProMenuCell(item) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProMenuCell(item: ProOption, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clickable { item.onClick() }
+            .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item.icon?.let { icon ->
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (item.selected) ProSelectedBlue else Color(0xC2FFFFFF),
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = item.title,
+            color = if (item.selected) ProSelectedBlue else Color.White,
+            fontSize = 13.sp,
+            fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (item.selected) {
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = ProSelectedBlue,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** 菜单项：icon 可空（倍速/画面这类纯文字选项不配图标） */
+internal data class ProOption(
+    val title: String,
+    val selected: Boolean,
+    val onClick: () -> Unit,
+    val icon: ImageVector? = null,
+)
+
+/** 设置面板里的开关行（对应 PeekPro SetSwitchItem） */
+@Composable
+internal fun ProSwitchRow(
+    title: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 14.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+            ),
+        )
+    }
+}
+
+/**
+ * 设置面板里的滑条行：标签（含当前值）+ 重置，下面是粗轨道滑条。
+ * trackHeight 10、滑块半径 6，对应 PeekPro 弹幕设置面板的 SliderTheme。
+ * 拖动全程连续无档位吸附（丝滑），onChange 实时预览，onCommit 松手/点按才提交。
+ */
+@Composable
+internal fun ProSettingSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueLabel: String,
+    onReset: () -> Unit,
+    onChange: (Float) -> Unit,
+    onCommit: (Float) -> Unit = {},
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "$label $valueLabel",
+                color = scheme.onSurface,
+                fontSize = 14.sp,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onReset,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.height(28.dp),
+            ) {
+                Text("重置", color = scheme.primary, fontSize = 12.sp)
+            }
+        }
+        val fraction = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
+                .height(36.dp)
+                .pointerInput(range) {
+                    detectTapGestures { offset ->
+                        val v = fractionToValue(offset.x / size.width, range)
+                        onChange(v)
+                        onCommit(v)
+                    }
+                }
+                .pointerInput(range) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            onChange(fractionToValue(offset.x / size.width, range))
+                        },
+                        onDragEnd = { onCommit(value) },
+                        onDragCancel = { },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            onChange(fractionToValue(change.position.x / size.width, range))
+                        },
+                    )
+                },
+        ) {
+            val centerY = size.height / 2f
+            val track = 10.dp.toPx()
+            val radius = 6.dp.toPx()
+            drawLine(
+                color = scheme.inverseOnSurface,
+                start = Offset(0f, centerY),
+                end = Offset(size.width, centerY),
+                strokeWidth = track,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = scheme.primary,
+                start = Offset(0f, centerY),
+                end = Offset(size.width * fraction, centerY),
+                strokeWidth = track,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = scheme.primary,
+                radius = radius,
+                center = Offset((size.width * fraction).coerceIn(radius, size.width - radius), centerY),
+            )
+        }
+    }
+}
+
+private fun fractionToValue(fraction: Float, range: ClosedFloatingPointRange<Float>): Float {
+    val f = fraction.coerceIn(0f, 1f)
+    return range.start + f * (range.endInclusive - range.start)
+}

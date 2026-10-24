@@ -8,7 +8,10 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.github.tvbox.osc.mobile.ui.player.DmOffIcon
+import com.github.tvbox.osc.mobile.ui.player.DmOnIcon
 import com.github.tvbox.osc.mobile.ui.player.PlayerHost
+import com.github.tvbox.osc.mobile.ui.player.PlayerSheet
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -28,8 +31,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,6 +56,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Source
@@ -99,6 +108,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -122,6 +132,7 @@ private val DetailTabs = listOf("简介", "追更", "剧评", "推荐", "快搜"
 @Composable
 fun DetailScreen(
     state: DetailUiState,
+    showKey: String,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onSelectSource: (Int) -> Unit,
@@ -139,12 +150,21 @@ fun DetailScreen(
     var tab by remember { mutableIntStateOf(0) }
     var posterOpen by remember { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
+    // 画中画：进出由播放器回调，pip 中整页只留视频
+    var pip by remember { mutableStateOf(false) }
+    // 播放器弹层：提升到这里，详情页 bar 的弹幕搜索按钮也能打开
+    var playerSheet by remember { mutableStateOf(PlayerSheet.None) }
     // 0 跟随画面，1 强制横屏，2 强制竖屏
     var forceOrientation by remember { mutableIntStateOf(0) }
 
     val session = remember(context) { PlayerSession(context) }
     LaunchedEffect(state.inlinePlay) {
         state.inlinePlay?.let { session.play(it) }
+    }
+    // 换剧（不同 sourceKey/id 的详情页）：立刻停掉上一部的播放与弹幕，
+    // 避免新剧起播前 16:9 区域还在放旧剧
+    LaunchedEffect(showKey) {
+        session.stopForSwitch()
     }
     DisposableEffect(Unit) {
         onDispose { session.release() }
@@ -198,16 +218,22 @@ fun DetailScreen(
         }
     }
 
+    // 状态栏高度：PeekPro 详情页外层用 0 高 AppBar 承接状态栏，视频从状态栏下方开始
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     Box(Modifier.fillMaxSize().background(scheme.background)) {
-        Column(Modifier.fillMaxSize()) {
-            // 播放器浮在上面，这里只占出 16:9 的位置
-            Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-            DetailTabRow(
-                selected = tab,
-                onSelect = { tab = it },
-                onStar = { Toast.makeText(context, "收藏还没做", Toast.LENGTH_SHORT).show() },
-                onDanmaku = { Toast.makeText(context, "弹幕在播放器控件里", Toast.LENGTH_SHORT).show() },
-            )
+        if (!pip) {
+            Column(Modifier.fillMaxSize()) {
+                // 状态栏留白 + 播放器占位（16:9）
+                Spacer(Modifier.fillMaxWidth().height(statusTop))
+                Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                DetailTabRow(
+                    selected = tab,
+                    onSelect = { tab = it },
+                    danmakuOn = session.danmakuOn,
+                    onToggleDanmaku = { session.toggleDanmaku() },
+                    onDanmakuSearch = { playerSheet = PlayerSheet.DanmakuSearch },
+                )
 
             Box(Modifier.weight(1f)) {
                 when (state.phase) {
@@ -255,14 +281,17 @@ fun DetailScreen(
                     }
                 }
             }
+            }
         }
 
         PlayerHost(
             session = session,
-            fullscreen = fullscreen,
+            fullscreen = fullscreen || pip,
             poster = state.info?.pic.orEmpty(),
             resolving = state.resolving,
             canPlay = state.currentSource?.episodes.orEmpty().isNotEmpty(),
+            sources = state.sources,
+            sourceIndex = state.sourceIndex,
             episodes = state.visibleEpisodes,
             episodeIndex = state.episodeIndex,
             episodeName = state.currentEpisode?.name.orEmpty(),
@@ -286,20 +315,29 @@ fun DetailScreen(
                     android.content.res.Configuration.ORIENTATION_PORTRAIT
                 forceOrientation = if (portrait) 1 else 2
             },
+            onSelectSource = onSelectSource,
             onSelectEpisode = { index -> onPlay(index) },
-            modifier = if (fullscreen) {
+            onPipChanged = { pip = it },
+            sheet = playerSheet,
+            onOpenSheet = { playerSheet = it },
+            showKey = showKey,
+            modifier = if (fullscreen || pip) {
                 Modifier.fillMaxSize().zIndex(2f)
             } else {
-                Modifier.fillMaxWidth().aspectRatio(16f / 9f).align(Alignment.TopCenter)
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .align(Alignment.TopCenter)
+                    .offset(y = statusTop)
             },
         )
     }
 
-    if (state.summaryExpanded) {
+    if (state.summaryExpanded && !pip) {
         state.info?.let { IntroDetailSheet(it, state.detailLoading, onToggleSummary) }
     }
 
-    if (posterOpen) {
+    if (posterOpen && !pip) {
         Dialog(
             onDismissRequest = { posterOpen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -555,16 +593,18 @@ private fun DetailTabRow(
     modifier: Modifier = Modifier,
     selected: Int,
     onSelect: (Int) -> Unit,
-    onStar: () -> Unit,
-    onDanmaku: () -> Unit,
+    danmakuOn: Boolean,
+    onToggleDanmaku: () -> Unit,
+    onDanmakuSearch: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier
             .fillMaxWidth()
+            .height(44.dp)
             .background(scheme.background)
             .padding(start = 12.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             items(DetailTabs.size) { index ->
@@ -572,53 +612,55 @@ private fun DetailTabRow(
                 Column(
                     Modifier
                         .testTag("detailTab$index")
-                        .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) })
-                        .padding(top = 10.dp),
+                        .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) }),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Layout(content = {
+                    // PeekPro：文字在 36dp 行内居中，指示条贴 bar 底部（距底 4dp）
+                    Box(Modifier.height(36.dp), contentAlignment = Alignment.Center) {
+                        // 两状态同字重：这台设备粗体 CJK 字形的垂直度量与常规体不同，
+                        // 行高裁剪也压不平，唯有同字重才能保证基线一致；选中靠颜色+指示条区分
                         Text(
                             text = DetailTabs[index],
-                            fontSize = if (isSelected) 17.sp else 15.sp,
-                            lineHeight = 22.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = FontWeight.SemiBold,
                             color = if (isSelected) scheme.onSurface else scheme.onSurfaceVariant,
                         )
-                    }) { measurables, constraints ->
-                        val text = measurables.single().measure(constraints.copy(minHeight = 0))
-                        // 所有字号共用同一条基线；文字变大只向上长，指示条位置固定。
-                        val baseline = 19.sp.roundToPx()
-                        layout(text.width, 24.sp.roundToPx(), mapOf(FirstBaseline to baseline)) {
-                            text.placeRelative(0, baseline - text[FirstBaseline])
-                        }
                     }
-                    Spacer(Modifier.height(6.dp))
                     Box(
                         Modifier
+                            .padding(bottom = 4.dp)
                             .width(18.dp)
-                            .height(3.dp)
+                            .height(2.dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(if (isSelected) scheme.primary else Color.Transparent),
                     )
                 }
             }
         }
-        IconButton(onClick = onDanmaku) {
-            Icon(
-                Icons.Rounded.Subtitles,
-                contentDescription = "弹幕",
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        IconButton(onClick = onStar) {
-            Icon(
-                Icons.Rounded.Star,
-                contentDescription = "收藏",
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(21.dp),
-            )
+        // PeekPro 详情页 bar：弹幕搜索在左，弹幕开关在右（dm_on/dm_off 字体图标）。
+        // 图标中心对齐页签文字中心（36dp 行），而不是整个 44dp bar
+        Box(Modifier.height(36.dp)) {
+            Row(
+                Modifier.fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onDanmakuSearch, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Rounded.ManageSearch,
+                        contentDescription = "弹幕搜索",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                IconButton(onClick = onToggleDanmaku, modifier = Modifier.size(36.dp)) {
+                    if (danmakuOn) {
+                        DmOnIcon(iconSize = 22.dp, tint = scheme.primary, label = "关闭弹幕")
+                    } else {
+                        DmOffIcon(iconSize = 22.dp, tint = scheme.onSurfaceVariant, label = "开启弹幕")
+                    }
+                }
+            }
         }
     }
 }
@@ -802,12 +844,12 @@ private fun SourceSelector(
     Column(modifier) {
         Text(
             text = "播放源",
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             color = scheme.onSurface,
         )
-        Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Spacer(Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(sources.size) { index ->
                 val source = sources[index]
                 val isSelected = index == selected
@@ -822,7 +864,7 @@ private fun SourceSelector(
                             shape = RoundedCornerShape(16.dp),
                         )
                         .clickable { onSelect(index) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -928,7 +970,7 @@ private fun EpisodeHeader(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("合集", fontSize = 15.sp, color = scheme.onSurface)
+        Text("合集", fontSize = 14.sp, color = scheme.onSurface)
         Spacer(Modifier.width(8.dp))
         Text(
             text = if (current != null) "正在播放：${current.name}" else "请选择集数",
@@ -1004,7 +1046,7 @@ private fun EpisodeCell(
     ) {
         Text(
             text = episode.name.ifBlank { "第${index + 1}集" },
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) scheme.primary else scheme.onSurface,
             maxLines = 1,

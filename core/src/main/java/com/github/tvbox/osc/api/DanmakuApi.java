@@ -217,6 +217,31 @@ public class DanmakuApi {
         OkHttp.cancel(TAG);
     }
 
+    /** 内置 LogVar 弹幕服务的根地址，移动端弹幕搜索面板用 */
+    public static String getBuiltinDanmakuBaseUrl() {
+        return normalizeBaseUrl(BUILTIN_API);
+    }
+
+    /** 用户自定义的 LogVar 型弹幕服务根地址；占位符/搜索型接口返回空 */
+    public static String getCustomDanmakuBaseUrl() {
+        String custom = Hawk.get(HawkConfig.DANMU_API, "");
+        String url = TextUtils.isEmpty(custom) ? ApiConfig.get().getDanmaku().trim() : custom.trim();
+        if (TextUtils.isEmpty(url) || hasPlaceholder(url) || isDanmakuSearchApi(url)) return "";
+        return normalizeBaseUrl(url);
+    }
+
+    /** 同步 GET，返回响应体；失败抛 IOException，由调用方在 IO 线程处理 */
+    public static String httpGetString(String url) throws IOException {
+        Call call = OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), url, TAG);
+        Response response = call.execute();
+        try {
+            if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
+            return response.body() == null ? "" : response.body().string();
+        } finally {
+            response.close();
+        }
+    }
+
     private static void searchBuiltinList(String apiUrl, String name, SearchListCallback callback, int seq) {
         String baseUrl = normalizeBaseUrl(apiUrl);
         String searchUrl = baseUrl + "/api/v2/search/episodes?anime=" + encode(Trans.t2s(name == null ? "" : name));

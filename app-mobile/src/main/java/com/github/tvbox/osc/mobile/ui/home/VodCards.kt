@@ -168,7 +168,7 @@ fun PosterCard(
         Spacer(Modifier.height(6.dp))
         Text(
             text = item.name,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = scheme.onSurface,
             maxLines = 1,

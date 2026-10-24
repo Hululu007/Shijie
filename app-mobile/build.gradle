@@ -104,6 +104,9 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
+            // debug 独立包名，和正式包共存，上机验证不用卸载正式版
+            applicationIdSuffix '.debug'
+            versionNameSuffix '.debug'
         }
         release {
             minifyEnabled true

@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
@@ -35,6 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,12 +76,19 @@ fun CategoryBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
+    // 切页回来组合重建时直接就位（无动画）；选分类时把选中 chip 滚到行中央（PeekPro 同款）
+    var firstLayout by remember { mutableStateOf(true) }
 
     LaunchedEffect(selectedTypeId, classes.size) {
         val index = classes.indexOfFirst { it.id == selectedTypeId }
         if (index < 0) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
-        listState.animateScrollToItem(index)
+        if (firstLayout) {
+            firstLayout = false
+            listState.scrollToItem(index)
+        } else {
+            centerLazyItem(listState, index, animate = true)
+        }
     }
 
     Row(
@@ -192,6 +206,10 @@ private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text = name,
             fontSize = 15.sp,
+            // 裁掉 CJK 字体上下边距：文字视觉大小和右侧 20dp 图标成 PeekPro 的比例
+            style = androidx.compose.ui.text.TextStyle(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
             maxLines = 1,
@@ -208,4 +226,17 @@ fun styleIcon(style: ListDisplayStyle): ImageVector = when (style) {
     ListDisplayStyle.List2 -> Icons.Rounded.ViewAgenda
     ListDisplayStyle.TextList -> Icons.AutoMirrored.Rounded.FormatListBulleted
     ListDisplayStyle.Card -> Icons.Rounded.CropLandscape
+}
+
+/** 把 index 项滚到视口中央（PeekPro ensureVisible alignment 0.5 的等价物） */
+internal suspend fun centerLazyItem(listState: androidx.compose.foundation.lazy.LazyListState, index: Int, animate: Boolean) {
+    val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+    val viewport = listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
+    if (info != null && viewport > 0) {
+        val delta = (info.offset + info.size / 2f) - viewport / 2f
+        if (kotlin.math.abs(delta) < 1f) return
+        if (animate) listState.animateScrollBy(delta) else listState.scrollBy(delta)
+    } else {
+        if (animate) listState.animateScrollToItem(index) else listState.scrollToItem(index)
+    }
 }

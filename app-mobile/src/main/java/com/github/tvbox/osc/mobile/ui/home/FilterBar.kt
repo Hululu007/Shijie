@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,11 +39,14 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -80,6 +84,21 @@ fun FilterBar(
         LazyColumn(Modifier.height((44 * visibleRows).dp)) {
             items(groups, key = { it.key }) { group ->
                 val canExpand = group.options.size > EXPAND_OPTION_THRESHOLD
+                val rowState = rememberLazyListState()
+                val selectedValue = selected[group.key].orEmpty()
+                // 面板选完/点 chip 后把选中项滚到行中央（PeekPro 同款）
+                var rowInit by remember { mutableStateOf(true) }
+                LaunchedEffect(selectedValue, group.options.size) {
+                    val index = group.options.indexOfFirst { it.value == selectedValue }
+                    if (index < 0) return@LaunchedEffect
+                    snapshotFlow { rowState.layoutInfo.totalItemsCount }.first { it > 0 }
+                    if (rowInit) {
+                        rowInit = false
+                        centerLazyItem(rowState, index, animate = false)
+                    } else {
+                        centerLazyItem(rowState, index, animate = true)
+                    }
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -92,6 +111,7 @@ fun FilterBar(
                             .fillMaxHeight(),
                     ) {
                         LazyRow(
+                            state = rowState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(end = if (canExpand) 40.dp else 0.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -200,6 +220,9 @@ private fun FilterChip(name: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text = name,
             fontSize = 13.sp,
+            style = androidx.compose.ui.text.TextStyle(
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
             maxLines = 1,
@@ -328,7 +351,7 @@ private fun FilterOptionCell(
             color = if (selected) scheme.primary else scheme.onSurface,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }

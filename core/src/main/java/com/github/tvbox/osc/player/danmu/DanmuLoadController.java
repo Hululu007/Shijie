@@ -79,6 +79,25 @@ public class DanmuLoadController {
         }
     }
 
+    /**
+     * 移动端滑条拖动时的实时预览：参数直推引擎，不读 Hawk、不落盘、不重载。
+     * 与 applySettings 的区别仅在于参数来源，绘制逻辑完全一致。
+     */
+    public void applyLiveSettings(int maxLine, float speed, float alpha, float scale, int stroke, int margin) {
+        if (danmuView == null || danmakuContext == null) return;
+        HashMap<Integer, Integer> maxLines = new HashMap<>();
+        maxLines.put(BaseDanmaku.TYPE_FIX_TOP, maxLine);
+        maxLines.put(BaseDanmaku.TYPE_SCROLL_RL, maxLine);
+        maxLines.put(BaseDanmaku.TYPE_SCROLL_LR, maxLine);
+        maxLines.put(BaseDanmaku.TYPE_FIX_BOTTOM, maxLine);
+        danmakuContext.setMaximumLines(maxLines)
+                .setScrollSpeedFactor(speed)
+                .setDanmakuTransparency(alpha)
+                .setScaleTextSize(scale);
+        danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, stroke)
+                .setDanmakuMargin(margin);
+    }
+
     public void check(String danmu) {
         check(danmu, "", "");
     }

@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ui.player
 
 import android.content.Context
 import android.os.Handler
+import android.widget.Toast
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
@@ -28,6 +29,7 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.MD5
 import com.github.tvbox.osc.util.PlayerHelper
 import com.orhanobut.hawk.Hawk
+import kotlin.math.abs
 import master.flame.danmaku.ui.widget.DanmakuView
 import org.json.JSONObject
 import xyz.doikki.videoplayer.player.ProgressManager
@@ -64,7 +66,11 @@ class PlayerSession(context: Context) {
     private val ticker = object : Runnable {
         override fun run() {
             syncProgress()
-            if (playing) main.postDelayed(this, 400)
+            // 会话还在（未结束/未出错）就持续轮询，不依赖 playing，防止状态卡死
+            val alive = playState != VideoView.STATE_IDLE &&
+                playState != VideoView.STATE_ERROR &&
+                playState != VideoView.STATE_PLAYBACK_COMPLETED
+            if (alive) main.postDelayed(this, 400)
         }
     }
 
@@ -150,7 +156,7 @@ class PlayerSession(context: Context) {
         private set
     var osdTitle by mutableStateOf(Hawk.get<Boolean>("mobile_osd_title", true))
         private set
-    var osdFontSize by mutableIntStateOf(Hawk.get<Int>("mobile_osd_font", 14))
+    var osdFontSize by mutableIntStateOf(Hawk.get<Int>("mobile_osd_font", 12))
         private set
     /** 0 总是显示，1 仅非全屏，2 总是隐藏 */
     var bottomProgress by mutableIntStateOf(Hawk.get<Int>("mobile_btm_progress", 0))
@@ -158,9 +164,6 @@ class PlayerSession(context: Context) {
     private var sleepTask: Runnable = Runnable { }
     private var introApplied = false
     private var outroStopped = false
-    /** 弹幕解析提示，几秒后自动清空 */
-    var danmakuToast by mutableStateOf("")
-        private set
 
     /** 播完一集，交给页面决定下一集 */
     var onCompleted: (() -> Unit)? = null
@@ -211,7 +214,10 @@ class PlayerSession(context: Context) {
 
             override fun onPlayStateChanged(state: Int) {
                 playState = state
-                playing = state == VideoView.STATE_PLAYING
+                // doikki 的 Exo 封装在 seek 完成后只发 BUFFERED 不再发 PLAYING，
+                // 这里用底层真实状态兜底，否则拖动快进后播放按钮会永远停在暂停
+                playing = state == VideoView.STATE_PLAYING ||
+                    (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
                 when (state) {
                     VideoView.STATE_PREPARED -> {
                         duration = videoView.duration.coerceAtLeast(0L)
@@ -227,7 +233,12 @@ class PlayerSession(context: Context) {
                     VideoView.STATE_PLAYBACK_COMPLETED ->
                         if (repeat == RepeatMode.One) videoView.replay(true) else onCompleted?.invoke()
                 }
-                if (playing) main.post(ticker) else main.removeCallbacks(ticker)
+                // ticker 只要会话还活着就一直跑，任何状态失同步 400ms 内自愈
+                main.removeCallbacks(ticker)
+                val alive = state != VideoView.STATE_IDLE &&
+                    state != VideoView.STATE_ERROR &&
+                    state != VideoView.STATE_PLAYBACK_COMPLETED
+                if (alive) main.post(ticker)
             }
         })
     }
@@ -238,12 +249,18 @@ class PlayerSession(context: Context) {
         title = request.title
         message = ""
         PlayerHelper.updateCfg(videoView, JSONObject(), engine)
+        // doikki 的 start() 在已播放状态只会继续旧流，setUrl 不会触发重新 prepare；
+        // 切集/换线路必须先释放回 IDLE，start() 才会走 startPlay() 用新地址起播
+        if (videoView.currentPlayState != VideoView.STATE_IDLE) {
+            videoView.release()
+        }
         videoView.setScreenScaleType(scale)
         videoView.setSpeed(speed)
         videoView.setProgressKey(MD5.string2MD5(request.url))
         videoView.setUrl(request.url, request.headers)
         videoView.start()
-        danmuController?.check(request.danmaku, request.title, "")
+        danmuController?.check(applyDanmakuOffset(request.danmaku), request.title, "")
+        autoMatchDanmaku(request)
         danmakuOn = DanmuHelper.isOpen()
         introApplied = false
         outroStopped = false
@@ -262,7 +279,8 @@ class PlayerSession(context: Context) {
     }
 
     fun seekTo(ms: Long) {
-        val target = ms.coerceIn(0L, duration.coerceAtLeast(0L))
+        // 时长还没拿到时不要钳位，否则会被压回 0
+        val target = if (duration > 0) ms.coerceIn(0L, duration) else ms
         videoView.seekTo(target)
         position = target
     }
@@ -387,6 +405,18 @@ class PlayerSession(context: Context) {
     fun requestHeaders(): List<Pair<String, String>> =
         request?.headers?.map { it.key to it.value }.orEmpty()
 
+    /** 投屏用的当前视频（地址 + 标题 + 请求头 + 进度） */
+    fun castVideo(): com.github.tvbox.osc.dlna.CastVideo? {
+        val req = request ?: return null
+        if (req.url.isBlank()) return null
+        return com.github.tvbox.osc.dlna.CastVideo(
+            req.url,
+            req.title,
+            HashMap(req.headers),
+            videoView.currentPosition,
+        )
+    }
+
     /** 字幕时间轴偏移，正数延后 */
     fun shiftSubtitle(deltaMs: Long) {
         subtitleDelay = (subtitleDelay + deltaMs).coerceIn(-10_000L, 10_000L)
@@ -397,7 +427,7 @@ class PlayerSession(context: Context) {
         val next = if (DanmuHelper.getMaxLine() >= 6) 1 else DanmuHelper.getMaxLine() + 1
         DanmuHelper.setMaxLine(next)
         danmakuLines = next
-        danmuController?.applySettings(true)
+        danmuController?.applySettings(false)
     }
 
     fun cycleDanmakuScale() {
@@ -405,7 +435,7 @@ class PlayerSession(context: Context) {
         val next = steps.firstOrNull { it > DanmuHelper.getSizeScale() + 0.01f } ?: steps.first()
         DanmuHelper.setSizeScale(next)
         danmakuScale = next
-        danmuController?.applySettings(true)
+        danmuController?.applySettings(false)
     }
 
     fun cycleDanmakuSpeed() {
@@ -413,10 +443,10 @@ class PlayerSession(context: Context) {
         val next = steps.firstOrNull { it > DanmuHelper.getSpeed() + 0.01f } ?: steps.first()
         DanmuHelper.setSpeed(next)
         danmakuSpeed = next
-        danmuController?.applySettings(true)
+        danmuController?.applySettings(false)
     }
 
-    /** 外部改完 DanmuHelper 后重新应用 */
+    /** 外部改完 DanmuHelper 后实时应用到引擎（不重载弹幕） */
     fun refreshDanmakuSettings() {
         danmakuLines = DanmuHelper.getMaxLine()
         danmakuScale = DanmuHelper.getSizeScale()
@@ -424,7 +454,34 @@ class PlayerSession(context: Context) {
         danmakuAlpha = DanmuHelper.getAlpha()
         danmakuStroke = DanmuHelper.getStroke()
         danmakuMargin = DanmuHelper.getMargin()
-        danmuController?.applySettings(true)
+        danmuController?.applySettings(false)
+    }
+
+    /**
+     * 弹幕设置滑条拖动中的实时预览：参数直推引擎，不落盘、不重载。
+     * margin 面板里没有滑条，保持当前值。
+     */
+    fun previewDanmakuSettings(lines: Int, scale: Float, speed: Float, alpha: Float, stroke: Int) {
+        danmuController?.applyLiveSettings(lines, speed, alpha, scale, stroke, DanmuHelper.getMargin())
+        danmakuLines = lines
+        danmakuScale = scale
+        danmakuSpeed = speed
+        danmakuAlpha = alpha
+        danmakuStroke = stroke
+    }
+
+    /** 松手提交：这才写 Hawk 持久化；引擎值已实时生效，无需再应用 */
+    fun commitDanmakuSettings(lines: Int, scale: Float, speed: Float, alpha: Float, stroke: Int) {
+        DanmuHelper.setMaxLine(lines)
+        DanmuHelper.setSizeScale(scale)
+        DanmuHelper.setSpeed(speed)
+        DanmuHelper.setAlpha(alpha)
+        DanmuHelper.setStroke(stroke)
+        danmakuLines = lines
+        danmakuScale = scale
+        danmakuSpeed = speed
+        danmakuAlpha = alpha
+        danmakuStroke = stroke
     }
 
     fun cycleDanmakuStroke() {
@@ -432,7 +489,7 @@ class PlayerSession(context: Context) {
         val next = steps.firstOrNull { it > DanmuHelper.getStroke() } ?: steps.first()
         DanmuHelper.setStroke(next)
         danmakuStroke = next
-        danmuController?.applySettings(true)
+        danmuController?.applySettings(false)
     }
 
     fun cycleDanmakuMargin() {
@@ -440,7 +497,7 @@ class PlayerSession(context: Context) {
         val next = steps.firstOrNull { it > DanmuHelper.getMargin() } ?: steps.first()
         DanmuHelper.setMargin(next)
         danmakuMargin = next
-        danmuController?.applySettings(true)
+        danmuController?.applySettings(false)
     }
 
     fun cycleDanmakuAlpha() {
@@ -448,7 +505,7 @@ class PlayerSession(context: Context) {
         val next = steps.firstOrNull { it > DanmuHelper.getAlpha() + 0.01f } ?: steps.first()
         DanmuHelper.setAlpha(next)
         danmakuAlpha = next
-        danmuController?.applySettings(true)
+        danmuController?.applySettings(false)
     }
 
     fun toggleDanmaku(): Boolean {
@@ -510,18 +567,119 @@ class PlayerSession(context: Context) {
         })
     }
 
-    /** 底部“通过 xx · 解析到 N 条弹幕”提示 */
+    /**
+     * 弹幕搜索面板：直接喂一整段弹幕 XML。
+     * 记下原文，弹幕时延改变时在 XML 层平移时间再重挂，不碰弹幕引擎。
+     */
+    fun loadDanmakuXml(xml: String, source: String) {
+        if (xml.isBlank()) {
+            message = "未找到有效弹幕"
+            return
+        }
+        request?.danmaku = xml
+        danmuController?.check(applyDanmakuOffset(xml), title, "")
+        danmakuOn = true
+        DanmuHelper.setOpen(true)
+        notifyDanmaku(source)
+    }
+
+    /** 弹幕时延，毫秒；正值提前，负值延后 */
+    var danmakuOffsetMs by mutableLongStateOf(Hawk.get<Long>("mobile_danmaku_offset", 0L))
+        private set
+
+    fun setDanmakuOffset(ms: Long) {
+        danmakuOffsetMs = ms.coerceIn(-7_200_000L, 7_200_000L)
+        Hawk.put("mobile_danmaku_offset", danmakuOffsetMs)
+        request?.danmaku?.let { xml ->
+            if (xml.isNotBlank() && !xml.startsWith("http")) {
+                danmuController?.check(applyDanmakuOffset(xml), title, "")
+            }
+        }
+        message = if (danmakuOffsetMs == 0L) "弹幕时延已重置" else "弹幕时延：${formatDanmakuOffset(danmakuOffsetMs)}"
+    }
+
+    /** 正值提前 = 每条弹幕的出现时间往前挪 */
+    private fun applyDanmakuOffset(xml: String): String {
+        val offset = danmakuOffsetMs
+        if (offset == 0L || !xml.contains("<d ")) return xml
+        val shift = -offset / 1000.0
+        return Regex("""<d p="([0-9.]+),""").replace(xml) { match ->
+            val time = (match.groupValues[1].toDoubleOrNull() ?: 0.0).plus(shift).coerceAtLeast(0.0)
+            """<d p="${"%.3f".format(time)},"""
+        }
+    }
+
+    /** "提前 1分30秒" 一类的短标签，时延按钮和提示共用 */
+    fun formatDanmakuOffset(ms: Long): String {
+        if (ms == 0L) return "无"
+        val ahead = ms > 0
+        val total = (abs(ms) / 1000L)
+        val minutes = total / 60
+        val seconds = total % 60
+        val label = buildString {
+            if (minutes > 0) append("${minutes}分")
+            if (seconds > 0 || minutes == 0L) append("${seconds}秒")
+        }
+        return if (ahead) "提前 $label" else "延后 $label"
+    }
+
+    /**
+     * 接口没带弹幕时，用弹幕接口按剧名+集数自动匹配（TV 端 searchDanmu 同款：
+     * 内置/自定义弹幕接口，episodes→anime 多级回退），匹配到就自动挂上。
+     */
+    private fun autoMatchDanmaku(request: PlayRequest) {
+        if (request.danmaku.isNotBlank() || !DanmakuApi.canSearch()) return
+        val showName = request.title.substringBefore(" · ").trim()
+        val episodeName = request.title.substringAfter(" · ", "").trim()
+        if (showName.isBlank()) return
+        val captured = request
+        DanmakuApi.search(showName, episodeName, object : DanmakuApi.SearchCallback {
+            override fun onFound(url: String) {
+                // 还在播这一集才挂，防止快速切集后旧匹配回来
+                if (request !== captured || this@PlayerSession.request !== captured) return
+                useAutoMatchedDanmaku(url, "自动匹配")
+            }
+
+            override fun onNotFound() = Unit
+        })
+    }
+
+    /** 自动匹配到的弹幕（http 地址或 xml 均可，Parser 都支持） */
+    fun useAutoMatchedDanmaku(danmu: String, source: String) {
+        if (danmu.isBlank()) return
+        request?.danmaku = danmu
+        danmuController?.check(applyDanmakuOffset(danmu), title, "")
+        danmakuOn = true
+        DanmuHelper.setOpen(true)
+        notifyDanmaku(source)
+    }
+
+    /** 弹幕加载成功提示：系统 Toast（原来自定义 pill 挡画面） */
     fun notifyDanmaku(source: String) {
         main.postDelayed({
             val count = danmuController?.lastDanmakuCount ?: 0
             if (count <= 0) return@postDelayed
-            danmakuToast = if (source.isBlank()) "解析到 $count 条弹幕" else "通过 $source · 解析到 $count 条弹幕"
-            main.postDelayed({ danmakuToast = "" }, 5000)
+            val text = if (source.isBlank()) "解析到 $count 条弹幕" else "通过 $source · 解析到 $count 条弹幕"
+            Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
         }, 600)
     }
 
     fun clearMessage() {
         message = ""
+    }
+
+    /**
+     * 换剧时立刻停掉上一部的播放和弹幕。
+     * 不停的话旧剧会一直播到新剧解析完成起播，用户会看到旧剧画面残留。
+     */
+    fun stopForSwitch() {
+        videoView.release()
+        danmuController?.reset()
+        hasDanmaku = false
+        position = 0L
+        duration = 0L
+        buffered = 0
+        tcpSpeed = 0L
     }
 
     fun release() {
@@ -683,7 +841,7 @@ class PlayerSession(context: Context) {
         if (active == boostActive) return
         boostActive = active
         videoView.setSpeed(if (active) longPressSpeed else speed)
-        if (active) message = "${longPressSpeed}x 快进中"
+        message = if (active) "${longPressSpeed}x 快进中" else ""
     }
 
     fun setOsd(time: Boolean? = null, speed: Boolean? = null, progress: Boolean? = null, title: Boolean? = null) {
@@ -694,7 +852,7 @@ class PlayerSession(context: Context) {
     }
 
     fun updateOsdFontSize(size: Int) {
-        osdFontSize = size.coerceIn(10, 26)
+        osdFontSize = size.coerceIn(8, 24)
         Hawk.put("mobile_osd_font", osdFontSize)
     }
 
@@ -725,18 +883,23 @@ class PlayerSession(context: Context) {
         tcpSpeed = videoView.tcpSpeed.coerceAtLeast(0L)
         duration = videoView.duration.coerceAtLeast(0L)
         position = videoView.currentPosition.coerceAtLeast(0L)
-        // 片头：起播后跳过去
-        if (!introApplied && skipIntro > 0 && position > 300 && duration > 0) {
-            introApplied = true
-            videoView.seekTo(skipIntro * 1000L)
+        // 片头：起播后跳过去；已经播过片头位置就不再回跳（中途才设置片头时不拉回）
+        if (!introApplied && skipIntro > 0 && duration > 0) {
+            if (position >= skipIntro * 1000L + 500) {
+                introApplied = true
+            } else if (position > 300) {
+                introApplied = true
+                videoView.seekTo(skipIntro * 1000L)
+            }
         }
-        // 片尾：进区间就停住
+        // 片尾：进区间停住，有下一集交给页面续播（跳过片尾）
         if (skipOutro > 0 && !outroStopped && duration > 0 &&
             position >= duration - skipOutro * 1000L
         ) {
             outroStopped = true
             videoView.pause()
             message = "已到片尾"
+            onCompleted?.invoke()
         }
         buffered = videoView.bufferedPercentage
         playing = videoView.isPlaying

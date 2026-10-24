@@ -1,12 +1,16 @@
 package com.github.tvbox.osc.mobile.ui.player
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
+import android.os.SystemClock
+import android.util.Rational
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +18,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -25,10 +31,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -40,25 +50,36 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.AvTimer
 import androidx.compose.material.icons.rounded.BrightnessHigh
-import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PictureInPicture
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.SouthEast
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -79,17 +100,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.util.PlayerHelper
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -98,26 +123,26 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.VideoView
 
-private const val HIDE_DELAY = 4000L
+/** PeekPro pro 控件显隐节奏：3 秒 */
+private const val HIDE_DELAY = 3000L
 
-private val InkPrimary = Color.White.copy(alpha = 0.92f)
-private val CircleScrim = Color(0x33000000)
-private val PillActiveStart = Color(0xA64FA7FF)
-private val PillActiveEnd = Color(0x885A8BFF)
-private val GlassFill = Color.White.copy(alpha = 0.10f)
-private val GlassLine = Color.White.copy(alpha = 0.16f)
+private val IconShadow = Color(0x80000000)
+private val ScrimBlack = Color(0x33000000)
+private val ActiveBlueStart = Color(0xA64FA7FF)
+private val ActiveBlueEnd = Color(0x885A8BFF)
+private val ActiveIconTint = Color(0xFFBFE2FF)
 
 /** 手势期间显示的提示 */
 internal data class GestureHud(val icon: ImageVector, val label: String, val progress: Float)
 
 /**
- * 播放器宿主：内嵌和全屏共用同一个 [PlayerSession]，
- * 切全屏只改这块区域的大小，视频不会重建也不会重播。
- *
- * 布局照 PeekPro pro 播放器：顶部两行（时间/网速/电量 + 返回/标题/操作胶囊），
- * 左右悬浮栏，底部进度行 + 详情卡 + 图标组。
+ * 播放器宿主：内嵌和全屏共用同一个 [PlayerSession]。
+ * 控件照 PeekPro pro 版一比一还原：
+ * 非全屏 = 图标行内按钮 + 悬浮中央键；全屏 = 双行头部（时钟/网速/电量 + 标题/操作条）、
+ * 玻璃侧栏、进度行 + 影片快照卡 + dock 图标组，锁定时只留左下「已锁定」胶囊。
  */
 @Composable
 fun PlayerHost(
@@ -126,6 +151,8 @@ fun PlayerHost(
     poster: String,
     resolving: Boolean,
     canPlay: Boolean,
+    sources: List<PlaySource>,
+    sourceIndex: Int,
     episodes: List<Pair<Int, Episode>>,
     episodeIndex: Int,
     episodeName: String,
@@ -139,20 +166,67 @@ fun PlayerHost(
     onNext: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onToggleOrientation: () -> Unit,
+    onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
+    onPipChanged: (Boolean) -> Unit = {},
+    sheet: PlayerSheet = PlayerSheet.None,
+    onOpenSheet: (PlayerSheet) -> Unit = {},
+    showKey: String = "",
     modifier: Modifier = Modifier,
 ) {
     val started = session.playState != VideoView.STATE_IDLE
     var controls by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
+    var pip by remember { mutableStateOf(false) }
     var hud by remember { mutableStateOf<GestureHud?>(null) }
     var dragging by remember { mutableFloatStateOf(-1f) }
-    var sheet by remember { mutableStateOf(PlayerSheet.None) }
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
 
-    LaunchedEffect(session.playing, controls, dragging, fullscreen, locked) {
-        if (session.playing && controls && !locked && dragging < 0f) {
+    // 画中画进出：系统栏由系统接管，界面只留视频。
+    // 用轮询而不是 OnPictureInPictureModeChangedProvider，避免对 androidx.core 版本的依赖
+    LaunchedEffect(activity) {
+        while (true) {
+            val inPip = activity?.isInPictureInPictureMode == true
+            if (inPip != pip) {
+                pip = inPip
+                onPipChanged(inPip)
+                if (inPip) {
+                    controls = false
+                    locked = false
+                }
+            }
+            delay(300)
+        }
+    }
+
+    val enterPip: () -> Unit = {
+        val act = activity
+        if (act != null) {
+            val aspect = if (session.videoAspect > 0f) session.videoAspect.coerceIn(0.42f, 2.39f) else 16f / 9f
+            val entered = runCatching {
+                act.enterPictureInPictureMode(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational((aspect * 1000).toInt(), 1000))
+                        .build(),
+                )
+            }.isSuccess
+            if (!entered) Toast.makeText(context, "当前设备不支持画中画", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(session.playing, controls, dragging, fullscreen, locked, pip) {
+        // 暂停时也要自动隐藏，PeekPro 不区分播放状态
+        if (controls && !locked && dragging < 0f && !pip) {
             delay(HIDE_DELAY)
             controls = false
+        }
+    }
+    // 顶部提示自动消失，不再一直挂着
+    LaunchedEffect(session.message) {
+        if (session.message.isNotBlank()) {
+            delay(2500)
+            session.clearMessage()
         }
     }
     LaunchedEffect(fullscreen) {
@@ -176,13 +250,20 @@ fun PlayerHost(
     ) {
         AndroidView(factory = { session.host }, modifier = Modifier.fillMaxSize())
 
-        if (!started) {
-            PosterLayer(poster = poster, resolving = resolving, canPlay = canPlay, onPlay = onPlay)
+        // 起播准备期间用封面盖住渲染层：换剧/切集时旧帧不会露出来
+        val preparing = session.playState == VideoView.STATE_PREPARING
+        if (!started || preparing) {
+            PosterLayer(
+                poster = poster,
+                resolving = resolving || preparing,
+                canPlay = canPlay,
+                onPlay = onPlay,
+            )
         }
 
         GestureLayer(
             session = session,
-            enabled = started && !locked,
+            enabled = started && !locked && !pip,
             fullscreen = fullscreen,
             onToggleControls = { controls = !controls },
             onHud = { hud = it },
@@ -197,7 +278,7 @@ fun PlayerHost(
         hud?.let { GestureHudView(it) }
 
         if (started) {
-            AnimatedVisibility(visible = controls && !locked, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(visible = controls && !locked && !pip, enter = fadeIn(), exit = fadeOut()) {
                 if (fullscreen) {
                     FullscreenChrome(
                         session = session,
@@ -212,14 +293,15 @@ fun PlayerHost(
                         title = title,
                         meta = meta,
                         episodeName = episodeName,
-                        onBack = { locked = false; onBack() },
+                        onBack = onBack,
                         onPrev = onPrev,
                         onNext = onNext,
                         hasPrev = hasPrev,
                         hasNext = hasNext,
                         onToggleFullscreen = onToggleFullscreen,
-                        onToggleLock = { locked = true; controls = false },
-                        onOpen = { sheet = it },
+                        onLock = { locked = true; controls = false },
+                        onPip = enterPip,
+                        onOpen = onOpenSheet,
                     )
                 } else {
                     InlineChrome(
@@ -238,36 +320,46 @@ fun PlayerHost(
                         hasPrev = hasPrev,
                         hasNext = hasNext,
                         onToggleFullscreen = onToggleFullscreen,
-                        onOpen = { sheet = it },
+                        onPip = enterPip,
+                        onOpen = onOpenSheet,
                     )
                 }
             }
 
-            if (!controls && !locked) {
+            // 侧栏与锁定态无关：锁定后左侧只剩锁定按钮，PeekPro 行为
+            if (fullscreen && !pip) {
+                SideRails(
+                    visible = controls || locked,
+                    locked = locked,
+                    onToggleLock = {
+                        locked = !locked
+                        if (!locked) controls = true
+                    },
+                    onDanmakuSearch = { onOpenSheet(PlayerSheet.DanmakuSearch) },
+                    onScreenshot = { session.screenshot() },
+                    onRotate = onToggleOrientation,
+                )
+            }
+
+            if (!controls && !locked && !pip) {
                 OsdCorners(session = session, fullscreen = fullscreen, statusTop = statusTop)
             }
-            if (locked) {
-                UnlockPill(
+            if (locked && !pip) {
+                LockPill(
+                    navBottom = navBottom,
                     onClick = {
                         locked = false
                         controls = true
                     },
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 10.dp),
-                )
-            }
-            if (session.danmakuToast.isNotBlank()) {
-                DanmakuToast(
-                    text = session.danmakuToast,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = if (fullscreen) navBottom + 96.dp else 84.dp),
+                    modifier = Modifier.align(Alignment.BottomStart),
                 )
             }
         }
 
-        if (session.message.isNotBlank()) {
+        // 长按控件的标题气泡（PeekPro Tooltip 同款）
+        PeekTooltipOverlay()
+
+        if (session.message.isNotBlank() && !pip) {
             Text(
                 text = session.message,
                 color = Color.White,
@@ -289,14 +381,18 @@ fun PlayerHost(
                 sheet = sheet,
                 session = session,
                 fullscreen = fullscreen,
+                sources = sources,
+                sourceIndex = sourceIndex,
                 episodes = episodes,
                 episodeIndex = episodeIndex,
+                onSelectSource = onSelectSource,
                 onSelectEpisode = onSelectEpisode,
                 onToggleFullscreen = onToggleFullscreen,
                 onToggleLock = { locked = !locked },
                 onToggleOrientation = onToggleOrientation,
-                onOpenSheet = { sheet = it },
-                onDismiss = { sheet = PlayerSheet.None },
+                onOpenSheet = onOpenSheet,
+                onDismiss = { onOpenSheet(PlayerSheet.None) },
+                showKey = showKey,
             )
         }
     }
@@ -337,7 +433,7 @@ private fun PosterLayer(poster: String, resolving: Boolean, canPlay: Boolean, on
                     .align(Alignment.Center)
                     .size(58.dp)
                     .clip(CircleShape)
-                    .background(CircleScrim)
+                    .background(ScrimBlack)
                     .clickableNoRipple(enabled = canPlay, onClick = onPlay),
                 contentAlignment = Alignment.Center,
             ) {
@@ -352,7 +448,7 @@ private fun PosterLayer(poster: String, resolving: Boolean, canPlay: Boolean, on
     }
 }
 
-// ---------------------------------------------------------------- 内嵌
+// ---------------------------------------------------------------- 非全屏
 
 @Composable
 private fun InlineChrome(
@@ -368,65 +464,104 @@ private fun InlineChrome(
     hasPrev: Boolean,
     hasNext: Boolean,
     onToggleFullscreen: () -> Unit,
+    onPip: () -> Unit,
     onOpen: (PlayerSheet) -> Unit,
 ) {
     val shown = if (dragging >= 0f) dragging.toLong() else session.position
+    val subtitle = session.videoSizeText.ifBlank { meta }
 
     Box(Modifier.fillMaxSize()) {
+        // 头部：纯图标玻璃按钮 + 标题 + 右上角操作条（无底衬，靠文字阴影保证可读）
         Row(
             Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.46f),
-                        1f to Color.Transparent,
-                    ),
-                )
-                .padding(start = 8.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", 34.dp, onClick = onBack)
-            Spacer(Modifier.width(8.dp))
+            ShadowIcon(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                label = "返回",
+                size = 36.dp,
+                iconSize = 20.dp,
+                onClick = onBack,
+            )
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
                     color = Color.White,
-                    fontSize = 14.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
+                    letterSpacing = (-0.15).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(shadow = textShadow()),
                 )
-                Text(
-                    text = if (session.videoSizeText.isBlank()) meta else "${session.videoSizeText}  $meta",
-                    color = Color.White.copy(alpha = 0.64f),
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = Color.White.copy(alpha = 0.66f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                        style = TextStyle(shadow = textShadow(0x80000000)),
+                    )
+                }
             }
-            ActionPill {
-                OverlayIcon(Icons.Rounded.ChatBubble, "弹幕", session.danmakuOn, 32.dp) { session.toggleDanmaku() }
-                OverlayIcon(Icons.Rounded.Subtitles, "字幕", session.subtitleOn, 32.dp) { onOpen(PlayerSheet.Subtitle) }
+            Row(
+                Modifier
+                    .widthIn(max = (LocalConfiguration.current.screenWidthDp * 0.52f).coerceIn(120f, 240f).dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShadowIcon(Icons.Rounded.Tv, "投屏", 32.dp, 18.dp) { onOpen(PlayerSheet.Cast) }
+                ShadowIcon(Icons.Rounded.Link, "播放地址", 32.dp, 18.dp) { onOpen(PlayerSheet.Url) }
+                ShadowIcon(
+                    icon = if (session.engine == 1) Icons.Rounded.SmartDisplay else Icons.Rounded.SurroundSound,
+                    label = "切换播放器",
+                    size = 32.dp,
+                    iconSize = 18.dp,
+                ) { onOpen(PlayerSheet.Engine) }
+                ShadowIcon(Icons.Rounded.Tune, "高级设置", 32.dp, 18.dp) { onOpen(PlayerSheet.Settings) }
             }
-            Spacer(Modifier.width(6.dp))
-            OverlayIcon(Icons.Rounded.MoreHoriz, "更多设置", false, 32.dp) { onOpen(PlayerSheet.Settings) }
         }
 
-        Transport(session = session, hasPrev = hasPrev, hasNext = hasNext, onPrev = onPrev, onNext = onNext)
+        InlineTransport(
+            session = session,
+            hasPrev = hasPrev,
+            hasNext = hasNext,
+            onPrev = onPrev,
+            onNext = onNext,
+        )
+
+        // 画中画入口（PeekPro：非全屏中央右侧 38/22）
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp)
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(ScrimBlack)
+                .clickableNoRipple(onClick = onPip),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.PictureInPictureAlt,
+                contentDescription = "画中画",
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+        }
 
         if (session.bottomProgress != 2) Row(
             Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.5f),
-                    ),
-                )
-                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TimeLabel(formatTime(shown), compact = false)
@@ -437,17 +572,95 @@ private fun InlineChrome(
                 buffered = session.buffered,
                 trackHeight = 2.2.dp,
                 thumbRadius = 6.dp,
+                bufferedColor = Color(0x47FFFFFF),
+                inactiveColor = Color(0x1FFFFFFF),
                 onDrag = onDrag,
                 onCommit = onSeekCommit,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
             TimeLabel(formatTime(session.duration), compact = false)
-            Spacer(Modifier.width(8.dp))
-            OverlayIcon(Icons.Rounded.Fullscreen, "全屏", false, 32.dp, onToggleFullscreen)
+            Spacer(Modifier.width(10.dp))
+            ShadowIcon(Icons.Rounded.Subtitles, "弹幕设置", 36.dp, 18.dp) { onOpen(PlayerSheet.DanmakuSettings) }
+            Spacer(Modifier.width(10.dp))
+            ShadowIcon(
+                icon = Icons.Rounded.AvTimer,
+                label = "弹幕时延",
+                size = 36.dp,
+                iconSize = 18.dp,
+                tint = if (session.danmakuOffsetMs != 0L) Color(0xFF9CCFFF) else Color.White,
+            ) { onOpen(PlayerSheet.DanmakuDelay) }
+            Spacer(Modifier.width(10.dp))
+            ShadowIcon(Icons.Rounded.Fullscreen, "进入全屏", 36.dp, 18.dp) { onToggleFullscreen() }
         }
     }
 }
+
+/** 非全屏中央：悬浮两侧键 + 播放暂停（PeekPro _Floating*Button） */
+@Composable
+private fun InlineTransport(
+    session: PlayerSession,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        FloatCircle(
+            icon = if (hasPrev) Icons.Rounded.SkipPrevious else Icons.Rounded.Replay10,
+            label = if (hasPrev) "上一集" else "后退 10 秒",
+            enabled = hasPrev || session.duration > 0,
+            size = 44.dp,
+            iconSize = 22.dp,
+        ) {
+            if (hasPrev) onPrev() else session.skip(-10_000L)
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .peekTooltip(if (session.playing) "暂停" else "播放")
+                .size(58.dp)
+                .clip(CircleShape)
+                .background(ScrimBlack)
+                .clickableNoRipple { session.togglePlay() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isBuffering(session)) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.2.dp,
+                    modifier = Modifier.size(22.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = if (session.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (session.playing) "暂停" else "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (session.playing) 34.dp else 36.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        FloatCircle(
+            icon = if (hasNext) Icons.Rounded.SkipNext else Icons.Rounded.Forward10,
+            label = if (hasNext) "下一集" else "前进 10 秒",
+            enabled = hasNext || session.duration > 0,
+            size = 44.dp,
+            iconSize = 22.dp,
+        ) {
+            if (hasNext) onNext() else session.skip(10_000L)
+        }
+    }
+}
+
+/** 播放中的二次缓冲（初始缓冲不转圈，交给封面层） */
+private fun isBuffering(session: PlayerSession): Boolean =
+    (session.playState == VideoView.STATE_BUFFERING || session.playState == VideoView.STATE_PREPARING) &&
+        (session.position > 0L || session.duration > 0L)
 
 // ---------------------------------------------------------------- 全屏
 
@@ -468,20 +681,25 @@ private fun FullscreenChrome(
     hasPrev: Boolean,
     hasNext: Boolean,
     onToggleFullscreen: () -> Unit,
-    onToggleLock: () -> Unit,
+    onLock: () -> Unit,
+    onPip: () -> Unit,
     onOpen: (PlayerSheet) -> Unit,
 ) {
     val shown = if (dragging >= 0f) dragging.toLong() else session.position
     val clock = rememberClock()
     val battery = rememberBatteryLevel()
+    val config = LocalConfiguration.current
+    val compact = config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT ||
+        config.screenWidthDp < 840
 
     Column(Modifier.fillMaxSize()) {
+        // 头部：状态行 + 标题行
         Column(
             Modifier
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.52f),
+                        0f to Color.Black.copy(alpha = 0.30f),
                         1f to Color.Transparent,
                     ),
                 )
@@ -493,44 +711,22 @@ private fun FullscreenChrome(
                     color = Color.White,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(start = 6.dp),
+                    style = TextStyle(shadow = textShadow()),
                 )
                 Text(
-                    text = PlayerHelper.getDisplaySpeed(session.tcpSpeed, false),
+                    text = formatHeaderSpeed(session.tcpSpeed).orEmpty(),
                     color = Color.White.copy(alpha = 0.76f),
                     fontSize = 11.sp,
                     modifier = Modifier.padding(start = 10.dp),
+                    style = TextStyle(shadow = textShadow(0x80000000)),
                 )
                 Spacer(Modifier.weight(1f))
-                Icon(
-                    Icons.Rounded.BatteryFull,
-                    contentDescription = "电量",
-                    tint = Color.White.copy(alpha = 0.82f),
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = "$battery%",
-                    color = Color.White.copy(alpha = 0.82f),
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(start = 4.dp, end = 6.dp),
-                )
+                BatteryIndicator(level = battery)
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(5.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickableNoRipple(onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "退出全屏",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+                OverlayCircle(Icons.AutoMirrored.Rounded.ArrowBack, "退出全屏", 36.dp, 21.dp, onClick = onBack)
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = title,
@@ -540,68 +736,80 @@ private fun FullscreenChrome(
                         letterSpacing = (-0.5).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(shadow = textShadow(0xA6000000, 14f)),
                     )
-                    Text(
-                        text = if (session.videoSizeText.isBlank()) episodeName else "${session.videoSizeText}  $episodeName",
-                        color = Color.White.copy(alpha = 0.64f),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val metaLine = listOfNotNull(
+                        qualityBadge(session.videoSizeText),
+                        if (abs(session.speed - 1f) > 0.001f) formatSpeedLabel(session.speed) else null,
+                        episodeName.ifBlank { null },
+                    ).joinToString("  ·  ")
+                    if (metaLine.isNotBlank()) {
+                        Text(
+                            text = metaLine,
+                            color = Color.White.copy(alpha = 0.64f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 3.dp),
+                            style = TextStyle(shadow = textShadow(0x80000000)),
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
-                ActionPill {
-                    OverlayIcon(Icons.Rounded.ChatBubble, "弹幕", session.danmakuOn, 36.dp) { session.toggleDanmaku() }
-                    OverlayIcon(Icons.Rounded.GraphicEq, "音轨", false, 36.dp) { onOpen(PlayerSheet.Audio) }
-                    OverlayIcon(Icons.Rounded.Subtitles, "字幕", session.subtitleOn, 36.dp) { onOpen(PlayerSheet.Subtitle) }
-                    OverlayIcon(Icons.Rounded.Memory, "内核", false, 36.dp) { onOpen(PlayerSheet.Engine) }
+                Row(
+                    Modifier
+                        .widthIn(max = (config.screenWidthDp * 0.62f).coerceIn(160f, 360f).dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OverlayCircle(Icons.Rounded.PictureInPicture, "画中画", 36.dp, 21.dp, onClick = onPip)
+                    OverlayCircleDm(
+                        danmakuOn = session.danmakuOn,
+                        size = 36.dp,
+                        iconSize = 21.dp,
+                        onClick = { session.toggleDanmaku() },
+                    )
+                    OverlayCircle(Icons.Rounded.Tv, "投屏", 36.dp, 21.dp) { onOpen(PlayerSheet.Cast) }
+                    OverlayCircle(
+                        icon = if (session.engine == 1) Icons.Rounded.SmartDisplay else Icons.Rounded.SurroundSound,
+                        label = "切换播放器",
+                        size = 36.dp,
+                        iconSize = 21.dp,
+                    ) { onOpen(PlayerSheet.Engine) }
+                    OverlayCircle(Icons.Rounded.MoreHoriz, "高级设置", 36.dp, 21.dp) { onOpen(PlayerSheet.Settings) }
                 }
-                Spacer(Modifier.width(8.dp))
-                OverlayIcon(Icons.Rounded.PhotoCamera, "截图", false, 36.dp) { session.screenshot() }
-                Spacer(Modifier.width(4.dp))
-                OverlayIcon(Icons.Rounded.MoreHoriz, "更多设置", false, 36.dp) { onOpen(PlayerSheet.Settings) }
             }
         }
 
+        // 中央
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            Transport(session = session, hasPrev = hasPrev, hasNext = hasNext, onPrev = onPrev, onNext = onNext)
-            Column(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 10.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0x5A404A54), Color(0x3020272E))))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
-                    .padding(5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                GlassIconButton(Icons.Rounded.LockOpen, "锁屏", 38.dp, onClick = onToggleLock)
-                Box(Modifier.width(24.dp).height(1.dp).background(Color.White.copy(alpha = 0.08f)))
-                GlassIconButton(Icons.Rounded.Search, "弹幕搜索", 38.dp) { onOpen(PlayerSheet.DanmakuSearch) }
-            }
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0x5A404A54), Color(0x3020272E))))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
-                    .padding(5.dp),
-            ) {
-                GlassIconButton(Icons.Rounded.ScreenRotation, "切换全屏方向", 38.dp, onClick = onToggleFullscreen)
-            }
+            FullscreenTransport(
+                session = session,
+                hasPrev = hasPrev,
+                hasNext = hasNext,
+                onPrev = onPrev,
+                onNext = onNext,
+                compact = compact,
+            )
         }
 
+        // 底部：进度行 + 快照卡 + dock
         Column(
             Modifier
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.62f),
+                        1f to Color.Black.copy(alpha = 0.42f),
                     ),
                 )
-                .padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = navBottom + 10.dp),
+                .padding(
+                    start = 10.dp,
+                    end = 10.dp,
+                    top = 8.dp,
+                    bottom = if (navBottom > 0.dp) navBottom + 6.dp else 14.dp,
+                ),
         ) {
             Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 TimeLabel(formatTime(shown), compact = true)
@@ -612,6 +820,10 @@ private fun FullscreenChrome(
                     buffered = session.buffered,
                     trackHeight = 2.6.dp,
                     thumbRadius = 3.8.dp,
+                    bufferedColor = Color(0x8AFFFFFF),
+                    inactiveColor = Color(0x3DFFFFFF),
+                    introSec = session.skipIntro,
+                    outroSec = session.skipOutro,
                     onDrag = onDrag,
                     onCommit = onSeekCommit,
                     modifier = Modifier.weight(1f),
@@ -621,96 +833,211 @@ private fun FullscreenChrome(
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                DetailSnapshot(title = title, episode = episodeName, meta = meta)
+                DetailSnapshotCard(title = title, episode = episodeName, meta = meta)
                 Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DockAction(Icons.Rounded.FormatListBulleted, "选集") { onOpen(PlayerSheet.Episodes) }
-                    DockAction(Icons.Rounded.Speed, "倍速 ${formatSpeedLabel(session.speed)}") { onOpen(PlayerSheet.Speed) }
-                    DockAction(Icons.Rounded.AspectRatio, "画面 ${PlayerHelper.getScaleName(session.scale)}") {
-                        onOpen(PlayerSheet.Scale)
+                    DockIcon(Icons.Rounded.FormatListBulleted, "选集", compact) { onOpen(PlayerSheet.Episodes) }
+                    if (session.hasDanmaku) {
+                        DockIcon(
+                            icon = Icons.Rounded.Timer,
+                            label = "弹幕时延 ${session.formatDanmakuOffset(session.danmakuOffsetMs)}",
+                            compact = compact,
+                            active = session.danmakuOffsetMs != 0L,
+                        ) { onOpen(PlayerSheet.DanmakuDelay) }
                     }
-                    DockAction(Icons.Rounded.Fullscreen, "退出全屏") { onToggleFullscreen() }
+                    DockIcon(
+                        icon = Icons.Rounded.NorthEast,
+                        label = if (session.skipIntro > 0) "清除片头" else "设为片头",
+                        compact = compact,
+                        active = session.skipIntro > 0,
+                    ) {
+                        if (session.skipIntro > 0) {
+                            session.setSkip(0, session.skipOutro)
+                        } else {
+                            session.setSkip((session.position / 1000L).toInt(), session.skipOutro)
+                        }
+                    }
+                    DockIcon(
+                        icon = Icons.Rounded.SouthEast,
+                        label = if (session.skipOutro > 0) "清除片尾" else "设为片尾",
+                        compact = compact,
+                        active = session.skipOutro > 0,
+                    ) {
+                        if (session.skipOutro > 0) {
+                            session.setSkip(session.skipIntro, 0)
+                        } else {
+                            val remain = ((session.duration - session.position) / 1000L).toInt()
+                            session.setSkip(session.skipIntro, remain)
+                        }
+                    }
+                    DockIcon(
+                        icon = Icons.Rounded.Speed,
+                        label = "倍速 ${formatSpeedLabel(session.speed)}",
+                        compact = compact,
+                    ) { onOpen(PlayerSheet.Speed) }
+                    DockIcon(
+                        icon = Icons.Rounded.AspectRatio,
+                        label = "画面 ${PlayerHelper.getScaleName(session.scale)}",
+                        compact = compact,
+                    ) { onOpen(PlayerSheet.Scale) }
+                    DockIcon(Icons.Rounded.CloseFullscreen, "退出全屏", compact) { onToggleFullscreen() }
                 }
             }
         }
     }
 }
 
-// ---------------------------------------------------------------- 部件
-
-/** 右上角那组图标：装进一个玻璃胶囊 */
+/** 全屏中央：两侧 42/23 + 主键 58（PeekPro _TransportButton/_PrimaryButton） */
 @Composable
-private fun ActionPill(content: @Composable () -> Unit) {
+private fun FullscreenTransport(
+    session: PlayerSession,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    compact: Boolean,
+) {
     Row(
-        Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        Modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
-        content()
+        Box(
+            Modifier
+                .size(if (hasPrev) 42.dp else 44.dp)
+                .clip(CircleShape)
+                .background(ScrimBlack)
+                .clickableNoRipple(enabled = hasPrev || session.duration > 0) {
+                    if (hasPrev) onPrev() else session.skip(-10_000L)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (hasPrev) Icons.Rounded.SkipPrevious else Icons.Rounded.Replay10,
+                contentDescription = if (hasPrev) "上一集" else "后退 10 秒",
+                tint = if (hasPrev || session.duration > 0) Color.White else Color(0x47FFFFFF),
+                modifier = Modifier.size(if (hasPrev) 23.dp else 24.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .peekTooltip(if (session.playing) "暂停" else "播放")
+                .size(58.dp)
+                .clip(CircleShape)
+                .background(ScrimBlack)
+                .clickableNoRipple { session.togglePlay() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isBuffering(session)) {
+                CircularProgressIndicator(
+                    color = Color(0xF5FFFFFF),
+                    strokeWidth = 2.3.dp,
+                    modifier = Modifier.size(22.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = if (session.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (session.playing) "暂停" else "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (session.playing) 29.dp else 31.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .size(if (hasNext) 42.dp else 44.dp)
+                .clip(CircleShape)
+                .background(ScrimBlack)
+                .clickableNoRipple(enabled = hasNext || session.duration > 0) {
+                    if (hasNext) onNext() else session.skip(10_000L)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (hasNext) Icons.Rounded.SkipNext else Icons.Rounded.Forward10,
+                contentDescription = if (hasNext) "下一集" else "前进 10 秒",
+                tint = if (hasNext || session.duration > 0) Color.White else Color(0x47FFFFFF),
+                modifier = Modifier.size(if (hasNext) 23.dp else 24.dp),
+            )
+        }
     }
 }
 
+// ---------------------------------------------------------------- 侧栏
+
+/** 左右玻璃竖栏：左 = 锁定 + 弹幕搜索，右 = 截图 + 旋转（锁定时只留锁定） */
 @Composable
-private fun OverlayIcon(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    size: Dp,
-    onClick: () -> Unit,
+private fun SideRails(
+    visible: Boolean,
+    locked: Boolean,
+    onToggleLock: () -> Unit,
+    onDanmakuSearch: () -> Unit,
+    onScreenshot: () -> Unit,
+    onRotate: () -> Unit,
 ) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(if (active) Color(0x4A55B8FF) else Color.Transparent)
-            .clickableNoRipple(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) Color(0xFFBFE2FF) else Color.White,
-            modifier = Modifier.size(size * 0.55f),
-        )
+    // PeekPro：viewPadding.side > 0 ? side + 8 : 10 —— 横屏时避开挖孔/状态栏
+    val systemBars = WindowInsets.systemBars.asPaddingValues()
+    val cutout = WindowInsets.displayCutout.asPaddingValues()
+    val sysLeft = systemBars.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val sysRight = systemBars.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val cutLeft = cutout.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val cutRight = cutout.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val leftInset = maxOf(sysLeft, cutLeft).let { if (it > 0.dp) it + 8.dp else 10.dp }
+    val rightInset = maxOf(sysRight, cutRight).let { if (it > 0.dp) it + 8.dp else 10.dp }
+
+    androidx.compose.animation.AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxSize()) {
+            // 左栏
+            Column(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = leftInset)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Brush.linearGradient(listOf(Color(0x5A404A54), Color(0x3020272E))))
+                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(24.dp))
+                    .padding(5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                RailButton(
+                    icon = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    label = if (locked) "解锁控件" else "锁定控件",
+                    active = locked,
+                    onClick = onToggleLock,
+                )
+                if (!locked) {
+                    RailDivider()
+                    RailButton(Icons.Rounded.ManageSearch, "弹幕搜索") { onDanmakuSearch() }
+                }
+            }
+            // 右栏
+            if (!locked) {
+                Column(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = rightInset)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(Color(0x5A404A54), Color(0x3020272E))))
+                        .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(24.dp))
+                        .padding(5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    RailButton(Icons.Rounded.PhotoCamera, "截图") { onScreenshot() }
+                    RailDivider()
+                    RailButton(Icons.Rounded.ScreenRotation, "切换全屏方向") { onRotate() }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun GlassIconButton(
-    icon: ImageVector,
-    label: String,
-    size: Dp = 36.dp,
-    onClick: () -> Unit,
-) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(GlassFill)
-            .border(1.dp, GlassLine, CircleShape)
-            .clickableNoRipple(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.5f),
-        )
-    }
-}
-
-/** 底部图标组，44 圆角 17 的胶囊 */
-@Composable
-private fun DockAction(
+private fun RailButton(
     icon: ImageVector,
     label: String,
     active: Boolean = false,
@@ -718,13 +1045,111 @@ private fun DockAction(
 ) {
     Box(
         Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .peekTooltip(label)
+            .size(38.dp)
+            .clip(RoundedCornerShape(19.dp))
             .background(
                 if (active) {
-                    Brush.linearGradient(listOf(PillActiveStart, PillActiveEnd))
+                    Brush.linearGradient(listOf(Color(0x4A55B8FF), Color(0x268EC5FF)))
                 } else {
-                    Brush.linearGradient(listOf(CircleScrim, CircleScrim))
+                    Brush.linearGradient(listOf(Color(0x08FFFFFF), Color(0x08FFFFFF)))
+                },
+            )
+            .border(
+                1.dp,
+                if (active) Color(0x559ED1FF) else Color(0x14FFFFFF),
+                RoundedCornerShape(19.dp),
+            )
+            .clickableNoRipple(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) ActiveIconTint else Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun RailDivider() {
+    Box(
+        Modifier
+            .padding(vertical = 3.dp)
+            .width(24.dp)
+            .height(1.dp)
+            .background(Color(0x14FFFFFF)),
+    )
+}
+
+/** 锁定态：左下角「已锁定」胶囊 */
+@Composable
+private fun LockPill(navBottom: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .padding(start = 16.dp, end = 16.dp, bottom = navBottom + 18.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(ScrimBlack)
+            .clickableNoRipple(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.LockOpen, contentDescription = "解锁", tint = Color.White, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("已锁定", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+// ---------------------------------------------------------------- 部件
+
+/** 带阴影的纯图标按钮（非全屏行内按钮，PeekPro _PlainInlineIconFace） */
+@Composable
+private fun ShadowIcon(
+    icon: ImageVector,
+    label: String,
+    size: Dp,
+    iconSize: Dp,
+    tint: Color = Color.White,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .peekTooltip(label)
+            .size(size)
+            .clip(CircleShape)
+            .clickableNoRipple(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** 黑 20% 底衬的圆形图标按钮（全屏头部，PeekPro _OverlayIconButton） */
+@Composable
+private fun OverlayCircle(
+    icon: ImageVector,
+    label: String,
+    size: Dp,
+    iconSize: Dp,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .peekTooltip(label)
+            .size(size)
+            .clip(CircleShape)
+            .background(
+                if (active) {
+                    Brush.linearGradient(listOf(ActiveBlueStart, ActiveBlueEnd))
+                } else {
+                    Brush.linearGradient(listOf(ScrimBlack, ScrimBlack))
                 },
             )
             .clickableNoRipple(onClick = onClick),
@@ -733,124 +1158,151 @@ private fun DockAction(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) Color.White else InkPrimary,
-            modifier = Modifier.size(21.dp),
+            tint = if (active) ActiveIconTint else Color.White,
+            modifier = Modifier.size(iconSize),
         )
     }
 }
 
-/** 中间：上一集 / 播放暂停 / 下一集 */
+/** 弹幕开关专用：图标直接用 PeekPro 的 custom_icon 字体（dm_on / dm_off） */
 @Composable
-private fun Transport(
-    session: PlayerSession,
-    hasPrev: Boolean,
-    hasNext: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        FloatTransport(Icons.Rounded.SkipPrevious, "上一集", hasPrev, onPrev, 44.dp)
-        Spacer(Modifier.width(12.dp))
-        Box(
-            Modifier
-                .size(58.dp)
-                .clip(CircleShape)
-                .background(CircleScrim)
-                .clickableNoRipple { session.togglePlay() },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (session.playState == VideoView.STATE_BUFFERING ||
-                session.playState == VideoView.STATE_PREPARING
-            ) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 2.2.dp,
-                    modifier = Modifier.size(22.dp),
-                )
-            } else {
-                Icon(
-                    imageVector = if (session.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (session.playing) "暂停" else "播放",
-                    tint = Color.White,
-                    modifier = Modifier.size(if (session.playing) 30.dp else 34.dp),
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        FloatTransport(Icons.Rounded.SkipNext, "下一集", hasNext, onNext, 44.dp)
-    }
-}
-
-@Composable
-private fun FloatTransport(
-    icon: ImageVector,
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
+private fun OverlayCircleDm(
+    danmakuOn: Boolean,
     size: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
 ) {
     Box(
         Modifier
+            .peekTooltip(if (danmakuOn) "关闭弹幕" else "开启弹幕")
             .size(size)
             .clip(CircleShape)
-            .background(CircleScrim)
+            .background(
+                if (danmakuOn) {
+                    Brush.linearGradient(listOf(ActiveBlueStart, ActiveBlueEnd))
+                } else {
+                    Brush.linearGradient(listOf(ScrimBlack, ScrimBlack))
+                },
+            )
+            .clickableNoRipple(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (danmakuOn) {
+            DmOnIcon(iconSize = iconSize, tint = ActiveIconTint)
+        } else {
+            DmOffIcon(iconSize = iconSize, tint = Color.White)
+        }
+    }
+}
+
+/** 非全屏悬浮圆键（PeekPro _FloatingTransportButton） */
+@Composable
+private fun FloatCircle(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    size: Dp,
+    iconSize: Dp,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .peekTooltip(label)
+            .size(size)
+            .clip(CircleShape)
+            .background(ScrimBlack)
             .clickableNoRipple(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = Color.White.copy(alpha = if (enabled) 0.94f else 0.3f),
-            modifier = Modifier.size(size * 0.55f),
+            tint = if (enabled) Color.White else Color(0x57FFFFFF),
+            modifier = Modifier.size(iconSize),
         )
     }
 }
 
-/** 底部左侧的影片卡：标题 + 备注/导演/演员 */
+/** 底部 dock 图标：只显示图标，label 仅语义；active 时蓝紫渐变（PeekPro _DockAction） */
 @Composable
-private fun DetailSnapshot(title: String, episode: String, meta: String) {
+private fun DockIcon(
+    icon: ImageVector,
+    label: String,
+    compact: Boolean,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val size = if (compact) 40.dp else 44.dp
+    val radius = if (compact) 15.dp else 17.dp
+    Box(
+        Modifier
+            .peekTooltip(label)
+            .size(size)
+            .clip(RoundedCornerShape(radius))
+            .background(
+                if (active) {
+                    Brush.linearGradient(listOf(ActiveBlueStart, ActiveBlueEnd))
+                } else {
+                    Brush.linearGradient(listOf(ScrimBlack, ScrimBlack))
+                },
+            )
+            .clickableNoRipple(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) Color.White else Color(0xEBFFFFFF),
+            modifier = Modifier.size(if (compact) 19.dp else 21.dp),
+        )
+    }
+}
+
+/** 底部左侧影片快照卡（PeekPro 源站信息卡） */
+@Composable
+private fun DetailSnapshotCard(title: String, episode: String, meta: String) {
     Row(
         Modifier
             .widthIn(max = 300.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .height(50.dp)
+            .clip(RoundedCornerShape(25.dp))
+            .background(Brush.linearGradient(listOf(Color(0x331F252C), Color(0x22101317))))
+            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(25.dp))
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.White.copy(alpha = 0.10f)),
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(Color(0x1AFFFFFF))
+                .border(1.dp, Color(0x1AFFFFFF), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Rounded.FormatListBulleted,
+                Icons.Rounded.Movie,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.9f),
+                tint = Color(0xDBFFFFFF),
                 modifier = Modifier.size(15.dp),
             )
         }
         Spacer(Modifier.width(8.dp))
         Column {
             Text(
-                text = if (episode.isBlank()) title else "$title - $episode",
-                color = Color.White,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = if (episode.isBlank()) title else "$title · $episode",
+                color = Color(0xF5FFFFFF),
+                fontSize = 12.4.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.15).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (meta.isNotBlank()) {
                 Text(
                     text = meta,
-                    color = Color.White.copy(alpha = 0.66f),
-                    fontSize = 10.sp,
+                    color = Color(0xADFFFFFF),
+                    fontSize = 9.8.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -859,18 +1311,39 @@ private fun DetailSnapshot(title: String, episode: String, meta: String) {
     }
 }
 
+/** 自绘电量指示：百分比 + 电池框（PeekPro _BatteryStatus） */
 @Composable
-private fun DanmakuToast(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        color = Color.White.copy(alpha = 0.92f),
-        fontSize = 12.sp,
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.12f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    )
+private fun BatteryIndicator(level: Int) {
+    val isLow = level in 1..19
+    val color = if (isLow) Color(0xFFFF3B30) else Color.White.copy(alpha = 0.92f)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "$level%",
+            color = color,
+            fontSize = 11.sp,
+            style = TextStyle(shadow = textShadow(0x80000000)),
+        )
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier
+                .size(width = 24.dp, height = 12.dp)
+                .border(1.4.dp, color.copy(alpha = 0.85f), RoundedCornerShape(3.dp))
+                .padding(1.4.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(level.coerceIn(0, 100) / 100f)
+                    .background(color, RoundedCornerShape(1.2.dp)),
+            )
+        }
+        Box(
+            Modifier
+                .padding(start = 2.dp)
+                .size(width = 2.dp, height = 6.dp)
+                .background(color.copy(alpha = 0.85f), RoundedCornerShape(999.dp)),
+        )
+    }
 }
 
 @Composable
@@ -881,28 +1354,37 @@ private fun TimeLabel(text: String, compact: Boolean) {
         fontSize = if (compact) 10.5.sp else 11.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
+        style = TextStyle(shadow = textShadow(0x99000000)),
     )
 }
 
-@Composable
-private fun UnlockPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier
-            .clip(RoundedCornerShape(19.dp))
-            .background(Color.Black.copy(alpha = 0.34f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(19.dp))
-            .clickableNoRipple(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.Lock, contentDescription = "解锁", tint = Color.White, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("解锁", color = Color.White, fontSize = 11.sp)
+private fun textShadow(color: Long = 0x99000000, blur: Float = 10f): androidx.compose.ui.graphics.Shadow =
+    androidx.compose.ui.graphics.Shadow(
+        color = Color(color),
+        offset = Offset(0f, 1f),
+        blurRadius = blur,
+    )
+
+/** "1920×1080" → "1080P"；不够 720P 返回 null */
+private fun qualityBadge(videoSizeText: String): String? {
+    if (videoSizeText.isBlank()) return null
+    val numbers = videoSizeText.split("×", "x", "X").mapNotNull { it.trim().toIntOrNull() }
+    if (numbers.size < 2) return null
+    val longest = numbers.max()
+    return when {
+        longest >= 3840 -> "4K"
+        longest >= 2560 -> "2K"
+        longest >= 1920 -> "1080P"
+        longest >= 1280 -> "720P"
+        else -> null
     }
 }
 
 // ---------------------------------------------------------------- 进度条
 
+/**
+ * 进度条：全屏/非全屏两套轨道参数，片头片尾区间画蓝色渐变带和边界线。
+ */
 @Composable
 private fun ProSlider(
     position: Long,
@@ -910,6 +1392,10 @@ private fun ProSlider(
     buffered: Int,
     trackHeight: Dp,
     thumbRadius: Dp,
+    bufferedColor: Color,
+    inactiveColor: Color,
+    introSec: Int = 0,
+    outroSec: Int = 0,
     onDrag: (Float) -> Unit,
     onCommit: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -917,66 +1403,220 @@ private fun ProSlider(
     val total = duration.coerceAtLeast(1L)
     var localFraction by remember { mutableFloatStateOf(-1f) }
     val fraction = if (localFraction >= 0f) localFraction else (position.toFloat() / total).coerceIn(0f, 1f)
-    val height = thumbRadius * 2 + 12.dp
+    val showSkip = duration > 0 && (introSec > 0 || outroSec > 0)
+    // 有片头片尾标记时，轨道上方留 26dp 给时间胶囊，避免压住进度条
+    val height = (thumbRadius * 2 + if (showSkip) 38.dp else 12.dp).coerceIn(28.dp, 56.dp)
+    val introFraction = if (duration > 0) (introSec * 1000f / duration).coerceIn(0f, 1f) else 0f
+    val outroStart = if (duration > 0) ((duration - outroSec * 1000f) / duration).coerceIn(0f, 1f) else 1f
 
-    Canvas(
-        modifier
-            .fillMaxWidth()
-            .height(height)
-            .pointerInput(total) {
-                detectTapGestures { offset ->
-                    val f = (offset.x / size.width).coerceIn(0f, 1f)
-                    onCommit((total * f).toLong())
+    Box(modifier.fillMaxWidth().height(height)) {
+        // 片头/片尾时间标签：占轨道上方的独立一档，按分数定位，首尾自动收边。
+        // matchParentSize 撑满外层盒，标签区在顶、轨道贴底，互不重叠
+        if (showSkip) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize()) {
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                if (introSec > 0) {
+                    val labelWidth = with(density) { 54.dp.toPx() }
+                    val offsetDp = with(density) {
+                        ((maxWidth.toPx() * introFraction - labelWidth / 2f)
+                            .coerceIn(0f, maxWidth.toPx() - labelWidth)).toDp()
+                    }
+                    SkipBoundaryLabel(
+                        label = formatTime(introSec * 1000L),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = offsetDp),
+                    )
+                }
+                if (outroSec > 0) {
+                    val labelWidth = with(density) { 54.dp.toPx() }
+                    val offsetDp = with(density) {
+                        ((maxWidth.toPx() * outroStart - labelWidth / 2f)
+                            .coerceIn(0f, maxWidth.toPx() - labelWidth)).toDp()
+                    }
+                    SkipBoundaryLabel(
+                        label = formatTime((duration - outroSec * 1000L).coerceAtLeast(0L)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = offsetDp),
+                    )
+                }
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .height(thumbRadius * 2 + 12.dp)
+                        .pointerInput(total) {
+                            detectTapGestures { offset ->
+                                val f = (offset.x / size.width).coerceIn(0f, 1f)
+                                onCommit((total * f).toLong())
+                            }
+                        }
+                        .pointerInput(total) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    localFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                    onDrag(total * localFraction)
+                                },
+                                onDragEnd = {
+                                    if (localFraction >= 0f) onCommit((total * localFraction).toLong())
+                                    localFraction = -1f
+                                },
+                                onDragCancel = { localFraction = -1f },
+                                onDrag = { change, _ ->
+                                    val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                                    localFraction = f
+                                    onDrag(total * f)
+                                },
+                            )
+                        },
+                ) {
+                    val centerY = size.height / 2f
+                    val track = trackHeight.toPx()
+                    val radius = thumbRadius.toPx()
+                    val laneHalf = (track / 2f) + 3.dp.toPx()
+
+                    drawLine(inactiveColor, Offset(0f, centerY), Offset(size.width, centerY), track, StrokeCap.Round)
+                    drawLine(
+                        bufferedColor,
+                        Offset(0f, centerY),
+                        Offset(size.width * (buffered / 100f), centerY),
+                        track,
+                        StrokeCap.Round,
+                    )
+                    // 片头区间：蓝色渐变带
+                    if (introSec > 0 && introFraction > 0f) {
+                        drawSkipZone(0f, introFraction, centerY, laneHalf, Color(0x469AD7FF), Color(0x269AD7FF))
+                        drawBoundary(introFraction, centerY, laneHalf, Color(0xFFBDE7FF))
+                    }
+                    // 片尾区间：白色渐变带
+                    if (outroSec > 0 && outroStart < 1f) {
+                        drawSkipZone(outroStart, 1f, centerY, laneHalf, Color(0x1EFFFFFF), Color(0x3AFFFFFF))
+                        drawBoundary(outroStart, centerY, laneHalf, Color.White)
+                    }
+                    drawLine(
+                        Color.White,
+                        Offset(0f, centerY),
+                        Offset(size.width * fraction, centerY),
+                        track,
+                        StrokeCap.Round,
+                    )
+                    drawCircle(
+                        Color.White,
+                        radius,
+                        Offset((size.width * fraction).coerceIn(radius, size.width - radius), centerY),
+                    )
                 }
             }
-            .pointerInput(total) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        localFraction = (offset.x / size.width).coerceIn(0f, 1f)
-                        onDrag(total * localFraction)
+        } else {
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.CenterStart)
+                    .height(thumbRadius * 2 + 12.dp)
+                    .pointerInput(total) {
+                        detectTapGestures { offset ->
+                            val f = (offset.x / size.width).coerceIn(0f, 1f)
+                            onCommit((total * f).toLong())
+                        }
+                    }
+                    .pointerInput(total) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                localFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                onDrag(total * localFraction)
+                            },
+                            onDragEnd = {
+                                if (localFraction >= 0f) onCommit((total * localFraction).toLong())
+                                localFraction = -1f
+                            },
+                            onDragCancel = { localFraction = -1f },
+                            onDrag = { change, _ ->
+                                val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                                localFraction = f
+                                onDrag(total * f)
+                            },
+                        )
                     },
-                    onDragEnd = {
-                        if (localFraction >= 0f) onCommit((total * localFraction).toLong())
-                        localFraction = -1f
-                    },
-                    onDragCancel = { localFraction = -1f },
-                    onDrag = { change, _ ->
-                        val f = (change.position.x / size.width).coerceIn(0f, 1f)
-                        localFraction = f
-                        onDrag(total * f)
-                    },
+            ) {
+                val centerY = size.height / 2f
+                val track = trackHeight.toPx()
+                val radius = thumbRadius.toPx()
+                drawLine(inactiveColor, Offset(0f, centerY), Offset(size.width, centerY), track, StrokeCap.Round)
+                drawLine(
+                    bufferedColor,
+                    Offset(0f, centerY),
+                    Offset(size.width * (buffered / 100f), centerY),
+                    track,
+                    StrokeCap.Round,
                 )
-            },
-    ) {
-        val centerY = size.height / 2f
-        val track = trackHeight.toPx()
-        val radius = thumbRadius.toPx()
+                drawLine(
+                    Color.White,
+                    Offset(0f, centerY),
+                    Offset(size.width * fraction, centerY),
+                    track,
+                    StrokeCap.Round,
+                )
+                drawCircle(
+                    Color.White,
+                    radius,
+                    Offset((size.width * fraction).coerceIn(radius, size.width - radius), centerY),
+                )
+            }
+        }
+    }
+}
 
-        drawLine(
-            color = Color.White.copy(alpha = 0.12f),
-            start = Offset(0f, centerY),
-            end = Offset(size.width, centerY),
-            strokeWidth = track,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = Color.White.copy(alpha = 0.28f),
-            start = Offset(0f, centerY),
-            end = Offset(size.width * (buffered / 100f), centerY),
-            strokeWidth = track,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = Color.White,
-            start = Offset(0f, centerY),
-            end = Offset(size.width * fraction, centerY),
-            strokeWidth = track,
-            cap = StrokeCap.Round,
-        )
-        drawCircle(
-            color = Color.White,
-            radius = radius,
-            center = Offset((size.width * fraction).coerceIn(radius, size.width - radius), centerY),
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSkipZone(
+    startFraction: Float,
+    endFraction: Float,
+    centerY: Float,
+    laneHalf: Float,
+    startColor: Color,
+    endColor: Color,
+) {
+    val left = size.width * startFraction
+    val right = size.width * endFraction
+    if (right - left <= 1f) return
+    val brush = Brush.horizontalGradient(listOf(startColor, endColor), left, right)
+    drawRoundRect(
+        brush = brush,
+        topLeft = Offset(left, centerY - laneHalf),
+        size = androidx.compose.ui.geometry.Size(right - left, laneHalf * 2),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+    )
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBoundary(
+    fraction: Float,
+    centerY: Float,
+    laneHalf: Float,
+    color: Color,
+) {
+    val x = size.width * fraction
+    drawLine(color.copy(alpha = 0.28f), Offset(x, centerY - laneHalf - 2.dp.toPx()), Offset(x, centerY + laneHalf + 2.dp.toPx()), 5.dp.toPx())
+    drawLine(color, Offset(x, centerY - laneHalf - 2.dp.toPx()), Offset(x, centerY + laneHalf + 2.dp.toPx()), 1.8.dp.toPx())
+}
+
+/** 轨道上方的片头/片尾时刻胶囊（PeekPro _SkipBoundaryLabel） */
+@Composable
+private fun SkipBoundaryLabel(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0x660B0D10))
+            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
         )
     }
 }
@@ -1003,6 +1643,58 @@ private fun GestureLayer(
     Box(
         Modifier
             .fillMaxSize()
+            // 长按临时倍速：放在最前并在 Initial pass 观察/消费，
+            // 触发后吃掉事件，避免和点按、拖动快进互相干扰
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var boosted = false
+                    var distance = 0f
+                    var lastPos = down.position
+                    val slop = viewConfiguration.touchSlop
+                    while (true) {
+                        val event = if (boosted) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                        } else {
+                            // 鼠标/手指按住完全不动不会产生 move 事件，必须靠超时推进判定
+                            withTimeoutOrNull(100L) { awaitPointerEvent(PointerEventPass.Initial) }
+                        }
+                        if (event == null) {
+                            if (SystemClock.uptimeMillis() - down.uptimeMillis >= 500L) {
+                                boosted = true
+                                session.applyBoost(true)
+                            }
+                            continue
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null) {
+                            if (event.changes.all { !it.pressed }) break
+                            continue
+                        }
+                        if (!change.pressed) {
+                            if (boosted) {
+                                change.consume()
+                                session.applyBoost(false)
+                            }
+                            break
+                        }
+                        distance += (change.position - lastPos).getDistance()
+                        lastPos = change.position
+                        if (boosted) {
+                            change.consume()
+                        } else {
+                            // 事件被控件自己的长按气泡消费了：这次按在按钮上，不加速
+                            if (change.isConsumed) break
+                            if (distance > slop) break
+                            if (change.uptimeMillis - down.uptimeMillis >= 500L) {
+                                boosted = true
+                                session.applyBoost(true)
+                            }
+                        }
+                    }
+                }
+            }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(
@@ -1152,36 +1844,29 @@ private fun GestureHudView(hud: GestureHud) {
 
 @Composable
 private fun OsdCorners(session: PlayerSession, fullscreen: Boolean, statusTop: Dp) {
-    val clock = rememberClock()
     val size = session.osdFontSize.sp
-    val shadow = androidx.compose.ui.graphics.Shadow(
-        color = Color.Black.copy(alpha = 0.75f),
-        offset = androidx.compose.ui.geometry.Offset(0f, 2f),
-        blurRadius = 10f,
-    )
-    val pad = if (fullscreen) 16.dp else 12.dp
+    // PeekPro OSD：纯白无阴影，四角固定 12dp，时钟带秒
+    val clock = rememberClock(withSeconds = true)
+    val pad = 12.dp
     Box(Modifier.fillMaxSize()) {
         if (session.osdTitle) {
             Column(
                 Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = pad, top = statusTop + pad),
+                    .padding(start = pad, top = pad),
             ) {
                 Text(
                     text = session.title,
                     color = Color.White,
-                    fontSize = (session.osdFontSize + 2).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = androidx.compose.ui.text.TextStyle(shadow = shadow),
+                    fontSize = size,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (session.videoSizeText.isNotBlank()) {
                     Text(
                         text = session.videoSizeText,
-                        color = Color.White.copy(alpha = 0.9f),
-                        fontSize = size,
-                        style = androidx.compose.ui.text.TextStyle(shadow = shadow),
+                        color = Color.White,
+                        fontSize = (session.osdFontSize - 1).coerceAtLeast(8).sp,
                     )
                 }
             }
@@ -1191,11 +1876,9 @@ private fun OsdCorners(session: PlayerSession, fullscreen: Boolean, statusTop: D
                 text = clock,
                 color = Color.White,
                 fontSize = size,
-                fontWeight = FontWeight.Medium,
-                style = androidx.compose.ui.text.TextStyle(shadow = shadow),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = pad, top = statusTop + pad),
+                    .padding(end = pad, top = pad),
             )
         }
         if (session.osdProgress) {
@@ -1203,8 +1886,6 @@ private fun OsdCorners(session: PlayerSession, fullscreen: Boolean, statusTop: D
                 text = "${formatTime(session.position)}/${formatTime(session.duration)}",
                 color = Color.White,
                 fontSize = size,
-                fontWeight = FontWeight.Medium,
-                style = androidx.compose.ui.text.TextStyle(shadow = shadow),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = pad, bottom = pad),
@@ -1212,27 +1893,27 @@ private fun OsdCorners(session: PlayerSession, fullscreen: Boolean, statusTop: D
         }
         if (session.osdSpeed) {
             Text(
-                text = PlayerHelper.getDisplaySpeed(session.tcpSpeed, false),
+                text = formatOsdSpeed(session.tcpSpeed),
                 color = Color.White,
                 fontSize = size,
-                fontWeight = FontWeight.Medium,
-                style = androidx.compose.ui.text.TextStyle(shadow = shadow),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = pad, bottom = pad),
             )
         }
     }
-}// ---------------------------------------------------------------- 工具
+}
+
+// ---------------------------------------------------------------- 工具
 
 @Composable
-private fun rememberClock(): String {
+private fun rememberClock(withSeconds: Boolean = false): String {
     var text by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
+    LaunchedEffect(withSeconds) {
+        val format = SimpleDateFormat(if (withSeconds) "HH:mm:ss" else "HH:mm", Locale.getDefault())
         while (true) {
             text = format.format(Date())
-            delay(1000)
+            delay(if (withSeconds) 500 else 1000)
         }
     }
     return text
@@ -1264,7 +1945,38 @@ internal fun formatTime(ms: Long): String {
 }
 
 internal fun formatSpeedLabel(value: Float): String =
-    if (value == 1f) "正常" else if (value == value.toInt().toFloat()) "${value.toInt()}.0x" else "${value}x"
+    if (value == 1f) "1x" else if (value == value.toInt().toFloat()) "${value.toInt()}x" else "${value}x"
+
+private val SpeedUnits = listOf("B/s", "KB/s", "MB/s", "GB/s")
+
+/** 头部网速：PeekPro 头部格式，单位前带空格，>=100 取整否则一位小数；0 时不显示 */
+internal fun formatHeaderSpeed(bytesPerSecond: Long): String? {
+    if (bytesPerSecond <= 0L) return null
+    var speed = bytesPerSecond.toFloat()
+    var unit = 0
+    while (speed >= 1024f && unit < SpeedUnits.lastIndex) {
+        speed /= 1024f
+        unit++
+    }
+    return "${if (speed >= 100f) "%.0f".format(speed) else "%.1f".format(speed)} ${SpeedUnits[unit]}"
+}
+
+/** 屏显网速：PeekPro OSD 格式，无空格，<1 两位小数、<10 一位、其余取整；0 显示 0B/s */
+internal fun formatOsdSpeed(bytesPerSecond: Long): String {
+    if (bytesPerSecond <= 0L) return "0B/s"
+    var speed = bytesPerSecond.toFloat()
+    var unit = 0
+    while (speed >= 1024f && unit < SpeedUnits.lastIndex) {
+        speed /= 1024f
+        unit++
+    }
+    val text = when {
+        speed < 1f -> "%.2f".format(speed)
+        speed < 10f -> "%.1f".format(speed)
+        else -> "%.0f".format(speed)
+    }
+    return "$text${SpeedUnits[unit]}"
+}
 
 private fun Context.findActivity(): Activity? {
     var ctx: Context? = this

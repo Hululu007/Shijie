@@ -48,13 +48,18 @@ import androidx.compose.ui.unit.sp
 import android.content.res.Configuration
 
 /**
- * 播放器所有弹层的统一外壳：
- * 横屏贴右侧抽屉，竖屏从底部升起。内容自带滚动，标题栏只有标题和关闭（带返回时多一个返回）。
+ * 播放器所有弹层的统一外壳（照 PeekPro videoPanel 的呈现规则）：
+ * 竖屏从底部升起、占屏高 70%；横屏贴右、占半屏宽。
+ * - title 非 null：显示标准标题栏；scrollable = true 时内容区自动加滚动和边距。
+ * - title = null：面板自带工具栏和滚动（选集、弹幕搜索），内容区整块给出。
  */
 @Composable
 internal fun PlayerPanel(
-    title: String,
+    title: String? = null,
     subtitle: String? = null,
+    scrollable: Boolean = true,
+    /** PeekPro 的 showModalBottomSheet 类面板（时延等）：横屏也从底部升，不做右抽屉 */
+    alwaysBottom: Boolean = false,
     onBack: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -63,11 +68,8 @@ internal fun PlayerPanel(
     val scheme = MaterialTheme.colorScheme
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val shape = if (landscape) {
-        RoundedCornerShape(16.dp)
-    } else {
-        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-    }
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    val useBottom = !landscape || alwaysBottom
 
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -83,39 +85,49 @@ internal fun PlayerPanel(
         Column(
             Modifier
                 .then(
-                    if (landscape) {
-                        Modifier
-                            .align(Alignment.CenterEnd)
-                            .widthIn(max = 520.dp)
-                            .fillMaxWidth(0.6f)
-                            .heightIn(max = 520.dp)
-                            .padding(end = 12.dp)
-                    } else {
+                    if (useBottom) {
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .heightIn(max = 520.dp)
+                            .height(screenH * (if (landscape) 0.62f else 0.7f))
+                    } else {
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(LocalConfiguration.current.screenWidthDp.dp * 0.5f)
                     },
                 )
-                .clip(shape)
+                .then(
+                    if (useBottom) {
+                        Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    } else {
+                        Modifier.clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                    },
+                )
                 .background(scheme.surface)
-                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape)
-                .padding(
-                    top = if (landscape) statusTop + 8.dp else 8.dp,
-                    bottom = navBottom,
-                ),
+                .padding(bottom = navBottom),
         ) {
-            PanelHeader(
-                title = title,
-                subtitle = subtitle,
-                onBack = onBack,
-                onDismiss = onDismiss,
-            )
+            if (title != null) {
+                PanelHeader(
+                    title = title,
+                    subtitle = subtitle,
+                    onBack = onBack,
+                    onDismiss = onDismiss,
+                )
+            }
             Column(
                 Modifier
-                    .then(if (landscape) Modifier.weight(1f) else Modifier.heightIn(max = 520.dp))
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .then(
+                        if (scrollable) {
+                            Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
                 content = content,
             )
         }
