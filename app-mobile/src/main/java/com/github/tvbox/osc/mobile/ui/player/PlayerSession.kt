@@ -24,6 +24,7 @@ import com.github.tvbox.osc.player.TrackInfoBean
 import com.github.tvbox.osc.player.danmu.DanmuLoadController
 import com.github.tvbox.osc.player.danmu.DanmuStateListener
 import com.github.tvbox.osc.subtitle.widget.SimpleSubtitleView
+import com.github.tvbox.osc.event.RefreshEvent
 import com.github.tvbox.osc.util.DanmuHelper
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.MD5
@@ -31,6 +32,9 @@ import com.github.tvbox.osc.util.PlayerHelper
 import com.orhanobut.hawk.Hawk
 import kotlin.math.abs
 import master.flame.danmaku.ui.widget.DanmakuView
+import org.greenrobot.eventbus.EventBus
+import org.greenrobot.eventbus.Subscribe
+import org.greenrobot.eventbus.ThreadMode
 import org.json.JSONObject
 import xyz.doikki.videoplayer.player.ProgressManager
 import xyz.doikki.videoplayer.player.VideoView
@@ -168,6 +172,23 @@ class PlayerSession(context: Context) {
     /** 播完一集，交给页面决定下一集 */
     var onCompleted: (() -> Unit)? = null
 
+    /**
+     * spider 的弹幕匹配是异步的：匹配完成后通过
+     * /action?do=refresh&type=danmaku 发事件通知壳子用新地址重新加载（TV 端同款）。
+     */
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    fun onRefreshEvent(event: RefreshEvent) {
+        if (event.type != RefreshEvent.TYPE_DANMU_REFRESH) return
+        val path = event.obj as? String ?: return
+        val req = request ?: return
+        if (path.isBlank()) return
+        danmuController?.check(
+            applyDanmakuOffset(path),
+            req.title.substringBefore(" · ").trim(),
+            req.title.substringAfter(" · ", "").trim(),
+        )
+    }
+
     private var request: PlayRequest? = null
     private var resumePosition = 0L
 
@@ -187,6 +208,7 @@ class PlayerSession(context: Context) {
     }
 
     init {
+        EventBus.getDefault().register(this)
         host.setBackgroundColor(android.graphics.Color.BLACK)
         host.addView(videoView, FrameLayout.LayoutParams(-1, -1))
         danmakuView.isClickable = false
@@ -253,6 +275,24 @@ class PlayerSession(context: Context) {
         title = request.title
         message = ""
         PlayerHelper.updateCfg(videoView, JSONObject(), engine)
+        // 本地代理和 spider 的弹幕自动匹配（wexautodanmu → /media）都从
+        // App.getVodInfo() 读当前片名/集数，必须在起播前注入（TV 端 DetailActivity 同款）
+        runCatching {
+            val info = com.github.tvbox.osc.bean.VodInfo()
+            info.name = request.title.substringBefore(" · ").trim()
+            val episodeName = request.title.substringAfter(" · ", "").trim()
+            val series = com.github.tvbox.osc.bean.VodInfo.VodSeries()
+            series.name = episodeName
+            series.url = request.url
+            series.selected = true
+            info.pic = ""
+            info.playFlag = "mobile"
+            info.playIndex = 0
+            info.seriesMap = LinkedHashMap()
+            info.seriesMap["mobile"] = listOf(series)
+            com.github.tvbox.osc.base.App.getInstance().setVodInfo(info)
+        }
+        val captured = request
         // doikki 的 start() 在已播放状态只会继续旧流，setUrl 不会触发重新 prepare；
         // 切集/换线路必须先释放回 IDLE，start() 才会走 startPlay() 用新地址起播
         if (videoView.currentPlayState != VideoView.STATE_IDLE) {
@@ -263,11 +303,12 @@ class PlayerSession(context: Context) {
         videoView.setProgressKey(MD5.string2MD5(request.url))
         videoView.setUrl(request.url, request.headers)
         videoView.start()
-        val captured = request
+        // spider 的 wexautodanmu 匹配依赖 title/episode 上下文（TV 端传 mVodInfo.name + series.name），
+        // 必须分开传，episode 传空会导致接口匹配拿不到剧名集数而返回空
         danmuController?.check(
             applyDanmakuOffset(request.danmaku),
-            request.title,
-            "",
+            request.title.substringBefore(" · ").trim(),
+            request.title.substringAfter(" · ", "").trim(),
             DanmuLoadController.LoadCallback {
                 // 接口推送的弹幕加载失败（空结果/0 条）→ 回退内置弹幕库自动匹配（TV 端同款）
                 if (this@PlayerSession.request === captured) autoMatchDanmaku(captured, fromFallback = true)
@@ -697,6 +738,7 @@ class PlayerSession(context: Context) {
     }
 
     fun release() {
+        EventBus.getDefault().unregister(this)
         main.removeCallbacksAndMessages(null)
         danmuController?.destroy()
         danmuController = null
