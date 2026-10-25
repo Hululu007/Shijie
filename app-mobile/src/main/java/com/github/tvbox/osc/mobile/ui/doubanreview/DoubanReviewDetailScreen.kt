@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewComment
 import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewItem
 import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewService
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.launch
 
 /**
@@ -63,6 +65,8 @@ fun DoubanReviewDetailScreen(
     onBack: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 实底主题页，可能盖在沉浸详情页上：声明主题基调图标防止底页浅色声明踩踏
+    SystemBarIconClaim(lightIcons = !scheme.background.isDarkTone())
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val commentPageSize = 20

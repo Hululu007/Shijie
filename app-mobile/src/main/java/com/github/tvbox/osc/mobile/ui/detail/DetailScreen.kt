@@ -138,6 +138,8 @@ import com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewTab
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
 import com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuTab
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.launch
 
 private val DetailBaseTabs = listOf("简介", "追更", "剧评", "推荐", "快搜")
@@ -170,6 +172,8 @@ fun DetailScreen(
     val context = LocalContext.current
     // TMDB 沉浸模式：有氛围背景时整页切玻璃深色风格（PeekPro hasWallpaper 分支）
     val immersive = state.tmdbAmbient.isNotEmpty()
+    // 系统栏图标跟随背景（PeekPro _wrapDetailSystemUi：沉浸=浅色，普通=主题基调）
+    SystemBarIconClaim(lightIcons = if (immersive) true else !scheme.background.isDarkTone())
     // 有 TMDB 匹配时在「简介」后插入「剧情」（PeekPro 详情页 Tab 结构）
     val tabs = remember(state.tmdb) {
         if (state.tmdb != null) listOf("简介", "剧情", "追更", "剧评", "推荐", "快搜")

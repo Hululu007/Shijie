@@ -334,6 +334,15 @@ internal object DanmakuSearchMemory {
     var selectedEpisodeKey: String? = null
     var useSimpleTitle: Boolean = false
 
+    // 壳子源分支：tab 和单字源跨剧保留（PeekPro clearAll 不清 selectedTab/selectedSource），
+    // 搜索结果和选中详情同剧保留、换剧清空
+    var shellTab: Boolean = true
+    var shellSource: String = ""
+    var shellResults: List<ShellDanmakuItem> = emptyList()
+    var shellSelected: ShellDanmakuItem? = null
+    var shellEpisodes: List<ShellDanmakuEpisode>? = null
+    var shellEpisodeKey: String? = null
+
     /** 打开面板时绑定当前剧：同一部剧保留状态，换剧清空并回填剧名 */
     fun bind(showKey: String, defaultKeyword: String) {
         if (boundShowKey != showKey) {
@@ -343,9 +352,30 @@ internal object DanmakuSearchMemory {
             selectedItem = null
             episodes = null
             selectedSource = ""
+            shellResults = emptyList()
+            shellSelected = null
+            shellEpisodes = null
         }
         if (keyword.isBlank() && defaultKeyword.isNotBlank()) keyword = defaultKeyword
     }
+}
+
+/** 每页集数（DanmakuSearchDetail 分页同值，恢复记忆态时用来定位选中集所在页） */
+private const val DANMAKU_EPISODES_PER_PAGE = 30
+
+/** 自定义接口源恢复定位：episodeId 是接口自带 ID，按列表匹配找下标（PeekPro setSelectedItemAndDetail 的 currentEpisodePage 逻辑） */
+private fun locateEpisodePage(key: String?, episodes: List<DanmakuSearchEpisode>?): Int {
+    if (key == null || episodes.isNullOrEmpty()) return 0
+    val id = key.substringAfterLast('#').toIntOrNull() ?: return 0
+    val index = episodes.indexOfFirst { it.episodeId == id }
+    return if (index >= 0) index / DANMAKU_EPISODES_PER_PAGE else 0
+}
+
+/** 壳子源恢复定位：episodeId 就是列表下标 */
+private fun locateShellEpisodePage(key: String?, episodes: List<ShellDanmakuEpisode>?): Int {
+    if (key == null || episodes.isNullOrEmpty()) return 0
+    val index = key.substringAfterLast('#').toIntOrNull() ?: return 0
+    return if (index in episodes.indices) index / DANMAKU_EPISODES_PER_PAGE else 0
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -377,21 +407,30 @@ internal fun DanmakuSearchSheet(
     var episodes by remember { mutableStateOf(DanmakuSearchMemory.episodes) }
     var selectedEpisodeKey by remember { mutableStateOf(DanmakuSearchMemory.selectedEpisodeKey) }
     var detailLoading by remember { mutableStateOf(false) }
-    var episodePage by remember { mutableStateOf(0) }
+    var episodePage by remember {
+        mutableStateOf(locateEpisodePage(DanmakuSearchMemory.selectedEpisodeKey, DanmakuSearchMemory.episodes))
+    }
     var useSimpleTitle by remember { mutableStateOf(DanmakuSearchMemory.useSimpleTitle) }
     var manageOpen by remember { mutableStateOf(false) }
 
-    // 壳子源（PeekPro hasShellSourceTab）：服务地址配了才有这个 tab，默认壳子源
+    // 壳子源（PeekPro hasShellSourceTab）：服务地址配了才有这个 tab，tab/单字源/结果走记忆态
     val shellAvailable = com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellAvailable
-    var shellTab by remember { mutableStateOf(shellAvailable) }
-    var shellSource by remember { mutableStateOf(ShellDanmakuApi.sources.first()) }
-    var shellResults by remember { mutableStateOf<List<ShellDanmakuItem>>(emptyList()) }
-    var shellSelected by remember { mutableStateOf<ShellDanmakuItem?>(null) }
-    var shellEpisodes by remember { mutableStateOf<List<ShellDanmakuEpisode>?>(null) }
-    var shellEpisodeKey by remember { mutableStateOf<String?>(null) }
+    var shellTab by remember { mutableStateOf(shellAvailable && DanmakuSearchMemory.shellTab) }
+    var shellSource by remember {
+        mutableStateOf(
+            DanmakuSearchMemory.shellSource.takeIf { it in ShellDanmakuApi.sources }
+                ?: ShellDanmakuApi.sources.first(),
+        )
+    }
+    var shellResults by remember { mutableStateOf(DanmakuSearchMemory.shellResults) }
+    var shellSelected by remember { mutableStateOf(DanmakuSearchMemory.shellSelected) }
+    var shellEpisodes by remember { mutableStateOf(DanmakuSearchMemory.shellEpisodes) }
+    var shellEpisodeKey by remember { mutableStateOf(DanmakuSearchMemory.shellEpisodeKey) }
     var shellSearching by remember { mutableStateOf(false) }
     var shellDetailLoading by remember { mutableStateOf(false) }
-    var shellEpisodePage by remember { mutableStateOf(0) }
+    var shellEpisodePage by remember {
+        mutableStateOf(locateShellEpisodePage(DanmakuSearchMemory.shellEpisodeKey, DanmakuSearchMemory.shellEpisodes))
+    }
 
     // 换剧时上面的 remember(showKey) 已在重组中重绑清空记忆态，
     // 这里把本地状态同步回来：面板常驻组合时换剧也要清屏并预填新剧名
@@ -402,6 +441,11 @@ internal fun DanmakuSearchSheet(
         selectedSource = DanmakuSearchMemory.selectedSource
         selectedItem = DanmakuSearchMemory.selectedItem
         episodes = DanmakuSearchMemory.episodes
+        shellResults = DanmakuSearchMemory.shellResults
+        shellSelected = DanmakuSearchMemory.shellSelected
+        shellEpisodes = DanmakuSearchMemory.shellEpisodes
+        episodePage = locateEpisodePage(DanmakuSearchMemory.selectedEpisodeKey, DanmakuSearchMemory.episodes)
+        shellEpisodePage = locateShellEpisodePage(DanmakuSearchMemory.shellEpisodeKey, DanmakuSearchMemory.shellEpisodes)
     }
 
     // 状态变化即写回记忆态（对应 PeekPro 永久 controller 的自动保留）
@@ -417,6 +461,14 @@ internal fun DanmakuSearchSheet(
     LaunchedEffect(selectedApiIds.toList()) {
         DanmakuSearchMemory.selectedApiIds = selectedApiIds.toList().toMutableList()
     }
+    LaunchedEffect(shellTab) { DanmakuSearchMemory.shellTab = shellTab }
+    LaunchedEffect(shellSource) { DanmakuSearchMemory.shellSource = shellSource }
+    LaunchedEffect(shellResults) { DanmakuSearchMemory.shellResults = shellResults }
+    LaunchedEffect(shellSelected, shellEpisodes) {
+        DanmakuSearchMemory.shellSelected = shellSelected
+        DanmakuSearchMemory.shellEpisodes = shellEpisodes
+    }
+    LaunchedEffect(shellEpisodeKey) { DanmakuSearchMemory.shellEpisodeKey = shellEpisodeKey }
 
     LaunchedEffect(apiSources) {
         if (selectedApiIds.isEmpty()) selectedApiIds += apiSources.firstOrNull()?.id.orEmpty()
@@ -523,7 +575,8 @@ internal fun DanmakuSearchSheet(
     /** 壳子源：点集数拉 /dm XML 并装载（PeekPro _loadDanmakuForEpisode 壳子分支） */
     fun loadShellEpisode(item: ShellDanmakuItem, episode: ShellDanmakuEpisode) {
         val index = shellEpisodes?.indexOfFirst { it.url == episode.url } ?: -1
-        shellEpisodeKey = "shell_${item.vodId}#$index"
+        // 键格式必须和 DanmakuSearchDetail 的高亮检查一致：toSearchItem().vodId = "shell_<id>_<source>"
+        shellEpisodeKey = "shell_${item.vodId}_$shellSource#$index"
         scope.launch {
             try {
                 Toast.makeText(context, "正在加载弹幕…", Toast.LENGTH_SHORT).show()
@@ -1174,7 +1227,7 @@ private fun DanmakuSearchDetail(
                     }
 
                     else -> {
-                        val perPage = 30
+                        val perPage = DANMAKU_EPISODES_PER_PAGE
                         val pageCount = (episodes.size + perPage - 1) / perPage
                         val pageEpisodes = episodes.drop(page * perPage).take(perPage)
                         Column(

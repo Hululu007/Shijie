@@ -88,6 +88,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbItem
 import com.github.tvbox.osc.mobile.tmdb.TmdbSeasonSummary
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 
 /**
  * TMDB 详情页（手机布局）：样式一（沉浸海报）/ 样式二（居中沉浸），
@@ -110,6 +111,8 @@ fun TmdbDetailScreen(
     hazeState: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val vm: TmdbDetailViewModel = viewModel(key = "tmdb_$tmdbId")
+    // 沉浸海报整页深色底（样式一/二同语言），系统栏图标固定浅色（PeekPro 状态栏白字）
+    SystemBarIconClaim(lightIcons = true)
     LaunchedEffect(tmdbId, isMovie, vodRef) { vm.start(tmdbId, isMovie, vodRef) }
 
     val state by vm.state.collectAsStateWithLifecycle()

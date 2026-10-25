@@ -71,6 +71,7 @@ import com.github.tvbox.osc.mobile.data.recommend.DoubanHotSectionDef
 import com.github.tvbox.osc.mobile.data.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.settings.RecommendStore
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -116,6 +117,9 @@ fun RecommendScreen(
         )
         return
     }
+
+    // 系统栏图标跟随背景（PeekPro recommend_calendar：沉浸=浅色，简约竖屏=主题基调）
+    SystemBarIconClaim(lightIcons = if (simple) !isDark else true)
 
     Box(
         Modifier
