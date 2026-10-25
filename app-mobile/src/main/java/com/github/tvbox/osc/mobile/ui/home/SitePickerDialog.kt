@@ -71,9 +71,14 @@ fun SitePickerDialog(
 ) {
     val scheme = MaterialTheme.colorScheme
     var keyword by remember { mutableStateOf("") }
-    var tag by remember { mutableStateOf(Hawk.get<String>(KEY_TAG, "").orEmpty()) }
     var gridMode by remember { mutableStateOf(Hawk.get<Boolean>(KEY_GRID_MODE, false)) }
     val tags = remember(sites) { SiteFilter.tags(sites) }
+    // 标签记忆只在它存在于当前接口时才沿用；换接口后旧标签不在新接口里会过滤出
+    // 0 个站源导致弹窗空白，此时回退"全部"
+    var tag by remember(sites) {
+        val saved = Hawk.get<String>(KEY_TAG, "").orEmpty()
+        mutableStateOf(if (saved.isEmpty() || saved in tags) saved else "")
+    }
     val shown = remember(sites, tag, keyword) { SiteFilter.apply(sites, tag, keyword) }
 
     BaseThemeOverlay {
