@@ -47,9 +47,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,6 +83,7 @@ fun HomeScreen(
     onOpenFolder: (VodItem) -> Unit,
     onFolderBack: () -> Unit,
     onOpenDetail: (VodItem) -> Unit,
+    onItemLongPress: (VodItem) -> Unit = {},
     onSelectCategory: (String) -> Unit,
     onSelectFilter: (String, String) -> Unit,
     onToggleFilters: () -> Unit,
@@ -93,6 +96,7 @@ fun HomeScreen(
     onFavorite: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     var showSites by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
     var showTopBar by remember { mutableStateOf(true) }
@@ -167,6 +171,11 @@ fun HomeScreen(
                 onOpenFolder = onOpenFolder,
                 onFolderBack = onFolderBack,
                 onOpenDetail = onOpenDetail,
+                onItemLongPress = { item ->
+                    // PeekPro 长按卡片：震动 + 带片名跳搜索
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onItemLongPress(item)
+                },
                 onScroll = { _, delta ->
                     if (delta > 5) showTopBar = false
                     else if (delta < -5) showTopBar = true
@@ -216,6 +225,7 @@ private fun HomeBody(
     onOpenFolder: (VodItem) -> Unit,
     onFolderBack: () -> Unit,
     onOpenDetail: (VodItem) -> Unit,
+    onItemLongPress: (VodItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var refreshing by remember { mutableStateOf(false) }
@@ -318,6 +328,7 @@ private fun HomeBody(
                                 gridState = gridState,
                                 listState = listState,
                                 onItemTap = onOpenDetail,
+                                onItemLongPress = onItemLongPress,
                             )
                         }
                     }
@@ -337,6 +348,7 @@ private fun ContentByStyle(
     gridState: LazyGridState,
     listState: LazyListState,
     onItemTap: (VodItem) -> Unit,
+    onItemLongPress: (VodItem) -> Unit,
 ) {
     when (style) {
         ListDisplayStyle.Grid -> PosterGrid(
@@ -347,6 +359,7 @@ private fun ContentByStyle(
             onLoadMore = onLoadMore,
             gridState = gridState,
             onItemTap = onItemTap,
+            onItemLongPress = onItemLongPress,
         )
 
         ListDisplayStyle.LargeGrid -> PosterGrid(
@@ -357,19 +370,20 @@ private fun ContentByStyle(
             onLoadMore = onLoadMore,
             gridState = gridState,
             onItemTap = onItemTap,
+            onItemLongPress = onItemLongPress,
         )
 
-        ListDisplayStyle.Banner -> BannerGrid(state, onLoadMore = onLoadMore, gridState = gridState, onItemTap = onItemTap)
+        ListDisplayStyle.Banner -> BannerGrid(state, onLoadMore = onLoadMore, gridState = gridState, onItemTap = onItemTap, onItemLongPress = onItemLongPress)
         ListDisplayStyle.List -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
-            ListCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+            ListCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
         ListDisplayStyle.List2 -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
-            CompactCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+            CompactCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
         ListDisplayStyle.TextList -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
-            TextListCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+            TextListCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
         ListDisplayStyle.Card -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
@@ -377,7 +391,7 @@ private fun ContentByStyle(
                 item,
                 modifier = Modifier.padding(bottom = 16.dp),
                 onClick = { onItemTap(item) },
-                onLongClick = {},
+                onLongClick = { onItemLongPress(item) },
             )
         }
     }
@@ -392,6 +406,7 @@ private fun PosterGrid(
     onLoadMore: () -> Unit,
     gridState: LazyGridState,
     onItemTap: (VodItem) -> Unit,
+    onItemLongPress: (VodItem) -> Unit,
 ) {
     val screenWidth = LocalConfiguration.current.screenWidthDp
     val columns = gridColumns(
@@ -413,7 +428,7 @@ private fun PosterGrid(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         gridItems(state.items, key = { it.keyOf() }) { item ->
-            PosterCard(item, ratio = ratio, oval = oval, onClick = { onItemTap(item) }, onLongClick = {})
+            PosterCard(item, ratio = ratio, oval = oval, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
         if (state.loadingMore) {
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
@@ -427,6 +442,7 @@ private fun BannerGrid(
     onLoadMore: () -> Unit,
     gridState: LazyGridState,
     onItemTap: (VodItem) -> Unit,
+    onItemLongPress: (VodItem) -> Unit,
 ) {
     val screenWidth = LocalConfiguration.current.screenWidthDp
     val columns = gridColumns(screenWidth, ListDisplayStyle.Banner)
@@ -444,7 +460,7 @@ private fun BannerGrid(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         gridItems(state.items, key = { it.keyOf() }) { item ->
-            BannerCard(item, onClick = { onItemTap(item) }, onLongClick = {})
+            BannerCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
         if (state.loadingMore) {
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }

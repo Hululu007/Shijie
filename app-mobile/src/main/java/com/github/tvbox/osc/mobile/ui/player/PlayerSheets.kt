@@ -112,6 +112,7 @@ internal fun PlayerSheets(
     onToggleOrientation: () -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit,
     onDismiss: () -> Unit,
+    episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
 ) {
     when (sheet) {
         PlayerSheet.None -> Unit
@@ -256,6 +257,7 @@ internal fun PlayerSheets(
                 onSelectSource = onSelectSource,
                 onPickEpisode = onSelectEpisode,
                 onDismiss = onDismiss,
+                episodeMeta = episodeMeta,
             )
         }
 

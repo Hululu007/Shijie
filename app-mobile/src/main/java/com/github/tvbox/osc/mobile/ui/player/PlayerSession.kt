@@ -140,7 +140,7 @@ class PlayerSession(context: Context) {
     /** 纯音频：画面变透明，声音继续 */
     var audioOnly by mutableStateOf(false)
         private set
-    var backgroundPlayback by mutableStateOf(false)
+    var backgroundPlayback by mutableStateOf(Hawk.get<Boolean>("mobile_bg_play", false))
         private set
     var sleepMinutes by mutableIntStateOf(0)
         private set
@@ -348,10 +348,12 @@ class PlayerSession(context: Context) {
 
     fun toggleBackgroundPlayback() {
         backgroundPlayback = !backgroundPlayback
+        Hawk.put("mobile_bg_play", backgroundPlayback)
     }
 
     fun updateBackgroundPlayback(enabled: Boolean) {
         backgroundPlayback = enabled
+        Hawk.put("mobile_bg_play", enabled)
     }
 
     fun seekTo(ms: Long) {

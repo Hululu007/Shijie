@@ -125,6 +125,9 @@ class TmdbDetailViewModel : ViewModel() {
         this.isMovie = isMovie
         this.vodRef = vodRef
         load()
+        // 内联拉源必须挂在 start 的生命周期上：vodRef 就位后再调，
+        // 原先由页面层 LaunchedEffect 触发，先于 start 跑、读到 null 静默空回
+        if (vodRef != null && TmdbStore.inlinePlaybackActive) loadInlineVod()
     }
 
     fun load() {
@@ -133,24 +136,44 @@ class TmdbDetailViewModel : ViewModel() {
         _state.update { TmdbDetailUiState(loading = true) }
         viewModelScope.launch {
             try {
+                // 核心三请求（详情/演职员/图片）先到就出内容，骨架立刻结束；
+                // 扩展数据（视频/外部ID/关键词/推荐/相似）异步补齐，区块按需浮现
                 coroutineScope {
                     awaitAll(
                         async { if (isMovie) _state.update { it.copy(movie = TmdbApi.getMovieDetail(id)) } else _state.update { it.copy(tv = TmdbApi.getTvDetail(id)) } },
                         async { _state.update { it.copy(credits = if (isMovie) TmdbApi.getMovieCredits(id) else TmdbApi.getTvCredits(id)) } },
                         async { _state.update { it.copy(images = if (isMovie) TmdbApi.getMovieImages(id, allLanguages = true) else TmdbApi.getTvImages(id, allLanguages = true)) } },
-                        async { _state.update { it.copy(videos = if (isMovie) TmdbApi.getMovieVideos(id) else TmdbApi.getTvVideos(id)) } },
-                        async { _state.update { it.copy(externalIds = if (isMovie) TmdbApi.getMovieExternalIds(id) else TmdbApi.getTvExternalIds(id)) } },
-                        async { _state.update { it.copy(keywords = if (isMovie) TmdbApi.getMovieKeywords(id) else TmdbApi.getTvKeywords(id)) } },
-                        async { _state.update { it.copy(recommendations = if (isMovie) TmdbApi.getMovieRecommendations(id) else TmdbApi.getTvRecommendations(id)) } },
-                        async { _state.update { it.copy(similar = if (isMovie) TmdbApi.getMovieSimilar(id) else TmdbApi.getTvSimilar(id)) } },
                     )
                 }
                 initializeImages()
                 if (!isMovie) loadFeaturedSeasonIfNeeded()
-            } catch (e: Exception) {
-                _state.update { it.copy(error = e.message ?: e.toString()) }
-            } finally {
                 _state.update { it.copy(loading = false) }
+                loadExtended(id)
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: e.toString(), loading = false) }
+            }
+        }
+    }
+
+    /** 扩展信息：不阻塞首屏，各自到位后单独并入 state */
+    private fun loadExtended(id: Int) {
+        viewModelScope.launch {
+            runCatching { _state.update { it.copy(videos = if (isMovie) TmdbApi.getMovieVideos(id) else TmdbApi.getTvVideos(id)) } }
+        }
+        viewModelScope.launch {
+            runCatching { _state.update { it.copy(externalIds = if (isMovie) TmdbApi.getMovieExternalIds(id) else TmdbApi.getTvExternalIds(id)) } }
+        }
+        viewModelScope.launch {
+            runCatching { _state.update { it.copy(keywords = if (isMovie) TmdbApi.getMovieKeywords(id) else TmdbApi.getTvKeywords(id)) } }
+        }
+        viewModelScope.launch {
+            runCatching {
+                _state.update {
+                    it.copy(
+                        recommendations = if (isMovie) TmdbApi.getMovieRecommendations(id) else TmdbApi.getTvRecommendations(id),
+                        similar = if (isMovie) TmdbApi.getMovieSimilar(id) else TmdbApi.getTvSimilar(id),
+                    )
+                }
             }
         }
     }
@@ -284,10 +307,13 @@ class TmdbDetailViewModel : ViewModel() {
         }
     }
 
+    /** 取色图床共享客户端（避免每张图起一套连接池/线程池） */
+    private val bitmapClient = okhttp3.OkHttpClient()
+
     private suspend fun loadBitmap(url: String, context: Context, width: Int? = null): Bitmap? =
         withContext(Dispatchers.IO) {
             runCatching {
-                val response = okhttp3.OkHttpClient()
+                val response = bitmapClient
                     .newCall(Request.Builder().url(url).get().build())
                     .execute()
                 response.use {
@@ -392,6 +418,7 @@ class TmdbDetailViewModel : ViewModel() {
     fun loadInlineVod() {
         val ref = vodRef ?: return
         if (_inline.value.loading || _inline.value.sources.isNotEmpty()) return
+        android.util.Log.i("TmdbInline", "loadInlineVod start source=${ref.sourceKey} id=${ref.vodId}")
         _inline.update { it.copy(loading = true) }
         viewModelScope.launch {
             try {
@@ -401,6 +428,10 @@ class TmdbDetailViewModel : ViewModel() {
                 }
                 val video = xml?.movie?.videoList?.firstOrNull()
                 if (video == null) {
+                    android.util.Log.i(
+                        "TmdbInline",
+                        "inline detail empty source=${ref.sourceKey} id=${ref.vodId} xmlNull=${xml == null}",
+                    )
                     _inline.update { it.copy(loading = false) }
                     return@launch
                 }
@@ -421,7 +452,8 @@ class TmdbDetailViewModel : ViewModel() {
                         episodeIndex = 0,
                     )
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("TmdbInline", "inline detail failed source=${vodRef?.sourceKey} id=${vodRef?.vodId}", e)
                 _inline.update { it.copy(loading = false) }
             }
         }

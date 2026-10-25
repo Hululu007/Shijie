@@ -191,6 +191,8 @@ fun PlayerHost(
     /** TMDB 匹配 id（非 0 时 dock 显示「剧情」按钮） */
     tmdbId: Int = 0,
     onOpenTmdbPlot: () -> Unit = {},
+    /** 每集 TMDB 元数据（选集面板富卡片用） */
+    episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val started = session.playState != VideoView.STATE_IDLE
@@ -435,6 +437,7 @@ fun PlayerHost(
                 onOpenSheet = onOpenSheet,
                 onDismiss = { onOpenSheet(PlayerSheet.None) },
                 showKey = showKey,
+                episodeMeta = episodeMeta,
             )
         }
     }

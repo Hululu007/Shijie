@@ -40,15 +40,17 @@ class DetailViewModel : ViewModel() {
     /** 快搜/搜索页共用的多站源并发上限（TVBox 同款 10 并发） */
     private val searchSemaphore = kotlinx.coroutines.sync.Semaphore(10)
 
-    private val _state = MutableStateFlow(DetailUiState())
+    // 选集布局记忆（PeekPro t4InlineEpisodeLayout）：切剧不重置
+    private val episodeGridPref = com.orhanobut.hawk.Hawk.get("detailEpisodeGrid", true)
+
+    private val _state = MutableStateFlow(DetailUiState(episodeGrid = episodeGridPref))
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
     private val _openingItem = MutableStateFlow<VodItem?>(null)
     val openingItem: StateFlow<VodItem?> = _openingItem.asStateFlow()
 
     /**
-     * 没有 action 的配置入口也可能用 detailContent 弹窗并 finish 当前详情宿主。
-     * 先在当前页请求，确认返回影片后才通知界面导航，避免创建空详情/播放器。
+     * 界面立刻进详情页（秒进，页面自身显示加载态），数据到了再填。
      * resumeFlag/resumeIndex：从播放历史进来时定位到上次的线路和集（PeekPro episodeIndex 传参）。
      */
     fun open(
@@ -59,8 +61,8 @@ class DetailViewModel : ViewModel() {
         resumeFlag: String? = null,
         resumeIndex: Int = -1,
     ) {
-        if (_openingItem.value != null) return
         pendingTmdbMeta = null
+        _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError, resumeFlag, resumeIndex)
     }
 
@@ -72,7 +74,6 @@ class DetailViewModel : ViewModel() {
         onReady: () -> Unit,
         onError: (String) -> Unit,
     ) {
-        if (_openingItem.value != null) return
         pendingTmdbMeta = DetailTmdbInfo(
             tmdbId = meta.tmdbId,
             isMovie = meta.isMovie,
@@ -84,6 +85,7 @@ class DetailViewModel : ViewModel() {
             year = meta.year,
             genres = meta.genres,
         )
+        _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
     }
 
@@ -95,6 +97,52 @@ class DetailViewModel : ViewModel() {
 
     /** 演员头像缓存：movie:id / tv:id -> cast，避免重试重复请求 */
     private val tmdbCastCache = HashMap<String, List<DetailTmdbCast>>()
+
+    /** 沉浸背景缓存：movie:id / tv:id -> 剧照 url 列表 */
+    private val tmdbAmbientCache = HashMap<String, List<String>>()
+
+    /** 拉详情页沉浸背景（PeekPro _buildTmdbAmbientBackground：backdrops w1280，取 8 张轮换） */
+    private fun loadTmdbAmbient(info: DetailTmdbInfo) {
+        val key = "${if (info.isMovie) "movie" else "tv"}:${info.tmdbId}"
+        tmdbAmbientCache[key]?.let { cached ->
+            _state.update { it.copy(tmdbAmbient = cached) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val images = if (info.isMovie) {
+                    com.github.tvbox.osc.mobile.tmdb.TmdbApi.getMovieImages(info.tmdbId, allLanguages = true)
+                } else {
+                    com.github.tvbox.osc.mobile.tmdb.TmdbApi.getTvImages(info.tmdbId, allLanguages = true)
+                }
+                // 竖屏优先海报轮换（PeekPro _collectTmdbAmbientBackdropPaths preferPortrait）：
+                // 海报（匹配海报 + posters 前 4）不足 2 张再退回背景图
+                val paths = LinkedHashSet<String>()
+                fun add(path: String?) {
+                    if (!path.isNullOrEmpty()) paths.add(path)
+                }
+                add(info.posterPath)
+                images.posters.forEach { img ->
+                    if (paths.size >= 4) return@forEach
+                    add(img.filePath)
+                }
+                if (paths.size < 2) {
+                    images.backdrops.forEach { img ->
+                        if (paths.size >= 4) return@forEach
+                        add(img.filePath)
+                    }
+                }
+                val urls = paths.map { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w1280") }
+                    .filter { it.isNotEmpty() }
+                tmdbAmbientCache[key] = urls
+                if (_state.value.tmdb?.tmdbId == info.tmdbId) {
+                    _state.update { it.copy(tmdbAmbient = urls) }
+                }
+            } catch (_: Exception) {
+                // 背景拉不到就保持普通底色
+            }
+        }
+    }
 
     private fun loadTmdbCast(info: DetailTmdbInfo) {
         val key = "${if (info.isMovie) "movie" else "tv"}:${info.tmdbId}"
@@ -161,10 +209,20 @@ class DetailViewModel : ViewModel() {
     }
 
     fun retry() {
+        // 秒进流程下失败时 info 还是空，用最近一次请求参数重试
+        val last = lastRequest
+        if (_state.value.info == null && last != null) {
+            _state.update { it.copy(phase = LoadPhase.Loading, message = "", detailLoading = true) }
+            fetch(last.first, last.second, last.third)
+            return
+        }
         val info = _state.value.info ?: return
         _state.update { it.copy(detailLoading = true, message = "") }
         fetch(info.sourceKey, info.id, info.sourceName)
     }
+
+    /** 最近一次详情请求参数（sourceKey, vodId, sourceName），失败重试用 */
+    private var lastRequest: Triple<String, String, String>? = null
 
     private fun fetch(
         sourceKey: String,
@@ -179,6 +237,9 @@ class DetailViewModel : ViewModel() {
         val requestId = ++detailRequestId
         detailJob?.cancel()
         _openingItem.value = openingItem
+        if (openingItem != null) {
+            lastRequest = Triple(sourceKey, vodId, sourceName)
+        }
         detailJob = viewModelScope.launch {
             try {
                 android.util.Log.i("MobileVodClick", "detail-request=start source=$sourceKey id=$vodId")
@@ -189,8 +250,8 @@ class DetailViewModel : ViewModel() {
                 android.util.Log.i("MobileVodClick", "detail-request=result source=$sourceKey id=$vodId hasVideo=${video != null}")
                 if (video == null) {
                     val message = "详情加载失败，检查接口或网络"
+                    _state.update { it.copy(phase = LoadPhase.Error, detailLoading = false, message = message) }
                     if (openingItem != null) onError?.invoke(message)
-                    else _state.update { it.copy(detailLoading = false, message = message) }
                     return@launch
                 }
                 val playSources = video.urlBean?.infoList.orEmpty()
@@ -208,7 +269,7 @@ class DetailViewModel : ViewModel() {
                     recommendJob?.cancel()
                     searchJob?.cancel()
                     playJob?.cancel()
-                    _state.value = DetailUiState(phase = LoadPhase.Ready)
+                    _state.value = DetailUiState(phase = LoadPhase.Ready, episodeGrid = episodeGridPref)
                 }
                 // 收藏/历史记录用的完整 VodInfo（TV 端同款：setVideo 建剧集表）
                 lastVodInfo = VodInfo().apply {
@@ -250,8 +311,13 @@ class DetailViewModel : ViewModel() {
                         ),
                     )
                 }
-                // 有匹配时拉演员头像（播放器左下角头像条，PeekPro 取前 12 个）
-                _state.value.tmdb?.let { loadTmdbCast(it) }
+                // 有匹配时拉演员头像（播放器左下角头像条，PeekPro 取前 12 个）+ 沉浸背景剧照
+                _state.value.tmdb?.let {
+                    loadTmdbCast(it)
+                    loadTmdbAmbient(it)
+                }
+                // 每集 TMDB 元数据按线路匹配（PeekPro _ensureTmdbEpisodeMetadata）
+                ensureEpisodeMeta()
                 checkFavorite()
                 _openingItem.value = null
                 onReady?.invoke()
@@ -263,8 +329,8 @@ class DetailViewModel : ViewModel() {
                 if (requestId != detailRequestId) return@launch
                 android.util.Log.e("MobileVodClick", "detail-request=failed source=$sourceKey id=$vodId", e)
                 val message = "详情加载失败，检查接口或网络"
+                _state.update { it.copy(phase = LoadPhase.Error, detailLoading = false, message = message) }
                 if (openingItem != null) onError?.invoke(message)
-                else _state.update { it.copy(detailLoading = false, message = message) }
             } finally {
                 if (requestId == detailRequestId) _openingItem.value = null
             }
@@ -403,8 +469,11 @@ class DetailViewModel : ViewModel() {
             it.copy(
                 sourceIndex = index,
                 episodeIndex = if (it.sources[index].episodes.isNotEmpty()) 0 else -1,
+                episodeMeta = emptyList(),
             )
         }
+        // 换线路重新对齐每集元数据（PeekPro 的 key 含线路名）
+        ensureEpisodeMeta()
     }
 
     fun selectEpisode(index: Int) {
@@ -417,7 +486,10 @@ class DetailViewModel : ViewModel() {
     }
 
     fun toggleEpisodeLayout() {
-        _state.update { it.copy(episodeGrid = !it.episodeGrid) }
+        _state.update {
+            com.orhanobut.hawk.Hawk.put("detailEpisodeGrid", !it.episodeGrid)
+            it.copy(episodeGrid = !it.episodeGrid)
+        }
     }
 
     fun toggleSummary() {
@@ -574,4 +646,127 @@ class DetailViewModel : ViewModel() {
         tag = tag.orEmpty(),
         action = action,
     )
+
+    // ==================== 每集 TMDB 元数据匹配（PeekPro _ensureTmdbEpisodeMetadata） ====================
+
+/** 季分集缓存：tmdbId_season -> episodes */
+private val seasonEpisodeCache = HashMap<String, List<com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail>>()
+
+/** tv 详情缓存：tmdbId -> seasons */
+private val tvSeasonCache = HashMap<Int, List<com.github.tvbox.osc.mobile.tmdb.TmdbSeasonSummary>>()
+
+private var episodeMetaKey: String? = null
+private var episodeMetaLoading = false
+
+/** 每源匹配：换线路后重新对齐（key = tmdbId#线路#集数） */
+fun ensureEpisodeMeta() {
+    if (episodeMetaLoading) return
+    val tmdb = _state.value.tmdb ?: return
+    if (tmdb.isMovie) return
+    val source = _state.value.currentSource ?: return
+    if (source.episodes.isEmpty()) return
+    val key = "${tmdb.tmdbId}#${source.flag}#${source.episodes.size}"
+    if (episodeMetaKey == key) return
+    episodeMetaKey = key
+    episodeMetaLoading = true
+    viewModelScope.launch {
+        try {
+            val episodes = fetchSeasonEpisodes(tmdb.tmdbId, source.episodes.size)
+            if (episodes.isEmpty()) return@launch
+            val aligned = alignEpisodes(episodes, source.episodes)
+            if (episodeMetaKey == key) {
+                _state.update { it.copy(episodeMeta = aligned) }
+            }
+        } catch (_: Exception) {
+        } finally {
+            episodeMetaLoading = false
+        }
+    }
+}
+
+/** 集数与某一季正好对得上就只取那季，否则各季拼起来按顺序对齐（PeekPro _fetchTmdbSeasonEpisodes） */
+private suspend fun fetchSeasonEpisodes(tmdbId: Int, sourceCount: Int): List<com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail> {
+    val seasons = tvSeasonCache[tmdbId] ?: run {
+        val tv = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getTvDetail(tmdbId)
+        val list = tv.seasons.filter { (it.episodeCount ?: 0) > 0 }
+        tvSeasonCache[tmdbId] = list
+        list
+    }
+    if (seasons.isEmpty()) return emptyList()
+    val exact = seasons.filter { it.episodeCount == sourceCount }
+    val targets = if (exact.isNotEmpty()) listOf(exact.first()) else seasons.take(8)
+    val batches = targets.map { season ->
+        val cacheKey = "${tmdbId}_${season.seasonNumber}"
+        seasonEpisodeCache[cacheKey] ?: com.github.tvbox.osc.mobile.tmdb.TmdbApi
+            .getTvSeasonDetail(tmdbId, season.seasonNumber)
+            .episodes
+            .also { seasonEpisodeCache[cacheKey] = it }
+    }
+    return batches.flatten()
+}
+
+/** 按集号对齐，解析不出集号的退回按顺序对齐（PeekPro _alignTmdbEpisodes） */
+private fun alignEpisodes(
+    episodes: List<com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail>,
+    sourceEpisodes: List<Episode>,
+): List<EpisodeMeta?> {
+    val byNumber = HashMap<Int, com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail>()
+    episodes.forEach { ep ->
+        val n = ep.episodeNumber
+        if (n != null && n > 0) byNumber[n] = ep
+    }
+    return sourceEpisodes.mapIndexed { index, source ->
+        val parsed = parseEpisodeNumber(source.name)
+        val matched = (parsed?.let { byNumber[it] }) ?: episodes.getOrNull(index)
+        if (matched == null) {
+            if (parsed == null) null else EpisodeMeta(name = "第 $parsed 集")
+        } else {
+            EpisodeMeta(
+                seasonNumber = matched.seasonNumber,
+                episodeNumber = matched.episodeNumber,
+                name = matched.name?.trim()?.ifEmpty { null } ?: parsed?.let { "第 $it 集" },
+                overview = matched.overview,
+                stillPath = matched.stillPath,
+                runtime = matched.runtime,
+                voteAverage = matched.voteAverage,
+                airDate = matched.airDate,
+            )
+        }
+    }
+}
+
+/** 源集名解析集号（PeekPro _parseEpisodeNumber 全套正则） */
+private fun parseEpisodeNumber(name: String): Int? {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return null
+
+    fun match(pattern: Regex, text: String): Int? {
+        val found = pattern.find(text) ?: return null
+        val number = found.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
+        return if (number > 0) number else null
+    }
+
+    val strong = listOf(
+        Regex("""\bS\d{1,3}\s*E(\d{1,4})\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:EP|Episode)[ ._-]?(\d{1,4})\b""", RegexOption.IGNORE_CASE),
+        Regex("""第\s*(\d{1,4})\s*[集话話期]"""),
+        Regex("""\bE(\d{1,4})\b""", RegexOption.IGNORE_CASE),
+    )
+    for (pattern in strong) {
+        match(pattern, trimmed)?.let { return it }
+    }
+
+    // 去掉 [1.55GB]、【中文标题】、(1080p) 这类和集号无关的内容
+    val cleaned = trimmed
+        .replace(Regex("""\[[^\]]*\]|【[^】]*】|\([^)]*\)"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    if (cleaned.isEmpty()) return null
+
+    match(Regex("""^0*(\d{1,4})(?:\s|[._-]|$)"""), cleaned)?.let { return it }
+    val digits = Regex("""(\d{1,4})""").findAll(cleaned).toList()
+    if (digits.isEmpty()) return null
+    val number = digits.last().groupValues[1].toIntOrNull()
+    return if (number != null && number > 0) number else null
+}
 }

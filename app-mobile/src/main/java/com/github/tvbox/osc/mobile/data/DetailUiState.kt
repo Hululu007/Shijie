@@ -52,6 +52,18 @@ data class DetailTmdbInfo(
 /** 播放器左下角演员头像条的一枚头像（PeekPro _tmdbCastPreviewFuture 取前 12 个） */
 data class DetailTmdbCast(val id: Int, val name: String, val profilePath: String?)
 
+/** 刮削对齐后的每集 TMDB 元数据（PeekPro _alignTmdbEpisodes 的产物） */
+data class EpisodeMeta(
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val name: String? = null,
+    val overview: String? = null,
+    val stillPath: String? = null,
+    val runtime: Int? = null,
+    val voteAverage: Double? = null,
+    val airDate: String? = null,
+)
+
 /** 快搜单站源结果（PeekPro QuickSearchSourceResult） */
 data class QuickSourceResult(
     val sourceKey: String,
@@ -85,6 +97,10 @@ data class DetailUiState(
     val tmdb: DetailTmdbInfo? = null,
     /** 有匹配时播放器左下角显示的演员头像条 */
     val tmdbCast: List<DetailTmdbCast> = emptyList(),
+    /** 有匹配时详情页的沉浸背景图（TMDB 剧照 w1280，12s 轮换） */
+    val tmdbAmbient: List<String> = emptyList(),
+    /** 当前线路每集对齐后的 TMDB 元数据（无则空表；PeekPro _ensureTmdbEpisodeMetadata） */
+    val episodeMeta: List<EpisodeMeta?> = emptyList(),
     /** 已收藏（TV 端 RoomDataManger.isVodCollect） */
     val isFavorite: Boolean = false,
     /** 快搜：全站源并发结果按源分组（PeekPro _quickSearchState） */

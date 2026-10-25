@@ -60,6 +60,7 @@ private const val EpisodesPerPage = 50
  * 选集面板，照 PeekPro T4EpisodePanel 一比一还原：
  * 工具栏（合集 + 倒序/跳顶部/跳底部/跳当前/关闭）→ 播放源 chips → 分页 chips → 集数网格。
  * 网格列数按最长集名的目标宽度自适应（60/72/88/104dp），格子高 54、圆角 10。
+ * [episodeMeta] 非空时（TMDB 每集刮削）改用带剧照/标题/简介的富卡片列表（PeekPro 带介绍的卡片样式）。
  */
 @Composable
 internal fun EpisodePanel(
@@ -69,6 +70,8 @@ internal fun EpisodePanel(
     onSelectSource: (Int) -> Unit,
     onPickEpisode: (Int) -> Unit,
     onDismiss: () -> Unit,
+    episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
+    toolbarActions: @Composable () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -128,6 +131,7 @@ internal fun EpisodePanel(
                     }
                 }
             }
+            toolbarActions()
             ToolbarIcon(Icons.Rounded.Close, "关闭", tint = scheme.onSurfaceVariant, onClick = onDismiss)
         }
 
@@ -238,7 +242,9 @@ internal fun EpisodePanel(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
         ) {
-            val columns = (((maxWidth.value + 8f) / (targetWidth + 8f)).toInt())
+            // 有 TMDB 每集元数据 = 富卡片单列（PeekPro 带介绍卡片样式）；否则自适应网格
+            val hasMeta = episodeMeta.isNotEmpty()
+            val columns = if (hasMeta) 1 else (((maxWidth.value + 8f) / (targetWidth + 8f)).toInt())
                 .coerceIn(1, 6)
                 .coerceAtMost(pageItems.size.coerceAtLeast(1))
             LazyVerticalGrid(
@@ -252,6 +258,18 @@ internal fun EpisodePanel(
                 items(pageItems, key = { it }) { originalIndex ->
                     val episode = episodes[originalIndex]
                     val isCurrent = originalIndex == episodeIndex
+                    if (hasMeta) {
+                        RichEpisodeCell(
+                            fallbackName = episode.name.ifBlank { "第${originalIndex + 1}集" },
+                            meta = episodeMeta.getOrNull(originalIndex),
+                            isCurrent = isCurrent,
+                            onClick = {
+                                onPickEpisode(originalIndex)
+                                onDismiss()
+                            },
+                        )
+                        return@items
+                    }
                     Row(
                         Modifier
                             .height(54.dp)
@@ -307,5 +325,92 @@ private fun ToolbarIcon(
 ) {
     IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+    }
+}
+
+
+/** 带剧照/标题/简介的富集卡（PeekPro 有 TMDB 元数据时的卡片样式） */
+@Composable
+private fun RichEpisodeCell(
+    fallbackName: String,
+    meta: com.github.tvbox.osc.mobile.data.EpisodeMeta?,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val title = meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName
+    val epLabel = meta?.episodeNumber?.let { "第${it}集" }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (isCurrent) scheme.primary.copy(alpha = 0.10f)
+                else scheme.surfaceContainerHighest.copy(alpha = 0.35f),
+            )
+            .border(
+                width = if (isCurrent) 1.5.dp else 0.5.dp,
+                color = if (isCurrent) scheme.primary else scheme.outlineVariant.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(10.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 120.dp, height = 84.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(scheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            val still = meta?.stillPath?.takeIf { it.isNotEmpty() }
+                ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
+            if (still.isNotEmpty()) {
+                coil3.compose.AsyncImage(
+                    model = com.github.tvbox.osc.mobile.ui.image.rememberPicModel(still),
+                    contentDescription = title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    androidx.compose.material.icons.Icons.Rounded.PlayCircle,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = if (epLabel != null) "$epLabel $title" else title,
+                fontSize = 13.sp,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (isCurrent) scheme.primary else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!meta?.overview.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = meta!!.overview!!,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val metaLine = listOfNotNull(
+                meta?.airDate?.takeIf { it.isNotBlank() },
+                meta?.runtime?.let { "${it}分钟" },
+                meta?.voteAverage?.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+            ).joinToString(" · ")
+            if (metaLine.isNotEmpty()) {
+                Text(metaLine, fontSize = 10.sp, color = scheme.outline, maxLines = 1)
+            }
+        }
     }
 }

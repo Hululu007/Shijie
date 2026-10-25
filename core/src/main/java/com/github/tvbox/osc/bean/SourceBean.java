@@ -9,6 +9,7 @@ public class SourceBean {
     private int type;   // 0 xml 1 json 3 Spider
     private int searchable; // 是否可搜索
     private int quickSearch; // 是否可以快速搜索
+    private int indexs; // 1 = 该源只用于搜索：首页点卡片直接跳搜索不进详情（PeekPro 对齐）
     private int changeable = 1;
     private int filterable; // 是否可以站点选择
     private String playerUrl; // 站点解析Url
@@ -79,6 +80,10 @@ public class SourceBean {
     public void setQuickSearch(int quickSearch) {
         this.quickSearch = quickSearch;
     }
+
+    public int getIndexs() { return indexs; }
+
+    public void setIndexs(int indexs) { this.indexs = indexs; }
 
     public boolean isChangeable() {
         return changeable != 0;

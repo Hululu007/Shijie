@@ -14,6 +14,8 @@ import com.github.tvbox.osc.mobile.ui.player.PlayerHost
 import com.github.tvbox.osc.mobile.ui.player.PlayerSheet
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
 import android.widget.Toast
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,6 +75,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -82,6 +85,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,9 +97,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -160,6 +166,8 @@ fun DetailScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    // TMDB 沉浸模式：有氛围背景时整页切玻璃深色风格（PeekPro hasWallpaper 分支）
+    val immersive = state.tmdbAmbient.isNotEmpty()
     // 有 TMDB 匹配时在「简介」后插入「剧情」（PeekPro 详情页 Tab 结构）
     val tabs = remember(state.tmdb) {
         if (state.tmdb != null) listOf("简介", "剧情", "追更", "剧评", "推荐", "快搜")
@@ -243,7 +251,12 @@ fun DetailScreen(
     // 状态栏高度：PeekPro 详情页外层用 0 高 AppBar 承接状态栏，视频从状态栏下方开始
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    Box(Modifier.fillMaxSize().background(scheme.background)) {
+    Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
+        // TMDB 沉浸背景（PeekPro _buildTmdbAmbientBackground）：
+        // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
+        if (state.tmdbAmbient.isNotEmpty()) {
+            TmdbAmbientBackground(urls = state.tmdbAmbient)
+        }
         if (!pip) {
             Column(Modifier.fillMaxSize()) {
                 // 状态栏留白 + 播放器占位（16:9）
@@ -251,6 +264,7 @@ fun DetailScreen(
                 Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                 DetailTabRow(
                     tabs = tabs,
+                    immersive = immersive,
                     selected = tab,
                     onSelect = { tab = it },
                     danmakuOn = session.danmakuOn,
@@ -260,8 +274,34 @@ fun DetailScreen(
                     onToggleFavorite = onToggleFavorite,
                 )
 
-            Box(Modifier.weight(1f)) {
-                when (state.phase) {
+            // 沉浸模式：内容区切暗色配色，文字/组件自动白字化（PeekPro 沉浸分支）
+            // 沉浸配色：容器全透明（内容直接贴海报），chips 只有微玻璃
+            val darkScheme = androidx.compose.material3.darkColorScheme(
+                background = Color.Transparent,
+                surface = Color.Transparent,
+                surfaceContainer = Color.Black.copy(alpha = 0.30f),
+                surfaceContainerHighest = Color.Black.copy(alpha = 0.36f),
+                surfaceContainerLow = Color.Black.copy(alpha = 0.24f),
+                onSurface = Color.White,
+                onSurfaceVariant = Color.White.copy(alpha = 0.72f),
+                outline = Color.White.copy(alpha = 0.45f),
+                outlineVariant = Color.White.copy(alpha = 0.16f),
+                primaryContainer = Color.Black.copy(alpha = 0.36f),
+                onPrimaryContainer = Color.White,
+                primary = Color.White.copy(alpha = 0.92f),
+            )
+            androidx.compose.material3.MaterialTheme(
+                colorScheme = if (immersive) darkScheme else scheme,
+            ) {
+                // PeekPro readableTheme 的 textTheme.apply(bodyColor: 白94%)：
+                // 裸 Text/Icon 读 LocalContentColor（默认黑）而不是 colorScheme，
+                // 沉浸时不补这层，没显式给色的文字在海报背景上就是黑的
+                CompositionLocalProvider(
+                    LocalContentColor provides
+                        if (immersive) Color.White.copy(alpha = 0.94f) else LocalContentColor.current,
+                ) {
+                Box(Modifier.weight(1f)) {
+                    when (state.phase) {
                     LoadPhase.Loading -> Box(Modifier.fillMaxSize())
 
                     LoadPhase.Error -> Column(
@@ -276,9 +316,19 @@ fun DetailScreen(
                         TextButton(onClick = onRetry) { Text("重试") }
                     }
 
-                    else -> when (tab) {
+                    else -> Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                // PeekPro _buildTmdbReadableTab：同照片背景，只叠 6% 黑色调；
+                                // 白字白玻璃由外层暗色 MaterialTheme 提供
+                                if (tab != 0 && immersive) Modifier.background(Color.Black.copy(alpha = 0.06f)) else Modifier,
+                            ),
+                    ) {
+                        when (tab) {
                         0 -> IntroTab(
                             state = state,
+                            immersive = immersive,
                             onSelectSource = onSelectSource,
                             onSelectEpisode = onSelectEpisode,
                             onPlay = onPlay,
@@ -314,10 +364,13 @@ fun DetailScreen(
                         )
 
                         else -> EmptyTab(tabs.getOrElse(tab) { "" })
+                        }
                     }
                 }
+                }
             }
-            }
+            } // MaterialTheme
+        }
         }
 
         PlayerHost(
@@ -367,6 +420,7 @@ fun DetailScreen(
             onOpenTmdbPlot = {
                 state.tmdb?.let { onOpenTmdbPlot(it.tmdbId, it.isMovie, it.title) }
             },
+            episodeMeta = state.episodeMeta,
             modifier = if (fullscreen || pip) {
                 Modifier.fillMaxSize().zIndex(2f)
             } else {
@@ -426,6 +480,7 @@ fun DetailScreen(
 @Composable
 private fun IntroTab(
     state: DetailUiState,
+    immersive: Boolean = false,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
@@ -457,16 +512,20 @@ private fun IntroTab(
                         IntroCard(
                             info = info,
                             tmdb = state.tmdb,
+                            tmdbAmbientActive = immersive,
                             loading = state.detailLoading,
                             onToggle = onToggleSummary,
                             onShowPoster = onShowPoster,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                            // PeekPro 沉浸分支边距 LTRB(8,6,8,4)；普通模式保持卡片边距
+                            modifier = if (immersive) Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp)
+                            else Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                         )
                     }
                 }
                 Column(Modifier.fillMaxWidth()) {
                     if (state.sources.isNotEmpty()) {
                         SourceSelector(
+                            immersive = immersive,
                             sources = state.sources,
                             selected = state.sourceIndex,
                             onSelect = onSelectSource,
@@ -476,6 +535,7 @@ private fun IntroTab(
                         )
                     }
                     EpisodeHeader(
+                        immersive = immersive,
                         current = state.currentEpisode,
                         reversed = state.reversed,
                         grid = state.episodeGrid,
@@ -504,6 +564,7 @@ private fun IntroTab(
                             .nestedScroll(gate.episodeConnection),
                     ) {
                         if (episodes.isNotEmpty()) {
+                            val richMeta = state.episodeMeta
                             LazyVerticalGrid(
                                 state = episodeState,
                                 columns = GridCells.Fixed(if (state.episodeGrid) 4 else 1),
@@ -519,12 +580,24 @@ private fun IntroTab(
                                 verticalArrangement = Arrangement.spacedBy(EpisodeSpacing),
                             ) {
                                 items(episodes, key = { (index, _) -> index }) { (index, episode) ->
-                                    EpisodeCell(
-                                        episode = episode,
-                                        index = index,
-                                        selected = index == state.episodeIndex,
-                                        onClick = { onPlay(index) },
-                                    )
+                                    val meta = richMeta.getOrNull(index)
+                                    // 列表模式 + 有 TMDB 元数据 = 富卡片（剧照/标题/简介）；
+                                    // 网格模式保持紧凑格，切换按钮随时可用
+                                    if (!state.episodeGrid && meta != null) {
+                                        InlineRichEpisodeCell(
+                                            fallbackName = episode.name.ifBlank { "第${index + 1}集" },
+                                            meta = meta,
+                                            selected = index == state.episodeIndex,
+                                            onClick = { onPlay(index) },
+                                        )
+                                    } else {
+                                        EpisodeCell(
+                                            episode = episode,
+                                            index = index,
+                                            selected = index == state.episodeIndex,
+                                            onClick = { onPlay(index) },
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -901,6 +974,7 @@ private fun EmptyTab(title: String) {
 @Composable
 private fun DetailTabRow(
     tabs: List<String>,
+    immersive: Boolean = false,
     modifier: Modifier = Modifier,
     selected: Int,
     onSelect: (Int) -> Unit,
@@ -915,7 +989,11 @@ private fun DetailTabRow(
         modifier
             .fillMaxWidth()
             .height(44.dp)
-            .background(scheme.background)
+            .background(
+                if (immersive) Brush.verticalGradient(
+                    listOf(Color(0xE60E1116), Color(0x990E1116), Color(0x330E1116)),
+                ) else Brush.verticalGradient(listOf(scheme.background, scheme.background)),
+            )
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -937,7 +1015,9 @@ private fun DetailTabRow(
                             fontSize = 13.sp,
                             maxLines = 1,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isSelected) scheme.onSurface else scheme.onSurfaceVariant,
+                            color = if (immersive) {
+                                if (isSelected) Color.White else Color.White.copy(alpha = 0.6f)
+                            } else if (isSelected) scheme.onSurface else scheme.onSurfaceVariant,
                         )
                     }
                     Box(
@@ -962,15 +1042,15 @@ private fun DetailTabRow(
                     Icon(
                         Icons.Rounded.ManageSearch,
                         contentDescription = "弹幕搜索",
-                        tint = scheme.onSurfaceVariant,
+                        tint = if (immersive) Color.White.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp),
                     )
                 }
                 IconButton(onClick = onToggleDanmaku, modifier = Modifier.size(36.dp)) {
                     if (danmakuOn) {
-                        DmOnIcon(iconSize = 22.dp, tint = scheme.primary, label = "关闭弹幕")
+                        DmOnIcon(iconSize = 22.dp, tint = if (immersive) Color.White else scheme.primary, label = "关闭弹幕")
                     } else {
-                        DmOffIcon(iconSize = 22.dp, tint = scheme.onSurfaceVariant, label = "开启弹幕")
+                        DmOffIcon(iconSize = 22.dp, tint = if (immersive) Color.White.copy(alpha = 0.8f) else scheme.onSurfaceVariant, label = "开启弹幕")
                     }
                 }
                 // PeekPro：弹幕开关右侧是收藏星标，已收藏时用 error 色
@@ -991,6 +1071,7 @@ private fun DetailTabRow(
 private fun IntroCard(
     info: DetailInfo,
     tmdb: com.github.tvbox.osc.mobile.data.DetailTmdbInfo?,
+    tmdbAmbientActive: Boolean = false,
     loading: Boolean,
     onToggle: () -> Unit,
     onShowPoster: () -> Unit,
@@ -998,6 +1079,9 @@ private fun IntroCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(22.dp)
+    // 沉浸模式：PeekPro hasWallpaper 分支的黑玻璃卡（black 0.24 + 白 0.08 边框）
+    val immersiveCard = com.github.tvbox.osc.mobile.tmdb.TmdbStore.integrationEnabled &&
+        tmdb != null && tmdbAmbientActive
     // TMDB 匹配时：海报/简介/年份优先用 TMDB（PeekPro applyRuntimeTmdbMetadata）
     val posterUrl = tmdb?.posterPath
         ?.takeIf { it.isNotEmpty() }
@@ -1009,10 +1093,13 @@ private fun IntroCard(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(scheme.surfaceContainerHighest.copy(alpha = 0.9f))
-            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.28f), shape),
+            .background(if (immersiveCard) Color.Transparent else scheme.surfaceContainerHighest.copy(alpha = 0.9f))
+            .then(
+                if (immersiveCard) Modifier
+                else Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.28f), shape),
+            ),
     ) {
-        if (posterUrl != null) {
+        if (posterUrl != null && !immersiveCard) {
             AsyncImage(
                 model = rememberPicModel(posterUrl),
                 contentDescription = null,
@@ -1036,7 +1123,7 @@ private fun IntroCard(
                     ),
             )
         }
-        Row(Modifier.padding(14.dp)) {
+        Row(Modifier.padding(if (immersiveCard) 0.dp else 14.dp)) {
             Box(
                 Modifier
                     .size(width = 115.dp, height = 153.dp)
@@ -1061,34 +1148,70 @@ private fun IntroCard(
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
-                Text(
-                    text = info.name,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 有 TMDB logo 时标题行换成 logo 图（PeekPro _buildIntroHeader logoWidget：h38 + 投影）
+                val logoUrl = tmdb?.logoPath?.takeIf { it.isNotEmpty() }
+                    ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "original") }.orEmpty()
+                if (logoUrl.isNotEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(38.dp)) {
+                        AsyncImage(
+                            model = rememberPicModel(logoUrl),
+                            contentDescription = info.name,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+                                Color.Black,
+                                androidx.compose.ui.graphics.BlendMode.SrcIn,
+                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationY = 4.dp.toPx()
+                                    alpha = 0.36f
+                                }
+                                .blur(10.dp),
+                        )
+                        AsyncImage(
+                            model = rememberPicModel(logoUrl),
+                            contentDescription = info.name,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = info.name,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 if (info.sourceName.isNotBlank()) {
+                    // 沉浸时白玻璃白字（PeekPro hasWallpaper 分支），普通模式保持主色样式
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(scheme.primaryContainer.copy(alpha = 0.5f))
+                            .background(
+                                if (immersiveCard) Color.White.copy(alpha = 0.15f)
+                                else scheme.primaryContainer.copy(alpha = 0.5f),
+                            )
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             Icons.Rounded.Source,
                             contentDescription = null,
-                            tint = scheme.primary,
+                            tint = if (immersiveCard) Color.White else scheme.primary,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = info.sourceName,
                             fontSize = 13.sp,
-                            color = scheme.primary,
+                            color = if (immersiveCard) Color.White else scheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1111,8 +1234,16 @@ private fun IntroCard(
                         text = summary.joinToString("\n"),
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
-                        color = scheme.outline,
+                        color = if (immersiveCard) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.9f) else scheme.outline,
                         maxLines = 4,
+                        style = if (immersiveCard) {
+                            androidx.compose.ui.text.TextStyle(
+                                shadow = androidx.compose.ui.graphics.Shadow(
+                                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.8f),
+                                    blurRadius = 12f,
+                                ),
+                            )
+                        } else androidx.compose.ui.text.TextStyle.Default,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1177,6 +1308,7 @@ private fun SourceSelector(
     sources: List<PlaySource>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    immersive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1185,7 +1317,10 @@ private fun SourceSelector(
             text = "播放源",
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = scheme.onSurface,
+            color = if (immersive) Color.White else scheme.onSurface,
+            style = if (immersive) androidx.compose.ui.text.TextStyle(
+                shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f),
+            ) else androidx.compose.ui.text.TextStyle.Default,
         )
         Spacer(Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1302,19 +1437,24 @@ private fun EpisodeHeader(
     reversed: Boolean,
     grid: Boolean,
     resolving: Boolean,
+    immersive: Boolean = false,
     onToggleReversed: () -> Unit,
     onToggleLayout: () -> Unit,
     onLocate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val immersiveShadow = androidx.compose.ui.text.TextStyle(
+        shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f),
+    )
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("合集", fontSize = 14.sp, color = scheme.onSurface)
+        Text("合集", fontSize = 14.sp, color = if (immersive) Color.White else scheme.onSurface, style = if (immersive) immersiveShadow else androidx.compose.ui.text.TextStyle.Default)
         Spacer(Modifier.width(8.dp))
         Text(
             text = if (current != null) "正在播放：${current.name}" else "请选择集数",
             fontSize = 12.sp,
-            color = scheme.onSurfaceVariant,
+            color = if (immersive) Color.White.copy(alpha = 0.85f) else scheme.onSurfaceVariant,
+            style = if (immersive) immersiveShadow else androidx.compose.ui.text.TextStyle.Default,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -1451,4 +1591,159 @@ private fun detailMeta(state: DetailUiState): String {
         info.director.takeIf { it.isNotBlank() }?.let { "导演 $it" },
         info.actor.takeIf { it.isNotBlank() }?.let { "演员 $it" },
     ).joinToString("  /  ")
+}
+
+/**
+ * TMDB 沉浸背景，一比一复刻 PeekPro _buildTmdbAmbientBackground：
+ * 双层剧照（清晰 0.28 + 模糊 24dp 0.74 放大 1.12），
+ * 黑色遮罩组（8% 纯色 + 纵向/横向/径向渐变），12s 轮换、1800ms 交叉淡入。
+ */
+@Composable
+private fun TmdbAmbientBackground(urls: List<String>) {
+    var index by remember { mutableIntStateOf(0) }
+    LaunchedEffect(urls) {
+        while (true) {
+            kotlinx.coroutines.delay(12_000L)
+            index = (index + 1) % urls.size
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        Crossfade(
+            targetState = urls[index],
+            animationSpec = tween(1800),
+            label = "tmdbAmbient",
+        ) { url ->
+            // PeekPro 配方：同一张图两层——底层原图清晰 28%，
+            // 上层模糊 24dp 74% 放大 1.12 浮在清晰层上（不是糊在黑底上），
+            // 视觉上"看得清又柔和"就是这么来的
+            Box(Modifier.fillMaxSize()) {
+                AsyncImage(
+                    model = rememberPicModel(url),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.28f),
+                )
+                AsyncImage(
+                    model = rememberPicModel(url),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(24.dp)
+                        .graphicsLayer {
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                            alpha = 0.74f
+                        },
+                )
+            }
+        }
+        // PeekPro 遮罩组：纯黑8% + 纵向 2/8/16/26% + 横向 8/0/5% + 径向 primary 泛光
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.08f)))
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.02f),
+                        0.18f to Color.Black.copy(alpha = 0.08f),
+                        0.56f to Color.Black.copy(alpha = 0.16f),
+                        1.0f to Color.Black.copy(alpha = 0.26f),
+                    ),
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.08f),
+                        0.5f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.05f),
+                    ),
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.White.copy(alpha = 0.02f),
+                        0.22f to MaterialTheme.colorScheme.primary.copy(alpha = 0.07f),
+                        0.56f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.1f),
+                    ),
+                    center = androidx.compose.ui.geometry.Offset(0.5f, 0.09f),
+                    radius = 1.66f,
+                ),
+            ),
+        )
+    }
+}
+
+/** 详情页内嵌选集的富集卡：剧照 + 第X集标题 + 简介（PeekPro 带 TMDB 元数据的卡片样式） */
+@Composable
+private fun InlineRichEpisodeCell(
+    fallbackName: String,
+    meta: com.github.tvbox.osc.mobile.data.EpisodeMeta,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    val title = meta.name?.takeIf { it.isNotBlank() } ?: fallbackName
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest.copy(alpha = 0.45f))
+            .then(if (selected) Modifier.border(1.2.dp, scheme.primary, shape) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 96.dp, height = 54.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(scheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            val still = meta.stillPath?.takeIf { it.isNotEmpty() }
+                ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
+            if (still.isNotEmpty()) {
+                AsyncImage(
+                    model = rememberPicModel(still),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = meta.episodeNumber?.let { "第${it}集 $title" } ?: title,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) scheme.primary else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!meta.overview.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = meta.overview!!,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }

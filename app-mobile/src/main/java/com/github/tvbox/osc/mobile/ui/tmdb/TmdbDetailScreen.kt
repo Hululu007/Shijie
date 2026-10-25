@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
@@ -289,12 +290,18 @@ fun TmdbDetailScreen(
                     Spacer(Modifier.height(40.dp))
                 } else {
                     Spacer(Modifier.height(16.dp))
-                    // 播放按钮
-                    Box(Modifier.fillMaxWidth(0.72f)) {
-                        FrostedPlayButton(
-                            text = "播放",
-                            onClick = onPlay,
-                        )
+                    // 播放按钮行：内联模式右侧带「选集」玻璃按钮（PeekPro _buildInlineEpisodeButton）
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            FrostedPlayButton(
+                                text = "播放",
+                                onClick = onPlay,
+                            )
+                        }
+                        if (inlineCanShowEpisodes) {
+                            Spacer(Modifier.width(10.dp))
+                            InlineEpisodeButton(onClick = onInlineEpisodeClick)
+                        }
                     }
                     Spacer(Modifier.height(16.dp))
                     state.tagline?.takeIf { it.isNotEmpty() }?.let {
@@ -578,26 +585,25 @@ private fun MetaRow(state: TmdbDetailUiState, center: Boolean) {
             color = Color.White.copy(alpha = 0.75f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            // PeekPro 用 Flexible 包 meta 文本：占满剩余空间才省略，评分徽标不被挤出屏
+            modifier = Modifier.weight(1f, fill = false),
         )
         state.vote?.takeIf { it > 0 }?.let {
             Spacer(Modifier.width(12.dp))
-            ScoreBadge("TMDB", "%.1f".format(it), Color(0xFF01B4E4))
+            ScoreBadge("%.1f".format(it))
         }
     }
 }
 
+/** 评分标识：官方 TMDB 渐变字标（assets/tmdb.svg 原文件，Coil SvgDecoder 渲染）+ 分数 */
 @Composable
-private fun ScoreBadge(label: String, score: String, color: Color) {
+private fun ScoreBadge(score: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(color = color.copy(alpha = 0.18f), shape = RoundedCornerShape(3.dp) ) {
-            Text(
-                label,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = color,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-            )
-        }
+        coil3.compose.AsyncImage(
+            model = "file:///android_asset/tmdb.svg",
+            contentDescription = "TMDB",
+            modifier = Modifier.height(16.dp),
+        )
         Spacer(Modifier.width(5.dp))
         Text(score, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
     }
@@ -629,6 +635,31 @@ private fun FrostedPlayButton(text: String, onClick: () -> Unit) {
 }
 
 // ---------- 样式二操作行 ----------
+
+/** 内联播放的「选集」玻璃按钮：圆角16、白8%底、白12%描边、view_list 图标（对齐播放键等高） */
+@Composable
+private fun InlineEpisodeButton(onClick: () -> Unit) {
+    Surface(
+        color = Color.White.copy(alpha = 0.08f),
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Rounded.ViewList,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("选集", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+        }
+    }
+}
 
 @Composable
 private fun Style2ActionBar(

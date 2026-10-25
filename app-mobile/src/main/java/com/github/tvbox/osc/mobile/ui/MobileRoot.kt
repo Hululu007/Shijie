@@ -1,6 +1,10 @@
 package com.github.tvbox.osc.mobile.ui
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
@@ -13,11 +17,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,13 +32,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -44,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -90,7 +102,10 @@ import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSourceMatchScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbVodRef
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
+import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
@@ -182,9 +197,10 @@ fun MobileRoot() {
         }
     }
 
-    // 用户换页/换源时，迟到的详情响应不能再把界面拉回详情。
+    // 用户离开详情页/换 tab/换源时，取消进行中的详情请求（防止迟到回包自动起播）。
+    // 秒进流程下「进详情页」也改 page，不能跟着取消，只在不在详情页时取消。
     LaunchedEffect(page, tab, homeState.sourceKey, homeState.selectedTypeId) {
-        detailVm.cancelOpening()
+        if (page != Page.Detail) detailVm.cancelOpening()
     }
 
     // 自动刮削：列表数据到齐后后台匹配（并发 2、间隔 300ms，见 TmdbAutoScraper）
@@ -193,22 +209,30 @@ fun MobileRoot() {
         homeState.page, homeState.items,
     ) {
         if (homeState.items.isEmpty()) return@LaunchedEffect
+        val searchOnlySource = com.github.tvbox.osc.api.ApiConfig.get()
+            .getSource(homeState.sourceKey)?.indexs == 1
         TmdbAutoScraper.scrapeList(
             sourceKey = homeState.sourceKey.ifEmpty { null },
             sessionKey = "${homeState.sourceKey}|${homeState.selectedTypeId}|${homeState.selectedFilters}|${homeState.page}",
-            items = homeState.items.map { Triple(it.id, it.name, it.action == null && !it.isFolder && !it.id.contains("msearch:")) },
+            items = homeState.items.map {
+                Triple(
+                    it.id,
+                    it.name,
+                    it.action == null && !it.isFolder && !it.id.contains("msearch:") && !searchOnlySource,
+                )
+            },
         )
     }
 
     val openVodDetail: (VodItem) -> Unit = { item ->
+        // 秒进：立刻进详情页（页面自身显示加载态），数据到了再填
+        detailItem = item
+        navForward = true
+        page = Page.Detail
         detailVm.open(
             item,
             detailVm.sourceNameOf(item.sourceKey),
-            onReady = {
-                detailItem = item
-                navForward = true
-                page = Page.Detail
-            },
+            onReady = {},
             onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
         )
     }
@@ -223,14 +247,13 @@ fun MobileRoot() {
             searchVm.search(item.name)
             page = Page.Search
         } else {
+            detailItem = item
+            navForward = true
+            page = Page.Detail
             detailVm.open(
                 item,
                 detailVm.sourceNameOf(item.sourceKey),
-                onReady = {
-                    detailItem = item
-                    navForward = true
-                    page = Page.Detail
-                },
+                onReady = {},
                 onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
                 resumeFlag = resumeFlag,
                 resumeIndex = resumeIndex,
@@ -249,6 +272,16 @@ fun MobileRoot() {
         tmdbStack = tmdbStack.dropLast(1)
     }
 
+    /** 长按卡片快搜（PeekPro _handleItemLongPress）：带片名直接进搜索页开搜 */
+    val openQuickSearch: (VodItem) -> Unit = { item ->
+        if (item.name.isNotBlank()) {
+            searchVm.onInput(item.name)
+            searchVm.search(item.name)
+            navForward = true
+            page = Page.Search
+        }
+    }
+
     val openItem: (VodItem) -> Unit = { item ->
         android.util.Log.i(
             "MobileVodClick",
@@ -265,6 +298,10 @@ fun MobileRoot() {
                 homeVm.openFolder(item.id)
                 page = Page.Tabs
             }
+            // PeekPro _handleItemTap：indexs=1 的源专门用来搜索，msearch: 项同理，点一下直接跳搜索
+            item.id.contains("msearch:") ||
+                com.github.tvbox.osc.api.ApiConfig.get()
+                    .getSource(item.sourceKey)?.indexs == 1 -> openQuickSearch(item)
             else -> {
                 android.util.Log.i("MobileVodClick", "dispatch=detail-request id=${item.id} name=${item.name}")
                 // TMDB 匹配链（PeekPro TmdbNavigator）：未配置/关闭时直接 VOD 详情
@@ -367,6 +404,7 @@ fun MobileRoot() {
                                 },
                                 onOpenFolder = { homeVm.openFolder(it.id) },
                                 onOpenDetail = openItem,
+                                onItemLongPress = openQuickSearch,
                                 onFolderBack = homeVm::closeFolder,
                                 onSelectCategory = homeVm::selectCategory,
                                 onSelectFilter = homeVm::selectFilter,
@@ -587,6 +625,7 @@ fun MobileRoot() {
                 ) {
                     TmdbStackHost(
                         stack = tmdbStack,
+                        hazeState = hazeState,
                         onBack = popTmdb,
                         onOpenPerson = { personId -> tmdbStack = tmdbStack + TmdbRoute.Person(personId) },
                         onOpenSeason = { tvId, seasonNumber ->
@@ -617,14 +656,13 @@ fun MobileRoot() {
                                     item,
                                     detailVm.sourceNameOf(item.sourceKey),
                                     meta,
-                                    onReady = {
-                                        detailItem = item
-                                        tmdbStack = emptyList()
-                                        navForward = true
-                                        page = Page.Detail
-                                    },
+                                    onReady = {},
                                     onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
                                 )
+                                detailItem = item
+                                tmdbStack = emptyList()
+                                navForward = true
+                                page = Page.Detail
                             }
                         },
                         onOpenPersonSheet = { personId, name -> personSheet = personId to name },
@@ -754,6 +792,7 @@ fun MobileRoot() {
 @Composable
 private fun TmdbStackHost(
     stack: List<TmdbRoute>,
+    hazeState: HazeState,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
     onOpenSeason: (Int, Int) -> Unit,
@@ -778,6 +817,7 @@ private fun TmdbStackHost(
         )
         is TmdbRoute.Detail -> TmdbDetailWithPlay(
             route = top,
+            hazeState = hazeState,
             onBack = onBack,
             onOpenPerson = onOpenPerson,
             onOpenSeason = onOpenSeason,
@@ -793,6 +833,7 @@ private fun TmdbStackHost(
 @Composable
 private fun TmdbDetailWithPlay(
     route: TmdbRoute.Detail,
+    hazeState: HazeState,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
     onOpenSeason: (Int, Int) -> Unit,
@@ -809,9 +850,19 @@ private fun TmdbDetailWithPlay(
 
     val inlineMode = TmdbStore.inlinePlaybackActive && route.vodRef != null
     var episodeSheetOpen by remember { mutableStateOf(false) }
+    // 内联播放器：默认半屏停靠页面顶部（PeekPro 内嵌 T4DetailPage 的 16:9 播放器），
+    // 全屏由播放器控制条切换；返回键先退全屏、再退详情
+    var inlineFullscreen by remember { mutableStateOf(false) }
+    // 0 跟随画面，1 强制横屏，2 强制竖屏（DetailScreen 同款）
+    var inlineForceOrientation by remember { mutableIntStateOf(0) }
+    var inlinePlayerSheet by remember {
+        mutableStateOf(com.github.tvbox.osc.mobile.ui.player.PlayerSheet.None)
+    }
+    BackHandler(enabled = inlineFullscreen) { inlineFullscreen = false }
 
     // 内联模式：进入即预加载 VOD 详情
     LaunchedEffect(route.tmdbId, inlineMode) {
+        // 内联拉源已挪进 vm.start()（vodRef 就位后才有效）；这里仅处理运行中开启内联的补拉
         if (inlineMode) vm.loadInlineVod()
     }
 
@@ -820,6 +871,31 @@ private fun TmdbDetailWithPlay(
     }
     DisposableEffect(session) {
         onDispose { session?.release() }
+    }
+
+    // 全屏时隐藏系统栏 + 方向跟随画面横竖比（DetailScreen 同款逻辑）
+    LaunchedEffect(inlineFullscreen, inlineForceOrientation, session?.videoAspect) {
+        android.util.Log.i("TmdbInline", "orient effect fullscreen=$inlineForceOrientation-force/${inlineFullscreen} aspect=${session?.videoAspect}")
+        val activity = context as? Activity ?: return@LaunchedEffect
+        val window = activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (!inlineFullscreen) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            inlineForceOrientation = 0
+            return@LaunchedEffect
+        }
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val landscape = when (inlineForceOrientation) {
+            1 -> true
+            2 -> false
+            else -> session?.videoAspect == 0f || (session?.videoAspect ?: 0f) >= 1f
+        }
+        activity.requestedOrientation =
+            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
 
     fun doPlay() {
@@ -873,27 +949,30 @@ private fun TmdbDetailWithPlay(
     }
 
     Box(Modifier.fillMaxSize()) {
-        TmdbDetailScreen(
-            tmdbId = route.tmdbId,
-            isMovie = route.isMovie,
-            vodRef = route.vodRef,
-            onBack = onBack,
-            onPlay = ::doPlay,
-            onOpenPerson = onOpenPerson,
-            onOpenSeason = onOpenSeason,
-            onOpenItem = onOpenItem,
-            onOpenEditMatch = { onOpenEditMatch(route) },
-            inlineCanShowEpisodes = inlineMode && inline.sources.isNotEmpty(),
-            onInlineEpisodeClick = { episodeSheetOpen = true },
-        )
+        // 标记为 Haze 源：选集面板磨砂背景取的是这层内容的实时模糊
+        Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
+            TmdbDetailScreen(
+                tmdbId = route.tmdbId,
+                isMovie = route.isMovie,
+                vodRef = route.vodRef,
+                onBack = onBack,
+                onPlay = ::doPlay,
+                onOpenPerson = onOpenPerson,
+                onOpenSeason = onOpenSeason,
+                onOpenItem = onOpenItem,
+                onOpenEditMatch = { onOpenEditMatch(route) },
+                inlineCanShowEpisodes = inlineMode && inline.sources.isNotEmpty(),
+                onInlineEpisodeClick = { episodeSheetOpen = true },
+            )
+        }
 
-        // 内联播放器：全屏覆盖，返回键退回详情
+        // 内联播放器：非全屏时 16:9 停靠页面顶部，TMDB 详情内容在其下继续可见
         if (inlineMode && session != null) {
             val playing = session.playState != xyz.doikki.videoplayer.player.VideoView.STATE_IDLE
             if (playing) {
                 com.github.tvbox.osc.mobile.ui.player.PlayerHost(
                     session = session,
-                    fullscreen = true,
+                    fullscreen = inlineFullscreen,
                     poster = TmdbApi.getImageUrl(state.posterPath, "w500"),
                     resolving = false,
                     canPlay = inline.sources.isNotEmpty(),
@@ -909,7 +988,7 @@ private fun TmdbDetailWithPlay(
                     hasPrev = inline.episodeIndex > 0,
                     hasNext = inline.episodeIndex < (inline.sources.getOrNull(inline.sourceIndex)?.episodes?.size ?: 0) - 1,
                     onPlay = { doPlay() },
-                    onBack = { session.stopForSwitch() },
+                    onBack = { if (inlineFullscreen) inlineFullscreen = false else session.stopForSwitch() },
                     onPrev = {
                         if (inline.episodeIndex > 0) {
                             vm.selectInlineEpisode(inline.episodeIndex - 1)
@@ -934,8 +1013,15 @@ private fun TmdbDetailWithPlay(
                             }
                         }
                     },
-                    onToggleFullscreen = {},
-                    onToggleOrientation = {},
+                    onToggleFullscreen = {
+                        android.util.Log.i("TmdbInline", "onToggleFullscreen -> ${!inlineFullscreen}")
+                        inlineFullscreen = !inlineFullscreen
+                    },
+                    onToggleOrientation = {
+                        val portrait = context.resources.configuration.orientation ==
+                            android.content.res.Configuration.ORIENTATION_PORTRAIT
+                        inlineForceOrientation = if (portrait) 1 else 2
+                    },
                     onSelectSource = vm::selectInlineSource,
                     onSelectEpisode = { index ->
                         vm.selectInlineEpisode(index)
@@ -950,7 +1036,24 @@ private fun TmdbDetailWithPlay(
                         }
                     },
                     tmdbLogoUrl = TmdbApi.getImageUrl(state.logoPath, "original"),
-                    modifier = Modifier.fillMaxSize(),
+                    // 全屏播放左下角头像条（DetailScreen 同款）：数据来自 TMDB 详情的 credits
+                    tmdbCast = state.credits?.cast.orEmpty().take(12).map {
+                        com.github.tvbox.osc.mobile.data.DetailTmdbCast(it.id, it.name, it.profilePath)
+                    },
+                    onOpenTmdbPerson = onOpenPersonSheet,
+                    sheet = inlinePlayerSheet,
+                    onOpenSheet = { inlinePlayerSheet = it },
+                    modifier = if (inlineFullscreen) {
+                        Modifier.fillMaxSize().zIndex(2f)
+                    } else {
+                        // 半屏停靠在状态栏下方（不遮系统栏）
+                        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = statusTop)
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                    },
                 )
             }
         }
@@ -959,6 +1062,7 @@ private fun TmdbDetailWithPlay(
         if (episodeSheetOpen && inlineMode) {
             InlineEpisodeSheet(
                 inline = inline,
+                hazeState = hazeState,
                 onSelectSource = vm::selectInlineSource,
                 onSelectEpisode = { index ->
                     vm.selectInlineEpisode(index)
@@ -979,81 +1083,138 @@ private fun TmdbDetailWithPlay(
     }
 }
 
-/** TMDB 页内选集面板：磨砂深色底，线路 chips + 集数网格 */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/**
+ * TMDB 页内选集面板，一比一复刻 PeekPro _showInlineEpisodeSheet + _buildInlineEpisodeSheetShell：
+ * 悬浮圆角 28 面板（四周 12dp 边距），磨砂=白渐变玻璃+描边，透明=仅描边阴影；
+ * 右上磨砂/透明切换按钮持久化；高度 = 屏高减播放器后与 50% 屏高中的小者。
+ */
 @Composable
 private fun InlineEpisodeSheet(
     inline: com.github.tvbox.osc.mobile.ui.tmdb.InlineVodState,
+    hazeState: HazeState,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        dragHandle = null,
-        containerColor = Color(0xE616181D),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val playerHeight = config.screenWidthDp.dp * 9f / 16f
+    val panelHeight = (config.screenHeightDp.dp - playerHeight).coerceAtLeast(config.screenHeightDp.dp * 0.7f)
+    val sheetHeight = minOf(panelHeight, config.screenHeightDp.dp * 0.5f)
+    var frosted by remember { mutableStateOf(com.github.tvbox.osc.mobile.tmdb.TmdbStore.inlineEpisodePanelFrosted) }
+    val panelShape = RoundedCornerShape(28.dp)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clickable(onClick = onDismiss),
     ) {
         Column(
             Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                 .fillMaxWidth()
-                .height(460.dp)
-                .padding(horizontal = 16.dp),
+                .height(sheetHeight)
+                .shadow(
+                    elevation = 20.dp,
+                    shape = panelShape,
+                    ambientColor = Color.Black.copy(alpha = if (frosted) 0.16f else 0.08f),
+                    spotColor = Color.Black.copy(alpha = if (frosted) 0.16f else 0.08f),
+                )
+                .clip(panelShape)
+                .then(
+                    if (frosted) {
+                        // 真毛玻璃：Haze 取 TMDB 页实时内容的背景模糊（PeekPro BackdropFilter 28）
+                        Modifier
+                            .hazeBlur(
+                                HazeInput.Sources(hazeState),
+                                HazeMaterials.regular(Color.White),
+                            )
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.12f),
+                                        Color.White.copy(alpha = 0.06f),
+                                        Color.White.copy(alpha = 0.02f),
+                                    ),
+                                ),
+                            )
+                    } else {
+                        Modifier.background(Color.Black.copy(alpha = 0.2f))
+                    },
+                )
+                .border(
+                    1.dp,
+                    Color.White.copy(alpha = if (frosted) 0.28f else 0.16f),
+                    panelShape,
+                )
+                // 面板空白处的点击不落到遮罩上（否则点面板空白会关闭）
+                .clickable(remember { MutableInteractionSource() }, indication = null) {},
         ) {
-            Text(
-                "选集",
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(vertical = 12.dp),
-            )
-            if (inline.sources.size > 1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    inline.sources.forEachIndexed { index, src ->
-                        val selected = index == inline.sourceIndex
+            // PeekPro：壳内直接嵌 T4EpisodePanel(glassMode)，磨砂切换挂面板工具栏（toolbarActions）；
+            // 配色随壳切换：磨砂=白玻璃配深字，透明=黑玻璃配白字
+            androidx.compose.material3.MaterialTheme(
+                colorScheme = if (frosted) {
+                    androidx.compose.material3.lightColorScheme(
+                        background = Color.Transparent,
+                        surface = Color.Transparent,
+                        surfaceContainer = Color.Black.copy(alpha = 0.05f),
+                        surfaceContainerHighest = Color.Black.copy(alpha = 0.10f),
+                        onSurface = Color(0xFF17181C),
+                        onSurfaceVariant = Color(0xFF17181C).copy(alpha = 0.72f),
+                        outline = Color(0xFF17181C).copy(alpha = 0.45f),
+                        outlineVariant = Color(0xFF17181C).copy(alpha = 0.16f),
+                        primary = Color(0xFF17181C).copy(alpha = 0.85f),
+                        primaryContainer = Color(0xFF17181C).copy(alpha = 0.12f),
+                        onPrimaryContainer = Color(0xFF17181C),
+                        secondaryContainer = Color(0xFF17181C).copy(alpha = 0.12f),
+                        onSecondaryContainer = Color(0xFF17181C),
+                    )
+                } else {
+                    androidx.compose.material3.darkColorScheme(
+                        background = Color.Transparent,
+                        surface = Color.Transparent,
+                        surfaceContainer = Color.Black.copy(alpha = 0.30f),
+                        surfaceContainerHighest = Color.Black.copy(alpha = 0.36f),
+                        onSurface = Color.White,
+                        onSurfaceVariant = Color.White.copy(alpha = 0.72f),
+                        outline = Color.White.copy(alpha = 0.45f),
+                        outlineVariant = Color.White.copy(alpha = 0.16f),
+                        primary = Color.White.copy(alpha = 0.92f),
+                        primaryContainer = Color.White.copy(alpha = 0.12f),
+                        onPrimaryContainer = Color.White,
+                        secondaryContainer = Color.White.copy(alpha = 0.12f),
+                        onSecondaryContainer = Color.White,
+                    )
+                },
+            ) {
+                com.github.tvbox.osc.mobile.ui.player.EpisodePanel(
+                    sources = inline.sources,
+                    sourceIndex = inline.sourceIndex,
+                    episodeIndex = inline.episodeIndex,
+                    onSelectSource = onSelectSource,
+                    onPickEpisode = onSelectEpisode,
+                    onDismiss = onDismiss,
+                    toolbarActions = {
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
-                                .clickable { onSelectSource(index) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.Black.copy(alpha = 0.24f))
+                                .clickable {
+                                    frosted = !frosted
+                                    com.github.tvbox.osc.mobile.tmdb.TmdbStore.inlineEpisodePanelFrosted = frosted
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                src.flag.ifBlank { "线路${index + 1}" },
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.7f),
-                                fontSize = 13.sp,
+                            Icon(
+                                if (frosted) Icons.Rounded.LayersClear else Icons.Rounded.BlurOn,
+                                contentDescription = if (frosted) "切换为透明" else "切换为磨砂",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                    }
-                }
-            }
-            val current = inline.sources.getOrNull(inline.sourceIndex)
-            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
-            ) {
-                items(current?.episodes?.size ?: 0) { index ->
-                    val selected = index == inline.episodeIndex
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f))
-                            .clickable { onSelectEpisode(index) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            current?.episodes?.get(index)?.name.orEmpty().ifBlank { "第${index + 1}集" },
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.8f),
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                    },
+                )
             }
         }
     }

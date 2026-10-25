@@ -23,6 +23,8 @@ object TmdbStore {
     private const val KEY_SOURCE_MATCH_PROMPT = "t4_tmdb_match_prompt_config"
     /** 用户点过「清除配置」的哨兵：阻止默认 Token 再次自动生效 */
     private const val KEY_TOKEN_CLEARED = "tmdbAccessTokenCleared"
+    /** TMDB 页内选集面板样式：true=磨砂，false=透明（PeekPro tmdbInlineEpisodePanelFrosted） */
+    private const val KEY_EPISODE_PANEL_FROSTED = "tmdbInlineEpisodePanelFrosted"
 
     /** 用户提供的默认 Token，首次启动预填，保存后以用户输入为准 */
     const val DEFAULT_ACCESS_TOKEN =
@@ -78,6 +80,11 @@ object TmdbStore {
     var autoScrapeEnabled: Boolean
         get() = Hawk.get(KEY_AUTO_SCRAPE, false)
         set(value) { Hawk.put(KEY_AUTO_SCRAPE, value) }
+
+    /** TMDB 页内选集面板磨砂样式（false=透明） */
+    var inlineEpisodePanelFrosted: Boolean
+        get() = Hawk.get(KEY_EPISODE_PANEL_FROSTED, false)
+        set(value) { Hawk.put(KEY_EPISODE_PANEL_FROSTED, value) }
 
     /** 用户上次选中的季：tvId -> seasonNumber */
     private fun selectedSeasons(): MutableMap<String, Int> =

@@ -13,7 +13,11 @@ class MobileApp : App() {
         // 用 Ktor 引擎：Coil 的 okhttp 集成要 4.x，core 的 OkGo 要 3.x，同包名冲突
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
-                .components { add(KtorNetworkFetcherFactory(httpClient = { HttpClient(Android) })) }
+                .components {
+                    add(KtorNetworkFetcherFactory(httpClient = { HttpClient(Android) }))
+                    // assets 里的 SVG（TMDB logo）直接按原文件渲染
+                    add(coil3.svg.SvgDecoder.Factory())
+                }
                 .build()
         }
     }

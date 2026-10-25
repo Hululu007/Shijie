@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,6 +35,9 @@ import androidx.compose.ui.unit.dp
 /**
  * TMDB 骨架屏光泽块，一比一移植 PeekPro TmdbShimmer：
  * 1.6s 线性循环，高光带 0.6 宽从左扫到右，斜角 (-1,-0.35)->(1,0.35)。
+ * 注意 PeekPro 的 begin/end 是 Alignment（按盒子比例），Compose 的
+ * Brush.linearGradient start/end 是像素坐标——必须在 drawBehind 里按
+ * 实际尺寸换算，写死 Offset 会让渐变轴只有 1px、高光带不可见。
  */
 @Composable
 fun TmdbShimmer(
@@ -44,6 +48,7 @@ fun TmdbShimmer(
     baseColor: Color = Color.White.copy(alpha = 0.06f),
     highlightColor: Color = Color.White.copy(alpha = 0.16f),
     modifier: Modifier = Modifier,
+    fillSize: Boolean = false,
 ) {
     val transition = rememberInfiniteTransition(label = "tmdbShimmer")
     val progress by transition.animateFloat(
@@ -56,42 +61,46 @@ fun TmdbShimmer(
         label = "tmdbShimmerProgress",
     )
     val t = -0.4f + progress * 1.8f
-    val stops = listOf(
-        (t - 0.3f).coerceIn(0f, 1f),
-        t.coerceIn(0f, 1f),
-        (t + 0.3f).coerceIn(0f, 1f),
+    val stops = arrayOf(
+        (t - 0.3f).coerceIn(0f, 1f) to baseColor,
+        t.coerceIn(0f, 1f) to highlightColor,
+        (t + 0.3f).coerceIn(0f, 1f) to baseColor,
     )
     val shape = if (circle) CircleShape else RoundedCornerShape(radius)
-    val brush = Brush.linearGradient(
-        colorStops = listOf(
-            stops[0] to baseColor,
-            stops[1] to highlightColor,
-            stops[2] to baseColor,
-        ).toTypedArray(),
-        start = Offset(-1f, -0.35f),
-        end = Offset(1f, 0.35f),
-    )
-    Box(
-        modifier
+    val sizeModifier = if (fillSize) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
             .then(if (width != null) Modifier.width(width) else Modifier)
             .height(height)
+    }
+    Box(
+        modifier
+            .then(sizeModifier)
             .clip(shape)
-            .background(brush),
+            .drawBehind {
+                drawRect(
+                    Brush.linearGradient(
+                        colorStops = stops,
+                        start = Offset(0f, size.height * 0.325f),
+                        end = Offset(size.width, size.height * 0.675f),
+                    ),
+                )
+            },
     )
 }
 
-/** 宽度按比例的行骨架（FractionallySizedBox + centerLeft 等效） */
+/** 宽度按比例的行骨架（FractionallySizedBox + centerLeft 等效），PeekPro _line 本身是光泽块 */
 @Composable
 private fun ShimmerLine(factor: Float, height: Dp, radius: Dp = 6.dp) {
     Box(Modifier.fillMaxWidth()) {
         Box(
             Modifier
                 .fillMaxWidth(factor)
-                .height(height)
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(radius))
-                .background(Color.White.copy(alpha = 0.06f)),
-        )
+                .align(Alignment.CenterStart),
+        ) {
+            TmdbShimmer(height = height, radius = radius)
+        }
     }
 }
 
@@ -217,7 +226,13 @@ fun TmdbDetailSkeleton(
             val heroHeight = minOf(maxOf(screenHeight * 0.72f, screenWidth * 1.5f), screenHeight * 0.88f)
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(heroHeight)) {
-                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.05f)))
+                    // 主视觉位：整块扫光占位（PeekPro _heroBlock：base 5% / highlight 13%）
+                    TmdbShimmer(
+                        radius = 0.dp,
+                        baseColor = Color.White.copy(alpha = 0.05f),
+                        highlightColor = Color.White.copy(alpha = 0.13f),
+                        fillSize = true,
+                    )
                     Column(Modifier.fillMaxSize()) {
                         TopBarSkeleton()
                         Spacer(Modifier.weight(1f))
@@ -249,7 +264,12 @@ fun TmdbDetailSkeleton(
             val heroHeight = (screenHeight * 0.5f).coerceIn(380.dp, 480.dp)
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(heroHeight)) {
-                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.05f)))
+                    TmdbShimmer(
+                        radius = 0.dp,
+                        baseColor = Color.White.copy(alpha = 0.05f),
+                        highlightColor = Color.White.copy(alpha = 0.13f),
+                        fillSize = true,
+                    )
                     Column(Modifier.fillMaxSize()) {
                         TopBarSkeleton()
                         Spacer(Modifier.weight(1f))

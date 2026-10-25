@@ -43,10 +43,12 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,6 +146,29 @@ class TmdbPlotViewModel : ViewModel() {
     }
 }
 
+// 剧情档案可读配色（PeekPro readableTheme）：黑玻璃容器 + 白字。
+// 详情 tab（沉浸海报背景）和播放器侧板（不透明深底）共用同一套，
+// 不吃外层主题——外层是浅色模式时白字贴浅底会整页看不见
+private val PlotReadableScheme = androidx.compose.material3.darkColorScheme(
+    background = Color.Transparent,
+    surface = Color.Transparent,
+    surfaceContainer = Color.Black.copy(alpha = 0.30f),
+    surfaceContainerHighest = Color.Black.copy(alpha = 0.36f),
+    surfaceContainerLow = Color.Black.copy(alpha = 0.24f),
+    onSurface = Color.White,
+    onSurfaceVariant = Color.White.copy(alpha = 0.72f),
+    outline = Color.White.copy(alpha = 0.45f),
+    outlineVariant = Color.White.copy(alpha = 0.16f),
+    primaryContainer = Color.White.copy(alpha = 0.12f),
+    onPrimaryContainer = Color.White,
+    primary = Color.White.copy(alpha = 0.92f),
+    secondaryContainer = Color.White.copy(alpha = 0.12f),
+    onSecondaryContainer = Color.White,
+)
+
+// 裸 Text/Icon 读 LocalContentColor（默认黑）不吃 colorScheme，必须显式给白色默认值
+private val PlotReadableContentColor = Color.White.copy(alpha = 0.94f)
+
 /**
  * VOD 详情页「剧情」Tab，一比一复刻 PeekPro 的
  * T4TmdbMovieContent / T4TmdbSeasonContent（Tab 内嵌模式，无标题栏）。
@@ -157,6 +182,21 @@ fun TmdbPlotTab(
     val vm: TmdbPlotViewModel = viewModel(key = "tmdb_plot_${if (isMovie) "m" else "t"}$tmdbId")
     LaunchedEffect(tmdbId, isMovie) { vm.start(tmdbId, isMovie) }
     val state by vm.state.collectAsStateWithLifecycle()
+
+    androidx.compose.material3.MaterialTheme(colorScheme = PlotReadableScheme) {
+        CompositionLocalProvider(LocalContentColor provides PlotReadableContentColor) {
+            PlotTabContent(vm, state, isMovie, onOpenPerson)
+        }
+    }
+}
+
+@Composable
+private fun PlotTabContent(
+    vm: TmdbPlotViewModel,
+    state: PlotUiState,
+    isMovie: Boolean,
+    onOpenPerson: (Int, String?) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
 
     if (state.loading) {
@@ -468,7 +508,7 @@ private fun PlotEpisodeCard(
         Row(verticalAlignment = Alignment.Top) {
             Box(
                 Modifier
-                    .size(width = 100.dp, height = 56.dp)
+                    .size(width = 120.dp, height = 68.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(scheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
@@ -617,7 +657,6 @@ fun TmdbPlotSidePanel(
     onDismiss: () -> Unit,
     onOpenPersonSheet: (Int, String?) -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val panelWidth = (screenW * 0.4f).coerceIn(300.dp, 450.dp)
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -640,21 +679,23 @@ fun TmdbPlotSidePanel(
                 fadeOut(tween(120)),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            // 面板底色不透明（PeekPro 的 95% 透明是在全屏路由上、底下是黑屏障；
-            // 这里直接盖在播放画面上，半透明会把画面弹幕透进来，内容看不清）。
-            // 不加 elevation 阴影：Compose 的 shadow 是四周扩散的灰晕，
-            // PeekPro 只有左侧单方向投影，在不透明面板 + black54 遮罩下本就不可见
+            // 面板底色固定深色不透明：盖在播放画面上（半透明会把画面弹幕透进来），
+            // 且不能用外层主题 background——浅色模式下会是浅底白字，整页看不清。
+            // 0xFF16181D = PeekPro readableTheme 底色，同 TmdbPersonSheet.SheetBg
             Box(
                 Modifier
                     .width(panelWidth)
                     .fillMaxHeight()
-                    .background(scheme.background),
+                    .background(Color(0xFF16181D)),
             ) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(top = statusTop, bottom = navBottom),
-                ) {
+                androidx.compose.material3.MaterialTheme(colorScheme = PlotReadableScheme) {
+                    CompositionLocalProvider(LocalContentColor provides PlotReadableContentColor) {
+                        val scheme = MaterialTheme.colorScheme
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(top = statusTop, bottom = navBottom),
+                        ) {
                     // 头部
                     Row(
                         Modifier
@@ -713,6 +754,8 @@ fun TmdbPlotSidePanel(
                             isMovie = isMovie,
                             onOpenPerson = onOpenPersonSheet,
                         )
+                    }
+                        }
                     }
                 }
             }
