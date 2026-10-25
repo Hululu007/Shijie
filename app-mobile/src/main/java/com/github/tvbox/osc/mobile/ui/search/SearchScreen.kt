@@ -108,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.SearchUiState
 import com.github.tvbox.osc.mobile.data.SearchViewModel
 import com.github.tvbox.osc.mobile.data.TrendingItem
@@ -181,6 +182,8 @@ fun SearchScreen(
     }
 
     if (confirmClearHistory) {
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
             containerColor = scheme.surface,
@@ -193,6 +196,7 @@ fun SearchScreen(
             },
             dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("取消") } },
         )
+        }
     }
 }
 

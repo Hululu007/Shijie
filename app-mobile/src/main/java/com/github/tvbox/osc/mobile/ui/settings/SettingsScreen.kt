@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.ui.settings
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.Recommend
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +55,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
+import com.github.tvbox.osc.mobile.ui.wallpaper.hasValidWallpaper
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -66,10 +70,13 @@ fun SettingsScreen(
     onTmdbConfig: () -> Unit = {},
     onAdvancedConfig: () -> Unit = {},
     onRecommendSetting: () -> Unit = {},
+    onWallpaperSetting: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val dark by ThemeState.dark.collectAsStateWithLifecycle()
+    val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
+        .collectAsStateWithLifecycle()
     var cacheSize by remember { mutableStateOf<String?>(null) }
     var showClearCache by remember { mutableStateOf(false) }
     var showDisclaimer by remember { mutableStateOf(false) }
@@ -141,6 +148,14 @@ fun SettingsScreen(
             },
         )
         Spacer(Modifier.height(12.dp))
+        // 壁纸背景大入口（PeekPro 外观与个性化 → 壁纸背景）
+        SettingCard(
+            icon = Icons.Rounded.Wallpaper,
+            title = "壁纸背景",
+            subtitle = wallpaperSubtitle(wallpaperState),
+            onClick = onWallpaperSetting,
+        )
+        Spacer(Modifier.height(12.dp))
         SettingCard(
             icon = Icons.Rounded.Gavel,
             title = "免责声明",
@@ -157,6 +172,8 @@ fun SettingsScreen(
     }
 
     if (showClearCache) {
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { showClearCache = false },
             containerColor = scheme.surface,
@@ -181,9 +198,12 @@ fun SettingsScreen(
                 TextButton(onClick = { showClearCache = false }) { Text("取消") }
             },
         )
+        }
     }
 
     if (showDisclaimer) {
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { showDisclaimer = false },
             containerColor = scheme.surface,
@@ -199,6 +219,7 @@ fun SettingsScreen(
                 TextButton(onClick = { showDisclaimer = false }) { Text("我知道了") }
             },
         )
+        }
     }
 }
 
@@ -211,11 +232,14 @@ private fun SettingCard(
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 壁纸模式下卡片透明 + 深浅描边（PeekPro getCardDecoration）
+    val border = com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder()
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(scheme.surfaceContainer)
+            .border(1.dp, border, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -266,6 +290,12 @@ private fun SettingCard(
         }
     }
 }
+
+/** 壁纸入口副标题（PeekPro _buildWallpaperSubtitle）：已启用 · 类型 / 未启用 */
+private fun wallpaperSubtitle(
+    state: com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperState,
+): String =
+    if (state.enabled && state.hasValidWallpaper) "已启用 · ${state.type.label}" else "未启用"
 
 private fun versionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()

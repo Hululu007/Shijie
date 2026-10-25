@@ -63,6 +63,12 @@ import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuUpcoming
 import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuCleanTitle
 import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuFollowKey
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
+import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
+import com.github.tvbox.osc.mobile.ui.wallpaper.textColor
+import com.github.tvbox.osc.mobile.ui.wallpaper.secondaryTextColor
+import com.github.tvbox.osc.mobile.ui.wallpaper.borderColor
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbShimmer
 import kotlinx.coroutines.launch
 
@@ -78,6 +84,24 @@ data class ZhuijuStyle(
     val accent: Color,
 ) {
     companion object {
+        /** 壁纸态（PeekPro ZhuijuStyle.wallpaperStyle）：不铺底只留描边，文字随壁纸文字模式 */
+        fun ofWallpaper(
+            wallpaper: com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperState,
+            scheme: androidx.compose.material3.ColorScheme,
+        ): ZhuijuStyle {
+            val border = wallpaper.borderColor()
+            return ZhuijuStyle(
+                panel = Color.Transparent,
+                panelStrong = (if (wallpaper.useLightText) Color.White else Color.Black).copy(alpha = 0.06f),
+                hairline = border,
+                divider = border.copy(alpha = if (wallpaper.useLightText) 0.45f else 0.55f),
+                textPrimary = wallpaper.textColor(),
+                textSecondary = wallpaper.secondaryTextColor(),
+                textMuted = wallpaper.secondaryTextColor().copy(alpha = 0.85f),
+                accent = if (wallpaper.useLightText) Color(0xFF8AD6FF) else scheme.primary,
+            )
+        }
+
         fun of(dark: Boolean, scheme: androidx.compose.material3.ColorScheme): ZhuijuStyle =
             if (dark) {
                 ZhuijuStyle(
@@ -145,7 +169,12 @@ fun ZhuijuTab(
     showKey: String,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val style = ZhuijuStyle.of(dark, scheme)
+    val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
+    val style = if (wallpaper.isActive) {
+        ZhuijuStyle.ofWallpaper(wallpaper, scheme)
+    } else {
+        ZhuijuStyle.of(dark, scheme)
+    }
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 

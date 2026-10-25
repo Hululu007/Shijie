@@ -10,9 +10,8 @@ import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedVisibility
+import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,6 +87,10 @@ import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiPickerDialog
 import com.github.tvbox.osc.mobile.ui.settings.SettingsScreen
 import com.github.tvbox.osc.mobile.ui.theme.GlassBase
+import androidx.compose.ui.platform.LocalConfiguration
+import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperBackground
+import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
+import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import com.github.tvbox.osc.mobile.ui.theme.NavInactive
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbAutoScraper
@@ -133,7 +136,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, Search, Favorite, History }
+private enum class Page { Tabs, Detail, ApiList, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, WallpaperSetting, WallpaperLibrary, Search, Favorite, History }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -376,6 +379,7 @@ fun MobileRoot() {
             item.isCategoryEntry -> {
                 detailVm.cancelOpening()
                 homeVm.openFolder(item.id)
+                navForward = false
                 page = Page.Tabs
             }
             // PeekPro _handleItemTap：indexs=1 的源专门用来搜索，msearch: 项同理，点一下直接跳搜索
@@ -432,8 +436,13 @@ fun MobileRoot() {
             tmdbPlotVisible -> tmdbPlotVisible = false
             tmdbStack.isNotEmpty() -> popTmdb()
             detailVm.cancelOpening() -> Unit
+            page == Page.WallpaperLibrary -> {
+                navForward = false
+                page = Page.WallpaperSetting
+            }
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.AdvancedConfig || page == Page.RecommendSetting ||
+                page == Page.WallpaperSetting ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
@@ -453,27 +462,29 @@ fun MobileRoot() {
             targetState = page,
             transitionSpec = {
                 // 显式方向：前进整页滑入，返回反向滑出（TMDB→详情是前进，序号反而变小）
-                if (navForward) {
-                    slideInHorizontally { it } togetherWith slideOutHorizontally { -it / 4 }
-                } else {
-                    slideInHorizontally { -it / 4 } togetherWith slideOutHorizontally { it }
-                }
+                if (navForward) AppMotion.pageForward() else AppMotion.pageBackward()
             },
             label = "page",
         ) { current ->
             when (current) {
-                Page.Tabs -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+                // 主壳子包壁纸层（PeekPro mode_shell_pro：hasWallpaper → WallpaperBackground(Scaffold)）
+            Page.Tabs -> WallpaperBackground(
+                Modifier.fillMaxSize(),
+                hazeState = hazeState,
             ) {
+                Box(Modifier.fillMaxSize()) {
                 Column(
                     Modifier
                         .fillMaxSize()
                         .hazeSource(hazeState),
                 ) {
                     Box(Modifier.weight(1f)) {
-                        when (tab) {
+                        AnimatedContent(
+                            targetState = tab,
+                            transitionSpec = { AppMotion.tabSwitch() },
+                            label = "tab",
+                        ) { current ->
+                        when (current) {
                             Tab.Home -> HomeScreen(
                                 state = homeState,
                                 onRetry = { activity?.let { homeVm.load(it, force = true) } },
@@ -556,7 +567,12 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.RecommendSetting
                                 },
+                                onWallpaperSetting = {
+                                    navForward = true
+                                    page = Page.WallpaperSetting
+                                },
                             )
+                        }
                         }
                     }
                     // 频道占位页避开导航栏；设置页与首页一致：内容延伸到屏底，
@@ -587,17 +603,22 @@ fun MobileRoot() {
                         )
                     }
                 }
+                }
             }
 
-            Page.Detail -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
+            // 详情页壁纸分两段：状态栏/播放器区透壁纸（黑底视频压其上），
+            // 播放器下方从底缘重新铺完整壁纸（PeekPro 详情页观感）
+            Page.Detail -> WallpaperBackground(
+                Modifier.fillMaxSize(),
+                hazeState = hazeState,
+                topOffset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+                    (LocalConfiguration.current.screenWidthDp.dp * 9f / 16f),
             ) {
                 DetailScreen(
                     state = detailState,
                     showKey = detailItem?.let { "${it.sourceKey}#${it.id}" }.orEmpty(),
                     onBack = {
+                        navForward = false
                         detailVm.close()
                         page = Page.Tabs
                     },
@@ -627,65 +648,82 @@ fun MobileRoot() {
                 }
             }
 
-            Page.ApiList -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
+            Page.ApiList -> WallpaperBackground(Modifier.fillMaxSize()) {
                 ApiConfigScreen(
-                    onBack = { page = Page.Tabs },
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
                     onApplied = {
                         activity?.let { homeVm.load(it, force = true) }
                     },
                 )
             }
 
-            Page.TmdbConfig -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
+            Page.TmdbConfig -> WallpaperBackground(Modifier.fillMaxSize()) {
                 TmdbConfigScreen(
-                    onBack = { page = Page.Tabs },
-                    onOpenSourceMatch = { page = Page.TmdbSourceMatch },
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    onOpenSourceMatch = {
+                        navForward = true
+                        page = Page.TmdbSourceMatch
+                    },
                 )
             }
 
-            Page.TmdbSourceMatch -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
-                TmdbSourceMatchScreen(onBack = { page = Page.TmdbConfig })
+            Page.TmdbSourceMatch -> WallpaperBackground(Modifier.fillMaxSize()) {
+                TmdbSourceMatchScreen(onBack = {
+                    navForward = false
+                    page = Page.TmdbConfig
+                })
             }
 
-            Page.RecommendSetting -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
+            Page.RecommendSetting -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.settings.RecommendSettingScreen(onBack = {
                     navForward = false
                     page = Page.Tabs
                 })
             }
 
-            Page.AdvancedConfig -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
+            Page.AdvancedConfig -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.settings.AdvancedConfigScreen(onBack = {
                     navForward = false
                     page = Page.Tabs
                 })
             }
 
-            Page.Search -> Box(
+            // 壁纸设置/壁纸库页本体不铺壁纸（PeekPro 同款约束），仅保持主题底色
+            Page.WallpaperSetting -> Box(
                 Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background),
             ) {
+                com.github.tvbox.osc.mobile.ui.settings.WallpaperSettingScreen(
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    onOpenLibrary = {
+                        navForward = true
+                        page = Page.WallpaperLibrary
+                    },
+                )
+            }
+
+            Page.WallpaperLibrary -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperLibraryScreen(onBack = {
+                    navForward = false
+                    page = Page.WallpaperSetting
+                })
+            }
+
+            Page.Search -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.search.SearchScreen(
                     vm = searchVm,
                     onBack = {
@@ -696,11 +734,7 @@ fun MobileRoot() {
                 )
             }
 
-            Page.Favorite -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
+            Page.Favorite -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.library.FavoriteScreen(
                     vm = libraryVm,
                     onBack = {
@@ -711,11 +745,7 @@ fun MobileRoot() {
                 )
             }
 
-            Page.History -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
+            Page.History -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.library.HistoryScreen(
                     vm = libraryVm,
                     onBack = {
@@ -738,11 +768,7 @@ fun MobileRoot() {
                     initialState == null -> true
                     else -> navForward
                 }
-                if (forward) {
-                    slideInHorizontally { it } togetherWith slideOutHorizontally { -it / 4 }
-                } else {
-                    slideInHorizontally { -it / 4 } togetherWith slideOutHorizontally { it }
-                }
+                if (forward) AppMotion.pageForward() else AppMotion.pageBackward()
             },
             label = "tmdbOverlay",
         ) { top ->
@@ -843,6 +869,7 @@ fun MobileRoot() {
             onManage = {
                 showApiPicker = false
                 apiVm.refresh()
+                navForward = true
                 page = Page.ApiList
             },
             onSwitch = { line ->
@@ -932,7 +959,7 @@ fun MobileRoot() {
     }
     LaunchedEffect(tmdbPlotVisible) {
         if (!tmdbPlotVisible) {
-            kotlinx.coroutines.delay(180)
+            kotlinx.coroutines.delay(AppMotion.Duration.toLong())
             tmdbPlotPanel = null
         }
     }
@@ -1037,6 +1064,19 @@ private fun TmdbDetailWithPlay(
 
     val inlineMode = TmdbStore.inlinePlaybackActive && route.vodRef != null
     var episodeSheetOpen by remember { mutableStateOf(false) }
+    // 选集面板两段式关闭：先收动画（统一 320ms）再卸载
+    var episodeSheetMounted by remember { mutableStateOf(false) }
+    var episodeSheetVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(episodeSheetOpen) {
+        if (episodeSheetOpen) {
+            episodeSheetMounted = true
+            episodeSheetVisible = true
+        } else {
+            episodeSheetVisible = false
+            kotlinx.coroutines.delay(AppMotion.Duration.toLong())
+            episodeSheetMounted = false
+        }
+    }
     // 内联播放器：默认半屏停靠页面顶部（PeekPro 内嵌 T4DetailPage 的 16:9 播放器），
     // 全屏由播放器控制条切换；返回键先退全屏、再退详情
     var inlineFullscreen by remember { mutableStateOf(false) }
@@ -1247,10 +1287,11 @@ private fun TmdbDetailWithPlay(
         }
 
         // 内联选集面板
-        if (episodeSheetOpen && inlineMode) {
+        if (episodeSheetMounted && inlineMode) {
             InlineEpisodeSheet(
                 inline = inline,
                 hazeState = hazeState,
+                visible = episodeSheetVisible,
                 onSelectSource = vm::selectInlineSource,
                 onSelectEpisode = { index ->
                     vm.selectInlineEpisode(index)
@@ -1280,6 +1321,7 @@ private fun TmdbDetailWithPlay(
 private fun InlineEpisodeSheet(
     inline: com.github.tvbox.osc.mobile.ui.tmdb.InlineVodState,
     hazeState: HazeState,
+    visible: Boolean,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -1291,14 +1333,24 @@ private fun InlineEpisodeSheet(
     var frosted by remember { mutableStateOf(com.github.tvbox.osc.mobile.tmdb.TmdbStore.inlineEpisodePanelFrosted) }
     val panelShape = RoundedCornerShape(28.dp)
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .clickable(onClick = onDismiss),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        // 遮罩：淡入淡出，点击关闭
+        AnimatedVisibility(
+            visible = visible,
+            enter = AppMotion.scrimEnter(),
+            exit = AppMotion.scrimExit(),
+        ) {
+            Box(Modifier.fillMaxSize().clickable(onClick = onDismiss))
+        }
+        // 面板：底部升起（统一规范）
+        AnimatedVisibility(
+            visible = visible,
+            enter = AppMotion.sheetEnter(),
+            exit = AppMotion.sheetExit(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
         Column(
             Modifier
-                .align(Alignment.BottomCenter)
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                 .fillMaxWidth()
                 .height(sheetHeight)
@@ -1405,6 +1457,7 @@ private fun InlineEpisodeSheet(
                 )
             }
         }
+        }
     }
 }
 
@@ -1460,12 +1513,28 @@ private fun BottomNavBar(
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(30.dp)
+    // 壁纸模式下玻璃胶囊配色随文字模式反切（PeekPro 悬浮胶囊栏：浅字模式=白玻璃深图标）
+    val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
+        .collectAsStateWithLifecycle()
+    val wallpaperActive = wallpaperState.isActive
+    val barTint = if (wallpaperActive) {
+        if (wallpaperState.useLightText) Color.White.copy(alpha = 0.15f)
+        else Color.Black.copy(alpha = 0.21f)
+    } else {
+        scheme.surface.copy(alpha = 0.70f)
+    }
+    val inactiveTint = if (wallpaperActive) {
+        if (wallpaperState.useLightText) Color.Black.copy(alpha = 0.87f)
+        else Color.White.copy(alpha = 0.7f)
+    } else {
+        scheme.onSurfaceVariant.copy(alpha = 0.6f)
+    }
 
     GlassSurface(
         hazeState = hazeState,
         shape = shape,
         radius = 25.dp,
-        tint = scheme.surface.copy(alpha = 0.70f),
+        tint = barTint,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
@@ -1495,7 +1564,7 @@ private fun BottomNavBar(
                 }
                 navEntries.forEach { entry ->
                     val selected = entry == current
-                    val tint = if (selected) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    val tint = if (selected) scheme.primary else inactiveTint
                     Column(
                         Modifier
                             .weight(1f)
@@ -1513,10 +1582,11 @@ private fun BottomNavBar(
                             tint = tint,
                             modifier = Modifier.size(22.dp),
                         )
-                        Spacer(Modifier.height(3.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             text = entry.label,
                             fontSize = 10.sp,
+                            lineHeight = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = tint,
                         )

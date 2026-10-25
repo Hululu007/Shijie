@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.SourceBean
 
@@ -344,6 +345,8 @@ private fun SourcePickerSheet(
     }
     val filtered = if (query.isBlank()) available else available.filter { it.name.contains(query, ignoreCase = true) }
 
+    BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = scheme.surfaceContainerHigh,
@@ -402,6 +405,7 @@ private fun SourcePickerSheet(
             }
         }
     }
+    }
 }
 
 /** 布局风格选择（PeekPro _showPortraitStyleSelector） */
@@ -417,6 +421,8 @@ private fun StylePickerSheet(
         Triple("immersive", "沉浸式", "液态玻璃背景，轮播图全屏渐变，视觉效果丰富"),
         Triple("simple", "简约", "紧凑布局，双列网格，适合快速浏览"),
     )
+    BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = scheme.surfaceContainerHigh,
@@ -444,5 +450,6 @@ private fun StylePickerSheet(
                 }
             }
         }
+    }
     }
 }

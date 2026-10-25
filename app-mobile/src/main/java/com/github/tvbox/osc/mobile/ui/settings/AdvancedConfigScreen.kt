@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -222,6 +223,8 @@ private fun ServiceUrlCard(
             }
         }
         Spacer(Modifier.height(12.dp))
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         TextField(
             value = value,
             onValueChange = onValueChange,
@@ -238,6 +241,7 @@ private fun ServiceUrlCard(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth(),
         )
+        }
         // 测试按钮行（输入非空才可用）
         Row(
             Modifier

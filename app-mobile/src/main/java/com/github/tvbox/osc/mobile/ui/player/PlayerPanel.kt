@@ -33,7 +33,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.Composable
+import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,39 +64,52 @@ internal fun PlayerPanel(
     maxPanelHeight: Dp? = null,
     /** PeekPro 的 showModalBottomSheet 类面板（时延等）：横屏也从底部升，不做右抽屉 */
     alwaysBottom: Boolean = false,
+    /** 进出动画开关（配合宿主两段式关闭，统一 320ms 规范） */
+    visible: Boolean = true,
     onBack: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scheme = MaterialTheme.colorScheme
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val useBottom = !landscape || alwaysBottom
 
     Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.4f))
-                .clickable(
-                    interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        )
+        // 遮罩：淡入淡出
+        AnimatedVisibility(
+            visible = visible,
+            enter = AppMotion.scrimEnter(),
+            exit = AppMotion.scrimExit(),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .clickable(
+                        interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+        }
+        // 面板：竖屏底部升起 / 横屏右侧滑入（统一规范）
+        AnimatedVisibility(
+            visible = visible,
+            enter = if (useBottom) AppMotion.sheetEnter() else AppMotion.panelEnter(),
+            exit = if (useBottom) AppMotion.sheetExit() else AppMotion.panelExit(),
+            modifier = if (useBottom) Modifier.align(Alignment.BottomCenter) else Modifier.align(Alignment.CenterEnd),
+        ) {
         Column(
             Modifier
                 .then(
                     if (useBottom) {
                         Modifier
-                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(screenH * (if (landscape) 0.62f else 0.7f))
                     } else {
                         Modifier
-                            .align(Alignment.CenterEnd)
                             .fillMaxHeight()
                             .width(LocalConfiguration.current.screenWidthDp.dp * 0.5f)
                     },
@@ -132,6 +147,7 @@ internal fun PlayerPanel(
                     ),
                 content = content,
             )
+        }
         }
     }
 }
@@ -336,6 +352,7 @@ internal fun Popover(
     alignment: Alignment,
     offsetY: Dp,
     onDismiss: () -> Unit,
+    visible: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -349,9 +366,14 @@ internal fun Popover(
                     onClick = onDismiss,
                 ),
         )
+        AnimatedVisibility(
+            visible = visible,
+            enter = AppMotion.scrimEnter(),
+            exit = AppMotion.scrimExit(),
+            modifier = Modifier.align(alignment),
+        ) {
         Column(
             Modifier
-                .align(alignment)
                 .padding(12.dp)
                 .offset(y = offsetY)
                 .widthIn(min = 140.dp, max = 220.dp)
@@ -361,6 +383,7 @@ internal fun Popover(
                 .padding(vertical = 6.dp),
             content = content,
         )
+        }
     }
 }
 

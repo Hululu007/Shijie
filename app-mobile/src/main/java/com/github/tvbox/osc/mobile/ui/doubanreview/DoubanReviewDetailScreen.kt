@@ -29,6 +29,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,9 +65,6 @@ fun DoubanReviewDetailScreen(
     preview: DoubanReviewItem?,
     onBack: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    // 实底主题页，可能盖在沉浸详情页上：声明主题基调图标防止底页浅色声明踩踏
-    SystemBarIconClaim(lightIcons = !scheme.background.isDarkTone())
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val commentPageSize = 20
@@ -111,6 +109,11 @@ fun DoubanReviewDetailScreen(
 
     LaunchedEffect(reviewId) { load() }
 
+    // 实底主题页（PeekPro DoubanReviewDetailPage 纯 Scaffold 不铺壁纸）：
+    // BaseThemeOverlay 恢复原主题底色/文字，声明主题基调图标防止底页浅色声明踩踏
+    BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
+    SystemBarIconClaim(lightIcons = !scheme.background.isDarkTone())
     Column(
         Modifier
             .fillMaxSize()
@@ -167,6 +170,7 @@ fun DoubanReviewDetailScreen(
                 onLoadMore = { loadComments() },
             ) }
         }
+    }
     }
 }
 

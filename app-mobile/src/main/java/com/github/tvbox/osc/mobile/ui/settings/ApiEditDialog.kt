@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.ApiLine
 
 /** 新增 / 编辑接口弹窗，对应 T4ApiConfigPage 的 _showConfigDialog */
@@ -44,6 +45,8 @@ fun ApiEditDialog(
     var name by remember(original) { mutableStateOf(original?.name.orEmpty()) }
     var url by remember(original) { mutableStateOf(original?.url.orEmpty()) }
 
+    BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = scheme.surface,
@@ -120,4 +123,5 @@ fun ApiEditDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+    }
 }

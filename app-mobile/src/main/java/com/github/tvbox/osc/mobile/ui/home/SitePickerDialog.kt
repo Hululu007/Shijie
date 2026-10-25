@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.SiteFilter
 import com.github.tvbox.osc.mobile.data.SiteItem
 import com.orhanobut.hawk.Hawk
@@ -75,6 +76,8 @@ fun SitePickerDialog(
     val tags = remember(sites) { SiteFilter.tags(sites) }
     val shown = remember(sites, tag, keyword) { SiteFilter.apply(sites, tag, keyword) }
 
+    BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             color = scheme.surface,
@@ -177,6 +180,7 @@ fun SitePickerDialog(
                 }
             }
         }
+    }
     }
 }
 

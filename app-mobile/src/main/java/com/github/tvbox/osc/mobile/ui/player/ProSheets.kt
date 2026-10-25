@@ -70,6 +70,7 @@ internal fun ProMenuPopover(
     offsetY: Dp,
     items: List<ProOption>,
     onDismiss: () -> Unit,
+    visible: Boolean = true,
 ) {
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val screenH = configuration.screenHeightDp.dp
@@ -88,9 +89,14 @@ internal fun ProMenuPopover(
                     onClick = onDismiss,
                 ),
         )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = visible,
+            enter = com.github.tvbox.osc.mobile.ui.anim.AppMotion.scrimEnter(),
+            exit = com.github.tvbox.osc.mobile.ui.anim.AppMotion.scrimExit(),
+            modifier = Modifier.align(alignment),
+        ) {
         Column(
             Modifier
-                .align(alignment)
                 .offset(y = offsetY)
                 .padding(horizontal = 12.dp)
                 .widthIn(min = 148.dp, max = 240.dp)
@@ -112,6 +118,7 @@ internal fun ProMenuPopover(
             } else {
                 items.forEach { item -> ProMenuCell(item) }
             }
+        }
         }
     }
 }

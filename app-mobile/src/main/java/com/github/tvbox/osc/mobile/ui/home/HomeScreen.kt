@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,7 +112,7 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(scheme.surface),
+            .background(wallpaperSurface(scheme.surface)),
     ) {
         Box(
             Modifier

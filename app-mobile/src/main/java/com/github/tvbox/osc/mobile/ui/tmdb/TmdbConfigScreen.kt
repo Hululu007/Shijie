@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbAutoScraper
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
@@ -246,6 +247,8 @@ fun TmdbConfigScreen(
                         },
                     )
                 }
+                BaseThemeOverlay {
+                val scheme = MaterialTheme.colorScheme
                 TextField(
                     value = accessToken,
                     onValueChange = { accessToken = it },
@@ -274,6 +277,7 @@ fun TmdbConfigScreen(
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
                 )
+                }
             }
         }
 
@@ -440,6 +444,8 @@ private fun ProxyInput(
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.padding(horizontal = 16.dp)) {
         Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         TextField(
             value = value,
             onValueChange = onValueChange,
@@ -461,6 +467,7 @@ private fun ProxyInput(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             proxies.forEach { (name, _) ->

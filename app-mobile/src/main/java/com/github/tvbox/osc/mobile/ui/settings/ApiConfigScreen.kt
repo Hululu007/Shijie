@@ -70,6 +70,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.ApiLine
 import com.github.tvbox.osc.mobile.data.ApiStatus
@@ -272,6 +273,8 @@ fun ApiConfigScreen(
     }
 
     deleting?.let { line ->
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { deleting = null },
             containerColor = scheme.surface,
@@ -294,6 +297,7 @@ fun ApiConfigScreen(
                 TextButton(onClick = { deleting = null }) { Text("取消") }
             },
         )
+        }
     }
 
     if (status is ApiStatus.Loading) {

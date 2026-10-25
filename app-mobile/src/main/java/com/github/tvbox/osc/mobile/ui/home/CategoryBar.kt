@@ -56,6 +56,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.CategoryItem
+import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
+import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
+import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
+import com.github.tvbox.osc.mobile.ui.wallpaper.textColor
+import com.github.tvbox.osc.mobile.ui.wallpaper.iconColor
+import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.data.ListDisplayStyle
 import kotlinx.coroutines.flow.first
 
@@ -75,6 +82,9 @@ fun CategoryBar(
     onOpenPicker: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 壁纸模式：行底透明、图标切壁纸色（PeekPro getSurfaceColor/getWallpaperIconColor）
+    val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
+    val hasWallpaper = wallpaper.isActive
     val listState = rememberLazyListState()
     // 切页回来组合重建时直接就位（无动画）；选分类时把选中 chip 滚到行中央（PeekPro 同款）
     var firstLayout by remember { mutableStateOf(true) }
@@ -95,7 +105,7 @@ fun CategoryBar(
         Modifier
             .fillMaxWidth()
             .height(50.dp)
-            .background(scheme.surface),
+            .background(wallpaperSurface(scheme.surface)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 从文件夹进来的，前面给一个返回上一层的箭头
@@ -103,7 +113,7 @@ fun CategoryBar(
             BarIcon(
                 icon = Icons.AutoMirrored.Rounded.ArrowBackIos,
                 contentDescription = "返回上一级",
-                tint = scheme.onSurfaceVariant,
+                tint = if (hasWallpaper) wallpaper.iconColor(isPrimary = false) else scheme.onSurfaceVariant,
                 onClick = onBack,
                 size = 18.dp,
             )
@@ -134,7 +144,7 @@ fun CategoryBar(
                 Modifier
                     .align(Alignment.CenterEnd)
                     .height(50.dp)
-                    .background(scheme.surface)
+                    .background(wallpaperSurface(scheme.surface))
                     .padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -142,21 +152,23 @@ fun CategoryBar(
                     BarIcon(
                         icon = if (showFilters) Icons.Rounded.FilterAlt else Icons.Rounded.FilterAltOff,
                         contentDescription = if (showFilters) "隐藏筛选" else "显示筛选",
-                        tint = if (showFilters) scheme.primary else scheme.onSurfaceVariant,
+                        tint = if (hasWallpaper) {
+                            if (showFilters) wallpaper.iconColor() else wallpaper.iconColor(isPrimary = false)
+                        } else if (showFilters) scheme.primary else scheme.onSurfaceVariant,
                         onClick = onToggleFilters,
                     )
                 }
                 BarIcon(
                     icon = styleIcon(displayStyle),
                     contentDescription = displayStyle.label,
-                    tint = scheme.onSurfaceVariant,
+                    tint = if (hasWallpaper) wallpaper.iconColor(isPrimary = false) else scheme.onSurfaceVariant,
                     onClick = onCycleStyle,
                 )
                 if (classes.size > 5) {
                     BarIcon(
                         icon = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "全部分类",
-                        tint = scheme.onSurfaceVariant,
+                        tint = if (hasWallpaper) wallpaper.iconColor(isPrimary = false) else scheme.onSurfaceVariant,
                         onClick = onOpenPicker,
                     )
                 }
@@ -168,22 +180,49 @@ fun CategoryBar(
 @Composable
 private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    // 壁纸模式：PeekPro 分类 chip 果冻玻璃配方（mode_shell_pro 3895-3975）
+    val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
+    val hasWallpaper = wallpaper.isActive
     val shape = RoundedCornerShape(20.dp)
     val isLight = scheme.surface.luminance() > 0.5f
-    val jellyBg = if (selected) scheme.primary.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.12f)
-    val jellyBorder = if (selected) scheme.primary.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.35f)
+    val useLightText = wallpaper.useLightText
+    // 壁纸下选中 chip 反色（浅字模式=白玻璃黑字，深字模式=黑玻璃白字），未选中随文字模式
+    val jellyBg = when {
+        hasWallpaper && selected ->
+            if (useLightText) Color.White.copy(alpha = 0.38f) else Color.Black.copy(alpha = 0.35f)
+        hasWallpaper ->
+            if (useLightText) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.12f)
+        selected -> scheme.primary.copy(alpha = 0.38f)
+        else -> Color.White.copy(alpha = 0.12f)
+    }
+    val jellyBorder = when {
+        hasWallpaper && selected ->
+            if (useLightText) Color.White.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.45f)
+        hasWallpaper ->
+            if (useLightText) Color.White.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.35f)
+        selected -> scheme.primary.copy(alpha = 0.75f)
+        else -> Color.White.copy(alpha = 0.35f)
+    }
     val topLight = Color.White.copy(alpha = if (selected) 0.28f else 0.22f)
+    val textColor = when {
+        hasWallpaper && selected -> if (useLightText) Color.Black.copy(alpha = 0.87f) else Color.White
+        hasWallpaper -> wallpaper.textColor()
+        selected -> scheme.onPrimaryContainer
+        else -> scheme.onSurface
+    }
+    // 壁纸白字加轻阴影（PeekPro：浅色区域也清晰；仅白字时加）
+    val whiteTextShadow = hasWallpaper && (useLightText != selected)
     Box(
         Modifier
             .heightIn(min = 32.dp)
             .clip(shape)
             .then(
-                if (isLight) {
+                if (!hasWallpaper && isLight) {
                     Modifier.background(if (selected) scheme.primaryContainer else scheme.surface)
                 } else {
                     Modifier.background(
                         Brush.linearGradient(
-                            colors = listOf(topLight, jellyBg),
+                            colorStops = arrayOf(0f to topLight, 0.7f to jellyBg),
                             start = Offset.Zero,
                             end = Offset.Infinite,
                         ),
@@ -192,7 +231,7 @@ private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
             )
             .border(
                 width = if (selected) 1.2.dp else 0.8.dp,
-                color = if (isLight) {
+                color = if (!hasWallpaper && isLight) {
                     if (selected) scheme.primary else scheme.outlineVariant
                 } else {
                     jellyBorder
@@ -209,9 +248,16 @@ private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
             // 裁掉 CJK 字体上下边距：文字视觉大小和右侧 20dp 图标成 PeekPro 的比例
             style = androidx.compose.ui.text.TextStyle(
                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                shadow = if (whiteTextShadow) {
+                    androidx.compose.ui.graphics.Shadow(
+                        color = Color.Black.copy(alpha = 0.26f),
+                        blurRadius = 1.5f,
+                        offset = Offset(0f, 0.5f),
+                    )
+                } else null,
             ),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+            color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

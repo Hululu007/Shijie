@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.FavoriteItem
 import com.github.tvbox.osc.mobile.data.HistoryItem
 import com.github.tvbox.osc.mobile.data.LibraryViewModel
@@ -431,6 +432,7 @@ private fun RecordCard(
 
 @Composable
 private fun ConfirmDialog(title: String, content: String? = null, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -444,6 +446,7 @@ private fun ConfirmDialog(title: String, content: String? = null, onDismiss: () 
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+    }
 }
 
 /** PeekPro _formatTime：X天前 / X小时前 / X分钟前 / 刚刚 */

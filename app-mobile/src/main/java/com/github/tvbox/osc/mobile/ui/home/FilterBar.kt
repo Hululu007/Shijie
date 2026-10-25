@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.FilterGroup
 import com.github.tvbox.osc.mobile.data.FilterOption
+import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 
 /** 选项超过这个数就在弹窗里选 */
 private const val EXPAND_OPTION_THRESHOLD = 5
@@ -80,7 +81,7 @@ fun FilterBar(
     var sheetGroup by remember { mutableStateOf<FilterGroup?>(null) }
     val visibleRows = groups.size.coerceAtMost(MAX_VISIBLE_ROWS)
 
-    Column(modifier.fillMaxWidth().background(scheme.surface)) {
+    Column(modifier.fillMaxWidth().background(wallpaperSurface(scheme.surface))) {
         LazyColumn(Modifier.height((44 * visibleRows).dp)) {
             items(groups, key = { it.key }) { group ->
                 val canExpand = group.options.size > EXPAND_OPTION_THRESHOLD
@@ -130,7 +131,7 @@ fun FilterBar(
                                 Modifier
                                     .align(Alignment.CenterEnd)
                                     .fillMaxHeight()
-                                    .background(scheme.surface)
+                                    .background(wallpaperSurface(scheme.surface))
                                     .padding(start = 12.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -194,7 +195,7 @@ private fun FilterChip(name: String, selected: Boolean, onClick: () -> Unit) {
             .clip(shape)
             .then(
                 if (isLight) {
-                    Modifier.background(if (selected) scheme.primaryContainer else scheme.surface)
+                    Modifier.background(if (selected) scheme.primaryContainer else wallpaperSurface(scheme.surface))
                 } else {
                     Modifier.background(
                         Brush.linearGradient(
@@ -335,7 +336,7 @@ private fun FilterOptionCell(
             .width(width)
             .height(46.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) scheme.primaryContainer else scheme.surface)
+            .background(if (selected) scheme.primaryContainer else wallpaperSurface(scheme.surface))
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
                 color = if (selected) scheme.primary else scheme.outlineVariant,

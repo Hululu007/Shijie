@@ -14,8 +14,11 @@ import com.github.tvbox.osc.mobile.ui.player.PlayerHost
 import com.github.tvbox.osc.mobile.ui.player.PlayerSheet
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -139,6 +142,10 @@ import com.github.tvbox.osc.mobile.ui.home.PosterCard
 import com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuTab
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
+import com.github.tvbox.osc.mobile.ui.wallpaper.secondaryTextColor
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.launch
 
@@ -170,10 +177,19 @@ fun DetailScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    // 用户壁纸：PeekPro _shouldUsePosterWallpaperBackground 有壁纸时海报沉浸背景让位
+    val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
+    val wallpaperActive = wallpaper.isActive
     // TMDB 沉浸模式：有氛围背景时整页切玻璃深色风格（PeekPro hasWallpaper 分支）
-    val immersive = state.tmdbAmbient.isNotEmpty()
-    // 系统栏图标跟随背景（PeekPro _wrapDetailSystemUi：沉浸=浅色，普通=主题基调）
-    SystemBarIconClaim(lightIcons = if (immersive) true else !scheme.background.isDarkTone())
+    val immersive = state.tmdbAmbient.isNotEmpty() && !wallpaperActive
+    // 系统栏图标跟随背景（PeekPro _wrapDetailSystemUi：壁纸=文字模式，沉浸=浅色，普通=主题基调）
+    SystemBarIconClaim(
+        lightIcons = when {
+            wallpaperActive -> wallpaper.useLightText
+            immersive -> true
+            else -> !scheme.background.isDarkTone()
+        },
+    )
     // 有 TMDB 匹配时在「简介」后插入「剧情」（PeekPro 详情页 Tab 结构）
     val tabs = remember(state.tmdb) {
         if (state.tmdb != null) listOf("简介", "剧情", "追更", "剧评", "推荐", "快搜")
@@ -301,7 +317,7 @@ fun DetailScreen(
     Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
         // TMDB 沉浸背景（PeekPro _buildTmdbAmbientBackground）：
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
-        if (state.tmdbAmbient.isNotEmpty()) {
+        if (immersive) {
             TmdbAmbientBackground(urls = state.tmdbAmbient)
         }
         if (!pip) {
@@ -372,7 +388,15 @@ fun DetailScreen(
                                 if (tab != 0 && immersive) Modifier.background(Color.Black.copy(alpha = 0.06f)) else Modifier,
                             ),
                     ) {
-                        when (tab) {
+                        // tab 切换统一为方向性滑动+淡入（与页面推入同一规范，PeekPro TabBarView 观感）
+                        AnimatedContent(
+                            targetState = tab,
+                            transitionSpec = {
+                                if (targetState > initialState) AppMotion.pageForward() else AppMotion.pageBackward()
+                            },
+                            label = "detailTab",
+                        ) { current ->
+                        when (current) {
                         0 -> IntroTab(
                             state = state,
                             immersive = immersive,
@@ -431,7 +455,8 @@ fun DetailScreen(
                             onOpenReview = { openReview = it },
                         )
 
-                        else -> EmptyTab(tabs.getOrElse(tab) { "" })
+                        else -> EmptyTab(tabs.getOrElse(current) { "" })
+                        }
                         }
                     }
                 }
@@ -518,11 +543,29 @@ fun DetailScreen(
         }
     }
 
-    if (posterOpen && !pip) {
+    // 海报查看：两段式关闭（先淡出再卸载 Dialog），进出统一淡入淡出
+    var posterMounted by remember { mutableStateOf(false) }
+    var posterVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(posterOpen, pip) {
+        if (posterOpen && !pip) {
+            posterMounted = true
+            posterVisible = true
+        } else if (posterMounted) {
+            posterVisible = false
+            kotlinx.coroutines.delay(AppMotion.Duration.toLong())
+            posterMounted = false
+        }
+    }
+    if (posterMounted) {
         Dialog(
             onDismissRequest = { posterOpen = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
+            AnimatedVisibility(
+                visible = posterVisible,
+                enter = AppMotion.scrimEnter(),
+                exit = AppMotion.scrimExit(),
+            ) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -541,17 +584,26 @@ fun DetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            }
         }
     }
 
-    // 单篇剧评详情：整页覆盖（PeekPro Get.to 推入 DoubanReviewDetailPage）
-    openReview?.let { review ->
-        androidx.activity.compose.BackHandler { openReview = null }
-        com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewDetailScreen(
-            reviewId = review.id,
-            preview = review,
-            onBack = { openReview = null },
-        )
+    // 单篇剧评详情：整页覆盖（PeekPro Get.to 推入 DoubanReviewDetailPage，统一页面推入动画）
+    androidx.activity.compose.BackHandler(enabled = openReview != null) { openReview = null }
+    AnimatedContent(
+        targetState = openReview,
+        transitionSpec = {
+            if (targetState != null) AppMotion.pageForward() else AppMotion.pageBackward()
+        },
+        label = "reviewPush",
+    ) { review ->
+        if (review != null) {
+            com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewDetailScreen(
+                reviewId = review.id,
+                preview = review,
+                onBack = { openReview = null },
+            )
+        }
     }
 }
 
@@ -1156,6 +1208,105 @@ private fun IntroCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 用户壁纸：直接贴上去（PeekPro _buildIntroHeader hasWallpaper 提前 return：
+    // Padding(8,6,8,4)+Row[海报,元数据]，无卡片无底色无边框无海报水印）
+    val wallpaperActive by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
+        .collectAsStateWithLifecycle()
+    if (wallpaperActive.isActive) {
+        val wallpaper = wallpaperActive
+        val summaryW = summaryLines(info, tmdb)
+        val posterUrlW = tmdb?.posterPath?.takeIf { it.isNotEmpty() }
+            ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w500") }?.ifEmpty { null }
+            ?: info.pic.ifEmpty { null }
+        Row(
+            modifier
+                .padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 115.dp, height = 153.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.Black.copy(alpha = 0.18f))
+                    .clickable(onClick = onShowPoster),
+            ) {
+                if (posterUrlW != null) {
+                    AsyncImage(
+                        model = rememberPicModel(posterUrlW),
+                        contentDescription = info.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(
+                Modifier
+                    .weight(1f)
+                    .height(153.dp)
+                    .testTag("detailIntroInfo")
+                    .clickable(onClick = onToggle),
+            ) {
+                Text(
+                    text = info.name,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (info.sourceName.isNotBlank()) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(scheme.primaryContainer.copy(alpha = 0.5f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Source,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = info.sourceName,
+                            fontSize = 13.sp,
+                            color = scheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                if (loading) {
+                    listOf(1f, 1f, 0.62f).forEachIndexed { index, fraction ->
+                        Box(
+                            Modifier
+                                .padding(top = if (index == 0) 2.dp else 9.dp)
+                                .fillMaxWidth(fraction)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(scheme.onSurfaceVariant.copy(alpha = 0.12f)),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = summaryW.joinToString("\n"),
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        // PeekPro metadataWidget：摘要 = secondaryTextColor（壁纸模式比 outline 深得多）
+                        color = wallpaper.secondaryTextColor(),
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        return
+    }
     val shape = RoundedCornerShape(22.dp)
     // 沉浸模式：PeekPro hasWallpaper 分支的黑玻璃卡（black 0.24 + 白 0.08 边框）
     val immersiveCard = com.github.tvbox.osc.mobile.tmdb.TmdbStore.integrationEnabled &&
@@ -1343,6 +1494,9 @@ private fun IntroDetailSheet(
     val scheme = MaterialTheme.colorScheme
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val panelH = if (maxPanelHeight != null) minOf(screenH * 0.7f, maxPanelHeight) else screenH * 0.7f
+    // 恢复实底主题（PeekPro showModalBottomSheet 不吃壁纸配色）
+    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1378,6 +1532,7 @@ private fun IntroDetailSheet(
                 }
             }
         }
+    }
     }
 }
 

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 
 /** 顶栏高度，不含状态栏 */
 val TopBarHeight = 56.dp
@@ -60,7 +61,7 @@ fun HomeTopBar(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(scheme.surface)
+            .background(wallpaperSurface(scheme.surface))
             .statusBarsPadding()
             .height(TopBarHeight)
             .padding(horizontal = 16.dp),

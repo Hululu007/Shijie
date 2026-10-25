@@ -113,6 +113,7 @@ internal fun PlayerSheets(
     onOpenSheet: (PlayerSheet) -> Unit,
     onDismiss: () -> Unit,
     episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
+    visible: Boolean = true,
 ) {
     when (sheet) {
         PlayerSheet.None -> Unit
@@ -120,6 +121,7 @@ internal fun PlayerSheets(
         PlayerSheet.Speed -> ProMenuPopover(
             alignment = Alignment.BottomEnd,
             offsetY = (-84).dp,
+            visible = visible,
             onDismiss = onDismiss,
             items = SpeedOptions.map { value ->
                 ProOption(
@@ -136,6 +138,7 @@ internal fun PlayerSheets(
         PlayerSheet.Audio -> TrackPopover(
             tracks = session.tracks(TrackKind.Audio),
             empty = "只有一条音轨",
+            visible = visible,
             onPick = { session.selectTrack(TrackKind.Audio, it); onDismiss() },
             onDismiss = onDismiss,
         )
@@ -143,6 +146,7 @@ internal fun PlayerSheets(
         PlayerSheet.VideoTrack -> TrackPopover(
             tracks = session.tracks(TrackKind.Video),
             empty = "只有一条视轨",
+            visible = visible,
             onPick = { session.selectTrack(TrackKind.Video, it); onDismiss() },
             onDismiss = onDismiss,
         )
@@ -151,6 +155,7 @@ internal fun PlayerSheets(
             title = "字幕",
             subtitle = if (session.subtitleOn) "已开启" else "已关闭",
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
             onDismiss = onDismiss,
         ) {
             SubtitleSheetContent(session = session, onDismiss = onDismiss)
@@ -159,6 +164,7 @@ internal fun PlayerSheets(
         PlayerSheet.Url -> PlayerPanel(
             "播放地址",
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
             onDismiss = onDismiss,
         ) {
             PanelInfo("影片", session.title)
@@ -175,6 +181,7 @@ internal fun PlayerSheets(
         PlayerSheet.Cast -> PlayerPanel(
             "投屏",
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
             onDismiss = onDismiss,
         ) {
             CastSheet(session = session)
@@ -184,6 +191,7 @@ internal fun PlayerSheets(
             title = "弹幕搜索",
             scrollable = false,
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
             onDismiss = onDismiss,
         ) {
             DanmakuSearchSheet(session = session, showKey = showKey, onDismiss = onDismiss)
@@ -192,6 +200,7 @@ internal fun PlayerSheets(
         PlayerSheet.DanmakuSettings -> PlayerPanel(
             "弹幕设置",
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
             onDismiss = onDismiss,
         ) {
             DanmakuSettingsContent(session = session)
@@ -200,6 +209,7 @@ internal fun PlayerSheets(
         PlayerSheet.DanmakuDelay -> PlayerPanel(
             "弹幕时延",
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
             onDismiss = onDismiss,
         ) {
             DanmakuDelayContent(session = session, onDismiss = onDismiss)
@@ -208,6 +218,7 @@ internal fun PlayerSheets(
         PlayerSheet.Scale -> ProMenuPopover(
             alignment = Alignment.BottomEnd,
             offsetY = (-84).dp,
+            visible = visible,
             onDismiss = onDismiss,
             items = ScaleOptions.map { value ->
                 ProOption(
@@ -228,6 +239,7 @@ internal fun PlayerSheets(
             ProMenuPopover(
                 alignment = Alignment.TopEnd,
                 offsetY = statusTop + 100.dp,
+                visible = visible,
                 onDismiss = onDismiss,
                 items = PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 }.toList()
                     .map { (type, name) ->
@@ -248,6 +260,7 @@ internal fun PlayerSheets(
             title = null,
             scrollable = false,
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
             onDismiss = onDismiss,
         ) {
             EpisodePanel(
@@ -270,6 +283,7 @@ internal fun PlayerSheets(
             onToggleOrientation = onToggleOrientation,
             onDismiss = onDismiss,
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
         )
     }
 }
@@ -280,8 +294,9 @@ private fun TrackPopover(
     empty: String,
     onPick: (TrackInfoBean) -> Unit,
     onDismiss: () -> Unit,
+    visible: Boolean = true,
 ) {
-    Popover(Alignment.BottomEnd, (-92).dp, onDismiss) {
+    Popover(Alignment.BottomEnd, (-92).dp, onDismiss, visible = visible) {
         if (tracks.isEmpty()) {
             Text(
                 text = empty,

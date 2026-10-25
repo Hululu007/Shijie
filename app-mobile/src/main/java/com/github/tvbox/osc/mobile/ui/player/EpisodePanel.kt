@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.PlaySource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
 /** 每页 50 集，和 PeekPro 选集面板一致 */
@@ -229,13 +230,8 @@ internal fun EpisodePanel(
             return@Column
         }
 
-        val maxNameLength = episodes.maxOf { it.name.length }.coerceAtLeast(1)
-        val targetWidth = when {
-            maxNameLength <= 2 -> 60f
-            maxNameLength <= 4 -> 72f
-            maxNameLength <= 6 -> 88f
-            else -> 104f
-        }
+        // PeekPro 紧凑网格：每格最大宽 82dp（SliverGridDelegateWithMaxCrossAxisExtent(80/82)）
+        val targetWidth = 82f
         androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier
                 .weight(1f)
@@ -244,8 +240,9 @@ internal fun EpisodePanel(
         ) {
             // 有 TMDB 每集元数据 = 富卡片单列（PeekPro 带介绍卡片样式）；否则自适应网格
             val hasMeta = episodeMeta.isNotEmpty()
-            val columns = if (hasMeta) 1 else (((maxWidth.value + 8f) / (targetWidth + 8f)).toInt())
-                .coerceIn(1, 6)
+            // PeekPro: (width/82).floor() 无上限钳制；列数随面板宽度走，格子才不会变大
+            val columns = if (hasMeta) 1 else ((maxWidth.value / targetWidth).toInt())
+                .coerceIn(1, Int.MAX_VALUE)
                 .coerceAtMost(pageItems.size.coerceAtLeast(1))
             LazyVerticalGrid(
                 state = gridState,
@@ -272,8 +269,8 @@ internal fun EpisodePanel(
                     }
                     Row(
                         Modifier
-                            .height(54.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(
                                 if (isCurrent) scheme.primary.copy(alpha = 0.10f)
                                 else scheme.surfaceContainerHighest.copy(alpha = 0.35f),
@@ -281,13 +278,13 @@ internal fun EpisodePanel(
                             .border(
                                 width = if (isCurrent) 1.5.dp else 0.5.dp,
                                 color = if (isCurrent) scheme.primary else scheme.outlineVariant.copy(alpha = 0.35f),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(8.dp),
                             )
                             .clickable {
                                 onPickEpisode(originalIndex)
                                 onDismiss()
                             }
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                            .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {

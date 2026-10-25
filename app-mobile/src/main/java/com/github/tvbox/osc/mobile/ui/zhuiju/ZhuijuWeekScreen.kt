@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.rememberCoroutineScope
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCalendarService
 import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollow
 import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore
@@ -272,9 +273,11 @@ fun ZhuijuWeekScreen(
 
         // 操作面板：继续看 / 移除追更
         actionsFor?.let { follow ->
+            BaseThemeOverlay {
+            val scheme = MaterialTheme.colorScheme
             ModalBottomSheet(
                 onDismissRequest = { actionsFor = null },
-                containerColor = scheme.surfaceContainerHighest,
+                containerColor = scheme.surface,
             ) {
                 Column(Modifier.padding(bottom = 24.dp)) {
                     Text(
@@ -315,6 +318,7 @@ fun ZhuijuWeekScreen(
                         Text("移除追更", fontSize = 15.sp, color = scheme.onSurface)
                     }
                 }
+            }
             }
         }
     }

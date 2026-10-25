@@ -661,22 +661,25 @@ fun TmdbPlotSidePanel(
     val panelWidth = (screenW * 0.4f).coerceIn(300.dp, 450.dp)
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val easeOutCubic = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f)
 
     Box(Modifier.fillMaxSize()) {
-        // 遮罩：black54，点击关闭
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.54f))
-                .clickable { onDismiss() },
-        )
+        // 遮罩：black54，淡入淡出，点击关闭
         AnimatedVisibility(
             visible = visible,
-            enter = slideInHorizontally(animationSpec = tween(160, easing = easeOutCubic)) { it } +
-                fadeIn(tween(160)),
-            exit = slideOutHorizontally(animationSpec = tween(160, easing = easeOutCubic)) { it } +
-                fadeOut(tween(120)),
+            enter = com.github.tvbox.osc.mobile.ui.anim.AppMotion.scrimEnter(),
+            exit = com.github.tvbox.osc.mobile.ui.anim.AppMotion.scrimExit(),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.54f))
+                    .clickable { onDismiss() },
+            )
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = com.github.tvbox.osc.mobile.ui.anim.AppMotion.panelEnter(),
+            exit = com.github.tvbox.osc.mobile.ui.anim.AppMotion.panelExit(),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             // 面板底色固定深色不透明：盖在播放画面上（半透明会把画面弹幕透进来），

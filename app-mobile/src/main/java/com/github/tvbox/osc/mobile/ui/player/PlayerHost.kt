@@ -416,13 +416,34 @@ fun PlayerHost(
         }
     }
 
-    // 弹层要压在全屏播放器之上，只有打开时才创建这层，避免空容器挡住控件点击
-    if (sheet != PlayerSheet.None) {
-        // 面板打开时系统返回键先关面板，不退出详情页
-        BackHandler { onOpenSheet(PlayerSheet.None) }
+    // 弹层要压在全屏播放器之上；两段式关闭：先收动画（统一 320ms）再卸载，
+    // 卸载前不创建空容器，避免空容器挡住控件点击
+    var sheetMounted by remember { mutableStateOf(false) }
+    var sheetVisible by remember { mutableStateOf(false) }
+    // 退出动画期间继续渲染最后一个非空弹层
+    var shownSheet by remember { mutableStateOf(PlayerSheet.None) }
+    LaunchedEffect(sheet) {
+        if (sheet != PlayerSheet.None) {
+            shownSheet = sheet
+            sheetMounted = true
+            sheetVisible = true
+        } else if (sheetMounted) {
+            sheetVisible = false
+            kotlinx.coroutines.delay(com.github.tvbox.osc.mobile.ui.anim.AppMotion.Duration.toLong())
+            sheetMounted = false
+            shownSheet = PlayerSheet.None
+        }
+    }
+    if (sheetMounted) {
+        // 面板打开时系统返回键先关面板，不退出详情页（退出动画期间不拦截）
+        if (sheet != PlayerSheet.None) {
+            BackHandler { onOpenSheet(PlayerSheet.None) }
+        }
         Box(Modifier.fillMaxSize().zIndex(3f)) {
+            // 播放器全部弹层恢复实底主题（PeekPro showModalBottomSheet 不吃壁纸配色）
+            com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
             PlayerSheets(
-                sheet = sheet,
+                sheet = shownSheet,
                 session = session,
                 fullscreen = fullscreen,
                 sources = sources,
@@ -438,7 +459,9 @@ fun PlayerHost(
                 onDismiss = { onOpenSheet(PlayerSheet.None) },
                 showKey = showKey,
                 episodeMeta = episodeMeta,
+                visible = sheetVisible,
             )
+            }
         }
     }
 }

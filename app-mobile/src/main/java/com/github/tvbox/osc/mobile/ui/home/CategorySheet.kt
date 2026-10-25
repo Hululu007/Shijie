@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.CategoryItem
 
 /** 分类超过 5 个时从分类栏下拉打开的全部分类 */
@@ -50,6 +51,7 @@ fun CategorySheet(
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -120,6 +122,7 @@ fun CategorySheet(
                 }
             }
         }
+    }
     }
 }
 
