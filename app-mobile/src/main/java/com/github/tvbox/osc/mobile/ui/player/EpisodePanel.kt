@@ -73,6 +73,10 @@ internal fun EpisodePanel(
     onDismiss: () -> Unit,
     episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
     toolbarActions: @Composable () -> Unit = {},
+    /** 多画质（PeekPro T4EpisodePanel：播放源条下面一行画质 chips），空则不显示 */
+    qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
+    qualityIndex: Int = 0,
+    onSelectQuality: (Int) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -177,6 +181,47 @@ internal fun EpisodePanel(
                                 modifier = Modifier.size(14.dp),
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // 画质行（PeekPro T4EpisodePanel：播放源条下面，同款条形 chips；单画质不显示）
+        if (qualities.size > 1) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "画质",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp, end = 4.dp),
+                )
+                qualities.forEachIndexed { index, quality ->
+                    val selected = index == qualityIndex
+                    Row(
+                        Modifier
+                            .padding(end = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) scheme.primaryContainer else Color.Transparent)
+                            .clickable { onSelectQuality(index) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = quality.name,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

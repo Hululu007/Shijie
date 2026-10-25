@@ -624,6 +624,7 @@ fun MobileRoot() {
                     },
                     onRetry = detailVm::retry,
                     onSelectSource = detailVm::selectSource,
+                    onSelectQuality = detailVm::selectQuality,
                     onSelectEpisode = detailVm::selectEpisode,
                     onPlay = detailVm::play,
                     onToggleReversed = detailVm::toggleReversed,
@@ -1166,12 +1167,15 @@ private fun TmdbDetailWithPlay(
             return
         }
         scope.launch {
-            val request = vm.resolvePlay(ref.sourceKey, current.flag, episode.url)
-            if (request == null) {
-                Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
-            } else {
-                session.play(request.copy(title = "${state.title} · ${episode.name}"))
-            }
+            val (request, qualities) = vm.resolvePlay(ref.sourceKey, current.flag, episode.url)
+                ?: run {
+                    Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+            vm.setInlineQualities(qualities)
+            val full = request.copy(title = "${state.title} · ${episode.name}")
+            vm.lastInlineRequest = full
+            session.play(full)
         }
     }
 
@@ -1220,11 +1224,15 @@ private fun TmdbDetailWithPlay(
                     onPrev = {
                         if (inline.episodeIndex > 0) {
                             vm.selectInlineEpisode(inline.episodeIndex - 1)
+                            vm.setInlineQualities(emptyList())
                             scope.launch {
                                 val src = inline.sources[inline.sourceIndex]
                                 val ep = src.episodes[inline.episodeIndex - 1]
-                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let {
-                                    session.play(it.copy(title = "${state.title} · ${ep.name}"))
+                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
+                                    vm.setInlineQualities(qualities)
+                                    val full = request.copy(title = "${state.title} · ${ep.name}")
+                                    vm.lastInlineRequest = full
+                                    session.play(full)
                                 }
                             }
                         }
@@ -1233,10 +1241,14 @@ private fun TmdbDetailWithPlay(
                         val src = inline.sources.getOrNull(inline.sourceIndex)
                         if (src != null && inline.episodeIndex < src.episodes.size - 1) {
                             vm.selectInlineEpisode(inline.episodeIndex + 1)
+                            vm.setInlineQualities(emptyList())
                             scope.launch {
                                 val ep = src.episodes[inline.episodeIndex + 1]
-                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let {
-                                    session.play(it.copy(title = "${state.title} · ${ep.name}"))
+                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
+                                    vm.setInlineQualities(qualities)
+                                    val full = request.copy(title = "${state.title} · ${ep.name}")
+                                    vm.lastInlineRequest = full
+                                    session.play(full)
                                 }
                             }
                         }
@@ -1253,15 +1265,28 @@ private fun TmdbDetailWithPlay(
                     onSelectSource = vm::selectInlineSource,
                     onSelectEpisode = { index ->
                         vm.selectInlineEpisode(index)
+                        vm.setInlineQualities(emptyList())
                         scope.launch {
                             val src = inline.sources.getOrNull(inline.sourceIndex)
                             val ep = src?.episodes?.getOrNull(index)
                             if (src != null && ep != null) {
-                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let {
-                                    session.play(it.copy(title = "${state.title} · ${ep.name}"))
+                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
+                                    vm.setInlineQualities(qualities)
+                                    val full = request.copy(title = "${state.title} · ${ep.name}")
+                                    vm.lastInlineRequest = full
+                                    session.play(full)
                                 }
                             }
                         }
+                    },
+                    qualities = inline.qualities,
+                    qualityIndex = inline.qualityIndex,
+                    onSelectQuality = { index ->
+                        vm.selectInlineQuality(index)
+                        val quality = inline.qualities.getOrNull(index) ?: return@PlayerHost
+                        val base = vm.lastInlineRequest ?: return@PlayerHost
+                        // 同集换地址（PeekPro _playWithNewQuality），PlayerSession 保进度
+                        session.play(base.copy(url = quality.url))
                     },
                     tmdbLogoUrl = TmdbApi.getImageUrl(state.logoPath, "original"),
                     // 全屏播放左下角头像条（DetailScreen 同款）：数据来自 TMDB 详情的 credits
@@ -1295,16 +1320,27 @@ private fun TmdbDetailWithPlay(
                 onSelectSource = vm::selectInlineSource,
                 onSelectEpisode = { index ->
                     vm.selectInlineEpisode(index)
+                    vm.setInlineQualities(emptyList())
                     episodeSheetOpen = false
                     scope.launch {
                         val src = inline.sources.getOrNull(inline.sourceIndex)
                         val ep = src?.episodes?.getOrNull(index)
                         if (src != null && ep != null) {
-                            vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let {
-                                session?.play(it.copy(title = "${state.title} · ${ep.name}"))
+                            vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
+                                vm.setInlineQualities(qualities)
+                                val full = request.copy(title = "${state.title} · ${ep.name}")
+                                vm.lastInlineRequest = full
+                                session?.play(full)
                             }
                         }
                     }
+                },
+                onSelectQuality = { index ->
+                    vm.selectInlineQuality(index)
+                    val quality = inline.qualities.getOrNull(index) ?: return@InlineEpisodeSheet
+                    val base = vm.lastInlineRequest ?: return@InlineEpisodeSheet
+                    // 同集换地址（PeekPro _playWithNewQuality），PlayerSession 保进度
+                    session?.play(base.copy(url = quality.url))
                 },
                 onDismiss = { episodeSheetOpen = false },
             )
@@ -1324,6 +1360,7 @@ private fun InlineEpisodeSheet(
     visible: Boolean,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
+    onSelectQuality: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val config = androidx.compose.ui.platform.LocalConfiguration.current
@@ -1434,6 +1471,9 @@ private fun InlineEpisodeSheet(
                     onSelectSource = onSelectSource,
                     onPickEpisode = onSelectEpisode,
                     onDismiss = onDismiss,
+                    qualities = inline.qualities,
+                    qualityIndex = inline.qualityIndex,
+                    onSelectQuality = onSelectQuality,
                     toolbarActions = {
                         Box(
                             Modifier

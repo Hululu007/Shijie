@@ -15,8 +15,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
+import master.flame.danmaku.danmaku.model.IDanmakus;
 import master.flame.danmaku.danmaku.model.IDisplayer;
 import master.flame.danmaku.danmaku.model.android.DanmakuContext;
+import master.flame.danmaku.danmaku.model.android.Danmakus;
+import master.flame.danmaku.danmaku.parser.BaseDanmakuParser;
+import master.flame.danmaku.danmaku.util.DanmakuUtils;
 import master.flame.danmaku.ui.widget.DanmakuView;
 import xyz.doikki.videoplayer.player.VideoView;
 
@@ -42,6 +46,10 @@ public class DanmuLoadController {
     public volatile int lastDanmakuCount;
     private volatile int seekGeneration;
     private volatile long pendingSeekPosition = -1;
+    /** WS 实时弹幕模式下已推入的条数（PeekPro 连上即算成功，无总量概念） */
+    public volatile int liveDanmakuCount;
+    /** WS 实时弹幕模式：danmaku 地址是 ws:// 或 danmaku: 前缀时置位 */
+    private volatile boolean liveMode;
 
     public DanmuLoadController(MyVideoView videoView, DanmuStateListener controller, DanmakuView danmuView) {
         this.videoView = videoView;
@@ -74,7 +82,8 @@ public class DanmuLoadController {
                 .setScaleTextSize(DanmuHelper.getSizeScale());
         danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, com.github.tvbox.osc.util.DanmuHelper.getStroke())
                 .setDanmakuMargin(com.github.tvbox.osc.util.DanmuHelper.getMargin());
-        if (reload && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()) {
+        // WS 实时弹幕没有数据体可重载，参数直接生效即可（PeekPro 设置实时作用于弹幕层）
+        if (reload && !liveMode && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()) {
             prepare(danmuText);
         }
     }
@@ -115,6 +124,8 @@ public class DanmuLoadController {
         danmuText = TextUtils.isEmpty(danmu) ? "" : danmu.trim();
         danmuTitle = TextUtils.isEmpty(title) ? "" : title;
         danmuEpisode = TextUtils.isEmpty(episode) ? "" : episode;
+        liveMode = isWsDanmakuUrl(danmuText);
+        liveDanmakuCount = 0;
         releaseView();
         boolean hasDanmu = !TextUtils.isEmpty(danmuText);
         if (controller != null) controller.setHasDanmu(hasDanmu);
@@ -123,6 +134,16 @@ public class DanmuLoadController {
             return;
         }
         if (danmuView != null) danmuView.setVisibility(View.VISIBLE);
+        // WS 实时弹幕：没有可解析的数据体，用一个空 parser 把弹幕引擎 prepare 起来
+        // （引擎 prepared 后 addDanmaku 才会绘制），等播放器就绪后收流
+        if (liveMode) {
+            if (isVideoReady()) {
+                prepareLiveView();
+            } else {
+                pendingPrepare = true;
+            }
+            return;
+        }
         if (!isVideoReady()) {
             pendingPrepare = true;
             return;
@@ -130,10 +151,92 @@ public class DanmuLoadController {
         prepare(danmuText);
     }
 
+    /** WS 实时弹幕专用：空数据源 prepare，弹幕层就绪后 addLiveDanmaku 的条目才会绘制 */
+    private void prepareLiveView() {
+        if (danmuView == null || danmakuContext == null) return;
+        final int seq = loadSeq.get();
+        danmuView.post(() -> {
+            if (seq != loadSeq.get() || danmakuContext == null) return;
+            try {
+                danmuView.release();
+                if (videoView != null) videoView.setDanmuView(danmuView);
+                danmuView.prepare(new BaseDanmakuParser() {
+                    @Override
+                    public IDanmakus parse() {
+                        return new Danmakus(IDanmakus.ST_BY_TIME);
+                    }
+                }, danmakuContext);
+                danmuView.setVisibility(DanmuHelper.isOpen() ? View.VISIBLE : View.GONE);
+                startIfReady(seq);
+            } catch (Throwable th) {
+                LOG.e("echo-danmu ws prepare error: " + th.getMessage());
+            }
+        });
+    }
+
+    /** danmaku 地址是否为 WS 实时弹幕（ws:// 或 wss://，允许 danmaku: 前缀；PeekPro T4WsDanmakuService 同判据） */
+    public static boolean isWsDanmakuUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        String trimmed = url.trim();
+        if (trimmed.startsWith("danmaku:")) {
+            trimmed = trimmed.substring("danmaku:".length()).trim();
+        }
+        return trimmed.startsWith("ws://") || trimmed.startsWith("wss://");
+    }
+
+    /** WS 实时弹幕模式标记（PlayerSession 据此决定是否起 WebSocket 连接） */
+    public boolean isLiveMode() {
+        return liveMode;
+    }
+
+    /**
+     * 推入一条 WS 实时弹幕（PeekPro _pushWsDanmakuItem 等价物）：
+     * progress=0 表示立即显示，用弹幕引擎当前时间定时；mode 映射 b 站类型，
+     * 颜色/字号来自消息字段，随机彩弹开关走 DanmuHelper。
+     */
+    public void addLiveDanmaku(String content, int mode, int color, float fontSize) {
+        if (danmuView == null || danmakuContext == null || !liveMode) return;
+        String text = content == null ? "" : content.trim();
+        if (text.isEmpty() || !DanmuHelper.isOpen()) return;
+        try {
+            int type;
+            switch (mode) {
+                case 4: type = BaseDanmaku.TYPE_FIX_BOTTOM; break;
+                case 5: type = BaseDanmaku.TYPE_FIX_TOP; break;
+                case 7: type = BaseDanmaku.TYPE_SPECIAL; break;
+                default: type = BaseDanmaku.TYPE_SCROLL_RL; break;
+            }
+            if (type == BaseDanmaku.TYPE_SPECIAL) return; // 引擎特殊弹幕需要运动轨迹，WS 简报里没有，跳过（PeekPro 才有 SpecialDanmakuContentItem）
+            BaseDanmaku item = danmakuContext.mDanmakuFactory.createDanmaku(type, danmakuContext);
+            if (item == null) return;
+            float density = danmuView.getResources().getDisplayMetrics().density;
+            item.setTime(danmuView.getCurrentTime());
+            item.textSize = (fontSize > 0 ? fontSize : 25f) * Math.max(1.0f, density - 0.6f);
+            item.textColor = DanmuHelper.useRandomColor()
+                    ? DanmuHelper.randomColor()
+                    : (int) ((0x00000000ff000000L | (long) (color == 0 ? 16777215 : color)) & 0x00000000ffffffffL);
+            item.textShadowColor = item.textColor <= android.graphics.Color.BLACK
+                    ? android.graphics.Color.WHITE : android.graphics.Color.BLACK;
+            item.flags = danmakuContext.mGlobalFlagValues;
+            item.index = (int) (System.currentTimeMillis() & 0x7fffffff);
+            DanmakuUtils.fillText(item, text);
+            danmuView.addDanmaku(item);
+            liveDanmakuCount++;
+            if (danmuView.getVisibility() != View.VISIBLE) danmuView.setVisibility(View.VISIBLE);
+        } catch (Throwable th) {
+            LOG.e("echo-danmu ws add error: " + th.getMessage());
+        }
+    }
+
     public void startIfReady() {
         if (pendingPrepare && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()
                 && videoView != null && videoView.isPlaying()) {
             pendingPrepare = false;
+            if (liveMode) {
+                // WS 弹幕等的是播放器就绪后空 prepare 弹幕引擎，没有数据体
+                prepareLiveView();
+                return;
+            }
             prepare(danmuText);
             return;
         }
@@ -286,6 +389,8 @@ public class DanmuLoadController {
         seekGeneration++;
         loadSeq.incrementAndGet();
         startedSeq = -1;
+        // WS 实时弹幕只管"现在"，seek 后无需重载任何数据，也不能置 pendingPrepare
+        if (liveMode) return;
         if (DanmuHelper.isOpen() && !TextUtils.isEmpty(danmuText)) {
             pendingPrepare = true;
             if (danmuView != null) danmuView.setVisibility(View.GONE);

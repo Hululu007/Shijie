@@ -106,6 +106,10 @@ internal fun PlayerSheets(
     episodeIndex: Int,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
+    /** 多画质（播放器选集面板里播放源下面一行，PeekPro 同款）；空则不显示 */
+    qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
+    qualityIndex: Int = 0,
+    onSelectQuality: (Int) -> Unit = {},
     showKey: String = "",
     onToggleFullscreen: () -> Unit,
     onToggleLock: () -> Unit,
@@ -271,6 +275,9 @@ internal fun PlayerSheets(
                 onPickEpisode = onSelectEpisode,
                 onDismiss = onDismiss,
                 episodeMeta = episodeMeta,
+                qualities = qualities,
+                qualityIndex = qualityIndex,
+                onSelectQuality = onSelectQuality,
             )
         }
 

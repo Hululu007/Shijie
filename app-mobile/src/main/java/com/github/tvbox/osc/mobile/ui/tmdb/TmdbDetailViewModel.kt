@@ -89,6 +89,9 @@ data class InlineVodState(
     val sources: List<PlaySource> = emptyList(),
     val sourceIndex: Int = 0,
     val episodeIndex: Int = 0,
+    /** 当前集的多画质列表（DetailViewModel.play 同款 url 成对数组解析） */
+    val qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
+    val qualityIndex: Int = 0,
 )
 
 class TmdbDetailViewModel : ViewModel() {
@@ -464,11 +467,27 @@ class TmdbDetailViewModel : ViewModel() {
     }
 
     fun selectInlineSource(index: Int) {
-        _inline.update { it.copy(sourceIndex = index, episodeIndex = 0) }
+        _inline.update { it.copy(sourceIndex = index, episodeIndex = 0, qualities = emptyList(), qualityIndex = 0) }
     }
 
-    /** 解析某一集的播放地址（同 DetailViewModel.play，不带消息状态） */
-    suspend fun resolvePlay(sourceKey: String?, flag: String, episodeUrl: String): com.github.tvbox.osc.mobile.data.PlayRequest? {
+    /** 切画质（PeekPro switchQuality）：只换地址重新起播，进度由 PlayerSession 保留 */
+    fun selectInlineQuality(index: Int) {
+        _inline.update { it.copy(qualityIndex = index) }
+    }
+
+    /** 解析完一集后记录画质列表（换集/换线路时由调用方重新解析覆盖或清空） */
+    fun setInlineQualities(qualities: List<com.github.tvbox.osc.mobile.data.QualityItem>) {
+        _inline.update { it.copy(qualities = qualities, qualityIndex = 0) }
+    }
+
+    /** 最近一次内联解析成功并起播的完整请求（切画质时复用其标题/弹幕/字幕/请求头） */
+    var lastInlineRequest: com.github.tvbox.osc.mobile.data.PlayRequest? = null
+
+    /**
+     * 解析某一集的播放地址（同 DetailViewModel.play，不带消息状态）。
+     * 返回 (播放请求, 画质列表)：url 为成对数组时拆出多画质，默认播第一个
+     */
+    suspend fun resolvePlay(sourceKey: String?, flag: String, episodeUrl: String): Pair<com.github.tvbox.osc.mobile.data.PlayRequest, List<com.github.tvbox.osc.mobile.data.QualityItem>>? {
         val key = sourceKey ?: return null
         return try {
             val source = SourceViewModel()
@@ -476,8 +495,8 @@ class TmdbDetailViewModel : ViewModel() {
                 withContext(Dispatchers.IO) { source.getPlay(key, flag, "", episodeUrl, "") }
             } ?: return null
             if (result.optInt("parse", 0) == 1) return null
-            val url = result.optString("url", "")
-            if (url.isEmpty()) return null
+            val rawUrl = result.optString("url", "")
+            if (rawUrl.isEmpty()) return null
             val headers = LinkedHashMap<String, String>()
             (listOf("header", "headers")).forEach { field ->
                 when (val raw = result.opt(field)) {
@@ -488,15 +507,48 @@ class TmdbDetailViewModel : ViewModel() {
                     }
                 }
             }
+            val (url, qualities) = parsePlayUrlAndQualities(rawUrl)
             com.github.tvbox.osc.mobile.data.PlayRequest(
                 title = "",
                 url = url,
                 headers = headers,
                 danmaku = result.optString("danmaku"),
                 subtitle = subtitleUrlOf(result),
-            )
+            ) to qualities
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * playerContent 的 url 数组解析（与 DetailViewModel.parsePlayUrlAndQualities 同款）：
+     * 偶数长度 ≥4 的成对数组 = 多画质；否则兜底取第一个含 http 的项直接播
+     */
+    private fun parsePlayUrlAndQualities(rawUrl: String): Pair<String, List<com.github.tvbox.osc.mobile.data.QualityItem>> {
+        if (!rawUrl.startsWith("[") || !rawUrl.endsWith("]")) return rawUrl to emptyList()
+        return try {
+            val array = org.json.JSONArray(rawUrl)
+            val items = ArrayList<com.github.tvbox.osc.mobile.data.QualityItem>()
+            var i = 0
+            while (i + 1 < array.length()) {
+                val name = array.optString(i).trim()
+                val url = array.optString(i + 1).trim()
+                if (name.isNotEmpty() && url.isNotEmpty()) {
+                    items.add(com.github.tvbox.osc.mobile.data.QualityItem(name, url))
+                }
+                i += 2
+            }
+            if (array.length() >= 4 && array.length() % 2 == 0 && items.size > 1) {
+                items.first().url to items
+            } else {
+                val fallback = (0 until array.length())
+                    .map { array.optString(it).trim() }
+                    .firstOrNull { it.contains("http") }
+                    ?: array.optString(0).trim()
+                fallback to emptyList()
+            }
+        } catch (_: Throwable) {
+            rawUrl to emptyList()
         }
     }
 

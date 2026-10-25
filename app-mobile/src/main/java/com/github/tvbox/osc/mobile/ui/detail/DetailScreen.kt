@@ -159,6 +159,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onSelectSource: (Int) -> Unit,
+    onSelectQuality: (Int) -> Unit = {},
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
     onToggleReversed: () -> Unit,
@@ -401,6 +402,7 @@ fun DetailScreen(
                             state = state,
                             immersive = immersive,
                             onSelectSource = onSelectSource,
+                            onSelectQuality = onSelectQuality,
                             onSelectEpisode = onSelectEpisode,
                             onPlay = onPlay,
                             onToggleReversed = onToggleReversed,
@@ -501,6 +503,9 @@ fun DetailScreen(
             },
             onSelectSource = onSelectSource,
             onSelectEpisode = { index -> onPlay(index) },
+            qualities = state.qualities,
+            qualityIndex = state.qualityIndex,
+            onSelectQuality = onSelectQuality,
             onPipChanged = { pip = it },
             sheet = playerSheet,
             onOpenSheet = { playerSheet = it },
@@ -612,6 +617,7 @@ private fun IntroTab(
     state: DetailUiState,
     immersive: Boolean = false,
     onSelectSource: (Int) -> Unit,
+    onSelectQuality: (Int) -> Unit = {},
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
     onToggleReversed: () -> Unit,
@@ -662,6 +668,16 @@ private fun IntroTab(
                             modifier = Modifier
                                 .padding(start = 16.dp, end = 16.dp, top = ItemTopGap)
                                 .onGloballyPositioned(gate::setLimit),
+                        )
+                    }
+                    // 画质行（PeekPro t4_detail_view：播放源下面一行，多画质才显示）
+                    if (state.qualities.size > 1) {
+                        QualitySelector(
+                            immersive = immersive,
+                            qualities = state.qualities,
+                            selected = state.qualityIndex,
+                            onSelect = onSelectQuality,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = ItemTopGap),
                         )
                     }
                     EpisodeHeader(
@@ -1589,6 +1605,60 @@ private fun SourceSelector(
                             modifier = Modifier.size(14.dp),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 画质行（PeekPro t4_detail_view 画质选择：播放源下面一行，「画质」标题 + 32dp 横排 chips，
+ * 选中高亮；点击直接换地址重播，不重新请求 spider）
+ */
+@Composable
+private fun QualitySelector(
+    qualities: List<com.github.tvbox.osc.mobile.data.QualityItem>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    immersive: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier) {
+        Text(
+            text = "画质",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (immersive) Color.White else scheme.onSurface,
+            style = if (immersive) androidx.compose.ui.text.TextStyle(
+                shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f),
+            ) else androidx.compose.ui.text.TextStyle.Default,
+        )
+        Spacer(Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(qualities.size) { index ->
+                val quality = qualities[index]
+                val isSelected = index == selected
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
+                        .border(
+                            width = if (isSelected) 1.6.dp else 1.dp,
+                            color = if (isSelected) scheme.primary
+                            else scheme.outlineVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(16.dp),
+                        )
+                        .clickable { onSelect(index) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = quality.name,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                    )
                 }
             }
         }

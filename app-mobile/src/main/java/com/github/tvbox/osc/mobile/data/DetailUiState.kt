@@ -6,6 +6,9 @@ data class Episode(val name: String, val url: String)
 /** 一条播放线路（对应接口里的 vod_play_from） */
 data class PlaySource(val flag: String, val episodes: List<Episode>)
 
+/** 一个画质档（PeekPro T4QualityItem：playerContent 返回的 url 成对数组拆出） */
+data class QualityItem(val name: String, val url: String)
+
 /** 详情页要展示的影片信息 */
 data class DetailInfo(
     val id: String,
@@ -79,6 +82,9 @@ data class DetailUiState(
     val sources: List<PlaySource> = emptyList(),
     val sourceIndex: Int = 0,
     val episodeIndex: Int = -1,
+    /** 当前集的多画质列表（playerContent url 成对数组，TV 端 publishQuality 同判据：偶数长度且 ≥4） */
+    val qualities: List<QualityItem> = emptyList(),
+    val qualityIndex: Int = 0,
     val reversed: Boolean = false,
     val episodeGrid: Boolean = true,
     val summaryExpanded: Boolean = false,
@@ -112,6 +118,9 @@ data class DetailUiState(
     val currentSource: PlaySource? get() = sources.getOrNull(sourceIndex)
 
     val currentEpisode: Episode? get() = currentSource?.episodes?.getOrNull(episodeIndex)
+
+    /** 当前选中的画质（PeekPro currentQualityName：无选择时取第一个） */
+    val currentQuality: QualityItem? get() = qualities.getOrNull(qualityIndex) ?: qualities.firstOrNull()
 
     /** 倒序只影响展示顺序，返回的是原始下标 */
     val visibleEpisodes: List<Pair<Int, Episode>>

@@ -470,6 +470,8 @@ class DetailViewModel : ViewModel() {
                 sourceIndex = index,
                 episodeIndex = if (it.sources[index].episodes.isNotEmpty()) 0 else -1,
                 episodeMeta = emptyList(),
+                qualities = emptyList(),
+                qualityIndex = 0,
             )
         }
         // 换线路重新对齐每集元数据（PeekPro 的 key 含线路名）
@@ -522,22 +524,75 @@ class DetailViewModel : ViewModel() {
                 _state.update { it.copy(message = "这一集需要网页解析，暂未接入") }
                 return@launch
             }
-            val url = result.optString("url", "")
-            if (url.isEmpty()) {
+            val rawUrl = result.optString("url", "")
+            if (rawUrl.isEmpty()) {
                 _state.update { it.copy(message = "没有拿到播放地址") }
                 return@launch
             }
+            // 多画质（PeekPro T4PlayUrlResponse.fromMap / TV 端 publishQuality 同判据）：
+            // url 是 ["画质名","url",...] 成对数组时拆成画质列表，默认播第一个
+            val (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
             _state.update {
                 it.copy(
+                    qualities = qualities,
+                    qualityIndex = 0,
                     inlinePlay = PlayRequest(
                         title = "${sourceInfo.name} · ${episode.name}",
-                        url = url,
+                        url = playUrl,
                         headers = parseHeaders(result),
                         danmaku = result.optString("danmaku"),
                         subtitle = subtitleUrl(result),
                     ),
                 )
             }
+        }
+    }
+
+    /**
+     * 切画质：PeekPro switchQuality 同款——不重新请求 spider，直接换当前集的
+     * 播放地址重新起播（TV 端 selectQuality 同款），换线路/换集时列表会重置
+     */
+    fun selectQuality(index: Int) {
+        val current = _state.value
+        val quality = current.qualities.getOrNull(index) ?: return
+        val request = current.inlinePlay ?: return
+        if (index == current.qualityIndex && request.url == quality.url) return
+        _state.update { it.copy(qualityIndex = index) }
+        // 同集同弹幕同字幕，只换地址；PlayerSession 切址会自动带进度
+        _state.update {
+            it.copy(inlinePlay = request.copy(url = quality.url))
+        }
+    }
+
+    /**
+     * playerContent 的 url 数组解析（PeekPro T4PlayUrlResponse.fromMap + TV 端 firstUrlByArray）：
+     * 偶数长度 ≥4 的 ["画质名","url",...] 成对数组 = 多画质，返回画质列表并播第一个；
+     * 其余数组形态（含不成对/单项）按 TV firstUrlByArray 兜底取第一个含 http 的项直接播
+     */
+    private fun parsePlayUrlAndQualities(rawUrl: String): Pair<String, List<QualityItem>> {
+        if (!rawUrl.startsWith("[") || !rawUrl.endsWith("]")) return rawUrl to emptyList()
+        return try {
+            val array = JSONArray(rawUrl)
+            val items = ArrayList<QualityItem>()
+            var i = 0
+            while (i + 1 < array.length()) {
+                val name = array.optString(i).trim()
+                val url = array.optString(i + 1).trim()
+                if (name.isNotEmpty() && url.isNotEmpty()) items.add(QualityItem(name, url))
+                i += 2
+            }
+            if (array.length() >= 4 && array.length() % 2 == 0 && items.size > 1) {
+                items.first().url to items
+            } else {
+                // 不成对的单数组：找第一个像播放地址的项（TV firstUrlByArray 找含 http 的）
+                val fallback = (0 until array.length())
+                    .map { array.optString(it).trim() }
+                    .firstOrNull { it.contains("http") }
+                    ?: array.optString(0).trim()
+                fallback to emptyList()
+            }
+        } catch (_: Throwable) {
+            rawUrl to emptyList()
         }
     }
 

@@ -66,6 +66,9 @@ class PlayerSession(context: Context) {
     private val subtitleView = SimpleSubtitleView(context)
     private var danmuController: DanmuLoadController? = null
 
+    /** WS 实时弹幕（PeekPro T4WsDanmakuService）：弹幕地址为 ws:// 时起连接，逐条推入弹幕层 */
+    private var wsDanmaku: WsDanmakuService? = null
+
     private val main = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() {
@@ -184,10 +187,10 @@ class PlayerSession(context: Context) {
         val path = event.obj as? String ?: return
         val req = request ?: return
         if (path.isBlank()) return
-        danmuController?.check(
-            applyDanmakuOffset(path),
-            req.title.substringBefore(" · ").trim(),
-            req.title.substringAfter(" · ", "").trim(),
+        loadDanmaku(
+            danmu = path,
+            title = req.title.substringBefore(" · ").trim(),
+            episode = req.title.substringAfter(" · ", "").trim(),
         )
     }
 
@@ -277,9 +280,17 @@ class PlayerSession(context: Context) {
 
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
+        val previous = this.request
         this.request = request
         title = request.title
         message = ""
+        // 切画质（PeekPro _playWithNewQuality）：同集只换地址，起播前记住进度，
+        // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段
+        if (previous != null && previous.title == request.title &&
+            previous.url != request.url && videoView.currentPlayState != VideoView.STATE_IDLE
+        ) {
+            resumePosition = videoView.currentPosition
+        }
         PlayerHelper.updateCfg(videoView, JSONObject(), engine)
         // 本地代理和 spider 的弹幕自动匹配（wexautodanmu → /media）都从
         // App.getVodInfo() 读当前片名/集数，必须在起播前注入（TV 端 DetailActivity 同款）
@@ -311,11 +322,11 @@ class PlayerSession(context: Context) {
         videoView.start()
         // spider 的 wexautodanmu 匹配依赖 title/episode 上下文（TV 端传 mVodInfo.name + series.name），
         // 必须分开传，episode 传空会导致接口匹配拿不到剧名集数而返回空
-        danmuController?.check(
-            applyDanmakuOffset(request.danmaku),
-            request.title.substringBefore(" · ").trim(),
-            request.title.substringAfter(" · ", "").trim(),
-            DanmuLoadController.LoadCallback {
+        loadDanmaku(
+            danmu = request.danmaku,
+            title = request.title.substringBefore(" · ").trim(),
+            episode = request.title.substringAfter(" · ", "").trim(),
+            onFailed = {
                 // 接口推送的弹幕加载失败（空结果/0 条）→ 回退内置弹幕库自动匹配（TV 端同款）
                 if (this@PlayerSession.request === captured) autoMatchDanmaku(captured, fromFallback = true)
             },
@@ -334,9 +345,51 @@ class PlayerSession(context: Context) {
         main.post(ticker)
     }
 
-    fun togglePlay() {
-        if (videoView.isPlaying) videoView.pause() else videoView.start()
+    /**
+     * 弹幕加载统一入口（PeekPro _loadCurrentDanmakuFor* 分支等价物）：
+     * 地址是 ws:// / danmaku: 前缀 → 走 WS 实时弹幕连接（PeekPro T4WsDanmakuService）；
+     * 其余照旧 check→Parser 拉取解析。切集/换线路时旧连接在这里统一断开。
+     */
+    private fun loadDanmaku(
+        danmu: String,
+        title: String,
+        episode: String,
+        onFailed: (() -> Unit)? = null,
+    ) {
+        val shifted = applyDanmakuOffset(danmu)
+        val controller = danmuController
+        if (controller == null) {
+            onFailed?.invoke()
+            return
+        }
+        if (DanmuLoadController.isWsDanmakuUrl(shifted)) {
+            // 先 check（进 live 模式：挂上 hasDanmaku、清掉旧弹幕层、不触发解析）
+            controller.check(shifted, title, episode, null)
+            connectWsDanmaku(shifted)
+            return
+        }
+        wsDanmaku?.close()
+        controller.check(shifted, title, episode, onFailed?.let { DanmuLoadController.LoadCallback(it) })
     }
+
+    /** 起连 WS 实时弹幕；每条消息解码后立即推入弹幕层（PeekPro _pushWsDanmakuItem） */
+    private fun connectWsDanmaku(url: String) {
+        val context = appContext
+        if (wsDanmaku == null) {
+            wsDanmaku = WsDanmakuService(
+                context = context,
+                onDanmaku = { content, mode, color, fontSize ->
+                    danmuController?.addLiveDanmaku(content, mode, color, fontSize)
+                },
+                isActive = { danmuController != null },
+            )
+        }
+        wsDanmaku?.connect(url)
+        danmakuOn = DanmuHelper.isOpen()
+    }
+
+    fun togglePlay() {
+        if (videoView.isPlaying) videoView.pause() else videoView.start()    }
 
     fun play() {
         if (!videoView.isPlaying) videoView.start()
@@ -633,7 +686,7 @@ class PlayerSession(context: Context) {
         DanmakuApi.loadSearchResult(result, object : DanmakuApi.SearchResultCallback {
             override fun onSuccess(danmu: String) {
                 request?.danmaku = danmu
-                danmuController?.check(danmu, title, "")
+                loadDanmaku(danmu, title, "")
                 danmakuOn = true
                 DanmuHelper.setOpen(true)
                 notifyDanmaku(result.name)
@@ -655,7 +708,7 @@ class PlayerSession(context: Context) {
             return
         }
         request?.danmaku = xml
-        danmuController?.check(applyDanmakuOffset(xml), title, "")
+        loadDanmaku(xml, title, "")
         danmakuOn = true
         DanmuHelper.setOpen(true)
         notifyDanmaku(source)
@@ -669,7 +722,8 @@ class PlayerSession(context: Context) {
         danmakuOffsetMs = ms.coerceIn(-7_200_000L, 7_200_000L)
         Hawk.put("mobile_danmaku_offset", danmakuOffsetMs)
         request?.danmaku?.let { xml ->
-            if (xml.isNotBlank() && !xml.startsWith("http")) {
+            // WS 实时弹幕没有 XML 时间轴可平移，时延不适用（PeekPro 同款只作用于静态弹幕）
+            if (xml.isNotBlank() && !xml.startsWith("http") && !DanmuLoadController.isWsDanmakuUrl(xml)) {
                 danmuController?.check(applyDanmakuOffset(xml), title, "")
             }
         }
@@ -723,11 +777,11 @@ class PlayerSession(context: Context) {
         })
     }
 
-    /** 自动匹配到的弹幕（http 地址或 xml 均可，Parser 都支持） */
+    /** 自动匹配到的弹幕（http 地址、xml 或 ws:// 均可，loadDanmaku 统一分流） */
     fun useAutoMatchedDanmaku(danmu: String, source: String) {
         if (danmu.isBlank()) return
         request?.danmaku = danmu
-        danmuController?.check(applyDanmakuOffset(danmu), title, "")
+        loadDanmaku(danmu, title, "")
         danmakuOn = true
         DanmuHelper.setOpen(true)
         notifyDanmaku(source)
@@ -753,6 +807,7 @@ class PlayerSession(context: Context) {
      */
     fun stopForSwitch() {
         videoView.release()
+        wsDanmaku?.close()
         danmuController?.reset()
         hasDanmaku = false
         position = 0L
@@ -764,6 +819,8 @@ class PlayerSession(context: Context) {
     fun release() {
         backgroundPlayback = false
         BackgroundPlaybackService.disable(appContext, this)
+        wsDanmaku?.close()
+        wsDanmaku = null
         EventBus.getDefault().unregister(this)
         main.removeCallbacksAndMessages(null)
         danmuController?.destroy()
