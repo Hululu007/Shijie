@@ -50,7 +50,7 @@ android {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
         }
         java32 {
             dimension "mode"
@@ -59,7 +59,7 @@ android {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
         }
         java64 {
             dimension "mode"
@@ -67,7 +67,7 @@ android {
             ndk {
                 abiFilters 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
         }
         python {
             dimension "mode"
@@ -76,7 +76,7 @@ android {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
         python32 {
             dimension "mode"
@@ -85,7 +85,7 @@ android {
                 //noinspection ChromeOsAbiSupport
                 abiFilters 'armeabi-v7a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
         python64 {
             dimension "mode"
@@ -93,12 +93,19 @@ android {
             ndk {
                 abiFilters 'arm64-v8a'
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('core/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
     }
 
     buildFeatures {
         compose true
+    }
+
+    // 移动端不走 P2P/迅雷点播（TV 端专用），剔除对应 so 省体积
+    packaging {
+        jniLibs {
+            excludes += ['lib/*/libp2p.so', 'lib/*/libxl_thunder_sdk.so', 'lib/*/libxl_stat.so']
+        }
     }
 
     buildTypes {
@@ -110,6 +117,8 @@ android {
         }
         release {
             minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             }
