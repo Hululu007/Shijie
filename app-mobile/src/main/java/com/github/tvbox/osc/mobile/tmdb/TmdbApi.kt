@@ -78,6 +78,14 @@ object TmdbApi {
     suspend fun searchTv(query: String, page: Int = 1) =
         TmdbListResponse.fromJson(request("/search/tv", mapOf("query" to query, "page" to page.toString())))
 
+    /** IMDb id 反查（PeekPro TmdbApi.findByImdb）：/find 外部 id，返回对应类型的首个命中 */
+    suspend fun findByImdb(imdbId: String, isMovie: Boolean): TmdbItem? {
+        val j = request("/find/$imdbId", mapOf("external_source" to "imdb_id"))
+        val key = if (isMovie) "movie_results" else "tv_results"
+        val arr = j.optJSONArray(key) ?: return null
+        return arr.optJSONObject(0)?.let { TmdbItem.fromJson(it) }
+    }
+
     suspend fun searchMulti(query: String, page: Int = 1) =
         TmdbListResponse.fromJson(request("/search/multi", mapOf("query" to query, "page" to page.toString())))
 

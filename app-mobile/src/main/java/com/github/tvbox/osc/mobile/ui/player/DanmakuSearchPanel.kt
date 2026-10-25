@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.api.DanmakuApi
+import com.orhanobut.hawk.Hawk
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import java.io.IOException
 import java.net.URLEncoder
@@ -113,6 +114,117 @@ internal data class DanmakuSearchEpisode(
     val title: String,
     val number: String,
 )
+
+/** 壳子弹幕搜索条目（PeekPro T4DanmakuSearchItem） */
+internal data class ShellDanmakuItem(
+    val vodId: String,
+    val name: String,
+    val pic: String,
+    val remarks: String,
+) {
+    /** 复用自定义 API 的详情布局：映射成 DanmakuSearchItem，接口名显示「壳子源」 */
+    fun toSearchItem(source: String, episodeCount: Int) = DanmakuSearchItem(
+        animeId = "shell_$vodId",
+        source = source,
+        title = name,
+        pic = pic,
+        typeDescription = "",
+        episodeCount = episodeCount,
+        apiName = "壳子源",
+        apiUrl = com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellBase,
+    )
+}
+
+/** 壳子弹幕集数（vod_play 的 "1$URL#2$URL"） */
+internal data class ShellDanmakuEpisode(val name: String, val url: String)
+
+/**
+ * 壳子弹幕服务客户端（PeekPro T4Api 的 danmaku 段）：
+ * /search?source=爱&key=… → /detail?source=…&id=… → /dm?url=…&format=xml
+ */
+internal object ShellDanmakuApi {
+
+    /** 服务端按 key/名称/单字解析的九个源 */
+    val sources = listOf("爱", "酷", "疼", "忙", "碧", "美", "韩", "港", "弹")
+
+    private val client by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun get(url: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val request = okhttp3.Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            .header("Accept", "*/*")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body()?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("弹幕服务请求失败 (HTTP ${response.code()})")
+            body
+        }
+    }
+
+    private fun base() = com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellBase
+
+    private fun enc(text: String) = java.net.URLEncoder.encode(text, "UTF-8")
+
+    private fun errorOf(body: String): String? = runCatching {
+        org.json.JSONObject(body).optString("error").takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    /** GET {base}/search?source=X&key=Y */
+    suspend fun search(source: String, keyword: String): List<ShellDanmakuItem> {
+        val body = get("${base()}/search?source=${enc(source)}&key=${enc(keyword)}")
+        errorOf(body)?.let { throw IOException(it) }
+        val json = org.json.JSONObject(body)
+        val list = json.optJSONArray("list") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val obj = list.optJSONObject(i) ?: return@mapNotNull null
+            ShellDanmakuItem(
+                vodId = when (val id = obj.opt("vod_id")) {
+                    is String -> id
+                    is Number -> id.toString()
+                    else -> id?.toString().orEmpty()
+                },
+                name = obj.optString("vod_name"),
+                pic = obj.optString("vod_pic"),
+                remarks = obj.optString("vod_remarks"),
+            )
+        }
+    }
+
+    /** GET {base}/detail?source=X&id=Y → vod_name + 集数列表 */
+    suspend fun detail(source: String, id: String): Pair<String, List<ShellDanmakuEpisode>> {
+        val body = get("${base()}/detail?source=${enc(source)}&id=${enc(id)}")
+        errorOf(body)?.let { throw IOException(it) }
+        val json = org.json.JSONObject(body)
+        val vodName = json.optString("vod_name")
+        val episodes = mutableListOf<ShellDanmakuEpisode>()
+        val vodPlay = json.optString("vod_play")
+        if (vodPlay.isNotEmpty()) {
+            vodPlay.split("#").forEach { episodeStr ->
+                if (episodeStr.isBlank()) return@forEach
+                val parts = episodeStr.split("$", limit = 2)
+                if (parts.size >= 2) {
+                    val name = parts[0].trim()
+                    val url = parts[1].trim()
+                    if (name.isNotEmpty() && url.isNotEmpty()) episodes += ShellDanmakuEpisode(name, url)
+                }
+            }
+        }
+        return vodName to episodes
+    }
+
+    /** GET {base}/dm?url=…&format=xml */
+    suspend fun danmakuXml(episodeUrl: String): String {
+        val url = "${base()}/dm?url=${enc(episodeUrl)}&format=xml"
+        return get(url)
+    }
+}
 
 internal object DanmakuSearchApi {
 
@@ -269,6 +381,18 @@ internal fun DanmakuSearchSheet(
     var useSimpleTitle by remember { mutableStateOf(DanmakuSearchMemory.useSimpleTitle) }
     var manageOpen by remember { mutableStateOf(false) }
 
+    // 壳子源（PeekPro hasShellSourceTab）：服务地址配了才有这个 tab，默认壳子源
+    val shellAvailable = com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellAvailable
+    var shellTab by remember { mutableStateOf(shellAvailable) }
+    var shellSource by remember { mutableStateOf(ShellDanmakuApi.sources.first()) }
+    var shellResults by remember { mutableStateOf<List<ShellDanmakuItem>>(emptyList()) }
+    var shellSelected by remember { mutableStateOf<ShellDanmakuItem?>(null) }
+    var shellEpisodes by remember { mutableStateOf<List<ShellDanmakuEpisode>?>(null) }
+    var shellEpisodeKey by remember { mutableStateOf<String?>(null) }
+    var shellSearching by remember { mutableStateOf(false) }
+    var shellDetailLoading by remember { mutableStateOf(false) }
+    var shellEpisodePage by remember { mutableStateOf(0) }
+
     // 换剧时上面的 remember(showKey) 已在重组中重绑清空记忆态，
     // 这里把本地状态同步回来：面板常驻组合时换剧也要清屏并预填新剧名
     LaunchedEffect(showKey) {
@@ -303,6 +427,23 @@ internal fun DanmakuSearchSheet(
         val word = keyword.trim()
         if (word.isEmpty()) {
             Toast.makeText(context, "请输入搜索关键词", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (shellTab) {
+            shellSearching = true
+            errorMessage = null
+            scope.launch {
+                try {
+                    shellResults = ShellDanmakuApi.search(shellSource, word)
+                    if (shellResults.isEmpty()) errorMessage = "未找到相关结果"
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errorMessage = e.message ?: "搜索失败"
+                } finally {
+                    shellSearching = false
+                }
+            }
             return
         }
         val apis = apiSources.filter { it.id in selectedApiIds }
@@ -353,6 +494,53 @@ internal fun DanmakuSearchSheet(
                 selectedItem = null
             } finally {
                 detailLoading = false
+            }
+        }
+    }
+
+    /** 壳子源：点结果取集数（PeekPro _onResultTap 壳子分支） */
+    fun openShellDetail(item: ShellDanmakuItem) {
+        shellSelected = item
+        shellEpisodes = null
+        shellDetailLoading = true
+        scope.launch {
+            try {
+                val (_, eps) = ShellDanmakuApi.detail(shellSource, item.vodId)
+                shellEpisodes = eps
+                shellEpisodePage = 0
+                if (eps.isEmpty()) Toast.makeText(context, "暂无集数", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "加载详情失败：${e.message}", Toast.LENGTH_SHORT).show()
+                shellSelected = null
+            } finally {
+                shellDetailLoading = false
+            }
+        }
+    }
+
+    /** 壳子源：点集数拉 /dm XML 并装载（PeekPro _loadDanmakuForEpisode 壳子分支） */
+    fun loadShellEpisode(item: ShellDanmakuItem, episode: ShellDanmakuEpisode) {
+        val index = shellEpisodes?.indexOfFirst { it.url == episode.url } ?: -1
+        shellEpisodeKey = "shell_${item.vodId}#$index"
+        scope.launch {
+            try {
+                Toast.makeText(context, "正在加载弹幕…", Toast.LENGTH_SHORT).show()
+                val xml = ShellDanmakuApi.danmakuXml(episode.url)
+                // PeekPro 会把弹幕地址存进设置（t4DanmakuUrl）
+                Hawk.put(
+                    "t4_danmaku_url",
+                    "${com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellBase}/dm?url=" +
+                        java.net.URLEncoder.encode(episode.url, "UTF-8") + "&format=xml",
+                )
+                session.loadDanmakuXml(xml, "${item.name} ${episode.name}".trim())
+                delay(300)
+                onDismiss()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "加载弹幕失败：${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -441,8 +629,54 @@ internal fun DanmakuSearchSheet(
             }
         }
 
-        // 弹幕源选择区
-        Column(
+        // Tab 切换：壳子源 / 自定义（PeekPro _buildTabButton，只有壳子源可用时才出现）
+        if (shellAvailable) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ShellTabChip("壳子源", shellTab) { shellTab = true }
+                ShellTabChip("自定义", !shellTab) { shellTab = false }
+            }
+        }
+
+        // 壳子源：单字源选择条（PeekPro T4Api.danmakuSearchSources）
+        if (shellAvailable && shellTab) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ShellDanmakuApi.sources.forEach { source ->
+                    val selected = source == shellSource
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selected) scheme.primary.copy(alpha = 0.2f) else scheme.surfaceContainerHighest)
+                            .border(1.dp, if (selected) scheme.primary else Color.Transparent, RoundedCornerShape(16.dp))
+                            .clickable {
+                                shellSource = source
+                                if (keyword.isNotBlank()) performSearch()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = source,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                            color = if (selected) scheme.primary else scheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 弹幕源选择区（自定义 tab 才显示）
+        if (!shellTab) Column(
             Modifier
                 .fillMaxWidth()
                 .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
@@ -541,6 +775,77 @@ internal fun DanmakuSearchSheet(
 
         // 主内容
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (shellTab) {
+                val shellSel = shellSelected
+                when {
+                    shellSearching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+
+                    shellSel != null -> DanmakuSearchDetail(
+                        item = shellSel.toSearchItem(shellSource, shellEpisodes?.size ?: 0),
+                        results = shellResults.map { it.toSearchItem(shellSource, 0) },
+                        episodes = shellEpisodes?.mapIndexed { index, ep ->
+                            DanmakuSearchEpisode(episodeId = index, title = ep.name, number = ep.name)
+                        },
+                        selectedEpisodeKey = shellEpisodeKey,
+                        loading = shellDetailLoading,
+                        page = shellEpisodePage,
+                        useSimpleTitle = false,
+                        onPageChange = { shellEpisodePage = it },
+                        onToggleTitleFormat = {},
+                        onBack = {
+                            shellSelected = null
+                            shellEpisodes = null
+                        },
+                        onPickResult = { picked ->
+                            shellResults.firstOrNull { "shell_${it.vodId}" == picked.animeId }?.let { openShellDetail(it) }
+                        },
+                        onPickEpisode = { ep ->
+                            val real = shellEpisodes?.getOrNull(ep.episodeId)
+                            if (real != null) loadShellEpisode(shellSel, real)
+                        },
+                    )
+
+                    errorMessage != null -> Column(
+                        Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            Icons.Rounded.SearchOff,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Text(errorMessage.orEmpty(), fontSize = 14.sp, color = scheme.onSurfaceVariant)
+                    }
+
+                    shellResults.isEmpty() -> Column(
+                        Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Text("请输入关键词搜索", fontSize = 14.sp, color = scheme.onSurfaceVariant)
+                    }
+
+                    else -> LazyColumn(
+                        contentPadding = PaddingValues(top = 7.dp, bottom = 24.dp),
+                    ) {
+                        items(shellResults, key = { "shell_${it.vodId}" }) { item ->
+                            ShellResultRow(item = item, onClick = { openShellDetail(item) })
+                        }
+                    }
+                }
+            } else {
             val current = selectedItem
             val currentEpisodes = episodes
             when {
@@ -604,6 +909,7 @@ internal fun DanmakuSearchSheet(
                     }
                 }
             }
+            }
         }
     }
 
@@ -625,6 +931,79 @@ internal fun DanmakuSearchSheet(
 }
 
 /** 懒加载的横向滚动 Row 修饰 */
+
+/** 壳子源/自定义 tab 按钮（PeekPro _buildTabButton：16 圆角 chip，选中 primary） */
+@Composable
+private fun ShellTabChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) scheme.primary.copy(alpha = 0.2f) else scheme.surfaceContainerHighest)
+            .border(1.dp, if (selected) scheme.primary else Color.Transparent, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Text(
+            label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) scheme.primary else scheme.onSurface,
+        )
+    }
+}
+
+/** 壳子源搜索结果行：58dp 海报 + 标题 + 备注 */
+@Composable
+private fun ShellResultRow(item: ShellDanmakuItem, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(98.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (item.pic.isNotBlank()) {
+            Box(
+                Modifier
+                    .width(58.dp)
+                    .height(87.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(scheme.surfaceVariant),
+            ) {
+                AsyncImage(
+                    model = rememberPicModel(item.pic),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = item.name,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.Medium,
+            )
+            if (item.remarks.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = item.remarks,
+                    fontSize = 11.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
 
 /** 搜索结果行：70dp 竖版海报 + 标题 + 备注（[接口名] 徽标） */
 @Composable

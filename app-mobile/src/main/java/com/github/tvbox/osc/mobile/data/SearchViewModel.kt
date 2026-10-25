@@ -199,7 +199,7 @@ class SearchViewModel : ViewModel() {
 
     // ---- 搜索 ----
 
-    fun search(keywordRaw: String? = null) {
+    fun search(keywordRaw: String? = null, restrictSourceKey: String? = null) {
         val word = (keywordRaw ?: _state.value.input).trim()
         if (word.isEmpty()) return
         val mySession = ++session
@@ -221,7 +221,10 @@ class SearchViewModel : ViewModel() {
             val beans = runCatching { ApiConfig.get().sourceBeanList.orEmpty() }.getOrDefault(emptyList())
                 .filter { it.isSearchable() }
             val current = _state.value
-            val toSearch = if (current.onlyDefaultSource) {
+            val toSearch = if (restrictSourceKey != null) {
+                // 追剧推荐绑定站源：只在绑定的源里搜（PeekPro _searchWithBoundSourceOrFallback）
+                beans.filter { it.key == restrictSourceKey }
+            } else if (current.onlyDefaultSource) {
                 val home = ApiConfig.get().homeSourceBean
                 beans.filter { home != null && it.key == home.key }
             } else {
@@ -248,6 +251,41 @@ class SearchViewModel : ViewModel() {
             if (session == mySession) {
                 _state.update { it.copy(searching = false) }
             }
+        }
+    }
+
+    /**
+     * 追剧推荐绑定站源快搜（PeekPro T4Api.search quick:true 的等价物）：
+     * 只搜指定源，不走搜索页状态，结果交给调用方（1个直接开详情/多个弹窗选）。
+     */
+    suspend fun quickSearch(word: String, sourceKey: String): List<VodItem> {
+        if (word.isBlank() || sourceKey.isBlank()) return emptyList()
+        return try {
+            val source = SourceViewModel()
+            val xml = source.detailFallbackSearchResult.request {
+                withContext(Dispatchers.IO) { source.getDetailFallbackSearch(sourceKey, word, "q${System.currentTimeMillis()}") }
+            }
+            xml?.movie?.videoList.orEmpty()
+                .filter { !it.id.isNullOrBlank() }
+                .distinctBy { it.id }
+                .map { video ->
+                    VodItem(
+                        id = video.id.orEmpty(),
+                        name = video.name.orEmpty(),
+                        pic = video.pic.orEmpty(),
+                        note = video.note.orEmpty(),
+                        year = video.year,
+                        type = video.type.orEmpty(),
+                        area = video.area.orEmpty(),
+                        sourceKey = sourceKey,
+                        tag = video.tag.orEmpty(),
+                        action = video.action,
+                    )
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 

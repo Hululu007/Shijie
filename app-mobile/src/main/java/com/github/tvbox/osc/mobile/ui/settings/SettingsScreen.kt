@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Theaters
+import androidx.compose.material.icons.rounded.Recommend
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +64,8 @@ fun SettingsScreen(
     onEditApi: () -> Unit,
     onAbout: () -> Unit,
     onTmdbConfig: () -> Unit = {},
+    onAdvancedConfig: () -> Unit = {},
+    onRecommendSetting: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -94,6 +98,20 @@ fun SettingsScreen(
             title = "TMDB 配置",
             subtitle = if (tmdbConfigured) "已配置" else "未配置",
             onClick = onTmdbConfig,
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.Tune,
+            title = "高级配置",
+            subtitle = advancedSubtitle(),
+            onClick = onAdvancedConfig,
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.Recommend,
+            title = "追剧推荐设置",
+            subtitle = if (com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) "已启用，底部导航显示推荐页" else "启用剧集推荐与展示设置",
+            onClick = onRecommendSetting,
         )
         Spacer(Modifier.height(12.dp))
         SettingCard(
@@ -252,6 +270,16 @@ private fun SettingCard(
 private fun versionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 }.getOrDefault("")
+
+/** 高级配置副标题：列出已配置的服务 */
+private fun advancedSubtitle(): String {
+    val configured = buildList {
+        if (ServiceConfig.danmakuShellAvailable) add("壳子弹幕")
+        if (ServiceConfig.zhuijuAvailable) add("追更日历")
+        if (ServiceConfig.doubanReviewAvailable) add("豆瓣剧评")
+    }
+    return if (configured.isEmpty()) "追更/剧评/壳子弹幕服务地址" else "已配置：${configured.joinToString("、")}"
+}
 
 private fun dirSize(dir: File): Long =
     if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }

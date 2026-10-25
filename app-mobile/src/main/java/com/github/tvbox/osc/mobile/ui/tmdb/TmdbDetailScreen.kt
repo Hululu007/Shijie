@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import android.widget.Toast
+import com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewTab
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -12,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,12 +34,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewList
@@ -59,6 +64,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -100,6 +107,7 @@ fun TmdbDetailScreen(
     onOpenEditMatch: () -> Unit,
     inlineCanShowEpisodes: Boolean = false,
     onInlineEpisodeClick: () -> Unit = {},
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val vm: TmdbDetailViewModel = viewModel(key = "tmdb_$tmdbId")
     LaunchedEffect(tmdbId, isMovie, vodRef) { vm.start(tmdbId, isMovie, vodRef) }
@@ -111,6 +119,11 @@ fun TmdbDetailScreen(
     val screenW = LocalConfiguration.current.screenWidthDp.dp
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val style2 = TmdbStore.style2Enabled
+
+    // 追更/剧评玻璃面板（PeekPro _showZhuijuPanel 的 showModalBottomSheet）
+    var zhuijuPanelOpen by remember { mutableStateOf(false) }
+    var doubanPanelOpen by remember { mutableStateOf(false) }
+    var panelReview by remember { mutableStateOf<com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewItem?>(null) }
 
     val posterUrl = TmdbApi.getImageUrl(state.posterPath, "w780")
     val bgUrl = TmdbApi.getImageUrl(state.backdropPath ?: state.posterPath, "w1280")
@@ -254,6 +267,8 @@ fun TmdbDetailScreen(
                         onPlay = onPlay,
                         onEditMatch = onOpenEditMatch,
                         onEpisodes = onInlineEpisodeClick,
+                        onZhuiju = { zhuijuPanelOpen = true },
+                        onDouban = { doubanPanelOpen = true },
                         onRefreshArtwork = {
                             val msg = vm.refreshArtwork(isPortraitScreen, true)
                             Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
@@ -290,7 +305,7 @@ fun TmdbDetailScreen(
                     Spacer(Modifier.height(40.dp))
                 } else {
                     Spacer(Modifier.height(16.dp))
-                    // 播放按钮行：内联模式右侧带「选集」玻璃按钮（PeekPro _buildInlineEpisodeButton）
+                    // 播放按钮行：内联模式右侧带「选集」「追更」「剧评」玻璃按钮（PeekPro _buildInlineEpisodeButton/_buildInlineZhuijuButton）
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             FrostedPlayButton(
@@ -299,8 +314,27 @@ fun TmdbDetailScreen(
                             )
                         }
                         if (inlineCanShowEpisodes) {
-                            Spacer(Modifier.width(10.dp))
-                            InlineEpisodeButton(onClick = onInlineEpisodeClick)
+                            Spacer(Modifier.width(8.dp))
+                            // PeekPro FittedBox(scaleDown) 等效：放不下时整组等比缩小，不溢出不挤播放键
+                            BoxWithConstraints {
+                                var fitScale by androidx.compose.runtime.mutableFloatStateOf(1f)
+                                Row(
+                    Modifier
+                        .graphicsLayer {
+                            scaleX = fitScale
+                            scaleY = fitScale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)
+                        }
+                        .onSizeChanged { fitScale = minOf(1f, constraints.maxWidth.toFloat() / it.width.coerceAtLeast(1)) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                                    InlineEpisodeButton(onClick = onInlineEpisodeClick)
+                                    Spacer(Modifier.width(8.dp))
+                                    InlineGlassButton(Icons.Rounded.EventAvailable, "追更") { zhuijuPanelOpen = true }
+                                    Spacer(Modifier.width(8.dp))
+                                    InlineGlassButton(Icons.Rounded.RateReview, "剧评") { doubanPanelOpen = true }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(16.dp))
@@ -368,6 +402,80 @@ fun TmdbDetailScreen(
                     Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
                 },
             )
+        }
+
+        // 追更面板（PeekPro TmdbZhuijuPanel：无遮罩悬浮磨砂玻璃，竖屏 50% 高）
+        if (zhuijuPanelOpen) {
+            TmdbGlassPanelSheet(
+                onDismiss = { zhuijuPanelOpen = false },
+            ) {
+                TmdbZhuijuPanelContent(
+                    title = state.title,
+                    vodId = vodRef?.vodId.orEmpty(),
+                    tmdbId = tmdbId.toString(),
+                    sourceKey = vodRef?.sourceKey,
+                    year = state.date?.take(4).orEmpty(),
+                    isMovie = isMovie,
+                    onDismiss = { zhuijuPanelOpen = false },
+                )
+            }
+        }
+
+        // 剧评面板：同壳，内容复用详情页剧评 tab（深色透明配色配白玻璃）
+        if (doubanPanelOpen) {
+            TmdbGlassPanelSheet(
+                onDismiss = { doubanPanelOpen = false },
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, top = 10.dp, end = 8.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("剧评", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xEBFFFFFF))
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { doubanPanelOpen = false }) {
+                            Icon(Icons.Rounded.Close, "关闭", tint = Color(0x8AFFFFFF), modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    androidx.compose.material3.MaterialTheme(
+                        colorScheme = androidx.compose.material3.darkColorScheme(
+                            background = Color.Transparent,
+                            surface = Color.Transparent,
+                            surfaceContainer = Color.Black.copy(alpha = 0.18f),
+                            surfaceContainerHighest = Color.Black.copy(alpha = 0.24f),
+                            surfaceContainerLow = Color.Black.copy(alpha = 0.12f),
+                            onSurface = Color.White,
+                            onSurfaceVariant = Color.White.copy(alpha = 0.66f),
+                            outlineVariant = Color.White.copy(alpha = 0.18f),
+                            primary = Color(0xFFFFB74D),
+                        ),
+                    ) {
+                        DoubanReviewTab(
+                            title = state.title,
+                            vodId = vodRef?.vodId ?: "tmdb_$tmdbId",
+                            year = state.date?.take(4).orEmpty(),
+                            sourceKey = vodRef?.sourceKey,
+                            isMovieHint = isMovie,
+                            showKey = "tmdb_panel_$tmdbId",
+                            onOpenReview = { panelReview = it },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 面板里点开的单篇剧评：整页覆盖
+        panelReview?.let { review ->
+            androidx.activity.compose.BackHandler { panelReview = null }
+            Box(Modifier.fillMaxSize().zIndex(3f)) {
+                com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewDetailScreen(
+                    reviewId = review.id,
+                    preview = review,
+                    onBack = { panelReview = null },
+                )
+            }
         }
     }
 }
@@ -639,24 +747,35 @@ private fun FrostedPlayButton(text: String, onClick: () -> Unit) {
 /** 内联播放的「选集」玻璃按钮：圆角16、白8%底、白12%描边、view_list 图标（对齐播放键等高） */
 @Composable
 private fun InlineEpisodeButton(onClick: () -> Unit) {
+    InlineGlassButton(Icons.Rounded.ViewList, "选集", onClick)
+}
+
+/** 追更/剧评同款玻璃按钮（PeekPro _buildInlineZhuijuButton：event_available 18dp + 16sp 白 85%） */
+@Composable
+private fun InlineGlassButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
     Surface(
         color = Color.White.copy(alpha = 0.08f),
         shape = RoundedCornerShape(16.dp),
         border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
         modifier = Modifier.clickable(onClick = onClick),
     ) {
+        // 三个玻璃按钮并排后给左侧播放键留宽度：字号 14 / 图标 16 / 内边距 12
         Row(
-            Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                Icons.Rounded.ViewList,
+                icon,
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
-            Spacer(Modifier.width(6.dp))
-            Text("选集", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+            Spacer(Modifier.width(5.dp))
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
         }
     }
 }
@@ -670,6 +789,8 @@ private fun Style2ActionBar(
     onPlay: () -> Unit,
     onEditMatch: () -> Unit,
     onEpisodes: () -> Unit,
+    onZhuiju: () -> Unit = {},
+    onDouban: () -> Unit = {},
     onRefreshArtwork: () -> Unit,
 ) {
     val season = state.featuredSeason
@@ -705,7 +826,7 @@ private fun Style2ActionBar(
                 }
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         // 图标胶囊
         Surface(
             color = Color.White.copy(alpha = 0.12f),
@@ -713,12 +834,16 @@ private fun Style2ActionBar(
             border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
         ) {
             Row(
-                Modifier.height(52.dp).padding(horizontal = 6.dp),
+                Modifier.height(52.dp).padding(horizontal = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 if (hasVod) CircleIconButton(Icons.Rounded.Search, "编辑匹配", onEditMatch)
-                if (canShowEpisodes) CircleIconButton(Icons.Rounded.MoreHoriz, "选集", onEpisodes)
+                if (canShowEpisodes) {
+                    CircleIconButton(Icons.Rounded.MoreHoriz, "选集", onEpisodes)
+                    CircleIconButton(Icons.Rounded.EventAvailable, "追更", onZhuiju)
+                    CircleIconButton(Icons.Rounded.RateReview, "剧评", onDouban)
+                }
                 CircleIconButton(Icons.Rounded.Refresh, "切换海报", onRefreshArtwork)
             }
         }
@@ -731,14 +856,15 @@ private fun CircleIconButton(
     contentDescription: String?,
     onClick: () -> Unit,
 ) {
+    // 34dp 紧凑圆钮：胶囊里塞了选集/追更/剧评后给左侧播放键留空间
     Box(
         Modifier
-            .size(40.dp)
+            .size(34.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = contentDescription, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(18.dp))
     }
 }
 

@@ -134,7 +134,9 @@ import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewTab
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
+import com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuTab
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import kotlinx.coroutines.launch
 
@@ -176,9 +178,13 @@ fun DetailScreen(
     val plotTabIndex = if (state.tmdb != null) 1 else -1
     val recommendTabIndex = tabs.indexOf("推荐")
     val quickSearchTabIndex = tabs.indexOf("快搜")
+    val zhuijuTabIndex = tabs.indexOf("追更")
+    val doubanReviewTabIndex = tabs.indexOf("剧评")
     var tab by remember(tabs) { mutableIntStateOf(0) }
     var posterOpen by remember { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
+    // 单篇剧评详情（PeekPro DoubanReviewDetailPage 整页推入）
+    var openReview by remember { mutableStateOf<com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewItem?>(null) }
     // 画中画：进出由播放器回调，pip 中整页只留视频
     var pip by remember { mutableStateOf(false) }
     // 播放器弹层：提升到这里，详情页 bar 的弹幕搜索按钮也能打开
@@ -187,7 +193,44 @@ fun DetailScreen(
     var forceOrientation by remember { mutableIntStateOf(0) }
 
     val session = remember(context) { PlayerSession(context) }
-    session.onHistoryProgress = onHistoryProgress
+    // 追更进度同步（PeekPro _saveZhuijuFollowProgress）：已追更的剧把播放进度写进追更条目，周历里能接着看
+    val lastZhuijuSync = remember { java.util.concurrent.atomic.AtomicLong(0) }
+    session.onHistoryProgress = { position, duration ->
+        onHistoryProgress(position, duration)
+        val info = state.info
+        if (info != null && position > 0) {
+            val now = System.currentTimeMillis()
+            // 节流：10 秒最多写一次
+            if (now - lastZhuijuSync.get() >= 10_000) {
+                lastZhuijuSync.set(now)
+                val follow = com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore.find(
+                    tmdbId = state.tmdb?.tmdbId?.toString(),
+                    title = info.name,
+                    sourceKey = info.sourceKey,
+                    vodId = info.id,
+                )
+                if (follow != null) {
+                    com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore.recordPlay(
+                        follow.key,
+                        com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuPlayRecord(
+                            vodId = info.id,
+                            vodName = info.name,
+                            vodPic = info.pic,
+                            episodeName = state.currentEpisode?.name,
+                            episodeIndex = state.episodeIndex.takeIf { it >= 0 },
+                            playPosition = position,
+                            totalDuration = duration,
+                            source = com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuSourceSnapshot(
+                                sourceName = info.sourceName,
+                                sourceKey = info.sourceKey,
+                            ),
+                            playedAt = now,
+                        ),
+                    )
+                }
+            }
+        }
+    }
     LaunchedEffect(state.inlinePlay) {
         state.inlinePlay?.let { session.play(it) }
     }
@@ -363,6 +406,27 @@ fun DetailScreen(
                             onOpenItem = onOpenItem,
                         )
 
+                        zhuijuTabIndex -> ZhuijuTab(
+                            title = state.info?.name.orEmpty(),
+                            vodId = state.info?.id.orEmpty(),
+                            year = state.info?.year?.takeIf { it > 0 }?.toString().orEmpty(),
+                            sourceKey = state.info?.sourceKey,
+                            isMovieHint = state.tmdb?.isMovie,
+                            tmdbId = state.tmdb?.tmdbId?.toString(),
+                            dark = immersive,
+                            showKey = showKey,
+                        )
+
+                        doubanReviewTabIndex -> DoubanReviewTab(
+                            title = state.info?.name.orEmpty(),
+                            vodId = state.info?.id.orEmpty(),
+                            year = state.info?.year?.takeIf { it > 0 }?.toString().orEmpty(),
+                            sourceKey = state.info?.sourceKey,
+                            isMovieHint = state.tmdb?.isMovie,
+                            showKey = showKey,
+                            onOpenReview = { openReview = it },
+                        )
+
                         else -> EmptyTab(tabs.getOrElse(tab) { "" })
                         }
                     }
@@ -474,6 +538,16 @@ fun DetailScreen(
                 )
             }
         }
+    }
+
+    // 单篇剧评详情：整页覆盖（PeekPro Get.to 推入 DoubanReviewDetailPage）
+    openReview?.let { review ->
+        androidx.activity.compose.BackHandler { openReview = null }
+        com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewDetailScreen(
+            reviewId = review.id,
+            preview = review,
+            onBack = { openReview = null },
+        )
     }
 }
 

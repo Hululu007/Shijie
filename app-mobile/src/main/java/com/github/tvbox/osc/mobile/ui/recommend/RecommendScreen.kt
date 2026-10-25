@@ -1,0 +1,813 @@
+package com.github.tvbox.osc.mobile.ui.recommend
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.github.tvbox.osc.mobile.data.recommend.DoubanHotApi
+import com.github.tvbox.osc.mobile.data.recommend.DoubanHotMapper
+import com.github.tvbox.osc.mobile.data.recommend.DoubanHotSectionDef
+import com.github.tvbox.osc.mobile.data.recommend.RecommendItem
+import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.settings.RecommendStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * 追剧推荐页（PeekPro RecommendCalendarPage 一比一移植）：
+ * 沉浸式背景 + 豆瓣热播轮播（16:9 + TMDB 字标 + 8s 轮换）+ 七个热播分区（两行网格 + 查看更多）。
+ * 简约风格不铺沉浸背景、跟随主题底色。
+ */
+@Composable
+fun RecommendScreen(
+    onOpenTmdbDetail: (Int, Boolean) -> Unit,
+    onOpenSearch: (String) -> Unit,
+    bottomInset: androidx.compose.foundation.layout.PaddingValues = androidx.compose.foundation.layout.PaddingValues(0.dp),
+) {
+    val scheme = MaterialTheme.colorScheme
+    val simple = RecommendStore.portraitStyle == "simple"
+    val isDark = scheme.background.luminanceDark()
+    val textColor = if (simple && !isDark) Color(0xDD000000) else Color.White
+    val subTextColor = if (simple && !isDark) Color(0xFF616161) else Color.White.copy(alpha = 0.7f)
+
+    // 数据放 ViewModel：切 Tab / 进详情回来不重新加载（PeekPro KeepAlive 等价）
+    val vm: RecommendViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val bannerItems = vm.bannerItems
+    val bannerLoading = vm.bannerLoading
+    val bannerIndex = vm.bannerIndex
+    val hotError = vm.hotError
+    val sectionItems = vm.sectionItems
+    LaunchedEffect(Unit) { vm.loadAll() }
+    // 「查看更多」整页覆盖
+    var moreSection by remember { mutableStateOf<DoubanHotSectionDef?>(null) }
+
+    // 查看更多整页
+    moreSection?.let { section ->
+        androidx.activity.compose.BackHandler { moreSection = null }
+        HotSectionPageScreen(
+            section = section,
+            excludeKeys = bannerKeysOf(bannerItems),
+            onBack = { moreSection = null },
+            onOpenItem = { item ->
+                val tmdbId = item.tmdbId
+                if (tmdbId != null && tmdbId > 0) onOpenTmdbDetail(tmdbId, item.isMovie)
+            },
+        )
+        return
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (simple) scheme.background else Color.Black),
+    ) {
+        // 沉浸式背景：当前轮播 backdrop 双层模糊（PeekPro ImmersiveBackground）
+        if (!simple && bannerItems.isNotEmpty()) {
+            RecommendAmbientBackground(items = bannerItems, currentIndex = bannerIndex)
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+        ) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 100.dp + bottomInset.calculateBottomPadding()),
+            ) {
+                item(key = "banner") {
+                    HeroBanner(
+                        items = bannerItems,
+                        loading = bannerLoading,
+                        index = bannerIndex,
+                        onNext = { vm.nextBanner() },
+                        onPrev = { vm.prevBanner() },
+                        onTap = { item ->
+                            val tmdbId = item.tmdbId
+                            if (tmdbId != null && tmdbId > 0) onOpenTmdbDetail(tmdbId, item.isMovie)
+                            else if (item.title.isNotEmpty()) onOpenSearch(item.title)
+                        },
+                    )
+                }
+                if (hotError.isNotEmpty()) {
+                    item(key = "error") { HotErrorHint(hotError) }
+                }
+                item { Spacer(Modifier.height(16.dp)) }
+                DoubanHotApi.sectionDefs.forEach { def ->
+                    val items = sectionItems[def.collection].orEmpty()
+                    item(key = "sec_${def.collection}") {
+                        Column {
+                            HotSectionHeader(
+                                title = def.title,
+                                subTitle = def.subTitle,
+                                accent = def.color,
+                                textColor = textColor,
+                                subTextColor = subTextColor,
+                                onMore = { moreSection = def },
+                            )
+                            HotSectionGrid(
+                                items = items,
+                                loading = bannerLoading || (items.isEmpty() && sectionItems.isEmpty()),
+                                onTapItem = { item ->
+                                    val tmdbId = item.tmdbId
+                                    if (tmdbId != null && tmdbId > 0) onOpenTmdbDetail(tmdbId, item.isMovie)
+                                    else if (item.title.isNotEmpty()) onOpenSearch(item.title)
+                                },
+                                textColor = textColor,
+                                subTextColor = subTextColor,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 轮播条目的去重键：id 之外再按「标题 + 年份」 */
+fun bannerKeysOf(banner: List<RecommendItem>): Set<String> =
+    banner.flatMap { listOf(it.id, "${it.title}|${it.year.orEmpty()}") }.toSet()
+
+/** 轮播里出现过的，下面的分区不再重复 */
+fun excludeItems(items: List<RecommendItem>, keys: Set<String>): List<RecommendItem> =
+    items.filter { !keys.contains(it.id) && !keys.contains("${it.title}|${it.year.orEmpty()}") }
+
+private fun Color.luminanceDark(): Boolean = (red + green + blue) / 3f < 0.5f
+
+/** 沉浸式背景：同图双层（清晰 0.28 + blur 0.74 放大 1.12），随轮播切换 800ms 交叉淡入 */
+@Composable
+private fun RecommendAmbientBackground(items: List<RecommendItem>, currentIndex: Int) {
+    val urls = items.map { it.fullBackdropPath.ifEmpty { it.fullPosterPath } }.filter { it.isNotEmpty() }
+    if (urls.isEmpty()) return
+    val safeIndex = currentIndex.coerceIn(0, urls.size - 1)
+    val url = urls[safeIndex]
+    Crossfade(targetState = url, animationSpec = tween(800), label = "recommendAmbient") { image ->
+        Box(Modifier.fillMaxSize()) {
+            // 底层：清晰原图
+            AsyncImage(
+                model = rememberPicModel(image),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.28f },
+            )
+            // 上层：同图模糊放大
+            AsyncImage(
+                model = rememberPicModel(image),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.12f
+                        scaleY = 1.12f
+                        alpha = 0.74f
+                    }
+                    .blur(24.dp),
+            )
+            // 遮罩：纵向压暗
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.2f),
+                        0.56f to Color.Black.copy(alpha = 0.08f),
+                        1f to Color.Black.copy(alpha = 0.26f),
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+/** 顶部轮播：16:9 横图铺满 + TMDB 字标 + 右下指示点 + 8s 自动轮换 + 左右滑切换 */
+@Composable
+private fun HeroBanner(
+    items: List<RecommendItem>,
+    loading: Boolean,
+    index: Int,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onTap: (RecommendItem) -> Unit,
+) {
+    // 8s 自动轮换（PeekPro _bannerTimer 8s）：切页由 VM 读最新 index，无闭包捕获问题
+    LaunchedEffect(items.size) {
+        while (items.size > 1) {
+            delay(8000)
+            onNext()
+        }
+    }
+    val bannerHeight = run {
+        val config = LocalConfiguration.current
+        val screenH = config.screenHeightDp.dp
+        (config.screenWidthDp.dp * 0.5625f).coerceIn(150.dp, screenH * 0.42f)
+    }
+
+    if (loading && items.isEmpty()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(bannerHeight)
+                .background(Color.White.copy(alpha = 0.06f)),
+        )
+        return
+    }
+    if (items.isEmpty()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(bannerHeight),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("暂无推荐内容", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp)
+        }
+        return
+    }
+    val safeIndex = index.coerceIn(0, items.size - 1)
+    val current = items[safeIndex]
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(bannerHeight)
+            .pointerInput(items.size, onNext, onPrev) {
+                // 按整个手势的累计位移判断，抬手才切；切页回调进 VM 读最新 index
+                var totalDrag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDrag = 0f },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        totalDrag += dragAmount
+                    },
+                    onDragEnd = {
+                        if (totalDrag < -80) onNext()
+                        else if (totalDrag > 80) onPrev()
+                    },
+                )
+            }
+            .clickable { onTap(current) },
+    ) {
+        Crossfade(targetState = safeIndex, animationSpec = tween(500), label = "heroBanner") { i ->
+            val item = items.getOrElse(i) { items.first() }
+            val image = item.fullBackdropPath.ifEmpty { item.fullPosterPath }
+            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.12f))) {
+                if (image.isNotEmpty()) {
+                    AsyncImage(
+                        model = rememberPicModel(image),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        // 有 logo 才在底部压一点点暗，保证 logo 看得清
+        if (current.fullLogoPath.isNotEmpty()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(84.dp)
+                    .background(
+                        Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.35f)),
+                    ),
+            )
+            AsyncImage(
+                model = rememberPicModel(current.fullLogoPath),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 16.dp)
+                    .fillMaxWidth()
+                    .height(56.dp),
+            )
+        }
+        // 指示器（最多 5 个点，当前项拉长）
+        if (items.size > 1) {
+            Row(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 14.dp),
+            ) {
+                val dotCount = items.size.coerceAtMost(5)
+                repeat(dotCount) { dot ->
+                    val active = dot == safeIndex % dotCount.coerceAtLeast(1)
+                    Box(
+                        Modifier
+                            .padding(start = 4.dp)
+                            .size(width = if (active) 16.dp else 6.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.4f)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 豆瓣服务没配好或服务端过旧时的提示 */
+@Composable
+private fun HotErrorHint(message: String) {
+    Box(Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFFFF9800).copy(alpha = 0.12f))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Info, null, tint = Color(0xFFFF9800), modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(message, fontSize = 13.sp, color = Color(0xFFFF9800))
+        }
+    }
+}
+
+/** 分区头：竖条 + 标题 + 副标题 + 更多 chip（PeekPro HotSectionHeader） */
+@Composable
+private fun HotSectionHeader(
+    title: String,
+    subTitle: String,
+    accent: Long,
+    textColor: Color,
+    subTextColor: Color,
+    onMore: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onMore)
+            .padding(start = 16.dp, top = 22.dp, end = 10.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(4.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color(accent)),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(title, color = textColor, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (subTitle.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                subTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = subTextColor,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        Spacer(Modifier.width(10.dp))
+        // 更多 chip 紧跟在描述后面
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(textColor.copy(alpha = 0.1f))
+                .padding(start = 10.dp, top = 5.dp, end = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("更多", color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Icon(Icons.Rounded.ChevronRight, null, tint = textColor, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+/** 评分标签：磨砂深色底 + 金色星（PeekPro HotRatingBadge） */
+@Composable
+private fun HotRatingBadge(rating: Double, large: Boolean = false) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(if (large) 9.dp else 5.dp))
+            .background(Color.Black.copy(alpha = 0.5f))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(if (large) 9.dp else 5.dp))
+            .padding(horizontal = if (large) 9.dp else 5.dp, vertical = if (large) 4.dp else 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Star, null, tint = Color(0xFFFFC53D), modifier = Modifier.size(if (large) 15.dp else 11.dp))
+        Spacer(Modifier.width(if (large) 4.dp else 2.dp))
+        Text(
+            String.format(java.util.Locale.US, "%.1f", rating),
+            color = Color.White,
+            fontSize = if (large) 14.sp else 11.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = if (large) 15.sp else 12.sp,
+        )
+    }
+}
+
+/** 角标：集数、更新状态 */
+@Composable
+private fun HotCardBadge(text: String, color: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(color)
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+    ) {
+        Text(text, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** 豆瓣卡片副标题解析：年份 / 国家 / 类型 / 导演 / 演员 */
+private data class CardSubtitleParts(
+    val country: String,
+    val genres: List<String>,
+    val directors: String,
+    val actors: String,
+)
+
+private fun parseCardSubtitle(subtitle: String?): CardSubtitleParts {
+    val parts = subtitle.orEmpty().split("/").map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.size < 3) return CardSubtitleParts("", emptyList(), "", "")
+    return CardSubtitleParts(
+        country = parts[1],
+        genres = parts[2].split(Regex("""\s+""")).filter { it.isNotEmpty() },
+        directors = if (parts.size > 3) parts[3] else "",
+        actors = if (parts.size > 4) parts.subList(4, parts.size).joinToString(" ") else "",
+    )
+}
+
+/** 分区卡片：16:9 横图 + 角标 + 标题 + 信息 + 标签（PeekPro HotItemCard） */
+@Composable
+private fun HotItemCard(
+    item: RecommendItem,
+    compact: Boolean,
+    textColor: Color,
+    subTextColor: Color,
+    onTap: () -> Unit,
+) {
+    val card = parseCardSubtitle(item.subTitle)
+    val image = item.fullBackdropPath.ifEmpty { item.fullPosterPath }
+    val info = listOfNotNull(
+        card.country.takeIf { it.isNotEmpty() },
+        card.actors.takeIf { it.isNotEmpty() },
+        card.directors.takeIf { card.actors.isEmpty() && it.isNotEmpty() },
+    ).joinToString(" · ")
+    val chips = listOfNotNull(item.year?.takeIf { it.isNotEmpty() }) + card.genres.take(3)
+    val episodes = item.episodesInfo.orEmpty()
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onTap),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.12f)),
+        ) {
+            if (image.isNotEmpty()) {
+                AsyncImage(
+                    model = rememberPicModel(image),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if ((item.rating ?: 0.0) > 0) {
+                Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    HotRatingBadge(item.rating ?: 0.0)
+                }
+            }
+            if (episodes.isNotEmpty()) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+                    HotCardBadge(episodes, Color.Black.copy(alpha = 0.6f))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            item.title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = textColor,
+            fontSize = if (compact) 14.sp else 15.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (info.isNotEmpty()) {
+            Spacer(Modifier.height(3.dp))
+            Text(info, maxLines = 1, overflow = TextOverflow.Ellipsis, color = subTextColor, fontSize = if (compact) 11.5.sp else 12.5.sp)
+        }
+        if (chips.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                chips.forEachIndexed { index, chip ->
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (index == 0) Color(0xFF1F7A4D).copy(alpha = 0.85f) else textColor.copy(alpha = 0.08f))
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(chip, color = if (index == 0) Color.White else subTextColor, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 竖版海报卡：2:3 海报 + 角标 + 标题 + 一行信息（查看更多页竖屏用） */
+@Composable
+private fun HotPosterCard(
+    item: RecommendItem,
+    textColor: Color,
+    subTextColor: Color,
+    onTap: () -> Unit,
+) {
+    val card = parseCardSubtitle(item.subTitle)
+    val image = item.fullPosterPath.ifEmpty { item.fullBackdropPath }
+    val info = listOfNotNull(
+        item.year?.takeIf { it.isNotEmpty() },
+        card.genres.take(2).joinToString(" ").takeIf { it.isNotEmpty() },
+    ).joinToString(" · ")
+    val episodes = item.episodesInfo.orEmpty()
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onTap),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.12f)),
+        ) {
+            if (image.isNotEmpty()) {
+                AsyncImage(
+                    model = rememberPicModel(image),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if ((item.rating ?: 0.0) > 0) {
+                Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    HotRatingBadge(item.rating ?: 0.0)
+                }
+            }
+            if (episodes.isNotEmpty()) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+                    HotCardBadge(episodes, Color.Black.copy(alpha = 0.6f))
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        if (info.isNotEmpty()) {
+            Spacer(Modifier.height(2.dp))
+            Text(info, maxLines = 1, overflow = TextOverflow.Ellipsis, color = subTextColor, fontSize = 11.sp)
+        }
+    }
+}
+
+/** 分区内容：窄屏两列，最多六个，其余进「查看更多」（PeekPro HotSectionGrid） */
+@Composable
+private fun HotSectionGrid(
+    items: List<RecommendItem>,
+    loading: Boolean,
+    onTapItem: (RecommendItem) -> Unit,
+    textColor: Color,
+    subTextColor: Color,
+) {
+    val visible = items.take(6)
+    val showSkeleton = loading && visible.isEmpty()
+    if (!showSkeleton && visible.isEmpty()) return
+
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.padding(horizontal = 16.dp)) {
+        val columns = if (maxWidth < 520.dp) 2 else 3
+        val spacing = 12.dp
+        val cardWidth = (maxWidth - spacing * (columns - 1)) / columns
+        val count = if (showSkeleton) 6 else visible.size
+        val rows = (count + columns - 1) / columns
+        val gridHeight = (cardWidth * 9f / 16f + 78.dp) * rows + 20.dp * (rows - 1)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            userScrollEnabled = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(gridHeight),
+        ) {
+            if (showSkeleton) {
+                items((0 until 6).toList()) { _ -> SectionSkeletonCard(cardWidth) }
+            } else {
+                items(visible) { item ->
+                    HotItemCard(item, compact = true, textColor = textColor, subTextColor = subTextColor, onTap = { onTapItem(item) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionSkeletonCard(width: androidx.compose.ui.unit.Dp) {
+    Column {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.1f)),
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.width(width * 0.7f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.1f)))
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.width(width * 0.5f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.1f)))
+    }
+}
+
+/** 分区「查看更多」整页：竖屏三列竖版海报卡，滚动到底自动加载（PeekPro HotSectionPage） */
+@Composable
+private fun HotSectionPageScreen(
+    section: DoubanHotSectionDef,
+    excludeKeys: Set<String>,
+    onBack: () -> Unit,
+    onOpenItem: (RecommendItem) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminanceDark()
+    val background = if (isDark) Color(0xFF121212) else Color(0xFFF5F5F5)
+    val textColor = if (isDark) Color.White else Color(0xDD000000)
+    val subTextColor = if (isDark) Color(0xFFB3B3B3) else Color(0xFF757575)
+
+    val pageSize = 12
+    val items = remember { androidx.compose.runtime.mutableStateListOf<RecommendItem>() }
+    var revision by remember { mutableIntStateOf(0) }
+    var fetched by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(false) }
+    var loadedOnce by remember { mutableStateOf(false) }
+    var hasMore by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    fun loadMore() {
+        android.util.Log.i("DoubanHot", "more loadMore start loading=$loading hasMore=$hasMore")
+        if (loading || !hasMore) return
+        loading = true
+        scope.launch {
+            val page = DoubanHotApi.fetch(section.collection, start = fetched, count = pageSize)
+            android.util.Log.i("DoubanHot", "more fetch done items=${page?.items?.size ?: -1}")
+            loading = false
+            loadedOnce = true
+            if (page == null) {
+                if (items.isEmpty()) error = "加载失败，检查一下豆瓣服务"
+                hasMore = false
+                revision++
+                return@launch
+            }
+            error = ""
+            fetched += page.items.size
+            val mapped = excludeItems(DoubanHotMapper.mapAll(page.items), excludeKeys)
+            items.addAll(mapped)
+            android.util.Log.i("DoubanHot", "more mapped total=${items.size}")
+            // 上游没给新条目就别再翻了
+            hasMore = page.hasMore && page.items.isNotEmpty()
+            revision++
+        }
+    }
+
+    LaunchedEffect(Unit) { loadMore() }
+    // 一屏没铺满就没有可滚动区域，补拉直到能滚
+    LaunchedEffect(revision) {
+        if (hasMore && !loading && items.size < 18) loadMore()
+    }
+
+    Box(Modifier.fillMaxSize().background(background)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+        ) {
+            // AppBar：竖条 + 标题
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .padding(start = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = textColor)
+                }
+                Box(
+                    Modifier
+                        .width(4.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(section.color)),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(section.title, color = textColor, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                state = rememberLazyGridState(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 32.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(items) { item ->
+                    HotPosterCard(item, textColor = textColor, subTextColor = subTextColor, onTap = { onOpenItem(item) })
+                }
+                item(key = "footer", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(3) }) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (error.isNotEmpty()) {
+                            Text(error, color = subTextColor, fontSize = 13.sp)
+                            Spacer(Modifier.height(12.dp))
+                            TextButton(onClick = { hasMore = true; loadMore() }) { Text("重试") }
+                        } else if (loading || !loadedOnce) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        } else if (!hasMore) {
+                            Text("没有更多了", color = subTextColor, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

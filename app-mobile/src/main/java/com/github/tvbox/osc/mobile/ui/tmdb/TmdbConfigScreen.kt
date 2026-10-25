@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -117,13 +118,14 @@ fun TmdbConfigScreen(
 
         // 功能开关
         Surface(
-            color = scheme.surfaceContainerLow,
+            color = scheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp),
         ) {
             Column {
+                ConfigCardHeader(icon = Icons.Rounded.Tune, title = "功能开关")
                 SwitchRow(
                     title = "启用 TMDB 集成",
                     subtitle = "开启后视频详情页将显示 TMDB 剧情等信息",
@@ -171,7 +173,7 @@ fun TmdbConfigScreen(
 
         // 站源匹配管理
         Surface(
-            color = scheme.surfaceContainerLow,
+            color = scheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -181,20 +183,29 @@ fun TmdbConfigScreen(
                 Modifier
                     .clip(RoundedCornerShape(16.dp))
                     .clickable(onClick = onOpenSourceMatch)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Source, contentDescription = null, tint = scheme.primary)
-                Spacer(Modifier.width(14.dp))
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(scheme.primaryContainer.copy(alpha = 0.5f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Source, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(24.dp))
+                }
+                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("站源匹配管理", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("站源匹配管理", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         "已启用 $matchCount / ${sources.size} 个站源",
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = scheme.onSurfaceVariant)
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = scheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
             }
         }
 
@@ -202,7 +213,7 @@ fun TmdbConfigScreen(
 
         // Access Token
         Surface(
-            color = scheme.surfaceContainerLow,
+            color = scheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -212,11 +223,19 @@ fun TmdbConfigScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, top = 16.dp),
+                        .padding(start = 16.dp, end = 12.dp, top = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Key, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(scheme.primaryContainer.copy(alpha = 0.5f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(24.dp))
+                    }
+                    Spacer(Modifier.width(16.dp))
                     Text("Access Token", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     TextButtonLike(
                         label = "获取",
@@ -262,24 +281,33 @@ fun TmdbConfigScreen(
 
         // 代理设置
         Surface(
-            color = scheme.surfaceContainerLow,
+            color = scheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
         ) {
             Column(Modifier.padding(bottom = 16.dp)) {
-                Row(Modifier.padding(start = 20.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Dns, contentDescription = null, tint = scheme.tertiary, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("代理设置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.padding(start = 16.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(scheme.primaryContainer.copy(alpha = 0.5f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Dns, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(24.dp))
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text("代理设置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "国内用户需设置代理才能访问 TMDB，留空则使用官方地址",
+                            fontSize = 12.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                Text(
-                    "国内用户需设置代理才能访问 TMDB，留空则使用官方地址",
-                    fontSize = 12.sp,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 20.dp, top = 6.dp),
-                )
                 Spacer(Modifier.height(16.dp))
                 ProxyInput(
                     label = "API 代理",
@@ -347,6 +375,30 @@ fun TmdbConfigScreen(
     }
 }
 
+/** 卡片头：图标方块 + 标题（设置页 SettingCard 同款视觉） */
+@Composable
+private fun ConfigCardHeader(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.primaryContainer.copy(alpha = 0.5f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.width(16.dp))
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
 @Composable
 private fun SwitchRow(
     title: String,
@@ -360,7 +412,7 @@ private fun SwitchRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
