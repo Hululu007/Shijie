@@ -146,7 +146,7 @@ private fun applyCommonSettings(settings: WebSettings, userAgent: String, multip
         setSupportZoom(true)
         builtInZoomControls = true
         displayZoomControls = false
-        cacheMode = WebSettings.LOAD_DEFAULT
+        cacheMode = WebSettings.LOAD_NO_CACHE
         javaScriptCanOpenWindowsAutomatically = true
         setSupportMultipleWindows(multipleWindows)
         mediaPlaybackRequiresUserGesture = false
@@ -183,6 +183,14 @@ fun NodeWebviewScreen(
             } else {
                 ""
             }
+        }.getOrDefault("")
+    }
+    val installInfo = remember {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val time = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(info.lastUpdateTime))
+            "${info.versionName} / $time"
         }.getOrDefault("")
     }
 
@@ -919,6 +927,7 @@ fun NodeWebviewScreen(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text("WebView：$webViewVersion（$webViewPackage）", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    Text("安装：$installInfo", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text("URL：$currentUrl", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text("缩放：$densityInfo", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text(

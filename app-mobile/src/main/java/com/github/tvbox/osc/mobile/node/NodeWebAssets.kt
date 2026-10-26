@@ -21,7 +21,13 @@ object NodeWebAssets {
         val body = runCatching { context.assets.open("nodejs/web-libs/$file") }.getOrNull() ?: return null
         return WebResourceResponse(
             if (file.endsWith(".css")) "text/css" else "application/javascript", "UTF-8",
-            200, "OK", mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "public, max-age=31536000, immutable"), body,
+            200, "OK",
+            mapOf(
+                "Access-Control-Allow-Origin" to "*",
+                "Cross-Origin-Resource-Policy" to "cross-origin",
+                "Cache-Control" to "public, max-age=31536000, immutable",
+            ),
+            body,
         )
     }
 }
