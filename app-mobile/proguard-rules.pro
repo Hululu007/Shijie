@@ -268,3 +268,6 @@
 # 移动端不用的模块告警静音
 -dontwarn com.xunlei.downloadlib.**
 -dontwarn com.p2p.**
+
+# Node 运行时 JNI 符号带包名（Java_com_github_tvbox_osc_mobile_node_NodeRuntime_*），整包保留
+-keep class com.github.tvbox.osc.mobile.node.** { *; }

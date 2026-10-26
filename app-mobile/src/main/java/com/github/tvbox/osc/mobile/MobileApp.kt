@@ -1,13 +1,28 @@
 package com.github.tvbox.osc.mobile
 
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.ktor3.KtorNetworkFetcherFactory
+import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.base.App
+import com.github.tvbox.osc.mobile.node.NodeJsApiStore
+import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
+import com.github.tvbox.osc.mobile.node.NodeSpiderRegistry
+import com.github.tvbox.osc.mobile.node.NodeUiEvents
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class MobileApp : App() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onClientCreate() {
         // 用 Ktor 引擎：Coil 的 okhttp 集成要 4.x，core 的 OkGo 要 3.x，同包名冲突
@@ -19,6 +34,38 @@ class MobileApp : App() {
                     add(coil3.svg.SvgDecoder.Factory())
                 }
                 .build()
+        }
+    }
+
+    override fun onPreferencesReady() {
+        // Overlap Node preparation with the rest of Application initialization.
+        setupNodeSpiderBridge()
+    }
+
+    /**
+     * NodeJS 爬虫源接入（PeekPro parity）：api 为 /spider/{key}/{type} 相对路径的
+     * 站点由 core getCSP 路由到 NodeSpider。
+     */
+    private fun setupNodeSpiderBridge() {
+        ApiConfig.get().setNodeSpiderFactory { sourceBean ->
+            NodeSpiderRegistry.spiderFor(sourceBean)
+        }
+        NodeJsSpiderService.onToast = { text ->
+            mainHandler.post { Toast.makeText(this, text, Toast.LENGTH_SHORT).show() }
+        }
+        NodeJsSpiderService.onOpenWebview = { url ->
+            NodeUiEvents.emitWebview(url)
+        }
+        NodeJsSpiderService.onDanmuPush = { url ->
+            NodeUiEvents.emitDanmu(url)
+        }
+        // 上次用的 node 接口：只预热运行时，站点由首页/接口页拉取后合并。
+        val active = NodeJsApiStore.activeUrl()
+        if (active.isNotEmpty()) {
+            NodeJsApiStore.setActive(active)
+            appScope.launch { NodeJsSpiderService.warmup(this@MobileApp) }
+        } else {
+            NodeJsApiStore.clearActive()
         }
     }
 }

@@ -428,7 +428,7 @@ private fun PosterGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        gridItems(state.items, key = { it.keyOf() }) { item ->
+        gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
             PosterCard(item, ratio = ratio, oval = oval, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
         if (state.loadingMore) {
@@ -460,7 +460,7 @@ private fun BannerGrid(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        gridItems(state.items, key = { it.keyOf() }) { item ->
+        gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
             BannerCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
         if (state.loadingMore) {
@@ -488,7 +488,7 @@ private fun CardList(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = ListBottomPadding),
     ) {
-        items(state.items, key = { it.keyOf() }) { item -> itemContent(item) }
+        items(state.items, key = { uniqueKeyOf(state.items, it) }) { item -> itemContent(item) }
         if (state.loadingMore) {
             item { LoadingMoreRow() }
         }
@@ -531,6 +531,17 @@ private fun LazyGridState.lastVisibleIndex(): Int =
     layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
 
 private fun VodItem.keyOf(): String = id.ifEmpty { name + pic }
+
+/** 站源列表可能出现完全相同的条目（node 源聚合常见），key 重复会崩 LazyList —— 附首个索引去重 */
+private fun uniqueKeyOf(items: List<VodItem>, item: VodItem): String {
+    val base = item.keyOf()
+    var seen = 0
+    for (candidate in items) {
+        if (candidate === item) return if (seen == 0) base else "$base#$seen"
+        if (candidate.keyOf() == base) seen++
+    }
+    return base
+}
 
 private fun gridColumns(
     screenWidthDp: Int,

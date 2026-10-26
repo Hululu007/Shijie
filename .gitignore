@@ -102,3 +102,5 @@ docs/
 .temp/
 output-metadata.json
 .py/
+.local/
+.kotlin/

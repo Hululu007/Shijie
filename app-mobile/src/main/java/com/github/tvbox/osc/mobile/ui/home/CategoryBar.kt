@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -132,7 +133,8 @@ fun CategoryBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(classes, key = { it.id }) { item ->
+                // 站源分类 id 可能重复（node 源多分类同名），key 附索引防崩溃
+                itemsIndexed(classes, key = { index, item -> "${item.id}#$index" }) { _, item ->
                     CategoryChip(
                         name = item.name,
                         selected = item.id == selectedTypeId,

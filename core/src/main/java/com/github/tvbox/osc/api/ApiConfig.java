@@ -42,6 +42,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONObject;
@@ -220,6 +221,10 @@ public class ApiConfig {
         fetchConfigAsync(apiUrl, configUrl, configKey, new ConfigFetchCallback() {
             @Override
             public void success(String json) {
+                if (!apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) {
+                    callback.error("接口已切换");
+                    return;
+                }
                 try {
 //                            LOG.longI("echo-ConfigJson", json);
                     if (switchApiCollectionIfNeeded(apiUrl, json)) {
@@ -239,6 +244,10 @@ public class ApiConfig {
 
             @Override
             public void error(String error) {
+                if (!apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) {
+                    callback.error("接口已切换");
+                    return;
+                }
                 if (cache.exists()) {
                     try {
                         String json = readConfigFile(cache);
@@ -1459,6 +1468,10 @@ public class ApiConfig {
     }
 
     public Spider getCSP(SourceBean sourceBean) {
+        if (nodeSpiderFactory != null && isNodeJsSource(sourceBean)) {
+            currentPyKey = "";
+            return nodeSpiderFactory.create(sourceBean);
+        }
         if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
             currentPyKey = "";
             return jsLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
@@ -1471,6 +1484,120 @@ public class ApiConfig {
         else {
             currentPyKey = "";
             return jarLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
+        }
+    }
+
+    /**
+     * NodeJS 源判定：api 是 node 本地服务的相对路径（/spider/{key}/{type}），
+     * 由 app-mobile 的 NodeJsSpiderService 注入工厂；TV 端不注入，行为不变。
+     */
+    public static boolean isNodeJsSource(SourceBean sourceBean) {
+        String api = sourceBean == null ? "" : sourceBean.getApi();
+        return api.startsWith("/spider/") && !api.contains("://");
+    }
+
+    /** app-mobile 注入的 NodeSpider 工厂（core 不依赖 mobile，反向桥接） */
+    public interface NodeSpiderFactory {
+        Spider create(SourceBean sourceBean);
+    }
+
+    private volatile NodeSpiderFactory nodeSpiderFactory;
+
+    public void setNodeSpiderFactory(NodeSpiderFactory factory) {
+        this.nodeSpiderFactory = factory;
+    }
+
+    /**
+     * 应用 node 服务的 /config（{video:{sites:[]}, read:{sites:[]}, ...}）。
+     * 五组站点按 video/read/comic/music/pan 顺序合成一份列表并整体替换旧配置。
+     */
+    public int applyNodeConfig(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            throw new IllegalArgumentException("node 配置为空");
+        }
+        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+        JsonObject video = root.has("video") && root.get("video").isJsonObject()
+                ? root.getAsJsonObject("video") : root;
+        LinkedHashMap<String, JsonElement> merged = new LinkedHashMap<>();
+        appendNodeSites(merged, video.get("sites"));
+        appendNodeSites(merged, groupSites(root, "read"));
+        appendNodeSites(merged, groupSites(root, "comic"));
+        appendNodeSites(merged, groupSites(root, "music"));
+        appendNodeSites(merged, groupSites(root, "pan"));
+        if (merged.isEmpty()) {
+            throw new IllegalStateException("接口返回 0 个站点");
+        }
+        JsonArray sites = new JsonArray();
+        for (JsonElement element : merged.values()) {
+            sites.add(element);
+        }
+        JsonObject normalized = new JsonObject();
+        normalized.add("sites", sites);
+        for (String key : new String[]{"parses", "flags", "logo", "spider", "wallpaper", "danmaku"}) {
+            if (root.has(key)) {
+                normalized.add(key, root.get(key));
+            }
+        }
+        synchronized (this) {
+            com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache();
+            String selected = Hawk.get(HawkConfig.HOME_API, "");
+            resetConfigData();
+            parseJson("node://local", normalized.toString());
+            // Peek matches saved keys with or without the nodejs_ prefix.
+            String selectedKey = selected.startsWith("nodejs_") ? selected.substring(7) : selected;
+            for (SourceBean source : sourceBeanList.values()) {
+                String key = source.getKey();
+                if (!selectedKey.isEmpty() && selectedKey.equals(key.startsWith("nodejs_") ? key.substring(7) : key)) {
+                    setSourceBean(source);
+                    break;
+                }
+            }
+            if (sourceBeanList.isEmpty()) {
+                throw new IllegalStateException("接口站点配置不完整");
+            }
+            return sourceBeanList.size();
+        }
+    }
+
+    private static JsonElement groupSites(JsonObject root, String group) {
+        if (!root.has(group) || !root.get(group).isJsonObject()) {
+            return null;
+        }
+        return root.getAsJsonObject(group).get("sites");
+    }
+
+    private static void appendNodeSites(LinkedHashMap<String, JsonElement> target, JsonElement sites) {
+        if (sites == null || !sites.isJsonArray()) {
+            return;
+        }
+        for (JsonElement element : sites.getAsJsonArray()) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject obj = element.getAsJsonObject();
+            String key = obj.has("key") && obj.get("key").isJsonPrimitive()
+                    ? obj.get("key").getAsString().trim() : "";
+            if (key.isEmpty() || !obj.has("type") || !obj.has("api")) {
+                continue;
+            }
+            if (!obj.get("type").isJsonPrimitive() || !obj.get("api").isJsonPrimitive()) {
+                continue;
+            }
+            if (obj.has("hide") && obj.get("hide").isJsonPrimitive() && obj.get("hide").getAsInt() == 1) {
+                continue;
+            }
+            target.put(key, obj);
+        }
+    }
+
+    /** 切回普通接口时先摘掉 node 站点，避免加载失败时留着旧列表 */
+    public void clearNodeSites() {
+        synchronized (this) {
+            com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache();
+            sourceBeanList.values().removeIf(ApiConfig::isNodeJsSource);
+            if (isNodeJsSource(mHomeSource)) {
+                mHomeSource = null;
+            }
         }
     }
 
@@ -1703,6 +1830,10 @@ public class ApiConfig {
     public void setSourceBean(SourceBean sourceBean) {
         this.mHomeSource = sourceBean;
         Hawk.put(HawkConfig.HOME_API, sourceBean.getKey());
+        String config = Hawk.get(HawkConfig.API_URL, "");
+        if (config != null && !config.isEmpty()) {
+            Hawk.put("api_home_" + MD5.string2MD5(config), sourceBean.getKey());
+        }
     }
 
     public void setDefaultParse(ParseBean parseBean) {

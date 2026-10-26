@@ -1,0 +1,256 @@
+package com.github.tvbox.osc.mobile.node
+
+import android.content.Context
+import android.util.Log
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.io.File
+import java.io.FileOutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import okhttp3.Request
+
+/**
+ * 每个 node 接口的运行目录：index.js / index.config.js / server_config.json / 运行时脚本。
+ * 对齐 PeekPro：每个接口独立缓存时长，默认每次启动校验 MD5；有效期内直接复用。
+ */
+object NodeRuntimeFiles {
+    private const val TAG = "NodeRuntimeFiles"
+    private const val META_FILE = "nodejs_cache_meta.json"
+    private const val CONFIG_CACHE = "config_cache.json"
+
+    data class Prepared(val expectedMd5: String)
+
+    suspend fun prepare(
+        context: Context,
+        url: String,
+        dir: File,
+        forceCheck: Boolean = false,
+        onProgress: (String) -> Unit = {},
+    ): Prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        dir.mkdirs()
+        NodeProfileStore.restoreDatabaseIfMissing(context, url, dir)
+        if (NodeJsApiStore.isLocal(url)) {
+            onProgress("正在准备 Node.js 本地源文件...")
+            prepareLocal(context, url, dir)
+            return@withContext Prepared("")
+        }
+        val auth = NodeJsApiStore.basicAuthHeader(url)
+        val clean = NodeJsApiStore.stripBasicAuth(url)
+        val base = clean.substringBeforeLast('/')
+        val indexFile = File(dir, "index.js")
+        val meta = readMeta(dir)
+
+        val hasIndex = indexFile.exists() && indexFile.length() > 0
+        val durationMs = NodeJsApiStore.cacheDurationMinutes(url) * 60_000L
+        val age = System.currentTimeMillis() - meta.lastCheckedAt
+        val fresh = hasIndex && !forceCheck && durationMs > 0 && age in 0..durationMs
+        if (!fresh) {
+            onProgress("正在校验 Node.js 源文件...")
+            val expected = runCatching { fetchMd5(clean, auth) }.getOrNull()
+            if (expected != null) {
+                val local = if (hasIndex) md5File(indexFile) else ""
+                if (local != expected) downloadIndex(base, auth, dir, expected, onProgress)
+                writeMd5(dir, expected)
+                meta.lastCheckedAt = System.currentTimeMillis()
+                meta.expectedMd5 = expected
+                writeMeta(dir, meta)
+            } else if (!hasIndex) {
+                throw NodeServiceException("下载 index.js.md5 失败，检查网络或接口地址")
+            }
+        }
+        onProgress("正在准备 Node.js 配置文件...")
+        ensureConfigFile(base, auth, dir)
+        writeServerConfig(dir, base, auth)
+        copyRuntimeScript(context, dir)
+        Prepared(meta.expectedMd5)
+    }
+
+    fun configCache(dir: File): String? {
+        val file = File(dir, CONFIG_CACHE)
+        if (!file.exists()) return null
+        return runCatching { JsonParser.parseString(file.readText()).asJsonObject.get("json")?.asString }.getOrNull()
+    }
+
+    fun writeConfigCache(dir: File, json: String) {
+        runCatching {
+            val payload = JsonObject().apply {
+                addProperty("at", System.currentTimeMillis())
+                addProperty("json", json)
+            }
+            atomicWrite(File(dir, CONFIG_CACHE), payload.toString())
+        }
+    }
+
+    fun clearConfigCache(dir: File) {
+        File(dir, CONFIG_CACHE).delete()
+    }
+
+    private fun prepareLocal(context: Context, url: String, dir: File) {
+        val raw = url.removePrefix("file://")
+        val md5File = File(raw)
+        if (!md5File.exists()) throw NodeServiceException("本地 index.js.md5 不存在：$raw")
+        val sourceDir = md5File.parentFile ?: throw NodeServiceException("无效的本地路径：$url")
+        val sourceIndex = File(sourceDir, "index.js")
+        if (!sourceIndex.exists()) throw NodeServiceException("本地 index.js 不存在：${sourceIndex.path}")
+        val target = File(dir, "index.js")
+        if (!target.exists() || target.length() != sourceIndex.length() ||
+            target.lastModified() != sourceIndex.lastModified()
+        ) {
+            sourceIndex.copyTo(target, overwrite = true)
+            target.setLastModified(sourceIndex.lastModified())
+        }
+        File(sourceDir, "index.config.js").takeIf { it.exists() && !File(dir, "index.config.js").exists() }
+            ?.copyTo(File(dir, "index.config.js"), overwrite = true)
+        md5File.copyTo(File(dir, "index.js.md5"), overwrite = true)
+        copyRuntimeScript(context, dir)
+        NodeProfileStore.restoreDatabaseIfMissing(context, url, dir)
+    }
+
+    private fun ensureConfigFile(base: String, auth: String?, dir: File) {
+        val configFile = File(dir, "index.config.js")
+        // This file can be edited by the source's configuration center. A
+        // bundle refresh is never permission to replace saved user settings.
+        if (configFile.exists()) return
+        runCatching {
+            val text = httpGetText("$base/index.config.js", auth, readTimeoutMs = 3000)
+            if (text.isNotBlank()) atomicWrite(configFile, text)
+        }.onFailure {
+            Log.w(TAG, "index.config.js fetch failed: ${it.message}")
+        }
+    }
+
+    private fun writeServerConfig(dir: File, base: String, auth: String?) {
+        val origin = Regex("^(https?://[^/]+)").find(base)?.groupValues?.get(1) ?: base
+        val payload = JsonObject().apply {
+            addProperty("url", origin)
+            addProperty("authorization", auth ?: "")
+        }
+        atomicWrite(File(dir, "server_config.json"), payload.toString())
+    }
+
+    private fun copyRuntimeScript(context: Context, dir: File) {
+        NodeServiceManager.copyAssetIfChanged(context, "nodejs/run-bundle.cjs", File(dir, "run-bundle.cjs"))
+        NodeServiceManager.copyAssetIfChanged(context, "nodejs/bundle-code-cache.cjs", File(dir, "bundle-code-cache.cjs"))
+        NodeServiceManager.copyAssetIfChanged(context, "nodejs/startup-http-cache.cjs", File(dir, "startup-http-cache.cjs"))
+    }
+
+    private fun downloadIndex(base: String, auth: String?, dir: File, expectedMd5: String, onProgress: (String) -> Unit) {
+        val target = File(dir, "index.js")
+        val temp = File(dir, "index.js.tmp")
+        val digest = MessageDigest.getInstance("MD5")
+        val client = NodeServiceManager.httpClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder().url("$base/index.js").get().apply {
+            auth?.let { header("Authorization", it) }
+        }.build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw NodeServiceException("下载 index.js 失败：HTTP ${response.code()}")
+            val length = response.body()!!.contentLength()
+            var downloaded = 0L
+            var lastUpdate = 0L
+            DigestInputStream(response.body()!!.byteStream(), digest).use { input ->
+                FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastUpdate >= 150 || downloaded == length) {
+                            val detail = if (length > 0) "${downloaded * 100 / length}%" else "${downloaded / 1024} KB"
+                            onProgress("正在下载 Node.js 源文件（$detail）")
+                            lastUpdate = now
+                        }
+                    }
+                }
+            }
+        }
+        val got = digest.digest().joinToString("") { "%02x".format(it) }
+        if (expectedMd5.isNotEmpty() && got != expectedMd5) {
+            temp.delete()
+            throw NodeServiceException("index.js 校验失败，请稍后重试")
+        }
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+        Log.i(TAG, "index.js downloaded (${target.length()} bytes)")
+    }
+
+    private fun fetchMd5(url: String, auth: String?): String =
+        normalizeMd5(httpGetText(url, auth, readTimeoutMs = 1500))
+
+    private fun httpGetText(url: String, auth: String?, readTimeoutMs: Long): String {
+        val client = NodeServiceManager.httpClient.newBuilder()
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            .build()
+        val request = Request.Builder().url(url).get().apply {
+            auth?.let { header("Authorization", it) }
+        }.build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw NodeServiceException("HTTP ${response.code()}")
+            return response.body()?.string().orEmpty()
+        }
+    }
+
+    private class Meta {
+        var lastCheckedAt: Long = 0
+        var expectedMd5: String = ""
+    }
+
+    private fun readMeta(dir: File): Meta {
+        val file = File(dir, META_FILE)
+        if (!file.exists()) return Meta()
+        return runCatching {
+            val obj = JsonParser.parseString(file.readText()).asJsonObject
+            Meta().apply {
+                lastCheckedAt = obj.get("lastCheckedAt")?.asLong ?: 0
+                expectedMd5 = obj.get("expectedMd5")?.asString.orEmpty()
+            }
+        }.getOrDefault(Meta())
+    }
+
+    private fun writeMeta(dir: File, meta: Meta) {
+        val obj = JsonObject().apply {
+            addProperty("lastCheckedAt", meta.lastCheckedAt)
+            addProperty("expectedMd5", meta.expectedMd5)
+        }
+        atomicWrite(File(dir, META_FILE), obj.toString())
+    }
+
+    private fun writeMd5(dir: File, value: String) {
+        atomicWrite(File(dir, "index.js.md5"), value)
+    }
+
+    internal fun atomicWrite(target: File, text: String) {
+        val temp = File(target.parentFile, "${target.name}.tmp")
+        temp.writeText(text)
+        if (!temp.renameTo(target)) {
+            target.writeText(text)
+            temp.delete()
+        }
+    }
+
+    private fun normalizeMd5(value: String?): String =
+        Regex("(?i)\\b[0-9a-f]{32}\\b").find(value.orEmpty())?.value?.lowercase()
+            ?: throw NodeServiceException("index.js.md5 格式无效")
+
+    private fun md5File(file: File): String {
+        val digest = MessageDigest.getInstance("MD5")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}

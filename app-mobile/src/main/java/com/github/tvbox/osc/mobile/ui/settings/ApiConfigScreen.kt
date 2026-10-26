@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -33,8 +35,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -65,8 +67,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -75,9 +75,16 @@ import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.ApiLine
 import com.github.tvbox.osc.mobile.data.ApiStatus
 import kotlin.math.roundToInt
+import com.github.tvbox.osc.mobile.node.NodeJsApiStore
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 /** 接口配置页，对应 T4ApiConfigPage */
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun ApiConfigScreen(
     onBack: () -> Unit,
     onApplied: () -> Unit,
@@ -87,6 +94,8 @@ fun ApiConfigScreen(
     val context = LocalContext.current
     val activity = context as Activity
     val clipboard = LocalClipboardManager.current
+    var cacheSettings by remember { mutableStateOf<ApiLine?>(null) }
+    var clearingCache by remember { mutableStateOf<ApiLine?>(null) }
     val lines by vm.lines.collectAsStateWithLifecycle()
     val activeUrl by vm.activeUrl.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
@@ -94,6 +103,10 @@ fun ApiConfigScreen(
     var editing by remember { mutableStateOf<ApiLine?>(null) }
     var showEdit by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ApiLine?>(null) }
+    var failMessage by remember { mutableStateOf<String?>(null) }
+    var failedUrl by remember { mutableStateOf<String?>(null) }
+    val nodeState by com.github.tvbox.osc.mobile.node.NodeJsSpiderService.state
+        .collectAsStateWithLifecycle()
 
     var draggingIndex by remember { mutableIntStateOf(-1) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
@@ -102,8 +115,9 @@ fun ApiConfigScreen(
     LaunchedEffect(Unit) { vm.refresh() }
 
     LaunchedEffect(status) {
-        if (status is ApiStatus.Fail) {
-            Toast.makeText(context, (status as ApiStatus.Fail).message, Toast.LENGTH_SHORT).show()
+        val current = status
+        if (current is ApiStatus.Fail) {
+            failMessage = current.message
             vm.clearStatus()
         }
     }
@@ -191,6 +205,7 @@ fun ApiConfigScreen(
                         line = line,
                         current = current,
                         onSelect = {
+                            failedUrl = line.url
                             vm.apply(line, activity) {
                                 onApplied()
                                 Toast.makeText(context, "已切换到\"${line.name}\"", Toast.LENGTH_SHORT).show()
@@ -205,6 +220,7 @@ fun ApiConfigScreen(
                             Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
                         },
                         onDelete = { deleting = line },
+                        onNodeCacheSettings = { cacheSettings = line },
                         modifier = Modifier
                             .zIndex(if (index == draggingIndex) 1f else 0f)
                             .graphicsLayer {
@@ -260,6 +276,7 @@ fun ApiConfigScreen(
             onConfirm = { name, url ->
                 val target = editing
                 showEdit = false
+                failedUrl = url
                 vm.save(target, name, url, activity) {
                     onApplied()
                     Toast.makeText(
@@ -300,25 +317,109 @@ fun ApiConfigScreen(
         }
     }
 
-    if (status is ApiStatus.Loading) {
-        Dialog(
-            onDismissRequest = {},
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        ) {
-            Surface(color = scheme.surface, shape = RoundedCornerShape(12.dp)) {
-                Row(
-                    Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        color = scheme.primary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
+    cacheSettings?.let { line ->
+        val duration = NodeJsApiStore.cacheDurationMinutes(line.url)
+        ModalBottomSheet(onDismissRequest = { cacheSettings = null }) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+                ListItem(
+                    headlineContent = { Text("Node.js 缓存设置") },
+                    supportingContent = { Text("用于控制启动时是否复用 index.js 和远程 MD5 校验结果") },
+                )
+                val options = linkedMapOf(
+                    0 to "不缓存（每次启动检查远程 MD5）", 5 to "缓存 5 分钟", 15 to "缓存 15 分钟",
+                    30 to "缓存 30 分钟", 60 to "缓存 1 小时", 360 to "缓存 6 小时", 1440 to "缓存 1 天",
+                )
+                options.forEach { (minutes, label) ->
+                    val select = {
+                        NodeJsApiStore.setCacheDurationMinutes(line.url, minutes)
+                        cacheSettings = null
+                        Toast.makeText(context, "Node.js 缓存设置已保存", Toast.LENGTH_SHORT).show()
+                    }
+                    ListItem(
+                        headlineContent = { Text(label) },
+                        leadingContent = { RadioButton(selected = duration == minutes, onClick = select) },
+                        modifier = Modifier.clickable(onClick = select),
                     )
-                    Spacer(Modifier.width(10.dp))
-                    Text("正在切换接口...", color = scheme.onSurface, fontSize = 14.sp)
                 }
+                HorizontalDivider()
+                ListItem(
+                    headlineContent = { Text("清空当前接口缓存", color = scheme.error) },
+                    supportingContent = { Text("删除该接口目录内的全部文件，包括接口保存的 JSON 数据") },
+                    leadingContent = { Icon(Icons.Rounded.Delete, null, tint = scheme.error) },
+                    modifier = Modifier.clickable { cacheSettings = null; clearingCache = line },
+                )
             }
+        }
+    }
+    clearingCache?.let { line ->
+        AlertDialog(
+            onDismissRequest = { clearingCache = null },
+            title = { Text("清空 Node.js 缓存？") },
+            text = { Text("将删除当前接口缓存目录内的全部文件，包括接口自行保存的 JSON 数据。此操作不可恢复。") },
+            confirmButton = { TextButton(onClick = {
+                clearingCache = null
+                vm.clearNodeCache(line, activity, onFailed = {
+                    Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                }) {
+                    Toast.makeText(context, "已清空当前接口缓存", Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("清空", color = scheme.error) } },
+            dismissButton = { TextButton(onClick = { clearingCache = null }) { Text("取消") } },
+        )
+    }
+    if (status is ApiStatus.Loading) {
+        val loading = status as ApiStatus.Loading
+        val nodeStep = nodeState.step
+        val stepText = if (
+            (nodeState.phase == com.github.tvbox.osc.mobile.node.NodePhase.Preparing ||
+                nodeState.phase == com.github.tvbox.osc.mobile.node.NodePhase.Starting) &&
+            nodeStep.isNotBlank()
+        ) nodeStep else loading.step
+        com.github.tvbox.osc.mobile.ui.node.NodeLoadingDialog(stepText)
+    }
+
+    failMessage?.let { message ->
+        BaseThemeOverlay {
+            val scheme = MaterialTheme.colorScheme
+            AlertDialog(
+                onDismissRequest = {
+                    failMessage = null
+                    vm.refresh()
+                },
+                containerColor = scheme.surface,
+                title = { Text("切换失败", color = scheme.onSurface) },
+                text = {
+                    Column(
+                        Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(message, color = scheme.onSurfaceVariant, fontSize = 13.sp)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val target = lines.firstOrNull { it.url == (failedUrl ?: activeUrl) }
+                            failMessage = null
+                            if (target != null) {
+                                vm.apply(target, activity, force = true) {
+                                    onApplied()
+                                    Toast.makeText(context, "已切换到\"${target.name}\"", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                    ) {
+                        Text("重试", color = scheme.primary)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        failMessage = null
+                        vm.refresh()
+                    }) { Text("关闭") }
+                },
+            )
         }
     }
 }
@@ -331,6 +432,7 @@ private fun ApiConfigCard(
     onEdit: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
+    onNodeCacheSettings: () -> Unit,
     modifier: Modifier = Modifier,
     dragHandle: @Composable () -> Unit,
 ) {
@@ -417,6 +519,11 @@ private fun ApiConfigCard(
                     onDismissRequest = { menu = false },
                     containerColor = scheme.surfaceContainerHigh,
                 ) {
+                    if (line.isNode) DropdownMenuItem(
+                        text = { Text("Node.js 缓存设置", color = scheme.onSurface) },
+                        leadingIcon = { Icon(Icons.Rounded.Cached, null, tint = scheme.onSurfaceVariant) },
+                        onClick = { menu = false; onNodeCacheSettings() },
+                    )
                     DropdownMenuItem(
                         text = { Text("编辑", color = scheme.onSurface) },
                         leadingIcon = {

@@ -47,7 +47,7 @@ class DetailScrollTest {
         compose.setContent {
             MaterialTheme {
                 DetailScreen(
-                    state = state,
+                    state = state, showKey = "detail-scroll-test",
                     onBack = {}, onRetry = {}, onSelectSource = {}, onSelectEpisode = {}, onPlay = {},
                     onToggleReversed = { state = state.copy(reversed = !state.reversed) },
                     onToggleEpisodeLayout = { state = state.copy(episodeGrid = !state.episodeGrid) },

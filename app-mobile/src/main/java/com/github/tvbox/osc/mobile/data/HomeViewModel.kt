@@ -29,7 +29,8 @@ import kotlin.coroutines.resume
 /** 首页数据，交互对齐 PeekPro mode_shell_pro 的首页逻辑 */
 class HomeViewModel : ViewModel() {
 
-    private val source = SourceViewModel()
+    private var source = SourceViewModel()
+    private var loadedApiUrl = ""
 
     private val _state = MutableStateFlow(HomeUiState(displayStyle = styleOf()))
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
@@ -46,6 +47,9 @@ class HomeViewModel : ViewModel() {
     private var listRequestId = 0
 
     private var loadingMore = false
+
+    /** 最近一次接口初始化的失败原因（node 启动错误直接显示在首页错误态） */
+    private var initError: String? = null
 
     /** 文件夹下钻的返回栈，元素是进入前的分类 id */
     private val folderStack = ArrayDeque<String>()
@@ -76,7 +80,9 @@ class HomeViewModel : ViewModel() {
             }
             if (force || ApiConfig.get().sourceBeanList.isEmpty()) {
                 if (!initConfig(activity, useCache = !force)) {
-                    _state.update { it.copy(phase = LoadPhase.Error, message = "接口加载失败，检查地址或网络") }
+                    _state.update {
+                        it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络")
+                    }
                     return@launch
                 }
             }
@@ -86,6 +92,12 @@ class HomeViewModel : ViewModel() {
 
     /** 选中分类，筛选项归零后重拉第一页；重复点当前分类等于刷新 */
     fun selectCategory(typeId: String) {
+        val selected = sortDataList.firstOrNull { it.id == typeId }
+        // PeekPro routes URL type_name values before changing category state.
+        if (selected?.name?.startsWith("http") == true) {
+            com.github.tvbox.osc.mobile.node.NodeUiEvents.emitWebview(selected.name)
+            return
+        }
         folderStack.clear()
         folderTypeId = null
         sortDataList.firstOrNull { it.id == typeId }?.filterSelect = HashMap()
@@ -169,6 +181,31 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch { loadHome() }
     }
 
+    /** Refresh a running source list after editing its web configuration.
+     * Initial loading and interface activation already own loadHome(); starting
+     * it again here duplicates the first source's home request.
+     */
+    fun onNodeSitesMerged() {
+        val active = com.github.tvbox.osc.mobile.node.NodeJsApiStore.activeUrl()
+        if (active.isEmpty()) return
+        val sites = sitesOf()
+        if (loadedApiUrl != active || _state.value.phase == LoadPhase.Loading) {
+            _state.update { it.copy(sites = sites) }
+            return
+        }
+        val currentKey = _state.value.sourceKey
+        val current = ApiConfig.get().getSource(currentKey)
+        if (current != null && ApiConfig.isNodeJsSource(current) && loadedApiUrl == active) {
+            ApiConfig.get().setSourceBean(current)
+            _state.update { it.copy(sites = sites) }
+            return
+        }
+        val nodeSite = com.github.tvbox.osc.mobile.node.NodeJsApiStore.preferredSource() ?: return
+        ApiConfig.get().setSourceBean(nodeSite)
+        _state.update { it.copy(sites = sites) }
+        viewModelScope.launch { loadHome() }
+    }
+
     fun clearActionMessage() {
         _actionMessage.value = null
     }
@@ -206,6 +243,12 @@ class HomeViewModel : ViewModel() {
 
     private suspend fun loadHome() {
         val requestId = ++homeRequestId
+        ++listRequestId
+        val requestApiUrl = Hawk.get(HawkConfig.API_URL, "")
+        loadedApiUrl = requestApiUrl
+        // Results from the previous interface cannot enter this request's LiveData.
+        val requestSource = SourceViewModel()
+        source = requestSource
 
         val bean = ApiConfig.get().homeSourceBean
         val sites = sitesOf()
@@ -243,9 +286,9 @@ class HomeViewModel : ViewModel() {
             )
         }
 
-        source.getSort(bean.key)
-        val xml = source.sortResult.awaitNext()
-        if (requestId != homeRequestId) return
+        requestSource.getSort(bean.key)
+        val xml = requestSource.sortResult.awaitNext()
+        if (requestId != homeRequestId || requestApiUrl != Hawk.get(HawkConfig.API_URL, "")) return
 
         if (xml == null) {
             _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据") }
@@ -489,6 +532,35 @@ class HomeViewModel : ViewModel() {
 
     /** 对应 TV 端 initData：先 loadConfig，再 loadJar，都完成才能拉首页 */
     private suspend fun initConfig(activity: Activity, useCache: Boolean): Boolean {
+        // NodeJS 接口（index.js.md5）：站点由 node 服务 /config 提供，不走 TVBox 配置解析
+        val apiUrl = Hawk.get(HawkConfig.API_URL, "")
+        if (com.github.tvbox.osc.mobile.node.NodeJsApiStore.isNodeUrl(apiUrl)) {
+            com.github.tvbox.osc.mobile.node.NodeJsApiStore.setActive(apiUrl)
+            // 上次成功的站点先铺出来，node 启动期间首页不空白
+            val cached = com.github.tvbox.osc.mobile.node.NodeJsSpiderService.applyCachedSites(activity)
+            return try {
+                initError = null
+                val count = if (useCache) {
+                    com.github.tvbox.osc.mobile.node.NodeJsSpiderService.fetchAndMergeSites(activity)
+                } else {
+                    com.github.tvbox.osc.mobile.node.NodeJsSpiderService.refreshConfig(activity)
+                }
+                if (count > 0) {
+                    com.github.tvbox.osc.mobile.node.NodeJsApiStore.preferredSource()
+                        ?.let { ApiConfig.get().setSourceBean(it) }
+                }
+                count > 0
+            } catch (e: Throwable) {
+                android.util.Log.w("HomeVM", "node init failed", e)
+                initError = e.message
+                if (cached > 0) {
+                    _actionMessage.value = "Node 服务未就绪，已显示缓存站点"
+                    true
+                } else {
+                    false
+                }
+            }
+        }
         if (!loadConfig(activity, useCache)) return false
         val spider = ApiConfig.get().spider.orEmpty()
         if (spider.isEmpty()) return true
@@ -504,6 +576,7 @@ class HomeViewModel : ViewModel() {
                 }
 
                 override fun error(msg: String) {
+                    initError = msg
                     if (cont.isActive) cont.resume(false)
                 }
 

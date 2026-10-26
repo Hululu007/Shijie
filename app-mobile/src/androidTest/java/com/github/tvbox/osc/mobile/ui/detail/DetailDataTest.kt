@@ -73,18 +73,18 @@ class DetailDataTest {
             val state by vm.state.collectAsState()
             MaterialTheme {
                 DetailScreen(
-                    state = state, onBack = {}, onRetry = vm::retry,
+                    state = state, showKey = sourceKey, onBack = {}, onRetry = vm::retry,
                     onSelectSource = vm::selectSource, onSelectEpisode = vm::selectEpisode,
                     onPlay = {}, onToggleReversed = vm::toggleReversed,
                     onToggleEpisodeLayout = vm::toggleEpisodeLayout,
                     onToggleSummary = vm::toggleSummary,
-                    onLoadRecommend = vm::loadRecommend, onQuickSearch = vm::quickSearch,
+                    onLoadRecommend = vm::loadRecommend, onQuickSearch = vm::quickSearchMulti,
                     onOpenItem = {},
                 )
             }
         }
         compose.runOnIdle {
-            vm.load(VodItem("self", "测试片名", "", "", 2026, "电视剧", "中国", sourceKey, ""), "详情测试站源")
+            vm.open(VodItem("self", "测试片名", "", "", 2026, "电视剧", "中国", sourceKey, ""), "详情测试站源", onReady = {}, onError = {})
         }
         compose.waitUntil(8_000) { !vm.state.value.detailLoading && vm.state.value.info?.content == "完整简介" }
     }

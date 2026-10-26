@@ -4,6 +4,8 @@ import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.mobile.node.NodeJsApiStore
+import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.HistoryHelper
 import com.orhanobut.hawk.Hawk
@@ -11,21 +13,32 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 sealed interface ApiStatus {
     data object Idle : ApiStatus
-    data object Loading : ApiStatus
+    data class Loading(val step: String = "正在切换接口...") : ApiStatus
     data class Ok(val message: String) : ApiStatus
     data class Fail(val message: String) : ApiStatus
 }
 
 /** 一条已保存的接口，存储格式同 core：名字 + 制表符 + 地址 */
-data class ApiLine(val name: String, val url: String, val raw: String)
+data class ApiLine(val name: String, val url: String, val raw: String) {
+    val isNode: Boolean get() = NodeJsApiStore.isNodeUrl(url)
+}
 
-/** 接口配置列表，交互对齐 T4ApiConfigPage 与 _ApiConfigSelectorDialog */
+/** 接口配置列表，交互对齐 T4ApiConfigPage；node 接口与普通接口共用一份列表 */
 class ApiConfigViewModel : ViewModel() {
+    // Shared across page/view-model recreation. A late stop/rollback must never
+    // tear down a service started by a subsequent selection.
+    companion object { private val activationMutex = Mutex() }
 
     private val _lines = MutableStateFlow<List<ApiLine>>(emptyList())
     val lines: StateFlow<List<ApiLine>> = _lines.asStateFlow()
@@ -42,7 +55,9 @@ class ApiConfigViewModel : ViewModel() {
 
     fun refresh() {
         _activeUrl.value = Hawk.get(HawkConfig.API_URL, "")
-        _lines.value = readLines().map { ApiLine(HistoryHelper.getApiLineName(it), HistoryHelper.getApiLineUrl(it), it) }
+        _lines.value = readLines().map {
+            ApiLine(HistoryHelper.getApiLineName(it), HistoryHelper.getApiLineUrl(it), it)
+        }
     }
 
     /** original 为空是新增，否则是编辑那条 */
@@ -54,6 +69,9 @@ class ApiConfigViewModel : ViewModel() {
         onDone: () -> Unit,
     ) {
         val wasActive = original != null && original.url == _activeUrl.value
+        if (original != null && original.url != url && original.isNode && NodeJsApiStore.isNodeUrl(url)) {
+            NodeJsApiStore.setCacheDurationMinutes(url, NodeJsApiStore.cacheDurationMinutes(original.url))
+        }
         writeLines { list ->
             val line = HistoryHelper.buildApiLine(name, url)
             if (original == null) {
@@ -67,9 +85,17 @@ class ApiConfigViewModel : ViewModel() {
         if (original == null || wasActive) activate(activity, url, onDone) else onDone()
     }
 
-    /** 切换到某条已保存的接口 */
-    fun apply(line: ApiLine, activity: Activity, onDone: () -> Unit) {
-        if (line.url == _activeUrl.value) return
+    /** 切换到某条已保存的接口；force 用于失败后原地重试 */
+    fun apply(line: ApiLine, activity: Activity, force: Boolean = false, onDone: () -> Unit) {
+        if (line.url == _activeUrl.value && !force) {
+            if (line.isNode &&
+                NodeJsSpiderService.state.value.phase != com.github.tvbox.osc.mobile.node.NodePhase.Ready
+            ) {
+                activate(activity, line.url, onDone)
+            }
+            else onDone()
+            return
+        }
         activate(activity, line.url, onDone)
     }
 
@@ -79,14 +105,29 @@ class ApiConfigViewModel : ViewModel() {
             list.remove(line.raw)
             remaining += list
         }
-        if (line.url != _activeUrl.value) return
-        val next = remaining.firstOrNull()
-        if (next == null) {
-            Hawk.put(HawkConfig.API_URL, "")
-            refresh()
-            onDone()
-        } else {
+        if (line.url == _activeUrl.value) {
+            val next = remaining.firstOrNull()
+            if (next == null) {
+                Hawk.put(HawkConfig.API_URL, "")
+                NodeJsApiStore.clearActive()
+                ApiConfig.get().clearNodeSites()
+                viewModelScope.launch {
+                    activationMutex.withLock {
+                        deactivateNode()
+                        refresh()
+                        onDone()
+                    }
+                }
+                return
+            }
             activate(activity, HistoryHelper.getApiLineUrl(next), onDone)
+            return
+        }
+        if (line.isNode) {
+            // 删掉的是非当前 node 接口：只清它的运行缓存，不动当前服务
+            viewModelScope.launch {
+                runCatching { NodeJsSpiderService.clearCache(activity, line.url) }
+            }
         }
     }
 
@@ -118,31 +159,125 @@ class ApiConfigViewModel : ViewModel() {
 
     private fun activate(activity: Activity, target: String, onDone: () -> Unit) {
         viewModelScope.launch {
-            _status.value = ApiStatus.Loading
+          withContext(NonCancellable) { activationMutex.withLock {
+            val previous = Hawk.get(HawkConfig.API_URL, "").orEmpty().trim()
+            rememberHome(previous)
+            restoreHome(target)
+            val isNode = NodeJsApiStore.isNodeUrl(target)
+            _status.value = ApiStatus.Loading(if (isNode) "正在准备 Node 服务..." else "正在切换接口...")
             Hawk.put(HawkConfig.API_URL, target)
             HistoryHelper.setApiHistory(target)
             refresh()
 
-            val ok = suspendCancellableCoroutine { cont ->
-                ApiConfig.get().loadConfig(true, object : ApiConfig.LoadConfigCallback {
-                    override fun success() {
-                        if (cont.isActive) cont.resume(true)
-                    }
-
-                    override fun error(msg: String) {
-                        if (cont.isActive) cont.resume(false)
-                    }
-
-                    override fun notice(msg: String) = Unit
-                }, activity)
-            }
-
-            if (ok) {
+            val result = if (isNode) activateNodeJs(activity, target) else activateTraditional(activity)
+            if (result.first) {
                 _status.value = ApiStatus.Ok("加载成功，共 ${ApiConfig.get().sourceBeanList.size} 个站点")
                 onDone()
             } else {
-                _status.value = ApiStatus.Fail("加载失败，检查地址或网络")
+                _status.value = ApiStatus.Loading("正在恢复上一个接口...")
+                restorePrevious(activity, previous, target)
+                _status.value = ApiStatus.Fail(result.second)
             }
+          } }
+        }
+    }
+
+    /** 返回 (成功, 失败原因) */
+    private suspend fun activateNodeJs(activity: Activity, target: String): Pair<Boolean, String> {
+        return try {
+            NodeJsApiStore.setActive(target)
+            val count = NodeJsSpiderService.fetchAndMergeSites(activity)
+            NodeJsApiStore.preferredSource()?.let { ApiConfig.get().setSourceBean(it) }
+            true to ""
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.w("ApiConfigVM", "node activate failed", error)
+            false to (error.message ?: "Node 服务启动失败")
+        }
+    }
+
+    private suspend fun activateTraditional(activity: Activity): Pair<Boolean, String> {
+        ApiConfig.get().clearNodeSites()
+        NodeJsApiStore.clearActive()
+        deactivateNode()
+        val ok = suspendCancellableCoroutine { cont ->
+            ApiConfig.get().loadConfig(true, object : ApiConfig.LoadConfigCallback {
+                override fun success() {
+                    if (cont.isActive) cont.resume(true)
+                }
+
+                override fun error(msg: String) {
+                    if (cont.isActive) cont.resume(false)
+                }
+
+                override fun notice(msg: String) = Unit
+            }, activity)
+        }
+        if (!ok) return false to "加载失败，检查地址或网络"
+        val spider = ApiConfig.get().spider.orEmpty()
+        if (spider.isNotEmpty()) {
+            val jarReady = suspendCancellableCoroutine { cont ->
+                ApiConfig.get().loadJar(true, spider, object : ApiConfig.LoadConfigCallback {
+                    override fun success() { if (cont.isActive) cont.resume(true) }
+                    override fun error(msg: String) { if (cont.isActive) cont.resume(false) }
+                    override fun notice(msg: String) = Unit
+                })
+            }
+            if (!jarReady) return false to "站源 Jar 加载失败"
+        }
+        return true to ""
+    }
+
+    private suspend fun deactivateNode() = withContext(Dispatchers.IO) {
+        // Switching to a traditional source only releases the active binding.
+        // Keep already-started Node workers alive so returning to them is instant.
+        NodeJsSpiderService.deactivateActive()
+    }
+
+    fun clearNodeCache(line: ApiLine, activity: Activity, onFailed: (String) -> Unit, onCleared: () -> Unit) {
+        if (!line.isNode) return
+        viewModelScope.launch {
+            activationMutex.withLock {
+                try {
+                    NodeJsSpiderService.clearCache(activity, line.url, resetProfile = true)
+                    onCleared()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    onFailed("清空缓存失败：${error.message.orEmpty()}")
+                }
+            }
+        }
+    }
+
+    private fun rememberHome(url: String) {
+        if (url.isNotEmpty()) Hawk.put("api_home_${NodeJsApiStore.md5(url)}", Hawk.get(HawkConfig.HOME_API, ""))
+    }
+
+    private fun restoreHome(url: String) {
+        Hawk.put(HawkConfig.HOME_API, Hawk.get("api_home_${NodeJsApiStore.md5(url)}", ""))
+    }
+
+    /**
+     * 切换失败：把当前接口恢复成上一个，并尽量把上一个 node 的缓存站点铺回去，
+     * 首页不会因为一次失败切到空列表。
+     */
+    private suspend fun restorePrevious(activity: Activity, previous: String, failed: String) {
+        if (previous.isEmpty() || previous == failed) return
+        // 编辑当前接口时旧 URL 已被替换掉，回滚会指向列表里不存在的条目
+        val stillListed = readLines().any { HistoryHelper.getApiLineUrl(it) == previous }
+        if (!stillListed) return
+        Hawk.put(HawkConfig.API_URL, previous)
+        restoreHome(previous)
+        refresh()
+        if (NodeJsApiStore.isNodeUrl(previous)) {
+            NodeJsApiStore.setActive(previous)
+            runCatching { NodeJsSpiderService.applyCachedSites(activity) }
+            runCatching { NodeJsSpiderService.fetchAndMergeSites(activity) }
+        } else {
+            NodeJsApiStore.clearActive()
+            activateTraditional(activity)
         }
     }
 }

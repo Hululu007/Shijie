@@ -136,7 +136,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, WallpaperSetting, WallpaperLibrary, Search, Favorite, History }
+private enum class Page { Tabs, Detail, ApiList, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -162,6 +162,9 @@ fun MobileRoot() {
     var tab by remember { mutableStateOf(if (com.github.tvbox.osc.mobile.ui.settings.RecommendStore.startupTab) Tab.Recommend else Tab.Home) }
     var showAbout by remember { mutableStateOf(false) }
     var showApiPicker by remember { mutableStateOf(false) }
+    // NodeJS：配置页 + 内置 WebView（配置中心）
+    var nodeWebviewUrl by remember { mutableStateOf<String?>(null) }
+    var nodeWebviewTitle by remember { mutableStateOf<String?>(null) }
     var detailItem by remember { mutableStateOf<VodItem?>(null) }
     // 页面切换方向：TMDB↔详情等跳转的进/退场与 Page 序号无关，显式记录
     var navForward by remember { mutableStateOf(true) }
@@ -187,11 +190,37 @@ fun MobileRoot() {
     val apiVm: ApiConfigViewModel = viewModel()
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
     val activeApiUrl by apiVm.activeUrl.collectAsStateWithLifecycle()
+    val nodeState by com.github.tvbox.osc.mobile.node.NodeJsSpiderService.state.collectAsStateWithLifecycle()
     val searchVm: com.github.tvbox.osc.mobile.data.SearchViewModel = viewModel()
     val libraryVm: com.github.tvbox.osc.mobile.data.LibraryViewModel = viewModel()
 
     LaunchedEffect(Unit) {
         if (activity != null) homeVm.load(activity)
+    }
+
+    // node 源推来的 openInternalWebview：配置中心里的「通用配置/弹幕服务」会再推一次，
+    // 已经在 WebView 页时原地跳转，不能吞掉。
+    LaunchedEffect(Unit) {
+        com.github.tvbox.osc.mobile.node.NodeUiEvents.webviewRequests.collect { url ->
+            if (page == Page.NodeWebview) {
+                if (nodeWebviewUrl != url) {
+                    nodeWebviewUrl = url
+                    nodeWebviewTitle = null
+                }
+            } else {
+                nodeWebviewUrl = url
+                nodeWebviewTitle = null
+                navForward = true
+                page = Page.NodeWebview
+            }
+        }
+    }
+
+    // node 站点合并完成：刷新首页源列表并切到第一个 node 源
+    LaunchedEffect(Unit) {
+        com.github.tvbox.osc.mobile.node.NodeUiEvents.sitesMerged.collect {
+            homeVm.onNodeSitesMerged()
+        }
     }
 
     DisposableEffect(activity, detailVm) {
@@ -370,8 +399,18 @@ fun MobileRoot() {
             "MobileVodClick",
             "tap source=${item.sourceKey} id=${item.id} name=${item.name} tag=${item.tag} action=${item.action}",
         )
-        // TV GridFragment 的 action/folder/cover 优先级不变；普通项先请求详情。
+        val configPage = com.github.tvbox.osc.mobile.node.NodeConfigNavigation.itemUrl(
+            item.sourceKey.ifEmpty { homeState.sourceKey }, item.pic, item.id,
+        )
         when {
+            // PeekPro resolves baseset QR/proxy pictures before action/folder/search.
+            configPage != null -> {
+                detailVm.cancelOpening()
+                nodeWebviewUrl = configPage
+                nodeWebviewTitle = item.name
+                navForward = true
+                page = Page.NodeWebview
+            }
             item.action != null -> {
                 detailVm.cancelOpening()
                 homeVm.performAction(item)
@@ -428,6 +467,17 @@ fun MobileRoot() {
         }
     }
 
+    /** 关配置中心时重新拉 /config：页面里改了站点开关/排序要立刻反映到源列表 */
+    val closeNodeWebview: () -> Unit = {
+        navForward = false
+        page = Page.Tabs
+        scope.launch {
+            runCatching {
+                com.github.tvbox.osc.mobile.node.NodeJsSpiderService.refreshConfig(context)
+            }
+        }
+    }
+
     // 系统返回：先关剧情面板 → 退 TMDB 栈 → 取消加载 → 退详情页、文件夹，最后回首页 tab
     BackHandler(
         enabled = tmdbPlotPanel != null || tmdbStack.isNotEmpty() || openingItem != null || page != Page.Tabs || homeState.canGoBack || tab != Tab.Home,
@@ -440,6 +490,7 @@ fun MobileRoot() {
                 navForward = false
                 page = Page.WallpaperSetting
             }
+            page == Page.NodeWebview -> closeNodeWebview()
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.AdvancedConfig || page == Page.RecommendSetting ||
                 page == Page.WallpaperSetting ||
@@ -656,7 +707,7 @@ fun MobileRoot() {
                         page = Page.Tabs
                     },
                     onApplied = {
-                        activity?.let { homeVm.load(it, force = true) }
+                        activity?.let { homeVm.load(it) }
                     },
                 )
             }
@@ -722,6 +773,21 @@ fun MobileRoot() {
                     navForward = false
                     page = Page.WallpaperSetting
                 })
+            }
+
+            Page.NodeWebview -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                val url = nodeWebviewUrl
+                if (url != null) {
+                    com.github.tvbox.osc.mobile.ui.node.NodeWebviewScreen(
+                        url = url,
+                        title = nodeWebviewTitle,
+                        onBack = closeNodeWebview,
+                    )
+                }
             }
 
             Page.Search -> WallpaperBackground(Modifier.fillMaxSize()) {
@@ -862,6 +928,16 @@ fun MobileRoot() {
         }
     }
 
+    // Peek's loading overlay is global, including a fresh application launch.
+    // ApiList presents the same dialog for its activation transaction.
+    if (page != Page.ApiList &&
+        (nodeState.phase == com.github.tvbox.osc.mobile.node.NodePhase.Preparing ||
+            nodeState.phase == com.github.tvbox.osc.mobile.node.NodePhase.Starting)) {
+        com.github.tvbox.osc.mobile.ui.node.NodeLoadingDialog(
+            nodeState.step.ifBlank { "正在启动 Node.js 服务..." },
+        )
+    }
+
     if (showApiPicker) {
         ApiPickerDialog(
             lines = apiLines,
@@ -877,7 +953,7 @@ fun MobileRoot() {
                 showApiPicker = false
                 activity?.let { act ->
                     apiVm.apply(line, act) {
-                        homeVm.load(act, force = true)
+                        homeVm.load(act)
                         Toast.makeText(context, "已切换到\"${line.name}\"", Toast.LENGTH_SHORT).show()
                     }
                 }

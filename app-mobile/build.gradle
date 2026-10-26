@@ -99,6 +99,23 @@ android {
 
     buildFeatures {
         compose true
+        buildConfig true
+    }
+
+    // 嵌入式 Node 运行时桥（libnode.so 以预编译 jniLibs 形式进包，见 src/main/jniLibs）
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                cppFlags '-std=c++17'
+                arguments '-DANDROID_STL=c++_shared'
+            }
+        }
     }
 
     // 移动端不走 P2P/迅雷点播（TV 端专用），剔除对应 so 省体积

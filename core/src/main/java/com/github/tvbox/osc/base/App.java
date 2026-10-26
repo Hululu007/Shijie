@@ -36,6 +36,7 @@ public class App extends MultiDexApplication {
         super.onCreate();
         instance = this;
         initParams();
+        onPreferencesReady();
         // OKGo
         OkGoHelper.init(); //台标获取
         EpgUtil.init();
@@ -51,6 +52,10 @@ public class App extends MultiDexApplication {
 
     // 各客户端模块在这里做自己的界面初始化
     protected void onClientCreate() {
+    }
+
+    /** Clients may start independent background work once Hawk is available. */
+    protected void onPreferencesReady() {
     }
 
     private void initParams() {
