@@ -11,6 +11,9 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -512,8 +515,14 @@ fun MobileRoot() {
         AnimatedContent(
             targetState = page,
             transitionSpec = {
-                // 显式方向：前进整页滑入，返回反向滑出（TMDB→详情是前进，序号反而变小）
-                if (navForward) AppMotion.pageForward() else AppMotion.pageBackward()
+                // WebView 在滑动/淡入动画里会白屏、错位或纹理不刷新，浏览器页直接切
+                if (targetState == Page.NodeWebview || initialState == Page.NodeWebview) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else if (navForward) {
+                    AppMotion.pageForward()
+                } else {
+                    AppMotion.pageBackward()
+                }
             },
             label = "page",
         ) { current ->
