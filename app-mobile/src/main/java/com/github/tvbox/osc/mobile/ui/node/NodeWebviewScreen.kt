@@ -176,6 +176,15 @@ fun NodeWebviewScreen(
     val densityInfo = remember {
         "density=${context.resources.displayMetrics.density} / system=${Resources.getSystem().displayMetrics.density}"
     }
+    val webViewPackage = remember {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WebView.getCurrentWebViewPackage()?.let { "${it.packageName} ${it.versionName}" }.orEmpty()
+            } else {
+                ""
+            }
+        }.getOrDefault("")
+    }
 
     var webView by remember { mutableStateOf<WebView?>(null) }
     var webViewKey by remember { mutableIntStateOf(0) }
@@ -185,13 +194,15 @@ fun NodeWebviewScreen(
     var canGoBack by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var blankPage by remember { mutableStateOf(false) }
+    var bodyMissing by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var showConsole by remember { mutableStateOf(false) }
     val consoleLines = remember { mutableStateListOf<String>() }
     var webViewVersion by remember { mutableStateOf("") }
 
-    // 默认按浏览器加载 CDN；只有用户主动打开时才用本地 React/antd 兜底
-    var useBundledLibs by remember { mutableStateOf(false) }
+    // catpaw 的配置页依赖 lib.baomitu.com 的 React/antd；WebView 里这条 CDN 经常加载不出来，
+    // 默认用打包的同一版本文件（字节与 CDN 一致），需要严格走 CDN 时在菜单里关掉。
+    var useBundledLibs by remember { mutableStateOf(true) }
     val bundledLibs = rememberUpdatedState(useBundledLibs)
     var desktopMode by remember { mutableStateOf(false) }
 
@@ -276,6 +287,7 @@ fun NodeWebviewScreen(
     fun reload() {
         errorMessage = null
         blankPage = false
+        bodyMissing = false
         webView?.reload()
     }
 
@@ -312,6 +324,7 @@ fun NodeWebviewScreen(
                 currentUrl = u ?: currentUrl
                 errorMessage = null
                 blankPage = false
+                bodyMissing = false
             }
 
             override fun onPageFinished(view: WebView, u: String?) {
@@ -505,26 +518,33 @@ fun NodeWebviewScreen(
         if (url != currentUrl) {
             errorMessage = null
             blankPage = false
+            bodyMissing = false
             progress = 0
             view.loadUrl(url)
         }
     }
 
-    // 空白页兜底：老 WebView / CDN 不可用
+    // 空白页兜底：老 WebView / CDN 不可用；React 根节点空但页面有导航时单独提示
     LaunchedEffect(webView, currentUrl) {
         val view = webView ?: return@LaunchedEffect
         blankPage = false
+        bodyMissing = false
         repeat(3) { attempt ->
             delay(if (attempt == 0) 2400 else 2600)
             if (errorMessage != null) return@LaunchedEffect
-            val visible = runCatching { visibleContentLength(view) }.getOrDefault(0)
-            if (visible > 0) {
+            val probe = runCatching { pageProbe(view) }.getOrNull()
+            val visible = probe?.first ?: 0
+            val rootEmpty = probe?.second == true
+            bodyMissing = rootEmpty
+            if (visible > 0 && !rootEmpty) {
                 blankPage = false
                 return@LaunchedEffect
             }
             if (attempt == 2) {
-                blankPage = true
-                Log.w("NodeWebview", "blank page: $currentUrl")
+                blankPage = !rootEmpty && visible < 2
+                if (blankPage || rootEmpty) {
+                    Log.w("NodeWebview", "incomplete page (rootEmpty=$rootEmpty, text=$visible): $currentUrl")
+                }
             }
         }
     }
@@ -608,6 +628,34 @@ fun NodeWebviewScreen(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { openExternal(currentUrl) }) { Text("浏览器打开", fontSize = 12.sp) }
+            }
+        }
+
+        if (bodyMissing && !blankPage) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(scheme.secondaryContainer.copy(alpha = 0.6f))
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val firstError = consoleLines.firstOrNull {
+                    it.contains("Uncaught", ignoreCase = true) || it.contains("Error", ignoreCase = true)
+                }
+                Text(
+                    text = if (firstError != null) {
+                        "页面主体没有渲染：${firstError.take(100)}"
+                    } else {
+                        "页面主体没有渲染，依赖脚本可能加载失败"
+                    },
+                    fontSize = 12.sp,
+                    color = scheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                )
+                TextButton(onClick = { showConsole = true }) { Text("诊断", fontSize = 12.sp) }
+                TextButton(onClick = { reload() }) { Text("重载", fontSize = 12.sp) }
+                TextButton(onClick = { openExternal(currentUrl) }) { Text("浏览器", fontSize = 12.sp) }
             }
         }
 
@@ -870,7 +918,7 @@ fun NodeWebviewScreen(
                         .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Text("WebView：$webViewVersion", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    Text("WebView：$webViewVersion（$webViewPackage）", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text("URL：$currentUrl", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text("缩放：$densityInfo", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text(
@@ -955,14 +1003,18 @@ private fun parseWebViewVersion(userAgent: String?): String {
     }
 }
 
-private suspend fun visibleContentLength(view: WebView): Int =
+private suspend fun pageProbe(view: WebView): Pair<Int, Boolean> =
     suspendCancellableCoroutine { cont ->
-        val js = "(function(){try{var b=document.body;if(!b)return 0;" +
-            "var t=(b.innerText||'').trim();return t.length+b.querySelectorAll('img,canvas,input,textarea,button,iframe').length}" +
-            "catch(e){return 0}})()"
+        val js = "(function(){try{var b=document.body;" +
+            "var root=document.querySelector('#root,#app,.ant-app');" +
+            "var t=b?((b.innerText||'').trim().length):0;" +
+            "var empty=root?((root.innerText||'').trim().length===0):false;" +
+            "return t+':'+(empty?1:0)}catch(e){return '0:0'}})()"
         view.evaluateJavascript(js) { value ->
-            val length = value?.trim('"')?.toIntOrNull() ?: 0
-            if (cont.isActive) cont.resume(length)
+            val parts = value?.trim('"')?.split(':')
+            val text = parts?.getOrNull(0)?.toIntOrNull() ?: 0
+            val empty = parts?.getOrNull(1) == "1"
+            if (cont.isActive) cont.resume(text to empty)
         }
     }
 
