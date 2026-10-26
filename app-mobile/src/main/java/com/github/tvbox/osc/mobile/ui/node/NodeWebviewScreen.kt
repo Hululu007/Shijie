@@ -7,6 +7,8 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -110,6 +112,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private data class PendingJsDialog(
     val message: String,
@@ -169,6 +173,9 @@ fun NodeWebviewScreen(
     val scheme = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val defaultUserAgent = remember { WebSettings.getDefaultUserAgent(context) }
+    val densityInfo = remember {
+        "density=${context.resources.displayMetrics.density} / system=${Resources.getSystem().displayMetrics.density}"
+    }
 
     var webView by remember { mutableStateOf<WebView?>(null) }
     var webViewKey by remember { mutableIntStateOf(0) }
@@ -474,7 +481,7 @@ fun NodeWebviewScreen(
             ): Boolean {
                 if (isPopup || popupWebView != null) return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val popup = WebView(context).apply { configure(this, true) }
+                val popup = WebView(browserContext(context)).apply { configure(this, true) }
                 transport.webView = popup
                 resultMsg.sendToTarget()
                 popupTitle = ""
@@ -608,7 +615,7 @@ fun NodeWebviewScreen(
             key(webViewKey) {
                 AndroidView(
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        WebView(browserContext(ctx)).apply {
                             configure(this, false)
                             loadUrl(currentUrl)
                         }
@@ -865,6 +872,7 @@ fun NodeWebviewScreen(
                 ) {
                     Text("WebView：$webViewVersion", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text("URL：$currentUrl", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    Text("缩放：$densityInfo", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                     Text(
                         "UA：${if (desktopMode) "桌面版" else "移动版"}，内置依赖：${if (useBundledLibs) "开" else "关"}",
                         fontSize = 12.sp,
@@ -957,6 +965,25 @@ private suspend fun visibleContentLength(view: WebView): Int =
             if (cont.isActive) cont.resume(length)
         }
     }
+
+/**
+ * AndroidAutoSize 会把应用 density 改成 360dp 设计宽度；WebView 如果跟着用，
+ * CSS 视口会比 Chrome/Peek 窄（字更大、布局少一截）。浏览器页固定用设备原始密度。
+ */
+private class BrowserDensityContext(base: Context, private val resources: Resources) :
+    ContextWrapper(base) {
+    override fun getResources(): Resources = resources
+}
+
+private fun browserContext(base: Context): Context {
+    val natural = Resources.getSystem().displayMetrics.density
+    val current = base.resources.displayMetrics.density
+    if (abs(natural - current) < 0.01f) return base
+    val config = Configuration(base.resources.configuration)
+    config.densityDpi = (natural * 160f).roundToInt()
+    val adjusted = base.createConfigurationContext(config)
+    return BrowserDensityContext(base, adjusted.resources)
+}
 
 private fun Context.findActivity(): Activity? {
     var current: Context? = this
