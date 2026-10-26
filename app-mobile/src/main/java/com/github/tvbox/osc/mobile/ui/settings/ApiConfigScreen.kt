@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -57,10 +58,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +80,7 @@ import com.github.tvbox.osc.mobile.data.ApiStatus
 import kotlin.math.roundToInt
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.HorizontalDivider
@@ -319,35 +323,118 @@ fun ApiConfigScreen(
 
     cacheSettings?.let { line ->
         val duration = NodeJsApiStore.cacheDurationMinutes(line.url)
-        ModalBottomSheet(onDismissRequest = { cacheSettings = null }) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-                ListItem(
-                    headlineContent = { Text("Node.js 缓存设置") },
-                    supportingContent = { Text("用于控制启动时是否复用 index.js 和远程 MD5 校验结果") },
-                )
-                val options = linkedMapOf(
-                    0 to "不缓存（每次启动检查远程 MD5）", 5 to "缓存 5 分钟", 15 to "缓存 15 分钟",
-                    30 to "缓存 30 分钟", 60 to "缓存 1 小时", 360 to "缓存 6 小时", 1440 to "缓存 1 天",
-                )
-                options.forEach { (minutes, label) ->
-                    val select = {
-                        NodeJsApiStore.setCacheDurationMinutes(line.url, minutes)
-                        cacheSettings = null
-                        Toast.makeText(context, "Node.js 缓存设置已保存", Toast.LENGTH_SHORT).show()
-                    }
-                    ListItem(
-                        headlineContent = { Text(label) },
-                        leadingContent = { RadioButton(selected = duration == minutes, onClick = select) },
-                        modifier = Modifier.clickable(onClick = select),
+        var pending by remember(line.url) { mutableIntStateOf(duration) }
+        val options = remember {
+            listOf(
+                0 to "不缓存",
+                5 to "5 分钟",
+                15 to "15 分钟",
+                30 to "30 分钟",
+                60 to "1 小时",
+                360 to "6 小时",
+                1440 to "1 天",
+            )
+        }
+        val sheetColor = if (scheme.background.luminance() < 0.5f) scheme.surface else Color.White
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val maxSheetHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.5f) - 64.dp
+        ModalBottomSheet(
+            onDismissRequest = { cacheSettings = null },
+            sheetState = sheetState,
+            containerColor = sheetColor,
+        ) {
+            Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                    Text(
+                        "Node.js 缓存",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "启动时复用 index.js 与远程 MD5 校验结果",
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
                 }
-                HorizontalDivider()
-                ListItem(
-                    headlineContent = { Text("清空当前接口缓存", color = scheme.error) },
-                    supportingContent = { Text("删除该接口目录内的全部文件，包括接口保存的 JSON 数据") },
-                    leadingContent = { Icon(Icons.Rounded.Delete, null, tint = scheme.error) },
-                    modifier = Modifier.clickable { cacheSettings = null; clearingCache = line },
-                )
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp),
+                ) {
+                    options.chunked(4).forEach { row ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            row.forEach { (minutes, label) ->
+                                val active = pending == minutes
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) scheme.primary else Color.Transparent)
+                                        .border(
+                                            1.dp,
+                                            if (active) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable { pending = minutes },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                        color = if (active) scheme.onPrimary else scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text(
+                        nodeCacheHint(pending),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            cacheSettings = null
+                            clearingCache = line
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(16.dp), tint = scheme.error)
+                        Spacer(Modifier.width(4.dp))
+                        Text("清空缓存", fontSize = 13.sp, color = scheme.error)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            NodeJsApiStore.setCacheDurationMinutes(line.url, pending)
+                            cacheSettings = null
+                            Toast.makeText(context, "Node.js 缓存设置已保存", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.height(42.dp).width(104.dp),
+                    ) {
+                        Text("完成", fontSize = 14.sp)
+                    }
+                }
             }
         }
     }
@@ -558,4 +645,14 @@ private fun ApiConfigCard(
             }
         }
     }
+}
+
+private fun nodeCacheHint(minutes: Int): String = when (minutes) {
+    0 -> "每次启动都会检查远程 MD5，最稳，但启动稍慢。"
+    5 -> "5 分钟内复用本地缓存，重启较快。"
+    15 -> "推荐：启动快，15 分钟后重新校验远程 MD5。"
+    30 -> "30 分钟内复用本地缓存，兼顾启动速度和更新。"
+    60 -> "1 小时内复用，启动很快，接口更新最多延迟 1 小时。"
+    360 -> "6 小时内复用，启动最快，接口更新可能延迟。"
+    else -> "1 天内复用，启动最快，接口更新可能延迟 1 天。"
 }

@@ -788,16 +788,7 @@ fun MobileRoot() {
                 Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background),
-            ) {
-                val url = nodeWebviewUrl
-                if (url != null) {
-                    com.github.tvbox.osc.mobile.ui.node.NodeWebviewScreen(
-                        url = url,
-                        title = nodeWebviewTitle,
-                        onBack = closeNodeWebview,
-                    )
-                }
-            }
+            )
 
             Page.Search -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.search.SearchScreen(
@@ -934,6 +925,17 @@ fun MobileRoot() {
                     )
                 }
             }
+        }
+    }
+
+    // WebView 独立覆盖在页面层，不参与转场
+    if (page == Page.NodeWebview) {
+        nodeWebviewUrl?.let { url ->
+            com.github.tvbox.osc.mobile.ui.node.NodeWebviewScreen(
+                url = url,
+                title = nodeWebviewTitle,
+                onBack = closeNodeWebview,
+            )
         }
     }
 

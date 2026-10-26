@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile
 
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebView
 import android.widget.Toast
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -25,6 +26,10 @@ class MobileApp : App() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onClientCreate() {
+        // 调试包打开 WebView DevTools（chrome://inspect / adb forward）
+        if (BuildConfig.DEBUG) {
+            runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+        }
         // 用 Ktor 引擎：Coil 的 okhttp 集成要 4.x，core 的 OkGo 要 3.x，同包名冲突
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)

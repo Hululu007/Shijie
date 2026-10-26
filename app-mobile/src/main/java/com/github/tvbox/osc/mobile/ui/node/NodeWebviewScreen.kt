@@ -72,6 +72,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -95,6 +96,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -140,9 +143,9 @@ private fun applyCommonSettings(settings: WebSettings, userAgent: String, multip
         domStorageEnabled = true
         databaseEnabled = true
         mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        // Chrome 行为：支持 viewport meta；没有 viewport 的页面按宽视口缩放
-        useWideViewPort = true
-        loadWithOverviewMode = true
+        // 使用 WebView 默认视口，不额外做宽视口缩放
+        useWideViewPort = false
+        loadWithOverviewMode = false
         setSupportZoom(true)
         builtInZoomControls = true
         displayZoomControls = false
@@ -171,6 +174,12 @@ fun NodeWebviewScreen(
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
+    val darkChrome = scheme.background.luminance() < 0.5f
+    val chromeBg = if (darkChrome) Color(0xFF141414) else Color(0xFFF7F7F8)
+    val chromeFg = if (darkChrome) Color(0xFFF2F2F2) else Color(0xFF111111)
+    val chromeMuted = if (darkChrome) Color(0xFF9AA0A6) else Color(0xFF5F6368)
+    val chromeDivider = if (darkChrome) Color(0x1FFFFFFF) else Color(0x14000000)
+    val chromeAccent = if (darkChrome) Color(0xFF8AB4F8) else Color(0xFF1A73E8)
     val clipboard = LocalClipboardManager.current
     val defaultUserAgent = remember { WebSettings.getDefaultUserAgent(context) }
     val densityInfo = remember {
@@ -336,6 +345,7 @@ fun NodeWebviewScreen(
             }
 
             override fun onPageFinished(view: WebView, u: String?) {
+                applyViewportFix(view)
                 if (isPopup) {
                     popupTitle = view.title?.takeIf { it.isNotBlank() } ?: popupTitle
                     return
@@ -569,11 +579,11 @@ fun NodeWebviewScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(scheme.background)
+            .background(chromeBg)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        Surface(color = scheme.surface, tonalElevation = 2.dp) {
+        Surface(color = chromeBg, tonalElevation = 0.dp) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -585,39 +595,40 @@ fun NodeWebviewScreen(
                     val view = webView
                     if (view != null && view.canGoBack()) view.goBack() else onBack()
                 }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = scheme.onSurface)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = chromeFg)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = pageTitle.ifBlank { "网页" },
                         style = MaterialTheme.typography.titleMedium,
-                        color = scheme.onSurface,
+                        color = chromeFg,
                         maxLines = 1,
                     )
                     Text(
                         text = currentUrl,
                         fontSize = 11.sp,
-                        color = scheme.onSurfaceVariant,
+                        color = chromeMuted,
                         maxLines = 1,
                     )
                 }
                 IconButton(onClick = { reload() }) {
-                    Icon(Icons.Rounded.Refresh, "刷新", tint = scheme.onSurface)
+                    Icon(Icons.Rounded.Refresh, "刷新", tint = chromeFg)
                 }
                 IconButton(onClick = { menuOpen = !menuOpen }) {
                     Icon(
                         if (menuOpen) Icons.Rounded.Close else Icons.Rounded.OpenInBrowser,
                         "菜单",
-                        tint = scheme.onSurface,
+                        tint = chromeFg,
                     )
                 }
             }
         }
+        HorizontalDivider(color = chromeDivider)
         if (progress in 1..99) {
             LinearProgressIndicator(
                 progress = { progress / 100f },
                 modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = scheme.primary,
+                color = chromeAccent,
             )
         }
 
@@ -673,7 +684,26 @@ fun NodeWebviewScreen(
                     factory = { ctx ->
                         WebView(browserContext(ctx)).apply {
                             configure(this, false)
-                            loadUrl(currentUrl)
+                            var loaded = false
+                            addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
+                                override fun onLayoutChange(
+                                    v: android.view.View,
+                                    left: Int,
+                                    top: Int,
+                                    right: Int,
+                                    bottom: Int,
+                                    oldLeft: Int,
+                                    oldTop: Int,
+                                    oldRight: Int,
+                                    oldBottom: Int,
+                                ) {
+                                    if (!loaded && v.width > 0 && v.height > 0) {
+                                        loaded = true
+                                        v.removeOnLayoutChangeListener(this)
+                                        loadUrl(currentUrl)
+                                    }
+                                }
+                            })
                         }
                     },
                     onRelease = { view ->
@@ -693,7 +723,7 @@ fun NodeWebviewScreen(
                         .align(Alignment.Center)
                         .padding(24.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(scheme.surface.copy(alpha = 0.96f))
+                        .background(chromeBg)
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -720,7 +750,7 @@ fun NodeWebviewScreen(
             if (menuOpen) {
                 Card(
                     modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 4.dp),
-                    colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerHigh),
+                    colors = CardDefaults.cardColors(containerColor = chromeBg),
                 ) {
                     Column(Modifier.width(240.dp)) {
                         MenuRow("复制链接", Icons.Rounded.ContentCopy) {
@@ -878,7 +908,7 @@ fun NodeWebviewScreen(
         ) {
             Box(Modifier.fillMaxSize().background(scheme.background)) {
                 Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-                    Surface(color = scheme.surface, tonalElevation = 2.dp) {
+                    Surface(color = chromeBg, tonalElevation = 0.dp) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -918,7 +948,7 @@ fun NodeWebviewScreen(
     if (showConsole) {
         AlertDialog(
             onDismissRequest = { showConsole = false },
-            containerColor = scheme.surface,
+            containerColor = chromeBg,
             title = { Text("诊断信息", color = scheme.onSurface) },
             text = {
                 Column(
@@ -1017,8 +1047,9 @@ private suspend fun pageProbe(view: WebView): Pair<Int, Boolean> =
         val js = "(function(){try{var b=document.body;" +
             "var root=document.querySelector('#root,#app,.ant-app');" +
             "var t=b?((b.innerText||'').trim().length):0;" +
+            "var m=b?b.querySelectorAll('img,canvas,video,iframe,svg').length:0;" +
             "var empty=root?((root.innerText||'').trim().length===0):false;" +
-            "return t+':'+(empty?1:0)}catch(e){return '0:0'}})()"
+            "return (t+m*20)+':'+(empty?1:0)}catch(e){return '0:0'}})()"
         view.evaluateJavascript(js) { value ->
             val parts = value?.trim('"')?.split(':')
             val text = parts?.getOrNull(0)?.toIntOrNull() ?: 0
@@ -1034,6 +1065,18 @@ private suspend fun pageProbe(view: WebView): Pair<Int, Boolean> =
 private class BrowserDensityContext(base: Context, private val resources: Resources) :
     ContextWrapper(base) {
     override fun getResources(): Resources = resources
+}
+
+// 部分 WebView 的 1vh 为 0，按 innerHeight 把视口单位换成 px
+private const val VH_FIX_JS = """(function(){var h=window.innerHeight||0;if(!h)return 0;var re=/([0-9]*\.?[0-9]+)(?:d|s|l)?vh/g;function fix(el){if(!el||!el.style)return;for(var i=0;i<el.style.length;i++){var p=el.style[i],v=el.style.getPropertyValue(p);if(v&&v.indexOf('vh')>=0){el.style.setProperty(p,v.replace(re,function(_,x){return parseFloat(x)*h/100+'px'}),el.style.getPropertyPriority(p));}}}function walk(rules){for(var i=0;i<rules.length;i++){var r=rules[i];if(r.style)fix(r);if(r.cssRules)walk(r.cssRules);else if(r.styleSheet&&r.styleSheet.cssRules)walk(r.styleSheet.cssRules);}}for(var s=0;s<document.styleSheets.length;s++){try{var sh=document.styleSheets[s];if(sh.cssRules)walk(sh.cssRules);}catch(e){}}var els=document.querySelectorAll('[style*="vh"]');for(var k=0;k<els.length;k++)fix(els[k]);return 1})()"""
+
+private fun applyViewportFix(view: WebView) {
+    runCatching { view.evaluateJavascript(VH_FIX_JS, null) }
+    listOf(400L, 1200L, 2500L, 4000L).forEach { delayMs ->
+        view.postDelayed({
+            runCatching { view.evaluateJavascript(VH_FIX_JS, null) }
+        }, delayMs)
+    }
 }
 
 private fun browserContext(base: Context): Context {
