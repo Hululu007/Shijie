@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,7 +83,8 @@ fun FilterBar(
 
     Column(modifier.fillMaxWidth().background(wallpaperSurface(scheme.surface))) {
         LazyColumn(Modifier.height((44 * visibleRows).dp)) {
-            items(groups, key = { it.key }) { group ->
+            // 源站可能返回重复的筛选 key（如 cate_id），key 必须带索引，否则 LazyColumn 直接崩
+            itemsIndexed(groups, key = { index, group -> "${group.key}#$index" }) { index, group ->
                 val canExpand = group.options.size > EXPAND_OPTION_THRESHOLD
                 val rowState = rememberLazyListState()
                 val selectedValue = selected[group.key].orEmpty()
@@ -118,7 +119,10 @@ fun FilterBar(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            items(group.options, key = { it.name + "\u0000" + it.value }) { option ->
+                            itemsIndexed(
+                                group.options,
+                                key = { optionIndex, option -> "${option.name}\u0000${option.value}#$optionIndex" },
+                            ) { _, option ->
                                 FilterChip(
                                     name = option.name,
                                     selected = option.value == selected[group.key].orEmpty(),

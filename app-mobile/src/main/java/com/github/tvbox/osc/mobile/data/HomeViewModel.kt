@@ -473,14 +473,27 @@ class HomeViewModel : ViewModel() {
         return out
     }
 
-    private fun filterGroupsOf(sortData: MovieSort.SortData?): List<FilterGroup> =
-        sortData?.filters.orEmpty().map { filter ->
-            FilterGroup(
-                key = filter.key.orEmpty(),
-                name = filter.name.orEmpty(),
-                options = filter.values.orEmpty().map { (name, value) -> FilterOption(name, value) },
-            )
+    private fun filterGroupsOf(sortData: MovieSort.SortData?): List<FilterGroup> {
+        // 部分源会给出重复的筛选 key（如 cate_id），Compose 的 key 会崩；同 key 合并选项
+        val merged = LinkedHashMap<String, FilterGroup>()
+        sortData?.filters.orEmpty().forEach { filter ->
+            val key = filter.key.orEmpty()
+            if (key.isEmpty()) return@forEach
+            val options = filter.values.orEmpty()
+                .map { (name, value) -> FilterOption(name, value) }
+                .distinctBy { it.value }
+            val existing = merged[key]
+            merged[key] = if (existing == null) {
+                FilterGroup(key, filter.name.orEmpty(), options)
+            } else {
+                existing.copy(
+                    name = existing.name.ifEmpty { filter.name.orEmpty() },
+                    options = (existing.options + options).distinctBy { it.value },
+                )
+            }
         }
+        return merged.values.toList()
+    }
 
     private fun cacheKeyOf(typeId: String, filters: Map<String, String>): String =
         if (filters.isEmpty()) typeId else "$typeId:${filters.toSortedMap()}"
