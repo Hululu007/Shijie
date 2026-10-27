@@ -306,6 +306,7 @@ class DetailViewModel : ViewModel() {
                             content = video.des.orEmpty(),
                             sourceKey = sourceKey,
                             sourceName = sourceName,
+                            article = DetailArticle.parse(video.contentJson),
                         ),
                         sources = playSources,
                         sourceIndex = resumeSource,

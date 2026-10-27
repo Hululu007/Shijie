@@ -24,7 +24,68 @@ data class DetailInfo(
     val content: String,
     val sourceKey: String,
     val sourceName: String,
+    /** 结构化图文详情（源返回 vod_content_json 时才有） */
+    val article: DetailArticle? = null,
 )
+
+/** 图文详情里的一个内容块（PeekPro T4ArticleBlock） */
+data class DetailArticleBlock(
+    val type: String,
+    val text: String = "",
+    val title: String = "",
+    val url: String = "",
+    val poster: String = "",
+    val alt: String = "",
+    val level: Int? = null,
+    val play: String = "",
+    val source: String = "",
+) {
+    /** 块里要播的地址：play 优先，其次 url */
+    val mediaUrl: String get() = play.ifEmpty { url }
+}
+
+/** 图文详情（PeekPro T4ArticleContent：title + blocks） */
+data class DetailArticle(
+    val title: String,
+    val blocks: List<DetailArticleBlock>,
+) {
+    val isNotEmpty: Boolean get() = blocks.isNotEmpty()
+
+    companion object {
+        /** 源可能给对象也可能给 JSON 字符串，解析失败按“没有图文”处理 */
+        fun parse(raw: String?): DetailArticle? {
+            val text = raw?.trim().orEmpty()
+            if (text.isEmpty() || !text.startsWith("{")) return null
+            return runCatching {
+                val json = org.json.JSONObject(text)
+                val array = json.optJSONArray("blocks") ?: return null
+                val blocks = ArrayList<DetailArticleBlock>(array.length())
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val type = item.optString("type").trim().lowercase()
+                    if (type.isEmpty()) continue
+                    val rawLevel = item.opt("level")
+                    val level = when (rawLevel) {
+                        is Number -> rawLevel.toInt()
+                        else -> rawLevel?.toString()?.toIntOrNull()
+                    }
+                    blocks += DetailArticleBlock(
+                        type = type,
+                        text = item.optString("text"),
+                        title = item.optString("title"),
+                        url = item.optString("url"),
+                        poster = item.optString("poster").ifEmpty { item.optString("cover") },
+                        alt = item.optString("alt"),
+                        level = level,
+                        play = item.optString("play").ifEmpty { item.optString("play_url") },
+                        source = item.optString("source"),
+                    )
+                }
+                if (blocks.isEmpty()) null else DetailArticle(json.optString("title"), blocks)
+            }.getOrNull()
+        }
+    }
+}
 
 /** 解析好的播放地址，交给播放页 */
 data class PlayRequest(

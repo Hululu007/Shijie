@@ -105,6 +105,10 @@ public class AbsJson implements Serializable {
         public String vod_writer; //: "周炎青,刘恒,支雅雪,孙露军,李璐,王梦璇"
         public String vod_year; //: "2021"
         public String action;
+        /** 结构化图文详情（blocks 数组），对象或 JSON 字符串两种写法都有源在用 */
+        public Object vod_content_json;
+        public Object vodContentJson;
+        public Object vod_article;
 
         public Movie.Video toXmlVideo() {
             Movie.Video video = new Movie.Video();
@@ -149,7 +153,22 @@ public class AbsJson implements Serializable {
             }
             video.urlBean = urlBean;
             video.des = vod_content;// <![CDATA[权来]
+            video.contentJson = articleJson();
             return video;
+        }
+
+        /** 图文详情原文；对象写法统一转成 JSON 文本，交给上层解析 */
+        private String articleJson() {
+            Object raw = vod_content_json != null ? vod_content_json
+                    : vodContentJson != null ? vodContentJson
+                    : vod_article;
+            if (raw == null) return "";
+            if (raw instanceof String) return ((String) raw).trim();
+            try {
+                return new com.google.gson.Gson().toJson(raw);
+            } catch (Throwable th) {
+                return "";
+            }
         }
     }
 

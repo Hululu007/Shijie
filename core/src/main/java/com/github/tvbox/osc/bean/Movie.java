@@ -66,6 +66,8 @@ public class Movie implements Serializable {
         public String tag;
         @XStreamAlias("action")
         public String action;
+        /** 结构化图文详情原文（vod_content_json） */
+        public String contentJson;
 
         @XStreamAlias("dl")
         public static class UrlBean implements Serializable {

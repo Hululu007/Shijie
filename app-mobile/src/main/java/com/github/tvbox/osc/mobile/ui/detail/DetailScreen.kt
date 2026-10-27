@@ -333,6 +333,99 @@ fun DetailScreen(
     // 状态栏高度：PeekPro 详情页外层用 0 高 AppBar 承接状态栏，视频从状态栏下方开始
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
+    // 结构化图文详情（PeekPro _buildArticleDetailPage）：整页换成标题+内容块，不铺播放器
+    val article = state.info?.article?.takeIf { it.isNotEmpty }
+    var articleImage by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun playArticleVideo(block: com.github.tvbox.osc.mobile.data.DetailArticleBlock) {
+        val target = block.mediaUrl
+        if (target.isBlank()) return
+        fun findIndex(requireSource: Boolean): Int {
+            state.sources.forEachIndexed { index, source ->
+                if (requireSource && block.source.isNotEmpty() && source.flag != block.source) return@forEachIndexed
+                if (source.episodes.any { it.url == target }) return index
+            }
+            return -1
+        }
+        val sourceIndex = findIndex(requireSource = true).takeIf { it >= 0 } ?: findIndex(requireSource = false)
+        val episodeIndex = state.sources.getOrNull(sourceIndex)
+            ?.episodes?.indexOfFirst { it.url == target } ?: -1
+        if (sourceIndex < 0 || episodeIndex < 0) {
+            Toast.makeText(context, "正文视频暂不可播放", Toast.LENGTH_SHORT).show()
+            return
+        }
+        onSelectSource(sourceIndex)
+        onPlay(episodeIndex)
+        fullscreen = true
+    }
+
+    if (article != null && !pip) {
+        Box(Modifier.fillMaxSize().background(scheme.background)) {
+            ArticleDetailPage(
+                article = article,
+                title = state.info?.name.orEmpty(),
+                onBack = onBack,
+                onOpenImage = { url, alt -> articleImage = url to alt },
+                onPlayVideo = { playArticleVideo(it) },
+                onOpenLink = onOpenVodLink,
+            )
+        }
+        // 正文视频在本页临时覆盖播放器，退出全屏回到图文（PeekPro _playArticleVideo）
+        if (fullscreen) PlayerHost(
+            session = session,
+            fullscreen = true,
+            poster = state.info?.pic.orEmpty(),
+            resolving = state.resolving,
+            canPlay = state.currentSource?.episodes.orEmpty().isNotEmpty(),
+            sources = state.sources,
+            sourceIndex = state.sourceIndex,
+            episodes = state.visibleEpisodes,
+            episodeIndex = state.episodeIndex,
+            episodeName = state.currentEpisode?.name.orEmpty(),
+            title = state.info?.name.orEmpty(),
+            meta = "",
+            hasPrev = state.visibleEpisodes.any { it.first < state.episodeIndex },
+            hasNext = state.visibleEpisodes.any { it.first > state.episodeIndex },
+            onPlay = { onPlay(state.episodeIndex.coerceAtLeast(0)) },
+            onBack = { session.pause(); fullscreen = false },
+            onPrev = {
+                val prev = state.visibleEpisodes.lastOrNull { it.first < state.episodeIndex }
+                if (prev != null) onPlay(prev.first)
+            },
+            onNext = {
+                val next = state.visibleEpisodes.firstOrNull { it.first > state.episodeIndex }
+                if (next != null) onPlay(next.first)
+            },
+            onToggleFullscreen = { session.pause(); fullscreen = false },
+            onToggleOrientation = {
+                val portrait = context.resources.configuration.orientation ==
+                    android.content.res.Configuration.ORIENTATION_PORTRAIT
+                forceOrientation = if (portrait) 1 else 2
+            },
+            onSelectSource = onSelectSource,
+            onSelectEpisode = { index -> onPlay(index) },
+            qualities = state.qualities,
+            qualityIndex = state.qualityIndex,
+            onSelectQuality = onSelectQuality,
+            onPipChanged = { pip = it },
+            sheet = playerSheet,
+            onOpenSheet = { playerSheet = it },
+            showKey = showKey,
+            tmdbLogoUrl = "",
+            tmdbTitle = "",
+            tmdbCast = emptyList(),
+            onOpenTmdbPerson = onOpenPersonSheet,
+            tmdbId = 0,
+            onOpenTmdbPlot = {},
+            episodeMeta = state.episodeMeta,
+            modifier = Modifier.fillMaxSize().zIndex(2f),
+        )
+        articleImage?.let { (url, alt) ->
+            ArticleImageViewer(url = url, alt = alt, onDismiss = { articleImage = null })
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
         // TMDB 沉浸背景（PeekPro _buildTmdbAmbientBackground）：
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
