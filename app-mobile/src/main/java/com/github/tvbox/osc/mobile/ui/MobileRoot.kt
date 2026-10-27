@@ -184,6 +184,8 @@ fun MobileRoot() {
     var tmdbNetworkError by remember { mutableStateOf<TmdbNavAction.NetworkError?>(null) }
     var tmdbEditMatchFor by remember { mutableStateOf<TmdbRoute.Detail?>(null) }
     var personSheet by remember { mutableStateOf<Pair<Int, String?>?>(null) }
+    // 简介超链接的分类页（PeekPro navigateToCategory）：站源 + 链接
+    var vodLinkCategory by remember { mutableStateOf<Pair<String, com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan>?>(null) }
 
     val homeVm: HomeViewModel = viewModel()
     val homeState by homeVm.state.collectAsStateWithLifecycle()
@@ -196,6 +198,8 @@ fun MobileRoot() {
     val nodeState by com.github.tvbox.osc.mobile.node.NodeJsSpiderService.state.collectAsStateWithLifecycle()
     val searchVm: com.github.tvbox.osc.mobile.data.SearchViewModel = viewModel()
     val libraryVm: com.github.tvbox.osc.mobile.data.LibraryViewModel = viewModel()
+    val vodLinkVm: com.github.tvbox.osc.mobile.data.VodLinkCategoryViewModel = viewModel()
+    val vodLinkState by vodLinkVm.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         if (activity != null) homeVm.load(activity)
@@ -414,9 +418,36 @@ fun MobileRoot() {
                 navForward = true
                 page = Page.NodeWebview
             }
-            item.action != null -> {
+            com.github.tvbox.osc.mobile.data.action.MobileActionHandler.isActionItem(
+                item,
+                com.github.tvbox.osc.api.ApiConfig.get().getSource(item.sourceKey.ifEmpty { homeState.sourceKey }),
+            ) -> {
                 detailVm.cancelOpening()
-                homeVm.performAction(item)
+                val actionSource = com.github.tvbox.osc.api.ApiConfig.get()
+                    .getSource(item.sourceKey.ifEmpty { homeState.sourceKey })
+                if (actionSource != null) {
+                    com.github.tvbox.osc.mobile.data.action.MobileActionHandler.handle(
+                        item = item,
+                        source = actionSource,
+                        onRefresh = { homeVm.refresh() },
+                        onOpenWebview = { url, title ->
+                            nodeWebviewUrl = url
+                            nodeWebviewTitle = title
+                            navForward = true
+                            page = Page.NodeWebview
+                        },
+                        onNavigateDetail = { ids, skey ->
+                            val key = skey?.takeIf { it.isNotBlank() } ?: item.sourceKey
+                            openVodDetail(item.copy(id = ids, name = ids, sourceKey = key, action = null, tag = ""))
+                        },
+                        onNavigateSearch = { keyword, _ ->
+                            searchVm.onInput(keyword)
+                            searchVm.search(keyword)
+                            navForward = true
+                            page = Page.Search
+                        },
+                    )
+                }
             }
             item.isCategoryEntry -> {
                 detailVm.cancelOpening()
@@ -481,11 +512,31 @@ fun MobileRoot() {
         }
     }
 
+    // 简介超链接：有分类 id 走该站源的分类列表（带 extend 筛选），只有名字才退回关键词搜索
+    fun openVodLink(span: com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan) {
+        if (span.categoryId.isBlank()) {
+            searchVm.onInput(span.categoryName)
+            searchVm.search(span.categoryName)
+            navForward = true
+            tmdbStack = emptyList()
+            page = Page.Search
+            return
+        }
+        val sourceKey = detailVm.state.value.info?.sourceKey.orEmpty()
+        if (sourceKey.isBlank()) {
+            Toast.makeText(context, "当前影片没有关联站源", Toast.LENGTH_SHORT).show()
+            return
+        }
+        vodLinkVm.open(sourceKey, span)
+        vodLinkCategory = sourceKey to span
+    }
+
     // 系统返回：先关剧情面板 → 退 TMDB 栈 → 取消加载 → 退详情页、文件夹，最后回首页 tab
     BackHandler(
-        enabled = tmdbPlotPanel != null || tmdbStack.isNotEmpty() || openingItem != null || page != Page.Tabs || homeState.canGoBack || tab != Tab.Home,
+        enabled = vodLinkCategory != null || tmdbPlotPanel != null || tmdbStack.isNotEmpty() || openingItem != null || page != Page.Tabs || homeState.canGoBack || tab != Tab.Home,
     ) {
         when {
+            vodLinkCategory != null -> vodLinkCategory = null
             tmdbPlotVisible -> tmdbPlotVisible = false
             tmdbStack.isNotEmpty() -> popTmdb()
             detailVm.cancelOpening() -> Unit
@@ -703,6 +754,7 @@ fun MobileRoot() {
                     isFavorite = detailState.isFavorite,
                     onToggleFavorite = detailVm::toggleFavorite,
                     onHistoryProgress = detailVm::updateHistoryProgress,
+                    onOpenVodLink = ::openVodLink,
                 )
                 if (openingItem != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
@@ -1065,6 +1117,20 @@ fun MobileRoot() {
         )
     }
 
+    // 简介超链接的分类列表（PeekPro navigateToCategory）
+    vodLinkCategory?.let { (sourceKey, span) ->
+        com.github.tvbox.osc.mobile.ui.detail.VodLinkCategoryScreen(
+            state = vodLinkState,
+            onBack = { vodLinkCategory = null },
+            onRetry = vodLinkVm::retry,
+            onLoadMore = vodLinkVm::loadMore,
+            onOpenItem = { item ->
+                vodLinkCategory = null
+                openItem(item.copy(sourceKey = item.sourceKey.ifEmpty { sourceKey }))
+            },
+        )
+    }
+
     // 绑定站源快搜多结果选择弹窗（PeekPro _showSearchResultsDialog）
     boundSearchResults?.let { results ->
         BoundSourceResultSheet(
@@ -1085,6 +1151,8 @@ fun MobileRoot() {
             },
         )
     }
+
+    com.github.tvbox.osc.mobile.ui.action.ActionDialogHost()
 }
 
 /** TMDB 栈渲染：栈顶页面 + 内联播放覆盖层 */

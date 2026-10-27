@@ -44,6 +44,11 @@ public class DanmakuApi {
     public interface SearchCallback {
         void onFound(String url);
 
+        /** 内置库匹配到的实际剧名/集名，壳层 toast 用；旧实现可以只覆写 onFound(url)。 */
+        default void onFound(String url, String animeTitle, String episodeTitle) {
+            onFound(url);
+        }
+
         default void onNotFound() {
         }
     }
@@ -352,7 +357,7 @@ public class DanmakuApi {
                         if (notifyOnEmpty) notifyNotFound(callback, seq);
                         return;
                     }
-                    loadBuiltinBangumi(baseUrl, animeId, episode, callback, seq);
+                    loadBuiltinBangumi(baseUrl, animeId, name, episode, callback, seq);
                 } catch (Throwable th) {
                     LOG.e("echo-danmaku builtin anime parse error: " + th.getMessage());
                     if (notifyOnEmpty) notifyNotFound(callback, seq);
@@ -361,7 +366,7 @@ public class DanmakuApi {
         });
     }
 
-    private static void loadBuiltinBangumi(String baseUrl, String animeId, String episode, SearchCallback callback, int seq) {
+    private static void loadBuiltinBangumi(String baseUrl, String animeId, String title, String episode, SearchCallback callback, int seq) {
         final String bangumiUrl = baseUrl + "/api/v2/bangumi/" + animeId;
 //        LOG.i("echo-danmaku builtin bangumi: " + bangumiUrl);
         OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), bangumiUrl, TAG).enqueue(new Callback() {
@@ -379,7 +384,7 @@ public class DanmakuApi {
                     String body = response.body() == null ? "" : response.body().string();
                     EpisodeMatch episodeMatch = findEpisode(body, episode);
                     if (episodeMatch != null && !TextUtils.isEmpty(episodeMatch.id)) {
-                        loadBuiltinComment(baseUrl, "", episode, episodeMatch, callback, seq);
+                        loadBuiltinComment(baseUrl, title, episode, episodeMatch, callback, seq);
                     } else {
 //                        LOG.i("echo-danmaku builtin bangumi episode not matched, episode: " + safeLog(episode));
                         notifyNotFound(callback, seq);
@@ -421,7 +426,7 @@ public class DanmakuApi {
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
-                            if (isCurrentSearch(seq)) callback.onFound(xml);
+                            if (isCurrentSearch(seq)) callback.onFound(xml, title, episodeMatch.title);
                         }
                     });
                 } catch (Throwable th) {

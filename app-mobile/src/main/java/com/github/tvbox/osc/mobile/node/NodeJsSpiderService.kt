@@ -49,6 +49,9 @@ object NodeJsSpiderService {
     private const val READY_TIMEOUT_MS = 15_000L
     private const val PROBE_INTERVAL_MS = 80L
     private const val INIT_ATTEMPT_TIMEOUT_MS = 8_000L
+    private const val PENDING_DANMU_RETENTION_MS = 30_000L
+    private const val DANMU_PUSH_DEDUPE_MS = 2_000L
+    private const val TOAST_DEDUPE_MS = 5_000L
 
     private val gson = Gson()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -91,6 +94,16 @@ object NodeJsSpiderService {
     @Volatile var onOpenWebview: ((String) -> Unit)? = null
     @Volatile var onDanmuPush: ((String) -> Unit)? = null
 
+    private val danmuLock = Any()
+    private var pendingDanmuUrl: String? = null
+    private var pendingDanmuAt: Long = 0L
+    private var lastDanmuUrl: String? = null
+    private var lastDanmuAt: Long = 0L
+
+    private val toastLock = Any()
+    private var lastToastText: String = ""
+    private var lastToastAt: Long = 0L
+
     private val profileSnapshotJobs = ConcurrentHashMap<String, Job>()
     private val recentNetworkLogs = ArrayDeque<String>()
 
@@ -119,6 +132,50 @@ object NodeJsSpiderService {
         get() = if (serverPort > 0) "http://127.0.0.1:$serverPort" else ""
 
     fun isReady(): Boolean = serverPort > 0 && _state.value.phase == NodePhase.Ready
+
+    /** 详情页开始监听时补发上次挂起的弹幕地址，超过 30 秒作废。 */
+    fun dispatchPendingDanmuPushIfAny() {
+        val handler = onDanmuPush ?: return
+        val url = synchronized(danmuLock) {
+            val pending = pendingDanmuUrl ?: return
+            if (System.currentTimeMillis() - pendingDanmuAt > PENDING_DANMU_RETENTION_MS) {
+                pendingDanmuUrl = null
+                pendingDanmuAt = 0L
+                return
+            }
+            pending
+        }
+        handler(url)
+    }
+
+    /** 播放器已经接手这条推送，避免详情页重组/回前台时重复加载。 */
+    fun acknowledgeDanmuPush(url: String) {
+        synchronized(danmuLock) {
+            if (pendingDanmuUrl == url) {
+                pendingDanmuUrl = null
+                pendingDanmuAt = 0L
+            }
+        }
+    }
+
+    /** node /config 的 video.danmuSearchUrl，端口换成本次 Worker 实际端口。 */
+    fun danmuSearchUrl(): String? {
+        val config = currentConfig ?: return null
+        val video = config.get("video")?.takeIf { it.isJsonObject }?.asJsonObject
+        val raw = (video?.get("danmuSearchUrl") ?: config.get("danmuSearchUrl"))
+            ?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val port = serverPort
+        if (port <= 0) return raw
+        if (!raw.contains("://")) return "http://127.0.0.1:$port/${raw.trimStart('/')}"
+        return runCatching {
+            val uri = java.net.URI(raw)
+            java.net.URI(
+                "http", null, "127.0.0.1", port,
+                uri.rawPath.ifEmpty { "/" }, uri.rawQuery, null,
+            ).toString()
+        }.getOrDefault(raw)
+    }
 
 
     fun cacheDirFor(context: Context, url: String): File = NodeJsApiStore.cacheDirFor(context, url)
@@ -679,9 +736,7 @@ object NodeJsSpiderService {
             val response = try {
                 // NanoHTTPD keeps HTTP connections alive. Reading until EOF waits
                 // for the client to close while the client waits for our reply.
-                val files = HashMap<String, String>()
-                session.parseBody(files)
-                val body = files["postData"].orEmpty()
+                val body = readUtf8Body(session)
                 val parsed = JsonParser.parseString(body.ifBlank { "{}" })
                 if (parsed.isJsonObject) handler(parsed.asJsonObject) else JsonObject()
             } catch (error: Exception) {
@@ -689,6 +744,25 @@ object NodeJsSpiderService {
                 JsonObject().apply { addProperty("success", false) }
             }
             return newFixedLengthResponse(Response.Status.OK, "application/json", response.toString())
+        }
+
+        /** NanoHTTPD 把 application/json 当 US-ASCII 解，中文会变成问号；这里按 Content-Length 自己读 UTF-8。 */
+        private fun readUtf8Body(session: IHTTPSession): String {
+            val length = session.headers["content-length"]?.trim()?.toIntOrNull() ?: -1
+            if (length <= 0) {
+                val files = HashMap<String, String>()
+                session.parseBody(files)
+                return files["postData"].orEmpty()
+            }
+            val bytes = ByteArray(length)
+            var offset = 0
+            val input = session.inputStream
+            while (offset < length) {
+                val read = input.read(bytes, offset, length - offset)
+                if (read <= 0) break
+                offset += read
+            }
+            return String(bytes, 0, offset, Charsets.UTF_8)
         }
     }
 
@@ -711,7 +785,7 @@ object NodeJsSpiderService {
             "toast" -> {
                 if (!isActive) return ok()
                 val text = opt?.get("message")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-                if (text.isNotEmpty()) onToast?.invoke(text)
+                if (text.isNotEmpty() && shouldShowToast(text)) onToast?.invoke(text)
                 ok()
             }
             "openInternalWebview" -> {
@@ -723,7 +797,7 @@ object NodeJsSpiderService {
             "danmuPush" -> {
                 if (!isActive) return ok()
                 val url = opt?.get("url")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-                if (url.isNotEmpty()) onDanmuPush?.invoke(url)
+                if (url.isNotEmpty()) handleDanmuPush(url)
                 ok()
             }
             // Match PeekPro: the source's on-disk database is authoritative.
@@ -754,11 +828,54 @@ object NodeJsSpiderService {
                         recentNetworkLogs.addLast(line)
                         while (recentNetworkLogs.size > 100) recentNetworkLogs.removeFirst()
                     }
+                    recoverDanmuPushFromNetworkLog(opt)
                 }
                 ok()
             }
             else -> ok()
         }
+    }
+
+    /** 同一句提示在很短时间内会从 HTTP 消息服务和控制台队列各来一次，只弹一次。 */
+    private fun shouldShowToast(text: String): Boolean {
+        val now = System.currentTimeMillis()
+        synchronized(toastLock) {
+            if (text == lastToastText && now - lastToastAt < TOAST_DEDUPE_MS) return false
+            lastToastText = text
+            lastToastAt = now
+            return true
+        }
+    }
+
+    private fun handleDanmuPush(url: String) {
+        val now = System.currentTimeMillis()
+        synchronized(danmuLock) {
+            if (lastDanmuUrl == url && now - lastDanmuAt < DANMU_PUSH_DEDUPE_MS) return
+            lastDanmuUrl = url
+            lastDanmuAt = now
+            pendingDanmuUrl = url
+            pendingDanmuAt = now
+        }
+        Log.i(TAG, "danmu push: $url")
+        onDanmuPush?.invoke(url)
+    }
+
+    /** 消息服务不可用时，弹幕推送只在 t4NetworkLog 的请求体里留下痕迹。 */
+    private fun recoverDanmuPushFromNetworkLog(opt: JsonObject) {
+        val rawBody = opt.get("body") ?: return
+        val bodyObject = rawBody.takeIf { it.isJsonObject }?.asJsonObject
+        val bodyText = rawBody.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        if (bodyObject == null && (bodyText.isBlank() || !bodyText.contains("danmuPush"))) return
+        runCatching {
+            val message = bodyObject ?: JsonParser.parseString(bodyText).asJsonObject
+            if (message.get("action")?.asString != "danmuPush") return
+            val pushOpt = message.get("opt")?.takeIf { it.isJsonObject }?.asJsonObject ?: return
+            val url = pushOpt.get("url")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+            if (url.isNotEmpty()) {
+                Log.i(TAG, "danmu push recovered from network log")
+                handleDanmuPush(url)
+            }
+        }.onFailure { Log.w(TAG, "network log danmuPush parse failed: ${it.message}") }
     }
 
     private fun ok(): JsonObject = JsonObject().apply { addProperty("success", true) }

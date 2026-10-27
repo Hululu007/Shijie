@@ -248,11 +248,23 @@ class DetailViewModel : ViewModel() {
                 if (requestId != detailRequestId) return@launch
                 val video = xml?.movie?.videoList?.firstOrNull()
                 android.util.Log.i("MobileVodClick", "detail-request=result source=$sourceKey id=$vodId hasVideo=${video != null}")
+                // 壳层提示：node/HTTP 源在详情里用 msg 带回错误或通知（TV DetailActivity 同判据）
+                val detailNotice = xml?.msg?.trim().orEmpty()
+                    .takeIf { it.isNotEmpty() && it != "数据列表" }
                 if (video == null) {
-                    val message = "详情加载失败，检查接口或网络"
+                    val message = detailNotice ?: "详情加载失败，检查接口或网络"
                     _state.update { it.copy(phase = LoadPhase.Error, detailLoading = false, message = message) }
-                    if (openingItem != null) onError?.invoke(message)
+                    if (openingItem != null && detailNotice == null) onError?.invoke(message)
                     return@launch
+                }
+                if (openingItem != null) {
+                    recommendJob?.cancel()
+                    searchJob?.cancel()
+                    playJob?.cancel()
+                    _state.value = DetailUiState(phase = LoadPhase.Ready, episodeGrid = episodeGridPref)
+                }
+                if (detailNotice != null) {
+                    _state.update { it.copy(message = detailNotice) }
                 }
                 val playSources = video.urlBean?.infoList.orEmpty()
                     .map { urlInfo ->
@@ -265,12 +277,6 @@ class DetailViewModel : ViewModel() {
                     }
                     .filter { it.episodes.isNotEmpty() }
 
-                if (openingItem != null) {
-                    recommendJob?.cancel()
-                    searchJob?.cancel()
-                    playJob?.cancel()
-                    _state.value = DetailUiState(phase = LoadPhase.Ready, episodeGrid = episodeGridPref)
-                }
                 // 收藏/历史记录用的完整 VodInfo（TV 端同款：setVideo 建剧集表）
                 lastVodInfo = VodInfo().apply {
                     setVideo(video)
@@ -540,7 +546,10 @@ class DetailViewModel : ViewModel() {
                         title = "${sourceInfo.name} · ${episode.name}",
                         url = playUrl,
                         headers = parseHeaders(result),
-                        danmaku = result.optString("danmaku"),
+                        // PeekPro T4PlayUrlResponse：弹幕优先顶层 danmaku，其次 extra.danmaku
+                        danmaku = result.optString("danmaku").ifBlank {
+                            result.optJSONObject("extra")?.optString("danmaku").orEmpty()
+                        },
                         subtitle = subtitleUrl(result),
                     ),
                 )

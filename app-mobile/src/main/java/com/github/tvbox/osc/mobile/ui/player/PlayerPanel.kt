@@ -35,6 +35,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.res.Configuration
+import kotlinx.coroutines.delay
 
 /**
  * 播放器所有弹层的统一外壳（照 PeekPro videoPanel 的呈现规则）：
@@ -75,6 +81,17 @@ internal fun PlayerPanel(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val useBottom = !landscape || alwaysBottom
+    // 打开面板的那一下不能被刚出现的遮罩当成“点外面”，否则面板会一闪就关
+    var scrimReady by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            scrimReady = false
+            delay(220)
+            scrimReady = true
+        } else {
+            scrimReady = false
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         // 遮罩：淡入淡出
@@ -88,6 +105,7 @@ internal fun PlayerPanel(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.4f))
                     .clickable(
+                        enabled = scrimReady,
                         interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
                         indication = null,
                         onClick = onDismiss,

@@ -45,6 +45,7 @@ import com.thoughtworks.xstream.io.xml.DomDriver;
 
 import org.greenrobot.eventbus.EventBus;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 
@@ -577,11 +578,18 @@ public class SourceViewModel extends ViewModel {
 
     /** Loads a folder/category for a specific source (used by inline search folders). */
     public void getList(String sourceKey, String id) {
+        getList(sourceKey, id, 1, null);
+    }
+
+    /** Loads a category page of one source with extend filters (vod_content category links). */
+    public void getList(String sourceKey, String id, int page, Map<String, String> filters) {
         final SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (sourceBean == null || TextUtils.isEmpty(id)) {
             listResult.postValue(null);
             return;
         }
+        final int pg = Math.max(page, 1);
+        final HashMap<String, String> extendParams = filters == null ? new HashMap<>() : new HashMap<>(filters);
         final int type = sourceBean.getType();
         if (type == 3) {
             spThreadPool.execute(new Runnable() {
@@ -592,13 +600,12 @@ public class SourceViewModel extends ViewModel {
                         @Override
                         public String call() throws Exception {
                             Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            return sp.categoryContent(id, "1", true, new HashMap<String, String>());
+                            return sp.categoryContent(id, String.valueOf(pg), true, extendParams);
                         }
                     });
                     String json = null;
                     try {
                         json = future.get(sourceBean.getPlayTimeoutSeconds(), TimeUnit.SECONDS);
-//                        LOG.i("echo-getfoderList:"+json);
                     } catch (Throwable ignored) {
                         future.cancel(true);
                     } finally {
@@ -612,39 +619,51 @@ public class SourceViewModel extends ViewModel {
                 }
             });
         } else if (type == 0 || type == 1) {
-            OkGo.<String>get(sourceBean.getApi())
+            GetRequest<String> request = OkGo.<String>get(sourceBean.getApi())
                     .tag(sourceBean.getKey() + "_folder")
                     .params("ac", type == 0 ? "videolist" : "detail")
                     .params("t", id)
-                    .params("pg", 1)
-                    .execute(new AbsCallback<String>() {
-                        @Override
-                        public String convertResponse(okhttp3.Response response) throws Throwable {
-                            if (response.body() != null) return response.body().string();
-                            throw new IllegalStateException("网络请求错误");
-                        }
+                    .params("pg", pg)
+                    .params(extendParams);
+            if (!extendParams.isEmpty()) {
+                request.params("f", new JSONObject(extendParams).toString());
+            }
+            request.execute(new AbsCallback<String>() {
+                @Override
+                public String convertResponse(okhttp3.Response response) throws Throwable {
+                    if (response.body() != null) return response.body().string();
+                    throw new IllegalStateException("网络请求错误");
+                }
 
-                        @Override
-                        public void onSuccess(Response<String> response) {
-                            if (type == 0) xml(listResult, response.body(), sourceBean.getKey());
-                            else json(listResult, response.body(), sourceBean.getKey());
-                        }
+                @Override
+                public void onSuccess(Response<String> response) {
+                    if (type == 0) xml(listResult, response.body(), sourceBean.getKey());
+                    else json(listResult, response.body(), sourceBean.getKey());
+                }
 
-                        @Override
-                        public void onError(Response<String> response) {
-                            super.onError(response);
-                            listResult.postValue(null);
-                        }
-                    });
+                @Override
+                public void onError(Response<String> response) {
+                    super.onError(response);
+                    listResult.postValue(null);
+                }
+            });
         } else if (type == 4) {
             String extend = getFixUrl(sourceBean.getExt());
+            String ext;
+            try {
+                ext = Base64.encodeToString(
+                        new JSONObject(extendParams).toString().getBytes("UTF-8"),
+                        Base64.DEFAULT | Base64.NO_WRAP);
+            } catch (UnsupportedEncodingException e) {
+                ext = Base64.encodeToString("{}".getBytes(), Base64.DEFAULT | Base64.NO_WRAP);
+            }
             GetRequest<String> request = OkGo.<String>get(sourceBean.getApi())
                     .tag(sourceBean.getKey() + "_folder")
                     .params("ac", "detail")
                     .params("filter", "true")
                     .params("t", id)
-                    .params("pg", 1)
-                    .params("ext", Base64.encodeToString("{}".getBytes(), Base64.DEFAULT | Base64.NO_WRAP));
+                    .params("pg", pg)
+                    .params("ext", ext);
             if (!TextUtils.isEmpty(extend)) request.params("extend", extend);
             request.execute(new AbsCallback<String>() {
                 @Override

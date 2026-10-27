@@ -27,6 +27,10 @@ import xyz.doikki.videoplayer.player.VideoView;
 public class DanmuLoadController {
     public interface LoadCallback {
         void onFailed();
+
+        /** 解析完成后的实际条数，壳层用它弹“已加载 N 条弹幕”。 */
+        default void onLoaded(int count) {
+        }
     }
 
     private final MyVideoView videoView;
@@ -340,6 +344,8 @@ public class DanmuLoadController {
                         return;
                     }
                     danmuView.prepare(preparedParser, danmakuContext);
+                    LoadCallback loaded = loadCallback;
+                    if (loaded != null) loaded.onLoaded(danmuCount);
                     clearLoadCallback(seq);
                     danmuView.setVisibility(DanmuHelper.isOpen() ? View.VISIBLE : View.GONE);
                     startIfReady(seq);

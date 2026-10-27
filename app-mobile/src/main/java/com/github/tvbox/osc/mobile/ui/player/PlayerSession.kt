@@ -30,6 +30,11 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.MD5
 import com.github.tvbox.osc.util.PlayerHelper
 import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import master.flame.danmaku.ui.widget.DanmakuView
 import org.greenrobot.eventbus.EventBus
@@ -68,6 +73,9 @@ class PlayerSession(context: Context) {
 
     /** WS 实时弹幕（PeekPro T4WsDanmakuService）：弹幕地址为 ws:// 时起连接，逐条推入弹幕层 */
     private var wsDanmaku: WsDanmakuService? = null
+
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var autoMatchKey: String? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -330,8 +338,15 @@ class PlayerSession(context: Context) {
                 // 接口推送的弹幕加载失败（空结果/0 条）→ 回退内置弹幕库自动匹配（TV 端同款）
                 if (this@PlayerSession.request === captured) autoMatchDanmaku(captured, fromFallback = true)
             },
+            onLoaded = { count ->
+                if (request.danmaku.isNotBlank() && this@PlayerSession.request === captured) {
+                    showLoadedToast(count, autoLoad = true)
+                }
+            },
         )
         autoMatchDanmaku(request)
+        // 起播后补发 node 源挂起的弹幕推送（推送早于播放器就绪时留在服务端）
+        com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
         danmakuOn = DanmuHelper.isOpen()
         introApplied = false
         outroStopped = false
@@ -355,6 +370,7 @@ class PlayerSession(context: Context) {
         title: String,
         episode: String,
         onFailed: (() -> Unit)? = null,
+        onLoaded: ((Int) -> Unit)? = null,
     ) {
         val shifted = applyDanmakuOffset(danmu)
         val controller = danmuController
@@ -369,7 +385,18 @@ class PlayerSession(context: Context) {
             return
         }
         wsDanmaku?.close()
-        controller.check(shifted, title, episode, onFailed?.let { DanmuLoadController.LoadCallback(it) })
+        val callback = if (onFailed != null || onLoaded != null) {
+            object : DanmuLoadController.LoadCallback {
+                override fun onFailed() {
+                    onFailed?.invoke()
+                }
+
+                override fun onLoaded(count: Int) {
+                    onLoaded?.invoke(count)
+                }
+            }
+        } else null
+        controller.check(shifted, title, episode, callback)
     }
 
     /** 起连 WS 实时弹幕；每条消息解码后立即推入弹幕层（PeekPro _pushWsDanmakuItem） */
@@ -681,15 +708,19 @@ class PlayerSession(context: Context) {
         })
     }
 
-    /** 选中一条搜索结果，拉下弹幕再挂上 */
+    /** 选中一条搜索结果，拉下弹幕再挂上（PeekPro 弹幕搜索面板同款文案） */
     fun useDanmaku(result: DanmuSearchResult) {
         DanmakuApi.loadSearchResult(result, object : DanmakuApi.SearchResultCallback {
             override fun onSuccess(danmu: String) {
                 request?.danmaku = danmu
-                loadDanmaku(danmu, title, "")
                 danmakuOn = true
                 DanmuHelper.setOpen(true)
-                notifyDanmaku(result.name)
+                loadDanmaku(
+                    danmu = danmu,
+                    title = title,
+                    episode = "",
+                    onLoaded = { count -> showLoadedToast(count) },
+                )
             }
 
             override fun onError(msg: String) {
@@ -701,17 +732,47 @@ class PlayerSession(context: Context) {
     /**
      * 弹幕搜索面板：直接喂一整段弹幕 XML。
      * 记下原文，弹幕时延改变时在 XML 层平移时间再重挂，不碰弹幕引擎。
+     * 装载前先开弹幕（PeekPro _ensureDanmakuEnabledBeforeLoad：关着弹幕直接 check 不解析）。
      */
-    fun loadDanmakuXml(xml: String, source: String) {
+    fun loadDanmakuXml(xml: String) {
         if (xml.isBlank()) {
             message = "未找到有效弹幕"
             return
         }
+        val danmakuWasOn = DanmuHelper.isOpen()
         request?.danmaku = xml
-        loadDanmaku(xml, title, "")
         danmakuOn = true
         DanmuHelper.setOpen(true)
-        notifyDanmaku(source)
+        if (!danmakuWasOn) Toast.makeText(appContext, "已自动开启弹幕", Toast.LENGTH_SHORT).show()
+        loadDanmaku(
+            danmu = xml,
+            title = title,
+            episode = "",
+            onLoaded = { count -> showLoadedToast(count) },
+        )
+    }
+
+    /**
+     * node 接口推来的弹幕地址（danmuPush）。播放器还没起播时返回 false，
+     * 让服务端保留挂起推送，等详情页起播后再补发。
+     * PeekPro _handleExternalDanmuPush 同款：存 t4DanmakuUrl、强制开弹幕、
+     * 先提示「正在加载弹幕...」，装载完成按条数提示「已自动加载 N 条弹幕」。
+     */
+    fun applyPushedDanmaku(url: String): Boolean {
+        if (url.isBlank()) return false
+        val request = this.request ?: return false
+        request.danmaku = url
+        Hawk.put("t4_danmaku_url", url)
+        danmakuOn = true
+        DanmuHelper.setOpen(true)
+        Toast.makeText(appContext, "正在加载弹幕...", Toast.LENGTH_SHORT).show()
+        loadDanmaku(
+            danmu = url,
+            title = title.substringBefore(" · ").trim(),
+            episode = title.substringAfter(" · ", "").trim(),
+            onLoaded = { count -> showLoadedToast(count, autoLoad = true) },
+        )
+        return true
     }
 
     /** 弹幕时延，毫秒；正值提前，负值延后 */
@@ -756,45 +817,91 @@ class PlayerSession(context: Context) {
     }
 
     /**
-     * 接口没带弹幕时，用弹幕接口按剧名+集数自动匹配（TV 端 searchDanmu 同款：
-     * 内置/自定义弹幕接口，episodes→anime 多级回退），匹配到就自动挂上。
+     * 接口没带弹幕时自动匹配：先走 node 源自带的 danmuSearchUrl（PeekPro 同款，
+     * 不受壳子自动匹配开关影响），没有再落到壳子的 LogVar 接口。
+     * 全部落空提示「未找到匹配的弹幕」（PeekPro _showAutoMatchToastOnce 同款去重）。
      */
     private fun autoMatchDanmaku(request: PlayRequest, fromFallback: Boolean = false) {
         if (!fromFallback && request.danmaku.isNotBlank()) return
-        if (!DanmakuApi.canSearch()) return
         val showName = request.title.substringBefore(" · ").trim()
         val episodeName = request.title.substringAfter(" · ", "").trim()
         if (showName.isBlank()) return
+        // 集名可能都叫“正片”，用播放地址区分每一集，切集才会重新匹配
+        val matchKey = request.url.ifBlank { request.title }
+        if (autoMatchKey == matchKey) return
+        autoMatchKey = matchKey
+        android.util.Log.i("DanmakuAuto", "start title=${request.title} url=${request.url}")
         val captured = request
-        DanmakuApi.search(showName, episodeName, object : DanmakuApi.SearchCallback {
+        val nodeSearch = com.github.tvbox.osc.mobile.node.NodeJsSpiderService.danmuSearchUrl()
+        android.util.Log.i("DanmakuAuto", "node danmuSearchUrl=$nodeSearch")
+        if (!nodeSearch.isNullOrBlank()) {
+            ioScope.launch {
+                val match = runCatching { NodeDanmakuApi.match(showName, episodeName) }.getOrNull()
+                android.util.Log.i("DanmakuAuto", "node match=${match?.label ?: "null"}")
+                if (match != null) {
+                    main.post {
+                        if (this@PlayerSession.request === captured) useAutoMatchedDanmaku(match.xml)
+                    }
+                    return@launch
+                }
+                main.post { if (this@PlayerSession.request === captured) autoMatchShellDanmaku(captured, matchKey) }
+            }
+            return
+        }
+        autoMatchShellDanmaku(captured, matchKey)
+    }
+
+    private fun autoMatchShellDanmaku(captured: PlayRequest, matchKey: String) {
+        if (!DanmakuApi.canSearch()) return
+        val showName = captured.title.substringBefore(" · ").trim()
+        DanmakuApi.search(showName, captured.title.substringAfter(" · ", "").trim(), object : DanmakuApi.SearchCallback {
             override fun onFound(url: String) {
                 // 还在播这一集才挂，防止快速切集后旧匹配回来
-                if (request !== captured || this@PlayerSession.request !== captured) return
-                useAutoMatchedDanmaku(url, "自动匹配")
+                if (this@PlayerSession.request !== captured) return
+                useAutoMatchedDanmaku(url)
             }
 
-            override fun onNotFound() = Unit
+            override fun onNotFound() = showAutoMatchToastOnce(matchKey, "未找到匹配的弹幕")
         })
     }
 
     /** 自动匹配到的弹幕（http 地址、xml 或 ws:// 均可，loadDanmaku 统一分流） */
-    fun useAutoMatchedDanmaku(danmu: String, source: String) {
+    fun useAutoMatchedDanmaku(danmu: String) {
         if (danmu.isBlank()) return
         request?.danmaku = danmu
-        loadDanmaku(danmu, title, "")
         danmakuOn = true
         DanmuHelper.setOpen(true)
-        notifyDanmaku(source)
+        loadDanmaku(
+            danmu = danmu,
+            title = title,
+            episode = "",
+            onFailed = { showAutoMatchToastOnce(autoMatchKey, "未找到有效弹幕") },
+            onLoaded = { count -> showLoadedToast(count) },
+        )
     }
 
-    /** 弹幕加载成功提示：系统 Toast（原来自定义 pill 挡画面） */
-    fun notifyDanmaku(source: String) {
-        main.postDelayed({
-            val count = danmuController?.lastDanmakuCount ?: 0
-            if (count <= 0) return@postDelayed
-            val text = if (source.isBlank()) "解析到 $count 条弹幕" else "通过 $source · 解析到 $count 条弹幕"
-            Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
-        }, 600)
+    /** 自动匹配提示去重（PeekPro _showAutoMatchToastOnce：同一集同一文案只弹一次） */
+    private var lastAutoMatchToastKey: String? = null
+
+    private fun showAutoMatchToastOnce(key: String?, message: String) {
+        val text = message.trim()
+        if (text.isEmpty()) return
+        val toastKey = "$key::$text"
+        if (lastAutoMatchToastKey == toastKey) return
+        lastAutoMatchToastKey = toastKey
+        android.util.Log.i("DanmakuToast", text)
+        Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * 弹幕加载成功提示（PeekPro 文案）：地址加载「已自动加载」，
+     * 自动匹配/搜索选中「已加载」；0 条不提示。
+     */
+    private fun showLoadedToast(count: Int, autoLoad: Boolean = false) {
+        if (count <= 0) return
+        val text = if (autoLoad) "已自动加载 $count 条弹幕" else "已加载 $count 条弹幕"
+        android.util.Log.i("DanmakuToast", text)
+        Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
     }
 
     fun clearMessage() {
@@ -819,6 +926,7 @@ class PlayerSession(context: Context) {
     fun release() {
         backgroundPlayback = false
         BackgroundPlaybackService.disable(appContext, this)
+        ioScope.cancel()
         wsDanmaku?.close()
         wsDanmaku = null
         EventBus.getDefault().unregister(this)

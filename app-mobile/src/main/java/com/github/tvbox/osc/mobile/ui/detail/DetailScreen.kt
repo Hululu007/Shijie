@@ -172,6 +172,7 @@ fun DetailScreen(
     onOpenTmdbDetail: (Int, Boolean, com.github.tvbox.osc.mobile.ui.tmdb.TmdbVodRef?) -> Unit = { _, _, _ -> },
     onOpenPersonSheet: (Int, String?) -> Unit = { _, _ -> },
     onOpenTmdbPlot: (Int, Boolean, String) -> Unit = { _, _, _ -> },
+    onOpenVodLink: (VodLinkSpan) -> Unit = {},
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
     onHistoryProgress: (Long, Long) -> Unit = { _, _ -> },
@@ -214,6 +215,20 @@ fun DetailScreen(
     var forceOrientation by remember { mutableIntStateOf(0) }
 
     val session = remember(context) { PlayerSession(context) }
+    // node 源的 danmuPush：详情页负责接手，播放器没起播时先留在服务端挂起
+    LaunchedEffect(showKey) {
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                com.github.tvbox.osc.mobile.node.NodeUiEvents.danmuPushes.collect { url ->
+                    if (session.applyPushedDanmaku(url)) {
+                        com.github.tvbox.osc.mobile.node.NodeJsSpiderService.acknowledgeDanmuPush(url)
+                    }
+                }
+            }
+            kotlinx.coroutines.yield()
+            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+        }
+    }
     // 追更进度同步（PeekPro _saveZhuijuFollowProgress）：已追更的剧把播放进度写进追更条目，周历里能接着看
     val lastZhuijuSync = remember { java.util.concurrent.atomic.AtomicLong(0) }
     session.onHistoryProgress = { position, duration ->
@@ -253,7 +268,10 @@ fun DetailScreen(
         }
     }
     LaunchedEffect(state.inlinePlay) {
-        state.inlinePlay?.let { session.play(it) }
+        state.inlinePlay?.let {
+            session.play(it)
+            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+        }
     }
     // 换剧（不同 sourceKey/id 的详情页）：立刻停掉上一部的播放与弹幕，
     // 避免新剧起播前 16:9 区域还在放旧剧
@@ -409,6 +427,7 @@ fun DetailScreen(
                             onToggleEpisodeLayout = onToggleEpisodeLayout,
                             onToggleSummary = onToggleSummary,
                             onShowPoster = { posterOpen = true },
+                            onOpenLink = onOpenVodLink,
                         )
 
                         plotTabIndex -> state.tmdb?.let { tmdb ->
@@ -542,6 +561,7 @@ fun DetailScreen(
                 info = it,
                 loading = state.detailLoading,
                 onDismiss = onToggleSummary,
+                onOpenLink = onOpenVodLink,
                 maxPanelHeight = if (fullscreen) null
                 else config.screenHeightDp.dp - playerBottom - navBottom,
             )
@@ -624,6 +644,7 @@ private fun IntroTab(
     onToggleEpisodeLayout: () -> Unit,
     onToggleSummary: () -> Unit,
     onShowPoster: () -> Unit,
+    onOpenLink: (VodLinkSpan) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -652,6 +673,7 @@ private fun IntroTab(
                             loading = state.detailLoading,
                             onToggle = onToggleSummary,
                             onShowPoster = onShowPoster,
+                            onOpenLink = onOpenLink,
                             // PeekPro 沉浸分支边距 LTRB(8,6,8,4)；普通模式保持卡片边距
                             modifier = if (immersive) Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp)
                             else Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
@@ -1221,6 +1243,7 @@ private fun IntroCard(
     loading: Boolean,
     onToggle: () -> Unit,
     onShowPoster: () -> Unit,
+    onOpenLink: (VodLinkSpan) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1309,7 +1332,7 @@ private fun IntroCard(
                         )
                     }
                 } else {
-                    Text(
+                    VodLinkText(
                         text = summaryW.joinToString("\n"),
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
@@ -1317,6 +1340,7 @@ private fun IntroCard(
                         color = wallpaper.secondaryTextColor(),
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
+                        onOpenLink = onOpenLink,
                     )
                 }
             }
@@ -1475,7 +1499,7 @@ private fun IntroCard(
                         )
                     }
                 } else {
-                    Text(
+                    VodLinkText(
                         text = summary.joinToString("\n"),
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
@@ -1490,6 +1514,7 @@ private fun IntroCard(
                             )
                         } else androidx.compose.ui.text.TextStyle.Default,
                         overflow = TextOverflow.Ellipsis,
+                        onOpenLink = onOpenLink,
                     )
                 }
             }
@@ -1505,6 +1530,7 @@ private fun IntroDetailSheet(
     info: DetailInfo,
     loading: Boolean,
     onDismiss: () -> Unit,
+    onOpenLink: (VodLinkSpan) -> Unit = {},
     maxPanelHeight: Dp? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1544,7 +1570,13 @@ private fun IntroDetailSheet(
                 )
                 sections.filter { it.second.isNotBlank() }.forEach { (title, content) ->
                     Text("$title：", fontSize = 16.sp, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
-                    Text(stripHtml(content), fontSize = 14.sp, lineHeight = 21.sp, color = scheme.onSurfaceVariant)
+                    VodLinkText(
+                        text = stripHtml(content),
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                        color = scheme.onSurfaceVariant,
+                        onOpenLink = onOpenLink,
+                    )
                 }
             }
         }

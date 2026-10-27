@@ -12,7 +12,6 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import com.google.gson.JsonParser
 import com.orhanobut.hawk.Hawk
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -208,29 +207,6 @@ class HomeViewModel : ViewModel() {
 
     fun clearActionMessage() {
         _actionMessage.value = null
-    }
-
-    /**
-     * 站源条目带 action 时点击不进详情，交给 spider 处理
-     * （TV 端 GridFragment/UserFragment 同款协议）。
-     * spider 返回的 msg 有值时 Toast 并回第 1 页重拉当前分类。
-     */
-    fun performAction(item: VodItem) {
-        val action = item.action ?: return
-        android.util.Log.i("MobileVodClick", "dispatch=action source=${item.sourceKey} id=${item.id} name=${item.name} tag=${item.tag} action=$action")
-        viewModelScope.launch {
-            val result = async(start = CoroutineStart.UNDISPATCHED) { source.actionResult.awaitNext() }
-            source.action(item.sourceKey, action)
-            val msg = result.await()?.optString("msg").orEmpty()
-            if (msg.isBlank()) return@launch
-            _actionMessage.value = msg
-            // 精选（推荐流）不重拉，与 TV 端 UserFragment 只 Toast 一致
-            val typeId = _state.value.selectedTypeId
-            if (typeId.isEmpty() || typeId == RECOMMEND_TYPE_ID) return@launch
-            val sortData = sortDataList.firstOrNull { it.id == typeId }
-            categoryCache.remove(cacheKeyOf(typeId, selectedFiltersOf(sortData)))
-            loadCategory(typeId, refresh = true)
-        }
     }
 
     fun loadMore() {
