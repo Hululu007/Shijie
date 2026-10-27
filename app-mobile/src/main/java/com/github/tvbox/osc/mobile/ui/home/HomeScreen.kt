@@ -288,15 +288,16 @@ private fun HomeBody(
                     }
 
                     else -> {
-                        // 站源在接口里声明了 style（rect/oval/list）时优先按它排版
-                        val forced = state.sourceStyle
+                        // 站源在接口里声明了 style（rect/oval/list）时按它排版；用户手动切过就听用户的
+                        val forced = state.sourceStyle.takeIf { !state.manualStyle }
                         val effectiveStyle = when {
                             forced == null -> state.displayStyle
                             forced.type.equals("list", true) -> ListDisplayStyle.List
                             else -> ListDisplayStyle.Grid
                         }
-                        val posterRatio = if (forced != null && forced.ratio > 0f) forced.ratio else POSTER_RATIO
-                        val oval = forced?.type.equals("oval", true)
+                        // 比例始终按源声明的走（手动切只换排版），条目自己带 style 时按条目
+                        val posterRatio = state.sourceStyle?.ratio?.takeIf { it > 0f } ?: POSTER_RATIO
+                        val oval = state.sourceStyle?.type.equals("oval", true)
                         key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
                             val gridState = rememberLazyGridState()
                             val listState = rememberLazyListState()
@@ -429,7 +430,13 @@ private fun PosterGrid(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
-            PosterCard(item, ratio = ratio, oval = oval, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
+            PosterCard(
+                item,
+                ratio = item.style?.ratio?.takeIf { it > 0f } ?: ratio,
+                oval = if (item.style != null) item.style.type.equals("oval", true) else oval,
+                onClick = { onItemTap(item) },
+                onLongClick = { onItemLongPress(item) },
+            )
         }
         if (state.loadingMore) {
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }

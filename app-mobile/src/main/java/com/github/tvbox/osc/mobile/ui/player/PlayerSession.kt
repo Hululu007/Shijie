@@ -76,6 +76,8 @@ class PlayerSession(context: Context) {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var autoMatchKey: String? = null
+    /** 预置画面：prepared 后立刻暂停，停在首帧 */
+    private var pauseOnPrepared = false
 
     private val main = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -272,6 +274,8 @@ class PlayerSession(context: Context) {
                     VideoView.STATE_PLAYBACK_COMPLETED ->
                         if (repeat == RepeatMode.One) videoView.replay(true) else onCompleted?.invoke()
                 }
+                // 预置画面：doikki 的 pause 只有真在播时才吃，没吃住就等下一次
+                if (pauseOnPrepared && videoView.isPlaying) finishPrime()
                 // TV 端同款：每次状态变化都推进一次弹幕加载。check() 若发生在起播前
                 // （切集/搜索/自动匹配都是），pendingPrepare 要等到真正播放才开始，
                 // 这里不补刀的话弹幕永远出不来
@@ -290,6 +294,7 @@ class PlayerSession(context: Context) {
     fun play(request: PlayRequest) {
         val previous = this.request
         this.request = request
+        pauseOnPrepared = !request.autoplay
         title = request.title
         message = ""
         // 切画质（PeekPro _playWithNewQuality）：同集只换地址，起播前记住进度，
@@ -328,6 +333,10 @@ class PlayerSession(context: Context) {
         videoView.setProgressKey(MD5.string2MD5(request.url))
         videoView.setUrl(request.url, request.headers)
         videoView.start()
+        // 只预置画面：静音起播再暂停，避免抓首帧时出声
+        if (pauseOnPrepared) videoView.setMute(true)
+        // 只预置画面：缓冲期 pause 会被忽略，按拍轮询到真压住为止（最多约 5 秒）
+        if (pauseOnPrepared) primePause(0)
         // spider 的 wexautodanmu 匹配依赖 title/episode 上下文（TV 端传 mVodInfo.name + series.name），
         // 必须分开传，episode 传空会导致接口匹配拿不到剧名集数而返回空
         loadDanmaku(
@@ -399,6 +408,28 @@ class PlayerSession(context: Context) {
         controller.check(shifted, title, episode, callback)
     }
 
+    /** 预置画面：播起来再压住，停在首帧；seek 一拍确保解码器出过一帧 */
+    private fun finishPrime() {
+        videoView.pause()
+        if (videoView.isPlaying) return
+        pauseOnPrepared = false
+        videoView.seekTo(videoView.currentPosition.coerceAtLeast(1L))
+    }
+
+    /** 预置画面：反复试到真的暂停住（缓冲期 pause 会被 doikki 忽略） */
+    private fun primePause(attempt: Int) {
+        if (!pauseOnPrepared) return
+        if (attempt > 40) {
+            pauseOnPrepared = false
+            return
+        }
+        main.postDelayed({
+            if (!pauseOnPrepared) return@postDelayed
+            if (videoView.isPlaying) finishPrime()
+            if (pauseOnPrepared) primePause(attempt + 1)
+        }, 300)
+    }
+
     /** 起连 WS 实时弹幕；每条消息解码后立即推入弹幕层（PeekPro _pushWsDanmakuItem） */
     private fun connectWsDanmaku(url: String) {
         val context = appContext
@@ -416,13 +447,18 @@ class PlayerSession(context: Context) {
     }
 
     fun togglePlay() {
+        pauseOnPrepared = false
+        videoView.setMute(muted)
         if (videoView.isPlaying) videoView.pause() else videoView.start()    }
 
     fun play() {
+        pauseOnPrepared = false
+        videoView.setMute(muted)
         if (!videoView.isPlaying) videoView.start()
     }
 
     fun pause() {
+        pauseOnPrepared = false
         if (videoView.isPlaying) videoView.pause()
     }
 

@@ -10,6 +10,28 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.google.gson.JsonParser
 
+/** 按域名补 Referer：豆瓣、腾讯、优酷这些图源都有防盗链（PeekPro T4ImageLoader._getAutoReferer） */
+private fun autoReferer(url: String): String? {
+    val lower = url.lowercase()
+    return when {
+        lower.contains("doubanio.com") || lower.contains("douban.com") -> "https://movie.douban.com/"
+        lower.contains("qpic.cn") || lower.contains("v.qq.com") -> "https://v.qq.com/"
+        lower.contains("ykimg.com") || lower.contains("youku.com") -> "https://www.youku.com/"
+        lower.contains("iqiyipic.com") || lower.contains("iqiyi.com") -> "https://www.iqiyi.com/"
+        lower.contains("mgtv.com") || lower.contains("hunantv.com") -> "https://www.mgtv.com/"
+        lower.contains("sohucs.com") || lower.contains("sohu.com") -> "https://tv.sohu.com/"
+        lower.contains("sinaimg.cn") || lower.contains("weibo.com") -> "https://weibo.com/"
+        lower.contains("126.net") || lower.contains("163.com") -> "https://music.163.com/"
+        lower.contains("hdslb.com") || lower.contains("bilibili.com") -> "https://www.bilibili.com/"
+        lower.contains("tmdb.org") || lower.contains("themoviedb.org") -> "https://www.themoviedb.org/"
+        else -> runCatching {
+            val uri = Uri.parse(url)
+            val host = uri.host
+            if (host.isNullOrEmpty()) null else "${uri.scheme ?: "http"}://$host/"
+        }.getOrNull()
+    }
+}
+
 /** 解析 TVBox 图片地址，规则同 core 的 ImgUtil.getUrl */
 private fun parse(raw: String): Pair<String, NetworkHeaders?> {
     if (raw.startsWith("data:")) return raw to null
@@ -18,6 +40,7 @@ private fun parse(raw: String): Pair<String, NetworkHeaders?> {
 
     val builder = NetworkHeaders.Builder()
     var hasHeader = false
+    var hasReferer = false
 
     raw.substringAfter("@Headers=", "")
         .takeIf { it.isNotEmpty() }
@@ -29,6 +52,7 @@ private fun parse(raw: String): Pair<String, NetworkHeaders?> {
                 ?.forEach { (k, v) ->
                     builder.set(k, v.asString)
                     hasHeader = true
+                    if (k.equals("Referer", ignoreCase = true)) hasReferer = true
                 }
         }
 
@@ -37,7 +61,12 @@ private fun parse(raw: String): Pair<String, NetworkHeaders?> {
 
     valueOf("Cookie")?.let { builder.set("Cookie", it); hasHeader = true }
     valueOf("User-Agent")?.let { builder.set("User-Agent", it); hasHeader = true }
-    valueOf("Referer")?.let { builder.set("Referer", it); hasHeader = true }
+    valueOf("Referer")?.let { builder.set("Referer", it); hasHeader = true; hasReferer = true }
+
+    // 地址没带 Referer 时按域名补一个，防盗链的图才拉得到
+    if (!hasReferer) {
+        autoReferer(url)?.let { builder.set("Referer", it); hasHeader = true }
+    }
 
     return url to if (hasHeader) builder.build() else null
 }

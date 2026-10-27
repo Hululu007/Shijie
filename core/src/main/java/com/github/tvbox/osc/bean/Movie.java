@@ -68,6 +68,8 @@ public class Movie implements Serializable {
         public String action;
         /** 结构化图文详情原文（vod_content_json） */
         public String contentJson;
+        /** 列表项自带的展示风格，形如 {"type":"rect","ratio":1.33} 或 list */
+        public String style;
 
         @XStreamAlias("dl")
         public static class UrlBean implements Serializable {

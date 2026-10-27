@@ -738,6 +738,7 @@ fun MobileRoot() {
                     onSelectQuality = detailVm::selectQuality,
                     onSelectEpisode = detailVm::selectEpisode,
                     onPlay = detailVm::play,
+                    onPrimeEpisode = { index -> detailVm.play(index, autoplay = false) },
                     onToggleReversed = detailVm::toggleReversed,
                     onToggleEpisodeLayout = detailVm::toggleEpisodeLayout,
                     onToggleSummary = detailVm::toggleSummary,

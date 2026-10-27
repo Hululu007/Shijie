@@ -31,7 +31,7 @@ class HomeViewModel : ViewModel() {
     private var source = SourceViewModel()
     private var loadedApiUrl = ""
 
-    private val _state = MutableStateFlow(HomeUiState(displayStyle = styleOf()))
+    private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     /** spider 扩展动作的提示，对应 TV 端 actionResult 里的 msg，界面负责 Toast 后清掉 */
@@ -39,6 +39,8 @@ class HomeViewModel : ViewModel() {
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     private var sortDataList: List<MovieSort.SortData> = emptyList()
+    /** 接口配置里给站源声明的样式；没有时用首页条目自带的 style 兜底 */
+    private var declaredStyle: VodStyle? = null
     private var recommend: List<Movie.Video> = emptyList()
 
     /** 换源或换分类时自增，用来丢掉过期响应 */
@@ -158,9 +160,11 @@ class HomeViewModel : ViewModel() {
         setDisplayStyle(next)
     }
 
+    /** 手动切样式只记到当前站源身上，换源回各自上次的选择 */
     fun setDisplayStyle(style: ListDisplayStyle) {
-        _state.update { it.copy(displayStyle = style) }
-        Hawk.put(displayStyleKey(), style.key)
+        _state.update { it.copy(displayStyle = style, manualStyle = true) }
+        val key = _state.value.sourceKey
+        Hawk.put(displayStyleKey(key), style.key)
     }
 
     /** 下拉刷新：丢掉当前分类的缓存再拉第一页 */
@@ -234,6 +238,7 @@ class HomeViewModel : ViewModel() {
         }
 
         sortDataList = emptyList()
+        declaredStyle = parseSourceStyle(bean.style)
         folderStack.clear()
         folderTypeId = null
         recommend = emptyList()
@@ -247,6 +252,8 @@ class HomeViewModel : ViewModel() {
                 sourceName = bean.name,
                 apiLogo = ApiConfig.get().logo.orEmpty(),
                 sourceStyle = parseSourceStyle(bean.style),
+                displayStyle = styleOf(bean.key),
+                manualStyle = manualStyleOf(bean.key),
                 classes = emptyList(),
                 selectedTypeId = "",
                 canGoBack = false,
@@ -309,7 +316,13 @@ class HomeViewModel : ViewModel() {
             _state.update {
                 it.copy(
                     listPhase = if (recommend.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
-                    items = recommend.map(::toVodItem),
+                    items = recommend.map(::toVodItem).also { mapped ->
+                        if (declaredStyle == null) {
+                            mapped.firstOrNull { it.style != null }?.style?.let { style ->
+                                _state.update { s -> s.copy(sourceStyle = style) }
+                            }
+                        }
+                    },
                     page = 1,
                     pageCount = 1,
                 )
@@ -362,10 +375,17 @@ class HomeViewModel : ViewModel() {
         if (refresh && filters.isEmpty()) categoryCache[cacheKey] = feed
 
         if (refresh) {
+            val mapped = feed.videos.map(::toVodItem)
+            // 站源自己没声明样式时，用条目自带的 style 当列表风格（node 源常见）
+            if (declaredStyle == null) {
+                mapped.firstOrNull { it.style != null }?.style?.let { style ->
+                    _state.update { s -> s.copy(sourceStyle = style) }
+                }
+            }
             _state.update {
                 it.copy(
                     listPhase = if (feed.videos.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
-                    items = feed.videos.map(::toVodItem),
+                    items = mapped,
                     page = feed.page,
                     pageCount = maxOf(feed.pageCount, 1),
                 )
@@ -494,13 +514,17 @@ class HomeViewModel : ViewModel() {
             sourceKey = video.sourceKey.orEmpty().ifEmpty { _state.value.sourceKey },
             tag = video.tag.orEmpty(),
             action = video.action,
+            style = parseSourceStyle(video.style),
         )
     }
 
     private fun showFiltersKey(sourceKey: String) = "t4ProShowFilters_$sourceKey"
 
-    private fun displayStyleKey() = "t4ProDisplayStyle"
-    private fun styleOf(): ListDisplayStyle = ListDisplayStyle.of(Hawk.get(displayStyleKey(), "grid"))
+    private fun displayStyleKey(sourceKey: String) = "t4ProDisplayStyle_" + sourceKey
+    private fun styleOf(sourceKey: String): ListDisplayStyle =
+        ListDisplayStyle.of(Hawk.get(displayStyleKey(sourceKey), "grid"))
+    /** 该站源有没有手动切过样式（没切过就让源声明的 style 生效） */
+    private fun manualStyleOf(sourceKey: String): Boolean = Hawk.contains(displayStyleKey(sourceKey))
 
     /** 站源声明可能是 {"type":"rect","ratio":1.33} 也可能直接是 "list" */
     private fun parseSourceStyle(raw: String?): VodStyle? {

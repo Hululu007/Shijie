@@ -106,6 +106,8 @@ public class AbsJson implements Serializable {
         public String vod_year; //: "2021"
         public String action;
         /** 结构化图文详情（blocks 数组），对象或 JSON 字符串两种写法都有源在用 */
+        /** 列表项自带的展示风格（对象或字符串） */
+        public Object style;
         public Object vod_content_json;
         public Object vodContentJson;
         public Object vod_article;
@@ -154,7 +156,19 @@ public class AbsJson implements Serializable {
             video.urlBean = urlBean;
             video.des = vod_content;// <![CDATA[权来]
             video.contentJson = articleJson();
+            video.style = rawText(style);
             return video;
+        }
+
+        /** 对象/字符串统一转成 JSON 文本 */
+        private String rawText(Object raw) {
+            if (raw == null) return "";
+            if (raw instanceof String) return ((String) raw).trim();
+            try {
+                return new com.google.gson.Gson().toJson(raw);
+            } catch (Throwable th) {
+                return "";
+            }
         }
 
         /** 图文详情原文；对象写法统一转成 JSON 文本，交给上层解析 */

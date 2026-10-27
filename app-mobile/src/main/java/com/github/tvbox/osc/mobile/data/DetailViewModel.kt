@@ -328,8 +328,8 @@ class DetailViewModel : ViewModel() {
                 checkFavorite()
                 _openingItem.value = null
                 onReady?.invoke()
-                // 进页面直接放第一集
-                play(_state.value.episodeIndex)
+                // 进页面直接放第一集；图文详情不自动起播，正文视频由文章页预置首帧
+                if (_state.value.info?.article == null) play(_state.value.episodeIndex)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -508,7 +508,7 @@ class DetailViewModel : ViewModel() {
 
 
     /** 解析某一集的播放地址；parse=1 需要网页解析，这里先不接 */
-    fun play(episodeIndex: Int) {
+    fun play(episodeIndex: Int, autoplay: Boolean = true) {
         val current = _state.value
         val sourceInfo = current.info ?: return
         val playSource = current.currentSource ?: return
@@ -552,6 +552,7 @@ class DetailViewModel : ViewModel() {
                             result.optJSONObject("extra")?.optString("danmaku").orEmpty()
                         },
                         subtitle = subtitleUrl(result),
+                        autoplay = autoplay,
                     ),
                 )
             }

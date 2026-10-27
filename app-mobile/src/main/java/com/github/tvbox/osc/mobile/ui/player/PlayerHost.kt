@@ -174,6 +174,8 @@ fun PlayerHost(
     hasNext: Boolean,
     onPlay: () -> Unit,
     onBack: () -> Unit,
+    /** 半屏顶栏是否带返回箭头（图文正文视频块内嵌时不带，避免误关详情页） */
+    showInlineBack: Boolean = true,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -361,6 +363,7 @@ fun PlayerHost(
                         title = title,
                         meta = meta,
                         onBack = onBack,
+                        showBack = showInlineBack,
                         onPrev = onPrev,
                         onNext = onNext,
                         hasPrev = hasPrev,
@@ -534,6 +537,7 @@ private fun InlineChrome(
     title: String,
     meta: String,
     onBack: () -> Unit,
+    showBack: Boolean = true,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     hasPrev: Boolean,
@@ -554,14 +558,16 @@ private fun InlineChrome(
                 .padding(start = 14.dp, end = 14.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ShadowIcon(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                label = "返回",
-                size = 36.dp,
-                iconSize = 20.dp,
-                onClick = onBack,
-            )
-            Spacer(Modifier.width(10.dp))
+            if (showBack) {
+                ShadowIcon(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    label = "返回",
+                    size = 36.dp,
+                    iconSize = 20.dp,
+                    onClick = onBack,
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,

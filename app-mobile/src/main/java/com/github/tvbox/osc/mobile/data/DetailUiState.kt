@@ -39,6 +39,8 @@ data class DetailArticleBlock(
     val level: Int? = null,
     val play: String = "",
     val source: String = "",
+    /** 正文视频自带的请求头（源里不一定有这条集，直接播原始地址时需要） */
+    val headers: Map<String, String> = emptyMap(),
 ) {
     /** 块里要播的地址：play 优先，其次 url */
     val mediaUrl: String get() = play.ifEmpty { url }
@@ -79,10 +81,22 @@ data class DetailArticle(
                         level = level,
                         play = item.optString("play").ifEmpty { item.optString("play_url") },
                         source = item.optString("source"),
+                        headers = headersOf(item.optJSONObject("headers")),
                     )
                 }
                 if (blocks.isEmpty()) null else DetailArticle(json.optString("title"), blocks)
             }.getOrNull()
+        }
+
+        private fun headersOf(json: org.json.JSONObject?): Map<String, String> {
+            if (json == null) return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                out[key] = json.optString(key)
+            }
+            return out
         }
     }
 }
@@ -96,6 +110,8 @@ data class PlayRequest(
     var danmaku: String = "",
     /** 外挂字幕地址 */
     var subtitle: String = "",
+    /** false = 只预置画面（停在首帧）不自动播；图文正文视频同 PeekPro autoplay:false */
+    val autoplay: Boolean = true,
 )
 
 /** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */

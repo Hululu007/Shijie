@@ -4,7 +4,10 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -162,6 +165,8 @@ fun DetailScreen(
     onSelectQuality: (Int) -> Unit = {},
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
+    /** 只预置画面不自动播（图文正文视频首帧） */
+    onPrimeEpisode: (Int) -> Unit = {},
     onToggleReversed: () -> Unit,
     onToggleEpisodeLayout: () -> Unit,
     onToggleSummary: () -> Unit,
@@ -314,7 +319,10 @@ fun DetailScreen(
             if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
-    BackHandler(enabled = fullscreen) { fullscreen = false }
+    // 返回键由详情页自己收口：全屏先退全屏，再按一次才关详情（否则会被外层直接关页）
+    BackHandler(enabled = true) {
+        if (fullscreen) fullscreen = false else onBack()
+    }
 
     LaunchedEffect(state.message) {
         if (state.message.isNotBlank()) {
@@ -336,10 +344,13 @@ fun DetailScreen(
     // 结构化图文详情（PeekPro _buildArticleDetailPage）：整页换成标题+内容块，不铺播放器
     val article = state.info?.article?.takeIf { it.isNotEmpty }
     var articleImage by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // 图文里选中的视频块：那块原地播（全程只有一个播放器实例，浮层按块的位置摆过去）
+    var articleVideoKey by remember { mutableStateOf<String?>(null) }
+    val articleVideoRects = remember { androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
 
-    fun playArticleVideo(block: com.github.tvbox.osc.mobile.data.DetailArticleBlock) {
+    fun playArticleVideo(block: com.github.tvbox.osc.mobile.data.DetailArticleBlock, autoplay: Boolean = true): Boolean {
         val target = block.mediaUrl
-        if (target.isBlank()) return
+        if (target.isBlank()) return false
         fun findIndex(requireSource: Boolean): Int {
             state.sources.forEachIndexed { index, source ->
                 if (requireSource && block.source.isNotEmpty() && source.flag != block.source) return@forEachIndexed
@@ -351,13 +362,35 @@ fun DetailScreen(
         val episodeIndex = state.sources.getOrNull(sourceIndex)
             ?.episodes?.indexOfFirst { it.url == target } ?: -1
         if (sourceIndex < 0 || episodeIndex < 0) {
-            Toast.makeText(context, "正文视频暂不可播放", Toast.LENGTH_SHORT).show()
-            return
+            // 源里没有这条集就按块自带的地址和请求头直接播
+            if (block.headers.isEmpty() && target.isEmpty()) {
+                if (autoplay) Toast.makeText(context, "正文视频暂不可播放", Toast.LENGTH_SHORT).show()
+                return false
+            }
+            session.play(
+                com.github.tvbox.osc.mobile.data.PlayRequest(
+                    title = block.title.ifBlank { state.info?.name.orEmpty() },
+                    url = target,
+                    headers = block.headers,
+                    autoplay = autoplay,
+                ),
+            )
+            articleVideoKey = com.github.tvbox.osc.mobile.ui.detail.articleVideoKey(block)
+            return true
         }
         onSelectSource(sourceIndex)
-        onPlay(episodeIndex)
-        fullscreen = true
+        if (autoplay) onPlay(episodeIndex) else onPrimeEpisode(episodeIndex)
+        articleVideoKey = com.github.tvbox.osc.mobile.ui.detail.articleVideoKey(block)
+        return true
     }
+
+    // 进图文页先把第一块正文视频预置成暂停画面（PeekPro _articleVideoPrimeScheduled：autoplay:false）
+    LaunchedEffect(article) {
+        if (article == null || articleVideoKey != null) return@LaunchedEffect
+        val first = article.blocks.firstOrNull { it.type == "video" && it.mediaUrl.isNotBlank() } ?: return@LaunchedEffect
+        playArticleVideo(first, autoplay = false)
+    }
+
 
     if (article != null && !pip) {
         Box(Modifier.fillMaxSize().background(scheme.background)) {
@@ -368,58 +401,70 @@ fun DetailScreen(
                 onOpenImage = { url, alt -> articleImage = url to alt },
                 onPlayVideo = { playArticleVideo(it) },
                 onOpenLink = onOpenVodLink,
+                activeVideoKey = articleVideoKey.takeIf { !fullscreen },
+                onVideoBounds = { key, rect -> articleVideoRects[key] = rect },
             )
         }
-        // 正文视频在本页临时覆盖播放器，退出全屏回到图文（PeekPro _playArticleVideo）
-        if (fullscreen) PlayerHost(
-            session = session,
-            fullscreen = true,
-            poster = state.info?.pic.orEmpty(),
-            resolving = state.resolving,
-            canPlay = state.currentSource?.episodes.orEmpty().isNotEmpty(),
-            sources = state.sources,
-            sourceIndex = state.sourceIndex,
-            episodes = state.visibleEpisodes,
-            episodeIndex = state.episodeIndex,
-            episodeName = state.currentEpisode?.name.orEmpty(),
-            title = state.info?.name.orEmpty(),
-            meta = "",
-            hasPrev = state.visibleEpisodes.any { it.first < state.episodeIndex },
-            hasNext = state.visibleEpisodes.any { it.first > state.episodeIndex },
-            onPlay = { onPlay(state.episodeIndex.coerceAtLeast(0)) },
-            onBack = { session.pause(); fullscreen = false },
-            onPrev = {
-                val prev = state.visibleEpisodes.lastOrNull { it.first < state.episodeIndex }
-                if (prev != null) onPlay(prev.first)
-            },
-            onNext = {
-                val next = state.visibleEpisodes.firstOrNull { it.first > state.episodeIndex }
-                if (next != null) onPlay(next.first)
-            },
-            onToggleFullscreen = { session.pause(); fullscreen = false },
-            onToggleOrientation = {
-                val portrait = context.resources.configuration.orientation ==
-                    android.content.res.Configuration.ORIENTATION_PORTRAIT
-                forceOrientation = if (portrait) 1 else 2
-            },
-            onSelectSource = onSelectSource,
-            onSelectEpisode = { index -> onPlay(index) },
-            qualities = state.qualities,
-            qualityIndex = state.qualityIndex,
-            onSelectQuality = onSelectQuality,
-            onPipChanged = { pip = it },
-            sheet = playerSheet,
-            onOpenSheet = { playerSheet = it },
-            showKey = showKey,
-            tmdbLogoUrl = "",
-            tmdbTitle = "",
-            tmdbCast = emptyList(),
-            onOpenTmdbPerson = onOpenPersonSheet,
-            tmdbId = 0,
-            onOpenTmdbPlot = {},
-            episodeMeta = state.episodeMeta,
-            modifier = Modifier.fillMaxSize().zIndex(2f),
-        )
+        // 全文只存在这一个播放器实例：全屏时铺满，否则浮在选中块的位置上（换块只挪位置不重挂）
+        val rect = articleVideoKey?.let { articleVideoRects[it] }
+        val playerVisible = fullscreen || (articleVideoKey != null && rect != null)
+        if (playerVisible) {
+            val playerModifier = if (fullscreen || rect == null) {
+                Modifier.fillMaxSize().zIndex(3f)
+            } else {
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                with(density) {
+                    Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(rect.left.toInt(), rect.top.toInt()) }
+                        .size(rect.width.toDp(), rect.height.toDp())
+                        .zIndex(3f)
+                }
+            }
+            PlayerHost(
+                session = session,
+                fullscreen = fullscreen,
+                poster = state.info?.pic.orEmpty(),
+                resolving = state.resolving,
+                canPlay = state.currentSource?.episodes.orEmpty().isNotEmpty(),
+                sources = state.sources,
+                sourceIndex = state.sourceIndex,
+                episodes = state.visibleEpisodes,
+                episodeIndex = state.episodeIndex,
+                episodeName = state.currentEpisode?.name.orEmpty(),
+                title = state.info?.name.orEmpty(),
+                meta = "",
+                hasPrev = false,
+                hasNext = false,
+                onPlay = { onPlay(state.episodeIndex.coerceAtLeast(0)) },
+                onBack = if (fullscreen) ({ fullscreen = false }) else onBack,
+                showInlineBack = false,
+                onPrev = {},
+                onNext = {},
+                onToggleFullscreen = { fullscreen = !fullscreen },
+                onToggleOrientation = {
+                    val portrait = context.resources.configuration.orientation ==
+                        android.content.res.Configuration.ORIENTATION_PORTRAIT
+                    forceOrientation = if (portrait) 1 else 2
+                },
+                onSelectSource = onSelectSource,
+                onSelectEpisode = { index -> onPlay(index) },
+                qualities = state.qualities,
+                qualityIndex = state.qualityIndex,
+                onSelectQuality = onSelectQuality,
+                onPipChanged = { pip = it },
+                sheet = playerSheet,
+                onOpenSheet = { playerSheet = it },
+                showKey = showKey,
+                tmdbLogoUrl = "",
+                tmdbTitle = "",
+                tmdbCast = emptyList(),
+                onOpenTmdbPerson = onOpenPersonSheet,
+                tmdbId = 0,
+                onOpenTmdbPlot = {},
+                episodeMeta = state.episodeMeta,
+                modifier = playerModifier,
+            )
+        }
         articleImage?.let { (url, alt) ->
             ArticleImageViewer(url = url, alt = alt, onDismiss = { articleImage = null })
         }

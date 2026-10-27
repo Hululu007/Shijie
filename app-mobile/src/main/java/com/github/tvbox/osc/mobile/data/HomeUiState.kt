@@ -30,6 +30,8 @@ data class VodItem(
     val sourceKey: String,
     val tag: String,
     val action: String? = null,
+    /** 条目自带的展示风格（node 源会逐条给） */
+    val style: VodStyle? = null,
 ) {
     val isFolder: Boolean get() = tag == "folder"
     val isCategoryEntry: Boolean get() = tag == "folder" || tag == "cover"
@@ -53,6 +55,8 @@ data class HomeUiState(
     val selectedFilters: Map<String, String> = emptyMap(),
     val showFilters: Boolean = true,
     val displayStyle: ListDisplayStyle = ListDisplayStyle.Grid,
+    /** 用户手动切过样式：此时不再让站源声明的 style 压过去 */
+    val manualStyle: Boolean = false,
     val sourceStyle: VodStyle? = null,
     val items: List<VodItem> = emptyList(),
     val listPhase: LoadPhase = LoadPhase.Loading,

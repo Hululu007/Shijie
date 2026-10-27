@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +44,9 @@ import coil3.compose.rememberAsyncImagePainter
 import com.github.tvbox.osc.mobile.data.DetailArticle
 import com.github.tvbox.osc.mobile.data.DetailArticleBlock
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+
+/** 图文视频块定位键：源 + 播放地址（PeekPro _articleVideoKeyFor） */
+fun articleVideoKey(block: DetailArticleBlock): String = "${block.source}|${block.mediaUrl}"
 
 /**
  * 图文详情页（PeekPro _buildArticleDetailPage）：源返回 vod_content_json 时整页换成
@@ -55,6 +60,8 @@ fun ArticleDetailPage(
     onOpenImage: (String, String) -> Unit,
     onPlayVideo: (DetailArticleBlock) -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit = {},
+    activeVideoKey: String? = null,
+    onVideoBounds: (String, androidx.compose.ui.geometry.Rect) -> Unit = { _, _ -> },
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
@@ -99,9 +106,11 @@ fun ArticleDetailPage(
             article.blocks.forEach { block ->
                 ArticleBlockView(
                     block = block,
+                    active = block.type == "video" && activeVideoKey == articleVideoKey(block),
                     onOpenImage = onOpenImage,
                     onPlayVideo = onPlayVideo,
                     onOpenLink = onOpenLink,
+                    onVideoBounds = onVideoBounds,
                 )
             }
         }
@@ -111,9 +120,11 @@ fun ArticleDetailPage(
 @Composable
 private fun ArticleBlockView(
     block: DetailArticleBlock,
+    active: Boolean,
     onOpenImage: (String, String) -> Unit,
     onPlayVideo: (DetailArticleBlock) -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit,
+    onVideoBounds: (String, androidx.compose.ui.geometry.Rect) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     when (block.type) {
@@ -154,10 +165,12 @@ private fun ArticleBlockView(
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.Black)
-                    .clickable { onPlayVideo(block) },
+                    .then(if (active) Modifier else Modifier.clickable { onPlayVideo(block) })
+                    .onGloballyPositioned { coords -> onVideoBounds(articleVideoKey(block), coords.boundsInWindow()) },
             ) {
+                // 选中那块由浮层播放器盖住，其余块只留黑底 + 标题（Peek 的 _buildArticleVideoBlock）
                 val poster = block.poster.ifBlank { block.url }
-                if (poster.isNotBlank()) {
+                if (poster.isNotBlank() && poster != block.url) {
                     AsyncImage(
                         model = rememberPicModel(poster),
                         contentDescription = label,
@@ -166,7 +179,7 @@ private fun ArticleBlockView(
                     )
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
                 }
-                Box(
+                if (!active) Box(
                     Modifier
                         .align(Alignment.Center)
                         .size(52.dp)
