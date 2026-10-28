@@ -304,7 +304,7 @@ class PlayerSession(context: Context) {
         ) {
             resumePosition = videoView.currentPosition
         }
-        PlayerHelper.updateCfg(videoView, JSONObject(), engine)
+        PlayerHelper.updateCfg(videoView)
         // 本地代理和 spider 的弹幕自动匹配（wexautodanmu → /media）都从
         // App.getVodInfo() 读当前片名/集数，必须在起播前注入（TV 端 DetailActivity 同款）
         runCatching {
