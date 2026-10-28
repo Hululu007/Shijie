@@ -1,0 +1,15 @@
+Koreplay
+Copyright (C) 2026 劈卡
+
+本仓库中的移动端实现（app-mobile）、对 core 的修改、构建脚本与测试代码
+由上述版权人创作，以 GNU Affero General Public License v3.0 授权，全文见 LICENSE。
+
+本项目包含来自 TVBoxOS 的代码：
+  TVBoxOS  https://github.com/q215613905/TVBoxOS
+  版权归 jun 及各贡献者所有，以 GNU Affero General Public License v3.0 授权。
+
+PeekPro 为本项目作者的 Flutter 客户端，作为移动端的设计基准；
+其源码不在本仓库内，也不在本项目的授权范围内。
+
+第三方组件（IjkPlayer、ExoPlayer、doikki、Haze、Coil、QuickJS、Chaquopy、
+master.flame 弹幕库等）遵循各自原始许可，详见对应模块与依赖声明。
