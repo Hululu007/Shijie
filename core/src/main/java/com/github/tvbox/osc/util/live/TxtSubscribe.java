@@ -124,7 +124,7 @@ public class TxtSubscribe {
             JsonObject currentGroup = null;
             JsonObject pendingChannel = null;
             JsonObject pendingMeta = new JsonObject();
-            // #EXTM3U 头上的 catchup / UA 对整份列表生效，频道自己没写时兜底
+            // #EXTM3U 头上的 catchup / UA / 节目单地址对整份列表生效，频道自己没写时兜底
             JsonObject globalMeta = new JsonObject();
             while ((line = reader.readLine()) != null) {
                 line = line.trim();
@@ -133,6 +133,7 @@ public class TxtSubscribe {
                     JsonObject header = buildMeta(line);
                     if (header.has("catchup")) globalMeta.add("catchup", header.get("catchup"));
                     if (header.has("ua")) globalMeta.add("ua", header.get("ua"));
+                    if (header.has("epg")) globalMeta.add("epg", header.get("epg"));
                     continue;
                 }
                 if (isSetting(line)) {

@@ -1684,6 +1684,10 @@ public class ApiConfig {
         String siteKey = param.get("siteKey");
         String action = param.get("do");
 
+        // 带 siteKey 的 py/js 请求按该站点自己的爬虫处理，直播的 do=py&siteKey=xx 不能落到点播爬虫上
+        Object[] byKey = proxyBySiteKey(source, siteKey, param);
+        if (byKey != null) return byKey;
+
         boolean isJs = "js".equals(action);
         boolean isPy = "py".equals(action);
         boolean isLive = Hawk.get(HawkConfig.PLAYER_IS_LIVE, false);
@@ -1743,6 +1747,38 @@ public class ApiConfig {
         }
 
         return jarLoader.proxyInvoke(param);
+    }
+
+    private Object[] proxyBySiteKey(SourceBean source, String siteKey, Map<String, String> param) {
+        if (TextUtils.isEmpty(siteKey) || source == null || !siteKey.equals(source.getKey())) return null;
+        String api = source.getApi() == null ? "" : source.getApi();
+        try {
+            if (api.contains(".py")) {
+                pyLoader.setRecentPyKey(siteKey);
+                currentLivePyKey = siteKey;
+                currentLiveSpider = api;
+                pyLoader.getSpider(siteKey, api, source.getExt());
+                return pyLoader.proxyInvoke(param, siteKey);
+            }
+            if (api.contains(".js")) {
+                currentLiveSpider = api;
+                jsLoader.getSpider(siteKey, api, source.getExt(), source.getJar());
+                return jsLoader.proxyInvoke(param);
+            }
+        } catch (Throwable th) {
+            LOG.e("echo-proxy siteKey spider: " + th.getMessage());
+        }
+        return null;
+    }
+
+    /** 配置里 api 指向 .py 的站点，本地端口型直播源（py 自带 http 服务）靠它们出订阅 */
+    public List<SourceBean> getPySourceList() {
+        List<SourceBean> list = new ArrayList<>();
+        for (SourceBean bean : getSourceBeanList()) {
+            String api = bean.getApi();
+            if (api != null && api.contains(".py")) list.add(bean);
+        }
+        return list;
     }
 
     private Object[] proxyDirect(Map<String, String> param) {
