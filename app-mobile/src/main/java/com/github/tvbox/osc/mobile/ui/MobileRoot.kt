@@ -89,6 +89,8 @@ import com.github.tvbox.osc.mobile.ui.home.HomeScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiPickerDialog
 import com.github.tvbox.osc.mobile.ui.settings.SettingsScreen
+import com.github.tvbox.osc.mobile.ui.live.LiveConfigScreen
+import com.github.tvbox.osc.mobile.ui.live.LiveScreen
 import com.github.tvbox.osc.mobile.ui.theme.GlassBase
 import androidx.compose.ui.platform.LocalConfiguration
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperBackground
@@ -139,7 +141,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -163,6 +165,7 @@ fun MobileRoot() {
     var page by remember { mutableStateOf(Page.Tabs) }
     // 追剧推荐设置开了「启动时显示推荐页」就直接进推荐页（PeekPro recommendStartupTab）
     var tab by remember { mutableStateOf(if (com.github.tvbox.osc.mobile.ui.settings.RecommendStore.startupTab) Tab.Recommend else Tab.Home) }
+    var liveFullscreen by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showApiPicker by remember { mutableStateOf(false) }
     // NodeJS：配置页 + 内置 WebView（配置中心）
@@ -546,6 +549,7 @@ fun MobileRoot() {
             }
             page == Page.NodeWebview -> closeNodeWebview()
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
+                page == Page.LiveConfig ||
                 page == Page.AdvancedConfig || page == Page.RecommendSetting ||
                 page == Page.WallpaperSetting ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
@@ -652,7 +656,13 @@ fun MobileRoot() {
                                 bottomInset = androidx.compose.foundation.layout.PaddingValues(bottom = 48.dp),
                             )
 
-                            Tab.Channel -> Placeholder("频道页待实现")
+                            Tab.Channel -> LiveScreen(
+                                onFullscreenChanged = { liveFullscreen = it },
+                                onOpenConfig = {
+                                    navForward = true
+                                    page = Page.LiveConfig
+                                },
+                            )
 
                             Tab.Weekly -> com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuWeekScreen(
                                 onResume = resumeZhuiju,
@@ -660,6 +670,10 @@ fun MobileRoot() {
                             )
 
                             Tab.Settings -> SettingsScreen(
+                                onLiveConfig = {
+                                    navForward = true
+                                    page = Page.LiveConfig
+                                },
                                 onEditApi = {
                                     apiVm.refresh()
                                     navForward = true
@@ -686,12 +700,11 @@ fun MobileRoot() {
                         }
                         }
                     }
-                    // 频道占位页避开导航栏；设置页与首页一致：内容延伸到屏底，
-                    // 靠列表自身底部留白让出导航栏，玻璃胶囊后面才不会出现硬切线
-                    if (tab == Tab.Channel) Spacer(Modifier.height(96.dp))
+                    // 设置页与首页一致：内容延伸到屏底，靠列表自身底部留白让出导航栏，
+                    // 玻璃胶囊后面才不会出现硬切线；频道页同样自己留白
                 }
 
-                BottomNavBar(
+                if (!liveFullscreen) BottomNavBar(
                     hazeState = hazeState,
                     current = tab,
                     onSelect = { tab = it },
@@ -770,6 +783,20 @@ fun MobileRoot() {
                     },
                     onApplied = {
                         activity?.let { homeVm.load(it) }
+                    },
+                )
+            }
+
+            Page.LiveConfig -> WallpaperBackground(Modifier.fillMaxSize()) {
+                LiveConfigScreen(
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    onSaved = {
+                        tab = Tab.Channel
+                        navForward = false
+                        page = Page.Tabs
                     },
                 )
             }

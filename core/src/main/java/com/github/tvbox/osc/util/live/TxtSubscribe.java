@@ -124,11 +124,15 @@ public class TxtSubscribe {
             JsonObject currentGroup = null;
             JsonObject pendingChannel = null;
             JsonObject pendingMeta = new JsonObject();
+            // #EXTM3U 头上的 catchup / UA 对整份列表生效，频道自己没写时兜底
+            JsonObject globalMeta = new JsonObject();
             while ((line = reader.readLine()) != null) {
                 line = line.trim();
                 if (line.isEmpty()) continue;
                 if (line.startsWith("#EXTM3U")) {
-                    mergeMeta(pendingMeta, buildMeta(line));
+                    JsonObject header = buildMeta(line);
+                    if (header.has("catchup")) globalMeta.add("catchup", header.get("catchup"));
+                    if (header.has("ua")) globalMeta.add("ua", header.get("ua"));
                     continue;
                 }
                 if (isSetting(line)) {
@@ -154,6 +158,9 @@ public class TxtSubscribe {
                 if (!isUrl(url)) continue;
                 if (parts.length > 1) mergeMeta(pendingMeta, parseHeaderString(parts[1]));
                 mergeMeta(pendingChannel, pendingMeta);
+                for (Map.Entry<String, JsonElement> entry : globalMeta.entrySet()) {
+                    if (!pendingChannel.has(entry.getKey())) pendingChannel.add(entry.getKey(), entry.getValue());
+                }
                 JsonArray urls = pendingChannel.has("urls") ? pendingChannel.getAsJsonArray("urls") : new JsonArray();
                 if (!containsUrl(urls, url)) urls.add(url);
                 pendingChannel.add("urls", urls);

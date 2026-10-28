@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.Recommend
@@ -67,6 +68,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(
     onEditApi: () -> Unit,
+    onLiveConfig: () -> Unit = {},
     onAbout: () -> Unit,
     onTmdbConfig: () -> Unit = {},
     onAdvancedConfig: () -> Unit = {},
@@ -99,6 +101,13 @@ fun SettingsScreen(
             title = "接口配置",
             subtitle = "管理接口链接和线路名称",
             onClick = onEditApi,
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.LiveTv,
+            title = "直播配置",
+            subtitle = "添加直播接口、频道分组和线路",
+            onClick = onLiveConfig,
         )
         Spacer(Modifier.height(12.dp))
         SettingCard(

@@ -1,0 +1,888 @@
+package com.github.tvbox.osc.mobile.ui.live
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
+import com.github.tvbox.osc.mobile.data.live.LiveUiState
+import com.github.tvbox.osc.mobile.data.live.LiveViewModel
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
+import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
+import com.github.tvbox.osc.util.HawkConfig
+import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.delay
+
+private enum class LiveSheet { None, Lines, Configs, Settings }
+
+/** 频道 Tab：竖屏播放器 + 正在播卡片 + 频道/节目单；点全屏横屏铺满（PeekPro T4IptvHomeView） */
+@Composable
+fun LiveScreen(
+    onFullscreenChanged: (Boolean) -> Unit = {},
+    onOpenConfig: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.liveActivity() }
+    val vm: LiveViewModel = viewModel()
+    val state by vm.state.collectAsStateWithLifecycle()
+    val revision by LiveConfigStore.revision.collectAsStateWithLifecycle()
+    val player = remember(context) { LivePlayer(context) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var pip by remember { mutableStateOf(false) }
+    // 0 横屏，1 竖屏全屏
+    var portraitFull by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(LiveSheet.None) }
+    var unlockGroup by remember { mutableStateOf<Int?>(null) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(revision) { vm.ensureLoaded() }
+
+    DisposableEffect(player) {
+        Hawk.put(HawkConfig.PLAYER_IS_LIVE, true)
+        player.onStall = { vm.onPlaybackStalled() }
+        player.onStarted = { vm.onPlaybackStarted() }
+        onDispose {
+            Hawk.put(HawkConfig.PLAYER_IS_LIVE, false)
+            player.release()
+        }
+    }
+    // 每次重新加载配置后 playerType / 比例可能变了，先套内核再起播
+    LaunchedEffect(state.groups) { if (state.groups.isNotEmpty()) player.applyConfig() }
+    LaunchedEffect(state.playback?.token) {
+        val pb = state.playback
+        if (pb == null) {
+            player.stop()
+            return@LaunchedEffect
+        }
+        if (pb.switchDecoder) {
+            if (!player.switchDecoderAndReplay()) vm.onPlaybackStalled()
+        } else {
+            player.play(pb.url, pb.headers)
+        }
+    }
+
+    // 切到后台暂停，回来继续；小窗时照常播
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> if (activity?.isInPictureInPictureMode != true) player.pause()
+                Lifecycle.Event.ON_START -> player.resume()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(activity) {
+        while (true) {
+            val inPip = activity?.isInPictureInPictureMode == true
+            if (inPip != pip) pip = inPip
+            delay(300)
+        }
+    }
+
+    val immersive = fullscreen || pip
+    LaunchedEffect(immersive) { onFullscreenChanged(immersive) }
+    LaunchedEffect(fullscreen, portraitFull) {
+        val act = activity ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+        if (fullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            act.requestedOrientation = if (portraitFull) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            portraitFull = false
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onFullscreenChanged(false)
+            activity?.let {
+                WindowCompat.getInsetsController(it.window, it.window.decorView).show(WindowInsetsCompat.Type.systemBars())
+                it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+    BackHandler(enabled = fullscreen) { fullscreen = false }
+
+    val currentState by rememberUpdatedState(state)
+    val askUnlockOrBrowse: (Int) -> Unit = { index ->
+        if (currentState.isLocked(index)) unlockGroup = index
+        vm.browseGroup(index)
+    }
+    val copyUrl: () -> Unit = {
+        val url = currentState.playback?.url.orEmpty()
+        if (url.isNotBlank()) {
+            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                ?.setPrimaryClip(ClipData.newPlainText("live", url))
+            Toast.makeText(context, "播放地址已复制", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val settingsContent: @Composable (LivePalette) -> Unit = { palette ->
+        var timeout by remember { mutableIntStateOf(Hawk.get(HawkConfig.LIVE_CONNECT_TIMEOUT, 1)) }
+        LiveSettingsContent(
+            model = LiveSettingsModel(
+                scale = player.scale,
+                decoder = player.decoder,
+                timeout = timeout,
+                speed = player.speed,
+                showSpeed = state.replay != null,
+                url = state.playback?.url.orEmpty(),
+            ),
+            palette = palette,
+            onScale = player::changeScale,
+            onDecoder = player::changeDecoder,
+            onTimeout = {
+                timeout = it
+                Hawk.put(HawkConfig.LIVE_CONNECT_TIMEOUT, it)
+            },
+            onSpeed = player::changeSpeed,
+            onCopyUrl = copyUrl,
+        )
+    }
+    val actions = LiveActions(
+        toggleFullscreen = { fullscreen = !fullscreen },
+        browseGroup = askUnlockOrBrowse,
+        selectChannel = vm::selectChannel,
+        selectLine = vm::selectLine,
+        previous = vm::previousChannel,
+        next = vm::nextChannel,
+        canPrevious = { vm.canPrevious },
+        canNext = { vm.canNext },
+        replay = { program ->
+            vm.playReplay(program)?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+                ?: Toast.makeText(context, "开始回看：${program.title}", Toast.LENGTH_SHORT).show()
+        },
+        replayReason = vm::replayUnsupportedReason,
+        resumeLive = {
+            vm.resumeLive()
+            Toast.makeText(context, "已返回直播", Toast.LENGTH_SHORT).show()
+        },
+        retry = vm::retry,
+        toggleDarkLogo = vm::toggleDarkLogo,
+        openLines = { sheet = LiveSheet.Lines },
+        rotate = { portraitFull = !portraitFull },
+        settings = settingsContent,
+    )
+
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val showPlayer = state.hasConfig && (state.hasData || state.playback != null)
+    // 播放器顶在状态栏下，状态栏铺黑底 + 浅色图标（视频 App 惯例）
+    if (!immersive && state.hasConfig && (showPlayer || state.loading)) SystemBarIconClaim(lightIcons = true)
+
+    Box(Modifier.fillMaxSize()) {
+        if (!immersive) {
+            when {
+                !state.hasConfig -> EmptyState(
+                    icon = Icons.Rounded.LiveTv,
+                    title = "还没有直播源",
+                    subtitle = "支持 TVBox 直播配置、m3u / txt 订阅和本地文件",
+                    action = "添加直播源",
+                    onAction = onOpenConfig,
+                    modifier = Modifier.padding(top = statusTop),
+                )
+                !state.hasData && state.loading -> LoadingSkeleton(statusTop, state.configName)
+                !state.hasData && state.error.isNotEmpty() -> EmptyState(
+                    icon = Icons.Rounded.CloudOff,
+                    title = "直播源加载失败",
+                    subtitle = state.error,
+                    action = "重新加载",
+                    onAction = { vm.load(force = true) },
+                    secondary = "切换直播源" to { sheet = LiveSheet.Configs },
+                    modifier = Modifier.padding(top = statusTop),
+                )
+                else -> Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxWidth().height(statusTop).background(Color.Black))
+                    // 播放器叠在这块占位上，全屏时同一个节点直接铺满，切换不重建画面
+                    Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    ChannelStrip(
+                        state = state,
+                        player = player,
+                        onLines = { sheet = LiveSheet.Lines },
+                        onSettings = { sheet = LiveSheet.Settings },
+                        onPrograms = { page = 1 },
+                        onResumeLive = actions.resumeLive,
+                    )
+                    BrowserPanel(
+                        state = state,
+                        page = page,
+                        onPage = { page = it },
+                        actions = actions,
+                        onConfigs = { sheet = LiveSheet.Configs },
+                        onRefresh = { vm.load(force = true) },
+                        onManage = onOpenConfig,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        if (showPlayer) {
+            LivePlayerView(
+                player = player,
+                state = state,
+                fullscreen = immersive,
+                pip = pip,
+                actions = actions,
+                modifier = if (immersive) Modifier.fillMaxSize()
+                else Modifier
+                    .padding(top = statusTop)
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f),
+            )
+        }
+    }
+
+    if (sheet != LiveSheet.None && !immersive) {
+        LiveBottomSheet(
+            sheet = sheet,
+            state = state,
+            onDismiss = { sheet = LiveSheet.None },
+            onSelectLine = {
+                vm.selectLine(it)
+                sheet = LiveSheet.None
+            },
+            onSelectConfig = {
+                vm.selectConfig(it)
+                sheet = LiveSheet.None
+            },
+            onSelectVariant = {
+                vm.selectVariant(it)
+                sheet = LiveSheet.None
+            },
+            onManage = {
+                sheet = LiveSheet.None
+                onOpenConfig()
+            },
+            settings = { settingsContent(themePalette()) },
+        )
+    }
+    unlockGroup?.let { index ->
+        PasswordDialog(
+            groupName = state.groups.getOrNull(index)?.name.orEmpty(),
+            onDismiss = { unlockGroup = null },
+            onConfirm = { pwd ->
+                if (vm.unlock(index, pwd)) {
+                    unlockGroup = null
+                    true
+                } else false
+            },
+        )
+    }
+}
+
+/** 底部悬浮导航胶囊让位 */
+private val NAV_CLEARANCE = 112.dp
+
+// ---------------------------------------------------------------- 正在播
+
+/**
+ * 播放器下的一行频道信息：台标 + 频道名 + 当前节目，右侧线路 / 设置；
+ * 底边细线是当前节目的播出进度。点整行切到节目单。
+ */
+@Composable
+private fun ChannelStrip(
+    state: LiveUiState,
+    player: LivePlayer,
+    onLines: () -> Unit,
+    onSettings: () -> Unit,
+    onPrograms: () -> Unit,
+    onResumeLive: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val channel = state.channel
+    val replay = state.replay
+    val program = replay ?: state.currentProgram()
+    var now by remember { mutableStateOf(java.util.Date()) }
+    LaunchedEffect(program) {
+        while (true) {
+            now = java.util.Date()
+            delay(30_000)
+        }
+    }
+    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onPrograms)
+                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChannelLogo(state.logo, channel?.name.orEmpty(), 34.dp, state.darkLogo)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        channel?.name ?: "正在载入频道…",
+                        color = scheme.onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (state.supportsCatchup && replay == null) {
+                        Spacer(Modifier.width(6.dp))
+                        TinyTag("可回看")
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    when {
+                        replay != null -> "回看 · ${replay.timeRange()} ${replay.title}"
+                        program != null -> "${program.title} · ${program.timeRange()}"
+                        state.epgLoading -> "节目单加载中…"
+                        else -> listOfNotNull(state.playingGroup?.name, player.videoSize.ifEmpty { null }).joinToString(" · ")
+                    },
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            if (replay != null) {
+                StripChip("返回直播", Icons.Rounded.LiveTv, highlighted = true, onClick = onResumeLive)
+            } else if (state.lineCount > 1) {
+                StripChip("线路 ${state.playLine + 1}/${state.lineCount}", Icons.AutoMirrored.Rounded.AltRoute, onClick = onLines)
+            }
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onSettings),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Tune, "播放设置", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        }
+        val progress = if (replay == null) program?.progress(now) else null
+        Box(Modifier.fillMaxWidth().height(2.dp).background(scheme.outlineVariant.copy(alpha = 0.5f))) {
+            if (progress != null) {
+                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(scheme.primary))
+            }
+        }
+    }
+}
+
+@Composable
+private fun StripChip(label: String, icon: ImageVector, highlighted: Boolean = false, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val color = if (highlighted) scheme.primary else scheme.onSurface
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (highlighted) scheme.primary.copy(alpha = 0.12f) else scheme.surfaceVariant.copy(alpha = 0.8f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+// ---------------------------------------------------------------- 频道 / 节目单
+
+/** 频道 / 节目单切换栏，右侧收纳直播源切换、刷新、配置入口 */
+@Composable
+private fun BrowserPanel(
+    state: LiveUiState,
+    page: Int,
+    onPage: (Int) -> Unit,
+    actions: LiveActions,
+    onConfigs: () -> Unit,
+    onRefresh: () -> Unit,
+    onManage: () -> Unit,
+    modifier: Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val palette = themePalette()
+    Column(modifier.fillMaxWidth().background(scheme.surfaceContainer)) {
+        Row(
+            Modifier.fillMaxWidth().height(46.dp).padding(start = 4.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SegmentTab("频道", page == 0) { onPage(0) }
+            SegmentTab("节目单", page == 1) { onPage(1) }
+            Spacer(Modifier.weight(1f))
+            Row(
+                Modifier
+                    .widthIn(max = 150.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onConfigs)
+                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    listOfNotNull(
+                        state.configName.ifBlank { null },
+                        state.variants.getOrNull(state.variantIndex)?.takeIf { state.variants.size > 1 },
+                    ).joinToString(" · ").ifBlank { "直播源" },
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(Icons.Rounded.ExpandMore, "切换直播源", tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            }
+            PanelIcon(Icons.Rounded.Refresh, "刷新", onRefresh)
+            PanelIcon(Icons.Rounded.Settings, "直播配置", onManage)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp)) {
+            Box(Modifier.fillMaxSize().background(scheme.outlineVariant.copy(alpha = 0.6f)))
+            if (state.loading) {
+                LinearProgressIndicator(Modifier.fillMaxSize(), color = scheme.primary, trackColor = Color.Transparent)
+            }
+        }
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "livePage",
+            modifier = Modifier.weight(1f),
+        ) { p ->
+            if (p == 0) {
+                ChannelBrowser(
+                    state = state,
+                    palette = palette,
+                    onBrowseGroup = actions.browseGroup,
+                    onSelectChannel = actions.selectChannel,
+                    modifier = Modifier.fillMaxSize(),
+                    bottomPadding = NAV_CLEARANCE,
+                )
+            } else {
+                ProgramList(
+                    state = state,
+                    palette = palette,
+                    replayReason = actions.replayReason,
+                    onReplay = actions.replay,
+                    onResumeLive = actions.resumeLive,
+                    modifier = Modifier.fillMaxSize(),
+                    bottomPadding = NAV_CLEARANCE,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
+    Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable
+private fun SegmentTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val width by animateDpAsState(if (selected) 16.dp else 0.dp, label = "seg")
+    val color by animateColorAsState(if (selected) scheme.onSurface else scheme.onSurfaceVariant, label = "segc")
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, color = color, fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        Spacer(Modifier.height(3.dp))
+        Box(Modifier.width(width).height(3.dp).clip(RoundedCornerShape(2.dp)).background(scheme.primary))
+    }
+}
+
+// ---------------------------------------------------------------- 空态 / 骨架
+
+@Composable
+private fun EmptyState(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    action: String,
+    onAction: () -> Unit,
+    secondary: Pair<String, () -> Unit>? = null,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier.fillMaxSize().padding(horizontal = 32.dp).padding(bottom = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.size(76.dp).clip(RoundedCornerShape(24.dp)).background(scheme.primaryContainer.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = scheme.primary, modifier = Modifier.size(36.dp))
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(title, color = scheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 19.sp)
+        Spacer(Modifier.height(22.dp))
+        Text(
+            action,
+            color = scheme.onPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(scheme.primary)
+                .clickable(onClick = onAction)
+                .padding(horizontal = 28.dp, vertical = 11.dp),
+        )
+        if (secondary != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                secondary.first,
+                color = scheme.primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(onClick = secondary.second).padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoadingSkeleton(statusTop: Dp, configName: String) {
+    val scheme = MaterialTheme.colorScheme
+    val block = scheme.onSurface.copy(alpha = 0.06f)
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().height(statusTop).background(Color.Black))
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(Modifier.size(26.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.4.dp)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (configName.isNotBlank()) "正在加载「$configName」" else "正在加载直播源…",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 12.sp,
+                )
+            }
+        }
+        Column(Modifier.fillMaxSize().background(scheme.surfaceContainer).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp, 34.dp).clip(RoundedCornerShape(9.dp)).background(block))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Box(Modifier.size(120.dp, 15.dp).clip(RoundedCornerShape(6.dp)).background(block))
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.size(180.dp, 11.dp).clip(RoundedCornerShape(6.dp)).background(block))
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            repeat(8) {
+                Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(64.dp, 20.dp).clip(RoundedCornerShape(6.dp)).background(block))
+                    Spacer(Modifier.width(20.dp))
+                    Box(Modifier.size(46.dp, 32.dp).clip(RoundedCornerShape(8.dp)).background(block))
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.weight(1f).height(15.dp).clip(RoundedCornerShape(6.dp)).background(block))
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 底部弹层
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LiveBottomSheet(
+    sheet: LiveSheet,
+    state: LiveUiState,
+    onDismiss: () -> Unit,
+    onSelectLine: (Int) -> Unit,
+    onSelectConfig: (String) -> Unit,
+    onSelectVariant: (Int) -> Unit,
+    onManage: () -> Unit,
+    settings: @Composable () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
+    BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = scheme.surface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).navigationBarsPadding()) {
+                when (sheet) {
+                    LiveSheet.Lines -> {
+                        SheetTitle("切换线路", state.channel?.name.orEmpty())
+                        LineList(state, themePalette(), onSelectLine, Modifier.fillMaxWidth())
+                    }
+                    LiveSheet.Settings -> {
+                        SheetTitle("播放设置", state.channel?.name.orEmpty())
+                        Column(Modifier.verticalScroll(rememberScrollState())) { settings() }
+                    }
+                    LiveSheet.Configs -> ConfigSwitcher(state, onSelectConfig, onSelectVariant, onManage)
+                    LiveSheet.None -> Unit
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetTitle(title: String, subtitle: String, trailing: (@Composable () -> Unit)? = null) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = scheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun ConfigSwitcher(
+    state: LiveUiState,
+    onSelectConfig: (String) -> Unit,
+    onSelectVariant: (Int) -> Unit,
+    onManage: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val configs by LiveConfigStore.configs.collectAsStateWithLifecycle()
+    val currentId by LiveConfigStore.currentId.collectAsStateWithLifecycle()
+    SheetTitle("切换直播源", "当前：${state.configName}") {
+        TextButton(onClick = onManage) {
+            Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("管理")
+        }
+    }
+    LazyColumn(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.variants.size > 1) {
+            item {
+                Text("子配置", color = scheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+            }
+            items(state.variants.size) { i ->
+                ConfigRow(
+                    icon = Icons.AutoMirrored.Rounded.AltRoute,
+                    title = state.variants[i],
+                    subtitle = "lives[$i]",
+                    current = i == state.variantIndex,
+                    pending = false,
+                    onClick = { onSelectVariant(i) },
+                )
+            }
+            item {
+                Text("直播源", color = scheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
+            }
+        }
+        if (configs.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                    Text("还没有直播源", color = scheme.outline, fontSize = 13.sp)
+                }
+            }
+        }
+        items(configs, key = { it.id }) { entry ->
+            ConfigRow(
+                icon = if (entry.isLocal) Icons.Rounded.Folder else Icons.Rounded.Language,
+                title = entry.name,
+                subtitle = "${entry.sourceTag} · ${entry.formatTag}",
+                current = entry.id == currentId,
+                pending = state.loading && entry.id == state.pendingConfigId,
+                onClick = { onSelectConfig(entry.id) },
+            )
+        }
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onManage)
+                    .padding(vertical = 13.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Add, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("添加直播源", color = scheme.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ConfigRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    current: Boolean,
+    pending: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (current) scheme.primary.copy(alpha = 0.10f) else scheme.surfaceVariant.copy(alpha = 0.5f))
+            .then(if (current) Modifier.border(1.dp, scheme.primary.copy(alpha = 0.5f), RoundedCornerShape(14.dp)) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(if (current) scheme.primary else scheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = if (current) scheme.onPrimary else scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (current) scheme.primary else scheme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 11.sp, maxLines = 1)
+        }
+        when {
+            pending -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            current -> Icon(Icons.Rounded.CheckCircle, null, tint = scheme.primary, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 密码
+
+@Composable
+private fun PasswordDialog(groupName: String, onDismiss: () -> Unit, onConfirm: (String) -> Boolean) {
+    var value by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = scheme.surface,
+            title = { Text("解锁 $groupName", color = scheme.onSurface) },
+            text = {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = {
+                        value = it
+                        wrong = false
+                    },
+                    singleLine = true,
+                    isError = wrong,
+                    label = { Text("分组密码") },
+                    supportingText = if (wrong) ({ Text("密码不正确") }) else null,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { if (!onConfirm(value)) wrong = true }) { Text("解锁") }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        )
+    }
+}

@@ -1,0 +1,193 @@
+package com.github.tvbox.osc.mobile.data.live
+
+import android.net.Uri
+import android.util.Base64
+import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.bean.LiveChannelGroup
+import com.github.tvbox.osc.util.DefaultConfig
+import com.github.tvbox.osc.util.HawkConfig
+import com.github.tvbox.osc.util.OkGoHelper
+import com.github.tvbox.osc.util.live.TxtSubscribe
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Request
+import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper
+import kotlin.coroutines.resume
+
+/** 一次加载的结果：频道 + 配置级回看/台标 + lives[] 子配置名 */
+data class LiveLoadResult(
+    val groups: List<LiveGroup>,
+    val configCatchup: JsonObject?,
+    val logoTemplate: String?,
+    val variants: List<String>,
+    val variantIndex: Int,
+)
+
+/**
+ * 直播源加载，逐步对齐 TV 端 LivePlayActivity：
+ * loadLiveConfig → initLiveObj → (占位代理分组) loadProxyLives → TxtSubscribe + ApiConfig.loadLives。
+ */
+object LiveRepository {
+
+    suspend fun load(useCache: Boolean): Result<LiveLoadResult> = withContext(Dispatchers.IO) {
+        val error = loadConfig(useCache)
+        if (error != null) return@withContext Result.failure(IllegalStateException(error))
+        val obj = currentLivesObject()
+        initLiveJar(obj)
+        var groups = ApiConfig.get().channelGroupList.toList()
+        if (groups.size == 1 && groups[0].groupName.orEmpty().startsWith("http://127.0.0.1")) {
+            groups = loadProxyLives(groups[0].groupName)
+                ?: return@withContext Result.failure(IllegalStateException("直播源没有返回频道"))
+        }
+        val snapshot = groups.map(::snapshot).filter { it.channels.isNotEmpty() }
+        if (snapshot.isEmpty()) return@withContext Result.failure(IllegalStateException("当前直播源没有解析出频道"))
+        Result.success(
+            LiveLoadResult(
+                groups = snapshot,
+                configCatchup = obj?.takeIf { it.has("catchup") && it.get("catchup").isJsonObject }?.getAsJsonObject("catchup"),
+                logoTemplate = obj?.takeIf { it.has("logo") }?.let { runCatching { it.get("logo").asString }.getOrNull() },
+                variants = variantNames(),
+                variantIndex = ApiConfig.getLiveGroupIndex(),
+            ),
+        )
+    }
+
+    /** TV 端「多源切换」：选 lives[] 的另一项重新走 loadLiveApi */
+    suspend fun switchVariant(index: Int): Result<LiveLoadResult> = withContext(Dispatchers.IO) {
+        val list = liveGroupList()
+        if (index !in 0 until list.size()) return@withContext Result.failure(IllegalArgumentException("子配置不存在"))
+        ApiConfig.setLiveGroupIndex(index)
+        ApiConfig.get().loadLiveApi(list.get(index).asJsonObject)
+        val obj = currentLivesObject()
+        initLiveJar(obj)
+        var groups = ApiConfig.get().channelGroupList.toList()
+        if (groups.size == 1 && groups[0].groupName.orEmpty().startsWith("http://127.0.0.1")) {
+            groups = loadProxyLives(groups[0].groupName)
+                ?: return@withContext Result.failure(IllegalStateException("直播源没有返回频道"))
+        }
+        val snapshot = groups.map(::snapshot).filter { it.channels.isNotEmpty() }
+        if (snapshot.isEmpty()) return@withContext Result.failure(IllegalStateException("该子配置没有解析出频道"))
+        Result.success(
+            LiveLoadResult(
+                groups = snapshot,
+                configCatchup = obj?.takeIf { it.has("catchup") && it.get("catchup").isJsonObject }?.getAsJsonObject("catchup"),
+                logoTemplate = obj?.takeIf { it.has("logo") }?.let { runCatching { it.get("logo").asString }.getOrNull() },
+                variants = variantNames(),
+                variantIndex = index,
+            ),
+        )
+    }
+
+    /** TV 端 liveChannelHeader：LIVE_WEB_HEADER + 频道头 + TVBox-Format；配置项 UA 兜底 */
+    fun playHeaders(channel: LiveChannel, fallbackUa: String): Map<String, String> {
+        val header = LinkedHashMap<String, String>()
+        if (fallbackUa.isNotBlank()) header["User-Agent"] = fallbackUa
+        runCatching { Hawk.get<HashMap<String, String>>(HawkConfig.LIVE_WEB_HEADER) }.getOrNull()?.let { header.putAll(it) }
+        header.putAll(channel.headers)
+        if (channel.format.isNotEmpty()) header[ExoMediaSourceHelper.HEADER_FORMAT] = channel.format
+        return header
+    }
+
+    private suspend fun loadConfig(useCache: Boolean): String? = suspendCancellableCoroutine { cont ->
+        ApiConfig.get().loadLiveConfig(useCache, object : ApiConfig.LoadConfigCallback {
+            override fun success() {
+                if (cont.isActive) cont.resume(null)
+            }
+
+            override fun error(msg: String) {
+                if (cont.isActive) cont.resume(if (msg == "-1") "还没有直播配置" else msg.ifBlank { "直播配置加载失败" })
+            }
+
+            override fun notice(msg: String) = Unit
+        })
+    }
+
+    private fun liveGroupList(): JsonArray =
+        runCatching { Hawk.get(HawkConfig.LIVE_GROUP_LIST, JsonArray()) }.getOrNull() ?: JsonArray()
+
+    private fun currentLivesObject(): JsonObject? {
+        val list = liveGroupList()
+        val position = ApiConfig.getLiveGroupIndex()
+        if (position !in 0 until list.size()) return null
+        return runCatching { list.get(position).asJsonObject }.getOrNull()
+    }
+
+    private fun variantNames(): List<String> {
+        val list = liveGroupList()
+        return (0 until list.size()).map { i ->
+            runCatching { list.get(i).asJsonObject.get("name").asString }.getOrNull() ?: "线路${i + 1}"
+        }
+    }
+
+    /** TV 端 initLiveObj 的 type=3 分支：把直播 spider 设为当前 */
+    private fun initLiveJar(obj: JsonObject?) {
+        obj ?: return
+        val type = runCatching { obj.get("type").asString }.getOrDefault("0")
+        if (type != "3") return
+        val jar = when {
+            obj.has("jar") -> obj.get("jar").asString
+            obj.has("api") -> {
+                val api = obj.get("api").asString
+                val ext = when {
+                    !obj.has("ext") -> ""
+                    obj.get("ext").isJsonObject || obj.get("ext").isJsonArray -> obj.get("ext").toString()
+                    else -> DefaultConfig.safeJsonString(obj, "ext", "")
+                }
+                if (ext.isNotEmpty()) "$api?extend=$ext" else api
+            }
+            else -> ""
+        }
+        runCatching { ApiConfig.get().setLiveJar(jar) }
+    }
+
+    /** TV 端 loadProxyLives：本地代理地址解出真实源，py/js 走 spider.liveContent，其余直接拉 */
+    private suspend fun loadProxyLives(proxyUrl: String): List<LiveChannelGroup>? {
+        var url = proxyUrl
+        runCatching {
+            val ext = Uri.parse(proxyUrl).getQueryParameter("ext")
+            url = String(Base64.decode(ext, Base64.DEFAULT or Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
+        }.onFailure { if (!proxyUrl.startsWith("http://127.0.0.1")) return null }
+        val lower = url.trim().lowercase()
+        if (!(lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("rtsp://") ||
+                lower.startsWith("rtmp://") || lower.startsWith("rtp://"))
+        ) return null
+
+        val body = if (url.contains(".py") || url.contains(".js")) {
+            withTimeoutOrNull(ApiConfig.get().liveConnectTimeoutSeconds * 1000L) {
+                runCatching { ApiConfig.get().getLiveCSP(url).liveContent(url) }.getOrNull()
+            }
+        } else {
+            runCatching {
+                val client = OkGoHelper.getDefaultClient() ?: com.github.catvod.net.OkHttp.client()
+                client.newCall(Request.Builder().url(url).build()).execute().use { it.body()?.string() }
+            }.getOrNull()
+        }
+        if (body.isNullOrBlank()) return null
+        ApiConfig.get().loadLives(TxtSubscribe.parseToJsonArray(body))
+        return ApiConfig.get().channelGroupList.toList().takeIf { it.isNotEmpty() }
+    }
+
+    private fun snapshot(group: LiveChannelGroup): LiveGroup = LiveGroup(
+        name = group.groupName.orEmpty(),
+        password = group.groupPassword.orEmpty(),
+        channels = group.liveChannels.orEmpty().map { item ->
+            val urls = item.channelUrls.orEmpty().toList()
+            LiveChannel(
+                name = item.channelName.orEmpty(),
+                number = item.channelNum,
+                logo = item.channelLogo,
+                urls = urls,
+                lineNames = urls.indices.map { i -> item.channelSourceNames?.getOrNull(i) ?: "源${i + 1}" },
+                headers = runCatching { item.headers }.getOrNull().orEmpty(),
+                format = item.channelFormat,
+                catchup = item.channelCatchup.takeIf { !item.isEmptyCatchup },
+                parse = item.channelParse,
+            )
+        },
+    )
+}
