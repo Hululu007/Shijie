@@ -105,7 +105,9 @@ class SearchViewModel : ViewModel() {
     private val resultOrder = HashMap<String, Int>()
     private val orderCounter = AtomicInteger(0)
     private val trendingCache = HashMap<Int, List<TrendingGroup>>()
-    private val searchSemaphore = Semaphore(10)
+    /** PeekPro limits the search fan-out to twenty sources and lets the
+     * source implementation decide how much work it can do concurrently. */
+    private val searchSemaphore = Semaphore(20)
 
     init {
         _state.update {
@@ -242,6 +244,9 @@ class SearchViewModel : ViewModel() {
             }
             val jobs = toSearch.map { bean ->
                 launch {
+                    // PeekPro uses one shared 20-source limiter. Every source
+                    // starts independently, and results are committed as they
+                    // return rather than following source list order.
                     searchSemaphore.withPermit {
                         searchSingle(bean.key, bean.name, word, mySession)
                     }

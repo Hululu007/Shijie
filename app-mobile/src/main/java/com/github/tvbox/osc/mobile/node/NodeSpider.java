@@ -24,7 +24,18 @@ public class NodeSpider extends Spider {
     private final int nodeType;
     private final String configUrl;
 
-    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(2);
+    /**
+     * Node source calls must not share TVBox's single script lane. Search can
+     * fan out across many sources, and a timed out request must not starve a
+     * subsequent home/category request. Keep a bounded elastic pool so the
+     * embedded worker can serve concurrent HTTP calls without creating an
+     * unbounded number of Java threads.
+     */
+    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(20, runnable -> {
+        Thread thread = new Thread(runnable, "node-spider");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public NodeSpider(String siteKey, String nodeApi, int nodeType, String configUrl) {
         super();
@@ -37,13 +48,21 @@ public class NodeSpider extends Spider {
     }
 
     private String call(String method, Map<String, Object> args) {
+        Future<String> future = null;
         try {
-            Future<String> future = EXECUTOR.submit(
+            future = EXECUTOR.submit(
                     () -> NodeSpiderBridge.callBlocking(siteKey, nodeApi, nodeType, method, args, configUrl));
             return future.get(120, TimeUnit.SECONDS);
         } catch (Throwable th) {
             android.util.Log.i("NodeSpider", "call " + method + " error: " + th.getMessage());
             return null;
+        } finally {
+            // SearchViewModel may cancel its await after 25s. Interrupt the
+            // bridge task as well, otherwise a stale Node request occupies a
+            // pool slot and blocks the next home/category request.
+            if (future != null && !future.isDone()) {
+                future.cancel(true);
+            }
         }
     }
 

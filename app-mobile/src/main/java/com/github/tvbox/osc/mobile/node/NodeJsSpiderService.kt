@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Dispatcher
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -64,8 +65,16 @@ object NodeJsSpiderService {
             .build()
     }
 
+    private fun localSpiderDispatcher(): Dispatcher = Dispatcher().apply {
+        // OkHttp defaults to five requests per host. All Node calls target
+        // 127.0.0.1, so the default silently serialized Peek-style fan-out.
+        maxRequests = 64
+        maxRequestsPerHost = 32
+    }
+
     private val spiderClient: OkHttpClient by lazy {
         NodeServiceManager.httpClient.newBuilder()
+            .dispatcher(localSpiderDispatcher())
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -74,6 +83,7 @@ object NodeJsSpiderService {
 
     private val initClient: OkHttpClient by lazy {
         NodeServiceManager.httpClient.newBuilder()
+            .dispatcher(localSpiderDispatcher())
             .connectTimeout(2, TimeUnit.SECONDS)
             .readTimeout(INIT_ATTEMPT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .build()
@@ -364,9 +374,16 @@ object NodeJsSpiderService {
     private suspend fun startLocked(context: Context, target: String, forceRefresh: Boolean) {
         val startAt = SystemClock.elapsedRealtime()
         runningInstances[target]?.let { existing ->
-            val managerAlive = NodeServiceManager.serviceStatus(existing.serviceId)?.status == "running"
-            val latestConfig = if (!forceRefresh && managerAlive) runCatching { getConfigAt(existing.port) }.getOrNull() else null
-            if (!forceRefresh && managerAlive && (latestConfig != null || alive(existing.port))) {
+            // The manager may briefly report "starting"/no entry while a
+            // resident worker is already listening (especially immediately
+            // after switching away from another interface). The worker port
+            // is the authoritative liveness signal for reuse; otherwise the
+            // first return to A incorrectly tears down and starts A again.
+            val workerAlive = alive(existing.port)
+            val latestConfig = if (!forceRefresh && workerAlive) {
+                runCatching { getConfigAt(existing.port) }.getOrNull()
+            } else null
+            if (!forceRefresh && workerAlive) {
                 // A temporary /config failure is not a reason to kill a live
                 // package; its last successful config can still restore sites.
                 if (latestConfig != null) existing.config = latestConfig
@@ -682,7 +699,13 @@ object NodeJsSpiderService {
             if (!instance.initializedSources.contains(sourceId)) {
                 runCatching { postJson("$base$apiPath/init", "{}", initClient) }
                     .onSuccess { instance.initializedSources.add(sourceId) }
-                    .onFailure { Log.i(TAG, "init $sourceId skipped: ${it.message}") }
+                    .onFailure {
+                        // PeekPro treats a missing/failed init endpoint as a
+                        // completed init. Many sources simply do not expose it;
+                        // retrying it on every search wastes one local request.
+                        instance.initializedSources.add(sourceId)
+                        Log.i(TAG, "init $sourceId skipped: ${it.message}")
+                    }
             }
         }
         if (generation != sessionGeneration) throw NodeSpiderException("请求所属接口已切换")
