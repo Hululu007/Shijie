@@ -60,6 +60,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1050,6 +1051,7 @@ public class ApiConfig {
 
     private void parseLiveText(String apiUrl, String content) {
         liveChannelGroupList.clear();
+        liveSiteMap.clear();
         liveSpider = "";
         currentLiveSpider = "";
         currentLivePyKey = "";
@@ -1090,11 +1092,15 @@ public class ApiConfig {
     }
 
     private String liveSpider="";
+    /** 直播配置里自带的站点：点播接口是别的配置时，直播的 py 爬虫还得从这里取 */
+    private final LinkedHashMap<String, JsonObject> liveSiteMap = new LinkedHashMap<>();
+
     private void parseLiveJson(String apiUrl, String jsonStr) {
         liveChannelGroupList.clear();
         JsonObject infoJson = gson.fromJson(jsonStr, JsonObject.class);
         // spider
         liveSpider = DefaultConfig.safeJsonString(infoJson, "spider", "");
+        parseLiveSites(infoJson);
         // 直播源
         initLiveSettings();
         if(infoJson.has("lives")){
@@ -1136,6 +1142,42 @@ public class ApiConfig {
             }
         }
         LOG.i("echo-api-live-config-----------load");
+    }
+
+    private void parseLiveSites(JsonObject infoJson) {
+        liveSiteMap.clear();
+        if (!infoJson.has("sites") || !infoJson.get("sites").isJsonArray()) return;
+        for (JsonElement opt : infoJson.getAsJsonArray("sites")) {
+            if (!opt.isJsonObject()) continue;
+            JsonObject obj = opt.getAsJsonObject();
+            if (!obj.has("key") || !obj.has("api")) continue;
+            liveSiteMap.put(obj.get("key").getAsString().trim(), obj);
+        }
+    }
+
+    /** 直播配置里的 py 站点 key（含点播接口里已有的 py 站点），按出现顺序去重 */
+    public List<String> getPySiteKeys() {
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        for (SourceBean bean : getSourceBeanList()) {
+            String api = bean.getApi();
+            if (api != null && api.contains(".py")) keys.add(bean.getKey());
+        }
+        for (Map.Entry<String, JsonObject> entry : liveSiteMap.entrySet()) {
+            String api = DefaultConfig.safeJsonString(entry.getValue(), "api", "");
+            if (api.contains(".py")) keys.add(entry.getKey());
+        }
+        return new ArrayList<>(keys);
+    }
+
+    private JsonObject liveSite(String key) {
+        if (TextUtils.isEmpty(key)) return null;
+        JsonObject obj = liveSiteMap.get(key);
+        if (obj != null) return obj;
+        // 直播配置的站点 key 有时带前缀，按 api 里的文件名再对一次
+        for (Map.Entry<String, JsonObject> entry : liveSiteMap.entrySet()) {
+            if (entry.getKey().endsWith(key) || key.endsWith(entry.getKey())) return entry.getValue();
+        }
+        return null;
     }
 
     private final List<LiveSettingGroup> liveSettingGroupList = new ArrayList<>();
@@ -1750,35 +1792,34 @@ public class ApiConfig {
     }
 
     private Object[] proxyBySiteKey(SourceBean source, String siteKey, Map<String, String> param) {
-        if (TextUtils.isEmpty(siteKey) || source == null || !siteKey.equals(source.getKey())) return null;
-        String api = source.getApi() == null ? "" : source.getApi();
+        if (TextUtils.isEmpty(siteKey)) return null;
+        String api = source != null && siteKey.equals(source.getKey()) && source.getApi() != null ? source.getApi() : "";
+        String ext = source != null ? source.getExt() : "";
+        String jar = source != null ? source.getJar() : "";
+        if (!isLiveSpiderApi(api)) {
+            // 点播接口不是这份直播配置时，py/js 爬虫只在直播配置的站点里
+            JsonObject live = liveSite(siteKey);
+            if (live == null) return null;
+            api = DefaultConfig.safeJsonString(live, "api", "");
+            ext = DefaultConfig.safeJsonString(live, "ext", "");
+            jar = DefaultConfig.safeJsonString(live, "jar", "");
+        }
+        if (!isLiveSpiderApi(api)) return null;
         try {
             if (api.contains(".py")) {
                 pyLoader.setRecentPyKey(siteKey);
                 currentLivePyKey = siteKey;
                 currentLiveSpider = api;
-                pyLoader.getSpider(siteKey, api, source.getExt());
+                pyLoader.getSpider(siteKey, api, ext);
                 return pyLoader.proxyInvoke(param, siteKey);
             }
-            if (api.contains(".js")) {
-                currentLiveSpider = api;
-                jsLoader.getSpider(siteKey, api, source.getExt(), source.getJar());
-                return jsLoader.proxyInvoke(param);
-            }
+            currentLiveSpider = api;
+            jsLoader.getSpider(siteKey, api, ext, jar);
+            return jsLoader.proxyInvoke(param);
         } catch (Throwable th) {
             LOG.e("echo-proxy siteKey spider: " + th.getMessage());
         }
         return null;
-    }
-
-    /** 配置里 api 指向 .py 的站点，本地端口型直播源（py 自带 http 服务）靠它们出订阅 */
-    public List<SourceBean> getPySourceList() {
-        List<SourceBean> list = new ArrayList<>();
-        for (SourceBean bean : getSourceBeanList()) {
-            String api = bean.getApi();
-            if (api != null && api.contains(".py")) list.add(bean);
-        }
-        return list;
     }
 
     private Object[] proxyDirect(Map<String, String> param) {

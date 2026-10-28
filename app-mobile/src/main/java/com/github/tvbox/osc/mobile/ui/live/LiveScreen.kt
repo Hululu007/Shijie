@@ -267,8 +267,8 @@ fun LiveScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val showPlayer = state.hasConfig && (state.hasData || state.playback != null)
-    // 播放器顶在状态栏下，状态栏铺黑底 + 浅色图标（视频 App 惯例）
-    if (!immersive && state.hasConfig && (showPlayer || state.loading)) SystemBarIconClaim(lightIcons = true)
+    // 播放器顶在状态栏下，状态栏铺白底 + 深色图标
+    if (!immersive && state.hasConfig && (showPlayer || state.loading)) SystemBarIconClaim(lightIcons = false)
 
     Box(Modifier.fillMaxSize()) {
         if (!immersive) {
@@ -292,7 +292,7 @@ fun LiveScreen(
                     modifier = Modifier.padding(top = statusTop),
                 )
                 else -> Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxWidth().height(statusTop).background(Color.Black))
+                    Box(Modifier.fillMaxWidth().height(statusTop).background(Color.White))
                     // 播放器叠在这块占位上，全屏时同一个节点直接铺满，切换不重建画面
                     Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                     ChannelStrip(
@@ -647,7 +647,7 @@ private fun LoadingSkeleton(statusTop: Dp, configName: String) {
     val scheme = MaterialTheme.colorScheme
     val block = scheme.onSurface.copy(alpha = 0.06f)
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().height(statusTop).background(Color.Black))
+        Box(Modifier.fillMaxWidth().height(statusTop).background(Color.White))
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.size(26.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.4.dp)

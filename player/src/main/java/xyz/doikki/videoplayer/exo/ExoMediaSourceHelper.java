@@ -109,6 +109,10 @@ public final class ExoMediaSourceHelper {
             return formatType;
         }
         fileName = fileName.toLowerCase();
+        // 有的爬虫把整份清单塞进 data: URL，只能按 mime 判
+        if (fileName.startsWith("data:")) {
+            return inferDataUriType(fileName);
+        }
         if (fileName.contains(".mpd") || fileName.contains("type=mpd") || fileName.contains("type=dash") || fileName.contains("format=mpd") || fileName.contains("format=dash")) {
             return C.TYPE_DASH;
         } else if (isHlsUri(fileName)) {
@@ -116,6 +120,16 @@ public final class ExoMediaSourceHelper {
         } else {
             return C.TYPE_OTHER;
         }
+    }
+
+    private int inferDataUriType(String uri) {
+        int end = uri.indexOf(';');
+        if (end < 0) end = uri.indexOf(',');
+        if (end < 0) return C.TYPE_OTHER;
+        String mime = uri.substring(5, end);
+        if (mime.contains("dash")) return C.TYPE_DASH;
+        if (mime.contains("mpegurl") || mime.contains("m3u")) return C.TYPE_HLS;
+        return C.TYPE_OTHER;
     }
 
     private int inferFormatContentType(Map<String, String> headers) {

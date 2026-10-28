@@ -619,25 +619,7 @@ class DetailViewModel : ViewModel() {
         return ""
     }
 
-    private fun parseHeaders(json: JSONObject): Map<String, String> {
-        val headers = LinkedHashMap<String, String>()
-        fun append(raw: Any?) {
-            when (raw) {
-                is JSONObject -> raw.keys().forEach { key -> headers[key] = raw.optString(key, "") }
-                is JSONArray -> {
-                    for (i in 0 until raw.length()) {
-                        val item = raw.opt(i)
-                        if (item is JSONObject) {
-                            item.keys().forEach { key -> headers[key] = item.optString(key, "") }
-                        }
-                    }
-                }
-            }
-        }
-        append(json.opt("header"))
-        append(json.opt("headers"))
-        return headers
-    }
+    private fun parseHeaders(json: JSONObject): Map<String, String> = playHeaders(json)
 
     /** 站源名，详情页头部标签用 */
     fun sourceNameOf(key: String): String = ApiConfig.get().getSource(key)?.name.orEmpty()

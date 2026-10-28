@@ -36,7 +36,7 @@ data class LiveUiState(
     val playback: LivePlayback? = null,
     val variants: List<String> = emptyList(),
     val variantIndex: Int = 0,
-    val darkLogo: Boolean = Hawk.get(KEY_DARK_LOGO, false),
+    val darkLogo: Boolean = false,
     val supportsCatchup: Boolean = false,
 ) {
     val channel: LiveChannel? get() = groups.getOrNull(playGroup)?.channels?.getOrNull(playChannel)
@@ -93,6 +93,11 @@ class LiveViewModel : ViewModel() {
     private var epgJob: Job? = null
     private var loadedRevision = -1
 
+    /** 台标底色按源存：每个直播源（含 JSON 子配置）各记一份 */
+    private fun darkLogoKey(url: String, variant: Int) = KEY_DARK_LOGO + "_" + url + "_" + variant
+
+    private fun savedDarkLogo(url: String, variant: Int): Boolean = Hawk.get(darkLogoKey(url, variant), false)
+
     /** 首次进入或配置页改过当前源（revision 变化）才重新加载 */
     fun ensureLoaded() {
         val current = LiveConfigStore.current
@@ -116,11 +121,12 @@ class LiveViewModel : ViewModel() {
         epgJob?.cancel()
         // 换了源就清掉上一个源的画面和频道，加载失败也不会残留
         val switching = entry.name != _state.value.configName || !_state.value.hasData
+        val darkLogo = savedDarkLogo(entry.url, LiveConfigStore.variantIndex(entry))
         _state.update {
             if (switching) {
-                LiveUiState(loading = true, hasConfig = true, configName = entry.name, pendingConfigId = it.pendingConfigId, darkLogo = it.darkLogo)
+                LiveUiState(loading = true, hasConfig = true, configName = entry.name, pendingConfigId = it.pendingConfigId, darkLogo = darkLogo)
             } else {
-                it.copy(loading = true, error = "", hasConfig = true, configName = entry.name, notice = "")
+                it.copy(loading = true, error = "", hasConfig = true, configName = entry.name, notice = "", darkLogo = darkLogo)
             }
         }
         loadJob = viewModelScope.launch {
@@ -160,7 +166,7 @@ class LiveViewModel : ViewModel() {
                 loading = true,
                 hasConfig = true,
                 configName = it.configName,
-                darkLogo = it.darkLogo,
+                darkLogo = savedDarkLogo(entry.url, index),
                 variants = it.variants,
                 variantIndex = index,
             )
@@ -206,6 +212,7 @@ class LiveViewModel : ViewModel() {
                 browseGroup = g,
                 variants = result.variants,
                 variantIndex = result.variantIndex,
+                darkLogo = savedDarkLogo(entry.url, result.variantIndex),
             )
         }
         playChannel(g, c, rememberedLine(groups[g].channels.getOrNull(c)))
@@ -345,8 +352,9 @@ class LiveViewModel : ViewModel() {
     fun clearNotice() = _state.update { it.copy(notice = "") }
 
     fun toggleDarkLogo() {
+        val entry = LiveConfigStore.current ?: return
         val next = !_state.value.darkLogo
-        Hawk.put(KEY_DARK_LOGO, next)
+        Hawk.put(darkLogoKey(entry.url, _state.value.variantIndex), next)
         _state.update { it.copy(darkLogo = next) }
     }
 

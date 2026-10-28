@@ -186,10 +186,10 @@ object LiveRepository {
 
     /** 本地端口型直播源：让配置里的 py 爬虫用 type=link 出整份订阅 */
     private fun spiderPlaylist(): String? {
-        for (source in ApiConfig.get().pySourceList) {
+        for (key in ApiConfig.get().pySiteKeys) {
             val params = HashMap<String, String>()
             params["do"] = "py"
-            params["siteKey"] = source.key
+            params["siteKey"] = key
             params["type"] = "link"
             val body = readProxy(runCatching { ApiConfig.get().proxyLocal(params) }.getOrNull()) ?: continue
             if (body.contains("#EXTM3U")) return body

@@ -331,6 +331,7 @@ class PlayerSession(context: Context) {
         videoView.setScreenScaleType(scale)
         videoView.setSpeed(speed)
         videoView.setProgressKey(MD5.string2MD5(request.url))
+        android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         videoView.setUrl(request.url, request.headers)
         videoView.start()
         // 只预置画面：静音起播再暂停，避免抓首帧时出声

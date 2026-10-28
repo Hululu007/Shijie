@@ -497,16 +497,7 @@ class TmdbDetailViewModel : ViewModel() {
             if (result.optInt("parse", 0) == 1) return null
             val rawUrl = result.optString("url", "")
             if (rawUrl.isEmpty()) return null
-            val headers = LinkedHashMap<String, String>()
-            (listOf("header", "headers")).forEach { field ->
-                when (val raw = result.opt(field)) {
-                    is org.json.JSONObject -> raw.keys().forEach { k -> headers[k] = raw.optString(k, "") }
-                    is org.json.JSONArray -> for (i in 0 until raw.length()) {
-                        val item = raw.optJSONObject(i) ?: continue
-                        item.keys().forEach { k -> headers[k] = item.optString(k, "") }
-                    }
-                }
-            }
+            val headers = com.github.tvbox.osc.mobile.data.playHeaders(result)
             val (url, qualities) = parsePlayUrlAndQualities(rawUrl)
             com.github.tvbox.osc.mobile.data.PlayRequest(
                 title = "",
