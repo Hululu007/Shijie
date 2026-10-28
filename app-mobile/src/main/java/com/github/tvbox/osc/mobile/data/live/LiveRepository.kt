@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Base64
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.LiveChannelGroup
+import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.util.DefaultConfig
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.OkGoHelper
@@ -147,29 +148,86 @@ object LiveRepository {
 
     /** TV 端 loadProxyLives：本地代理地址解出真实源，py/js 走 spider.liveContent，其余直接拉 */
     private suspend fun loadProxyLives(proxyUrl: String): List<LiveChannelGroup>? {
-        var url = proxyUrl
-        runCatching {
-            val ext = Uri.parse(proxyUrl).getQueryParameter("ext")
-            url = String(Base64.decode(ext, Base64.DEFAULT or Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
-        }.onFailure { if (!proxyUrl.startsWith("http://127.0.0.1")) return null }
+        val body = liveSourceBody(proxyUrl) ?: return null
+        ApiConfig.get().loadLives(TxtSubscribe.parseToJsonArray(localLinkFix(body)))
+        return ApiConfig.get().channelGroupList.toList().takeIf { it.isNotEmpty() }
+    }
+
+    /** 一条直播源的订阅正文 */
+    private suspend fun liveSourceBody(proxyUrl: String): String? {
+        val uri = runCatching { Uri.parse(proxyUrl) }.getOrNull()
+        val host = uri?.host.orEmpty()
+        if (host == "127.0.0.1" || host == "localhost") {
+            // 本机代理：直接交给 ApiConfig，不用自己请求自己
+            if (uri?.path.orEmpty().startsWith("/proxy")) return proxyBody(uri!!)
+            // 127.0.0.1:8767 这类是 py 爬虫自带的端口，本机没人监听就改问爬虫要订阅
+            fetchText(proxyUrl)?.takeIf { it.contains("#EXTM3U") }?.let { return it }
+            return spiderPlaylist()
+        }
+        val ext = runCatching { uri?.getQueryParameter("ext") }.getOrNull() ?: return null
+        val url = runCatching {
+            String(Base64.decode(ext, Base64.DEFAULT or Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
+        }.getOrNull() ?: return null
         val lower = url.trim().lowercase()
         if (!(lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("rtsp://") ||
                 lower.startsWith("rtmp://") || lower.startsWith("rtp://"))
         ) return null
-
-        val body = if (url.contains(".py") || url.contains(".js")) {
-            withTimeoutOrNull(ApiConfig.get().liveConnectTimeoutSeconds * 1000L) {
-                runCatching { ApiConfig.get().getLiveCSP(url).liveContent(url) }.getOrNull()
-            }
-        } else {
-            runCatching {
-                val client = OkGoHelper.getDefaultClient() ?: com.github.catvod.net.OkHttp.client()
-                client.newCall(Request.Builder().url(url).build()).execute().use { it.body()?.string() }
-            }.getOrNull()
+        if (!url.contains(".py") && !url.contains(".js")) return fetchText(url)
+        return withTimeoutOrNull(ApiConfig.get().liveConnectTimeoutSeconds * 1000L) {
+            runCatching { ApiConfig.get().getLiveCSP(url).liveContent(url) }.getOrNull()
         }
-        if (body.isNullOrBlank()) return null
-        ApiConfig.get().loadLives(TxtSubscribe.parseToJsonArray(body))
-        return ApiConfig.get().channelGroupList.toList().takeIf { it.isNotEmpty() }
+    }
+
+    private fun proxyBody(uri: Uri): String? {
+        val params = LinkedHashMap<String, String>()
+        uri.queryParameterNames.forEach { name -> params[name] = uri.getQueryParameter(name).orEmpty() }
+        return readProxy(runCatching { ApiConfig.get().proxyLocal(params) }.getOrNull())
+    }
+
+    /** 本地端口型直播源：让配置里的 py 爬虫用 type=link 出整份订阅 */
+    private fun spiderPlaylist(): String? {
+        for (source in ApiConfig.get().pySourceList) {
+            val params = HashMap<String, String>()
+            params["do"] = "py"
+            params["siteKey"] = source.key
+            params["type"] = "link"
+            val body = readProxy(runCatching { ApiConfig.get().proxyLocal(params) }.getOrNull()) ?: continue
+            if (body.contains("#EXTM3U")) return body
+        }
+        return null
+    }
+
+    /** 爬虫代理返回 [code, mime, body]，只要正文 */
+    private fun readProxy(result: Array<Any?>?): String? {
+        if (result == null || result.size < 3) return null
+        val body = when (val data = result[2]) {
+            is java.io.InputStream -> runCatching { data.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+            is ByteArray -> String(data, Charsets.UTF_8)
+            is String -> data
+            else -> null
+        }
+        return body?.takeIf { it.isNotBlank() }
+    }
+
+    private fun fetchText(url: String): String? = runCatching {
+        val client = OkGoHelper.getDefaultClient() ?: com.github.catvod.net.OkHttp.client()
+        client.newCall(Request.Builder().url(url).build()).execute().use { it.body()?.string() }
+    }.getOrNull()
+
+    /** 爬虫按默认 9978 拼的本地代理地址换成实际端口 */
+    private fun localLinkFix(body: String): String {
+        val address = runCatching { ControlManager.get().getAddress(true) }.getOrNull().orEmpty().trimEnd('/')
+        if (address.isEmpty() || address == "http://127.0.0.1:9978") return body
+        return body.replace("http://127.0.0.1:9978", address)
+    }
+
+    /** 本地代理的直播链接没有 .m3u8 后缀，补个格式提示才解析成 HLS */
+    private fun proxyFormat(urls: List<String>): String {
+        val url = urls.firstOrNull { it.contains("/proxy?") }.orEmpty()
+        return when {
+            url.contains("type=live") || url.contains("type=play") || url.contains("type=m3u8") -> "hls"
+            else -> ""
+        }
     }
 
     private fun snapshot(group: LiveChannelGroup): LiveGroup = LiveGroup(
@@ -184,7 +242,7 @@ object LiveRepository {
                 urls = urls,
                 lineNames = urls.indices.map { i -> item.channelSourceNames?.getOrNull(i) ?: "源${i + 1}" },
                 headers = runCatching { item.headers }.getOrNull().orEmpty(),
-                format = item.channelFormat,
+                format = item.channelFormat.orEmpty().ifEmpty { proxyFormat(urls) },
                 catchup = item.channelCatchup.takeIf { !item.isEmptyCatchup },
                 parse = item.channelParse,
             )

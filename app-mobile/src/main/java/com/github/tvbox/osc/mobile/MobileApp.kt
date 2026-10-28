@@ -13,6 +13,7 @@ import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import com.github.tvbox.osc.mobile.node.NodeSpiderRegistry
 import com.github.tvbox.osc.mobile.node.NodeUiEvents
+import com.github.tvbox.osc.server.ControlManager
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,8 @@ class MobileApp : App() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onClientCreate() {
+        // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务
+        runCatching { ControlManager.get().startServer() }
         // 调试包打开 WebView DevTools（chrome://inspect / adb forward）
         if (BuildConfig.DEBUG) {
             runCatching { WebView.setWebContentsDebuggingEnabled(true) }
