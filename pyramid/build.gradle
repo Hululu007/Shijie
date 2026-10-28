@@ -15,6 +15,9 @@ android {
         python {
             buildPython(buildPythonExe)
             pip {
+                // jsonpath 只有源码包，Chaquopy 不能现编；需要时用 -PpyWheelDir=<目录> 提供本地 wheel
+                def wheelDir = project.findProperty('pyWheelDir')
+                if (wheelDir) options "--find-links", wheelDir.toString()
                 install "lxml"
                 install "ujson"
                 install "pyquery==2.0.2"

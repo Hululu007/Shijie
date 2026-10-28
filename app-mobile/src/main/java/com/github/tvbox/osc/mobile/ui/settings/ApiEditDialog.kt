@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.ApiLine
 
@@ -44,6 +46,11 @@ fun ApiEditDialog(
     val clipboard = LocalClipboardManager.current
     var name by remember(original) { mutableStateOf(original?.name.orEmpty()) }
     var url by remember(original) { mutableStateOf(original?.url.orEmpty()) }
+    // 本地配置包：TV 端同款，存储权限 + 文件浏览，原地引用 clan://localhost/
+    val pickLocal = com.github.tvbox.osc.mobile.ui.local.rememberLocalConfigPicker("选择点播配置文件") { api, fileName ->
+        url = api
+        if (name.isBlank()) name = fileName
+    }
 
     BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
@@ -99,7 +106,23 @@ fun ApiEditDialog(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                    IconButton(
+                        onClick = pickLocal,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                    ) {
+                        Icon(
+                            Icons.Rounded.FolderOpen,
+                            contentDescription = "选择本地文件",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "本地配置包放在同一文件夹（推荐 /Koreplay），spider.jar、.py 会按同目录读取",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                )
             }
         },
         confirmButton = {
