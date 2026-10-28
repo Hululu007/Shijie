@@ -6,15 +6,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.ui.settings.Disclaimer
+import com.github.tvbox.osc.mobile.ui.settings.DisclaimerGate
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIcons
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 
 /** 主题外壳：沉浸页声明栈顶优先（PeekPro AnnotatedRegion），无声明跟随深色开关 */
 @Composable
-fun KoreplayApp() {
+fun KoreplayApp(onDecline: () -> Unit = {}) {
     val dark by ThemeState.dark.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lightIcons = SystemBarIcons.effective ?: !dark
@@ -34,6 +39,17 @@ fun KoreplayApp() {
     }
 
     KoreplayTheme(darkTheme = dark) {
-        MobileRoot()
+        var accepted by remember { mutableStateOf(Disclaimer.isAccepted()) }
+        if (accepted) {
+            MobileRoot()
+        } else {
+            DisclaimerGate(
+                onAccept = {
+                    Disclaimer.accept()
+                    accepted = true
+                },
+                onDecline = onDecline,
+            )
+        }
     }
 }

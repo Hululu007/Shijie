@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
         // /media 等本地代理回调靠 AppManager.currentActivity() 找到宿主 Activity
         AppManager.getInstance().addActivity(this)
         setContent {
-            KoreplayApp()
+            KoreplayApp(onDecline = { finishFromUserBack() })
         }
     }
 
@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
         }
     }
 
-    private fun finishFromUserBack() {
+    internal fun finishFromUserBack() {
         super.finish()
     }
 

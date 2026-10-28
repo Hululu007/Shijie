@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -207,13 +208,42 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showDisclaimer = false },
             containerColor = scheme.surface,
-            title = { Text("免责声明", color = scheme.onSurface) },
+            title = { Text(Disclaimer.TITLE, color = scheme.onSurface) },
             text = {
-                Text(
-                    text = "本应用不自带任何影视资源，只提供播放能力；所有内容来自用户自行配置的第三方接口。\n\n" +
-                        "请在遵守当地法律法规的前提下使用，因使用第三方接口产生的内容与版权问题由使用者自行承担。",
-                    color = scheme.onSurfaceVariant,
-                )
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = Disclaimer.LEAD,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Disclaimer.clauses.forEachIndexed { index, (head, body) ->
+                        Text(
+                            text = "${index + 1}. $head",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = body,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Text(
+                        text = Disclaimer.FOOTER,
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showDisclaimer = false }) { Text("我知道了") }
