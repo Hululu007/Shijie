@@ -51,6 +51,7 @@ internal fun PlayerSettingsPanel(
     onToggleOrientation: () -> Unit,
     onDismiss: () -> Unit,
     maxPanelHeight: Dp? = null,
+    anchorTop: Dp? = null,
     visible: Boolean = true,
 ) {
     var page by remember { mutableStateOf(SettingsPage.Root) }
@@ -67,6 +68,7 @@ internal fun PlayerSettingsPanel(
         when (current) {
         SettingsPage.Root -> PlayerPanel(
             maxPanelHeight = maxPanelHeight,
+            anchorTop = anchorTop,
             title = "更多设置",
             subtitle = "播放、画面与高级选项",
             visible = visible,
@@ -179,7 +181,7 @@ internal fun PlayerSettingsPanel(
             PanelRow("播放信息", icon = Icons.Rounded.Info) { page = SettingsPage.PlayerInfo }
         }
 
-        SettingsPage.Sleep -> PlayerPanel("定时关闭", maxPanelHeight = maxPanelHeight, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.Sleep -> PlayerPanel("定时关闭", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             val options = listOf(0 to "取消", 15 to "15 分钟", 30 to "30 分钟", 45 to "45 分钟", 60 to "60 分钟")
             options.forEachIndexed { index, (minutes, label) ->
                 PanelRow(title = label, selected = session.sleepMinutes == minutes) {
@@ -190,7 +192,7 @@ internal fun PlayerSettingsPanel(
             }
         }
 
-        SettingsPage.Url -> PlayerPanel("播放地址", maxPanelHeight = maxPanelHeight, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.Url -> PlayerPanel("播放地址", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             PanelInfo("影片", session.title)
             PanelDivider()
             PanelInfo("地址", session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty())
@@ -202,7 +204,7 @@ internal fun PlayerSettingsPanel(
             }
         }
 
-        SettingsPage.Repeat -> PlayerPanel("播放顺序", maxPanelHeight = maxPanelHeight, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.Repeat -> PlayerPanel("播放顺序", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             RepeatMode.entries.forEachIndexed { index, mode ->
                 PanelRow(title = mode.label, selected = session.repeat == mode) {
                     session.updateRepeat(mode)
@@ -212,9 +214,9 @@ internal fun PlayerSettingsPanel(
             }
         }
 
-        SettingsPage.Skip -> SkipPage(session = session, maxPanelHeight = maxPanelHeight, visible = visible, onBack = back, onDismiss = onDismiss)
+        SettingsPage.Skip -> SkipPage(session = session, maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss)
 
-        SettingsPage.LongPressSpeed -> PlayerPanel("长按倍速", maxPanelHeight = maxPanelHeight, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.LongPressSpeed -> PlayerPanel("长按倍速", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             listOf(2f, 3f, 4f).forEachIndexed { index, value ->
                 PanelRow(title = "${value.toInt()}.0x", selected = session.longPressSpeed == value) {
                     session.updateLongPressSpeed(value)
@@ -224,7 +226,7 @@ internal fun PlayerSettingsPanel(
             }
         }
 
-        SettingsPage.BottomProgress -> PlayerPanel("底部进度条展示", maxPanelHeight = maxPanelHeight, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.BottomProgress -> PlayerPanel("底部进度条展示", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             listOf(0 to "总是显示", 1 to "仅全屏时隐藏", 2 to "总是隐藏")
                 .forEachIndexed { index, (mode, label) ->
                     PanelRow(title = label, selected = session.bottomProgress == mode) {
@@ -235,7 +237,7 @@ internal fun PlayerSettingsPanel(
                 }
         }
 
-        SettingsPage.PlayerInfo -> PlayerPanel("播放信息", maxPanelHeight = maxPanelHeight, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.PlayerInfo -> PlayerPanel("播放信息", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             session.playerInfo().forEach { (key, value) -> PanelInfo(key, value) }
         }
     }
@@ -246,6 +248,7 @@ internal fun PlayerSettingsPanel(
 private fun SkipPage(
     session: PlayerSession,
     maxPanelHeight: Dp?,
+    anchorTop: Dp?,
     onBack: (() -> Unit)?,
     onDismiss: () -> Unit,
     visible: Boolean = true,
@@ -256,6 +259,7 @@ private fun SkipPage(
 
     PlayerPanel(
         maxPanelHeight = maxPanelHeight,
+        anchorTop = anchorTop,
         title = "跳过片头片尾",
         subtitle = "记住后本次播放自动跳过",
         visible = visible,

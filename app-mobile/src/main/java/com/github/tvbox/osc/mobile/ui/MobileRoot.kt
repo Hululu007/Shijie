@@ -730,13 +730,9 @@ fun MobileRoot() {
                 }
             }
 
-            // 详情页壁纸分两段：状态栏/播放器区透壁纸（黑底视频压其上），
-            // 播放器下方从底缘重新铺完整壁纸（PeekPro 详情页观感）
             Page.Detail -> WallpaperBackground(
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
-                topOffset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
-                    (LocalConfiguration.current.screenWidthDp.dp * 9f / 16f),
             ) {
                 DetailScreen(
                     state = detailState,
@@ -1141,6 +1137,15 @@ fun MobileRoot() {
             onOpenItem = { id, isMovie ->
                 personSheet = null
                 openTmdbDetail(id, isMovie, null)
+            },
+            anchorTop = if (
+                page == Page.Detail &&
+                LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+            ) {
+                WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+                    LocalConfiguration.current.screenWidthDp.dp * 9f / 16f
+            } else {
+                null
             },
         )
     }

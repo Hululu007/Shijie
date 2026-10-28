@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -68,6 +69,8 @@ internal fun PlayerPanel(
     scrollable: Boolean = true,
     /** 面板最大高度；非全屏（播放器 16:9 内）时由调用方传入，防止面板越过播放器底边 */
     maxPanelHeight: Dp? = null,
+    /** 锚定在播放器下缘时，从屏幕顶端到面板上沿的距离。 */
+    anchorTop: Dp? = null,
     /** PeekPro 的 showModalBottomSheet 类面板（时延等）：横屏也从底部升，不做右抽屉 */
     alwaysBottom: Boolean = false,
     /** 进出动画开关（配合宿主两段式关闭，统一 320ms 规范） */
@@ -93,12 +96,18 @@ internal fun PlayerPanel(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val anchoredPanelHeight = anchorTop?.let { (maxHeight - it).coerceAtLeast(0.dp) }
         // 遮罩：淡入淡出
         AnimatedVisibility(
             visible = visible,
             enter = AppMotion.scrimEnter(),
             exit = AppMotion.scrimExit(),
+            modifier = if (anchorTop != null) {
+                Modifier.align(Alignment.TopStart).fillMaxSize().padding(top = anchorTop)
+            } else {
+                Modifier
+            },
         ) {
             Box(
                 Modifier
@@ -117,12 +126,18 @@ internal fun PlayerPanel(
             visible = visible,
             enter = if (useBottom) AppMotion.sheetEnter() else AppMotion.panelEnter(),
             exit = if (useBottom) AppMotion.sheetExit() else AppMotion.panelExit(),
-            modifier = if (useBottom) Modifier.align(Alignment.BottomCenter) else Modifier.align(Alignment.CenterEnd),
+            modifier = when {
+                anchorTop != null -> Modifier.align(Alignment.TopCenter).padding(top = anchorTop)
+                useBottom -> Modifier.align(Alignment.BottomCenter)
+                else -> Modifier.align(Alignment.CenterEnd)
+            },
         ) {
         Column(
             Modifier
-                .then(
-                    if (useBottom) {
+            .then(
+                    if (anchoredPanelHeight != null) {
+                        Modifier.fillMaxWidth().height(anchoredPanelHeight)
+                    } else if (useBottom) {
                         Modifier
                             .fillMaxWidth()
                             .height(screenH * (if (landscape) 0.62f else 0.7f))
@@ -356,6 +371,34 @@ internal fun PanelInfo(key: String, value: String) {
             text = value,
             fontSize = 12.sp,
             color = scheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+internal fun CopyablePanelInfo(key: String, value: String, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = key,
+            fontSize = 12.sp,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.width(64.dp),
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            color = scheme.onSurface,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }

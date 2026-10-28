@@ -123,6 +123,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
@@ -199,6 +201,8 @@ fun PlayerHost(
     onOpenTmdbPlot: () -> Unit = {},
     /** 每集 TMDB 元数据（选集面板富卡片用） */
     episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
+    /** 详情页竖屏播放器下缘；弹窗层从该位置开始，不遮挡视频。 */
+    sheetAnchorTop: Dp? = null,
     modifier: Modifier = Modifier,
 ) {
     val started = session.playState != VideoView.STATE_IDLE
@@ -446,7 +450,7 @@ fun PlayerHost(
         if (sheet != PlayerSheet.None) {
             BackHandler { onOpenSheet(PlayerSheet.None) }
         }
-        Box(Modifier.fillMaxSize().zIndex(3f)) {
+        val sheetContent: @Composable () -> Unit = {
             // 播放器全部弹层恢复实底主题（PeekPro showModalBottomSheet 不吃壁纸配色）
             com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
             PlayerSheets(
@@ -470,8 +474,22 @@ fun PlayerHost(
                 showKey = showKey,
                 episodeMeta = episodeMeta,
                 visible = sheetVisible,
+                sheetAnchorTop = sheetAnchorTop.takeUnless { fullscreen },
             )
             }
+        }
+        if (sheetAnchorTop != null && !fullscreen) {
+            Dialog(
+                onDismissRequest = { onOpenSheet(PlayerSheet.None) },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                ),
+            ) {
+                Box(Modifier.fillMaxSize().zIndex(3f)) { sheetContent() }
+            }
+        } else {
+            Box(Modifier.fillMaxSize().zIndex(3f)) { sheetContent() }
         }
     }
 }

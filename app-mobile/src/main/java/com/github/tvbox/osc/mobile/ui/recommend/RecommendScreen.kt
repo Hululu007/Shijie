@@ -119,7 +119,7 @@ fun RecommendScreen(
     }
 
     // 系统栏图标跟随背景（PeekPro recommend_calendar：沉浸=浅色，简约竖屏=主题基调）
-    SystemBarIconClaim(lightIcons = if (simple) !isDark else true)
+    SystemBarIconClaim(lightIcons = if (simple) isDark else true)
 
     Box(
         Modifier

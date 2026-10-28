@@ -129,7 +129,7 @@ fun TmdbPersonScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val scheme = MaterialTheme.colorScheme
     // 实底主题页，可能从沉浸海报详情页推入：声明主题基调图标防止底页浅色声明踩踏
-    SystemBarIconClaim(lightIcons = !scheme.background.isDarkTone())
+    SystemBarIconClaim(lightIcons = scheme.background.isDarkTone())
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val context = LocalContext.current
     val scroll = rememberScrollState()

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -105,6 +106,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -194,7 +196,7 @@ fun DetailScreen(
         lightIcons = when {
             wallpaperActive -> wallpaper.useLightText
             immersive -> true
-            else -> !scheme.background.isDarkTone()
+            else -> scheme.background.isDarkTone()
         },
     )
     // 有 TMDB 匹配时在「简介」后插入「剧情」（PeekPro 详情页 Tab 结构）
@@ -539,18 +541,17 @@ fun DetailScreen(
                     else -> Box(
                         Modifier
                             .fillMaxSize()
+                            .clipToBounds()
                             .then(
                                 // PeekPro _buildTmdbReadableTab：同照片背景，只叠 6% 黑色调；
                                 // 白字白玻璃由外层暗色 MaterialTheme 提供
                                 if (tab != 0 && immersive) Modifier.background(Color.Black.copy(alpha = 0.06f)) else Modifier,
                             ),
                     ) {
-                        // tab 切换统一为方向性滑动+淡入（与页面推入同一规范，PeekPro TabBarView 观感）
+                        // Tab 内容不做整页横向位移，避免旧页面在切换时残留在视口内。
                         AnimatedContent(
                             targetState = tab,
-                            transitionSpec = {
-                                if (targetState > initialState) AppMotion.pageForward() else AppMotion.pageBackward()
-                            },
+                            transitionSpec = { AppMotion.tabSwitch() },
                             label = "detailTab",
                         ) { current ->
                         when (current) {
@@ -676,6 +677,14 @@ fun DetailScreen(
                 state.tmdb?.let { onOpenTmdbPlot(it.tmdbId, it.isMovie, it.title) }
             },
             episodeMeta = state.episodeMeta,
+            sheetAnchorTop = if (
+                !fullscreen && !pip &&
+                context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+            ) {
+                statusTop + LocalConfiguration.current.screenWidthDp.dp * 9f / 16f
+            } else {
+                null
+            },
             modifier = if (fullscreen || pip) {
                 Modifier.fillMaxSize().zIndex(2f)
             } else {
@@ -702,6 +711,7 @@ fun DetailScreen(
                 onOpenLink = onOpenVodLink,
                 maxPanelHeight = if (fullscreen) null
                 else config.screenHeightDp.dp - playerBottom - navBottom,
+                anchorTop = if (fullscreen) null else playerBottom,
             )
         }
     }
@@ -785,6 +795,9 @@ private fun IntroTab(
     onOpenLink: (VodLinkSpan) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
+        .collectAsStateWithLifecycle()
+    val wallpaperActive = wallpaper.isActive
     val scope = rememberCoroutineScope()
     val pageState = rememberScrollState()
     val episodeState = rememberLazyGridState()
@@ -871,19 +884,20 @@ private fun IntroTab(
                     ) {
                         if (episodes.isNotEmpty()) {
                             val richMeta = state.episodeMeta
+                            val episodeCellHeight = if (state.episodeGrid) EpisodeCellHeight else 46.dp
                             LazyVerticalGrid(
                                 state = episodeState,
-                                columns = GridCells.Fixed(if (state.episodeGrid) 4 else 1),
+                                columns = if (state.episodeGrid) GridCells.Adaptive(82.dp) else GridCells.Fixed(1),
                                 modifier = Modifier.fillMaxSize().testTag("detailEpisodeViewport"),
                                 overscrollEffect = null,
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     end = 16.dp,
-                                    top = 8.dp,
-                                    bottom = (inlineHeight - EpisodeCellHeight - 8.dp).coerceAtLeast(0.dp),
+                                    top = 4.dp,
+                                    bottom = (inlineHeight - episodeCellHeight - 8.dp).coerceAtLeast(0.dp),
                                 ),
                                 horizontalArrangement = Arrangement.spacedBy(EpisodeSpacing),
-                                verticalArrangement = Arrangement.spacedBy(EpisodeSpacing),
+                                verticalArrangement = Arrangement.spacedBy(if (state.episodeGrid) 8.dp else 6.dp),
                             ) {
                                 items(episodes, key = { (index, _) -> index }) { (index, episode) ->
                                     val meta = richMeta.getOrNull(index)
@@ -901,6 +915,9 @@ private fun IntroTab(
                                             episode = episode,
                                             index = index,
                                             selected = index == state.episodeIndex,
+                                            compact = state.episodeGrid,
+                                            wallpaperActive = wallpaperActive,
+                                            wallpaperUseLightText = wallpaper.useLightText,
                                             onClick = { onPlay(index) },
                                         )
                                     }
@@ -1402,7 +1419,7 @@ private fun IntroCard(
         ) {
             Box(
                 Modifier
-                    .size(width = 115.dp, height = 153.dp)
+                    .size(width = 105.dp, height = 140.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color.Black.copy(alpha = 0.18f))
                     .clickable(onClick = onShowPoster),
@@ -1420,7 +1437,7 @@ private fun IntroCard(
             Column(
                 Modifier
                     .weight(1f)
-                    .height(153.dp)
+                    .height(140.dp)
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
@@ -1533,7 +1550,7 @@ private fun IntroCard(
         Row(Modifier.padding(if (immersiveCard) 0.dp else 14.dp)) {
             Box(
                 Modifier
-                    .size(width = 115.dp, height = 153.dp)
+                    .size(width = 105.dp, height = 140.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(scheme.surfaceVariant)
                     .clickable(onClick = onShowPoster),
@@ -1551,7 +1568,7 @@ private fun IntroCard(
             Column(
                 Modifier
                     .weight(1f)
-                    .height(153.dp)
+                    .height(140.dp)
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
@@ -1670,21 +1687,60 @@ private fun IntroDetailSheet(
     onDismiss: () -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit = {},
     maxPanelHeight: Dp? = null,
+    anchorTop: Dp? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val panelH = if (maxPanelHeight != null) minOf(screenH * 0.7f, maxPanelHeight) else screenH * 0.7f
-    // 恢复实底主题（PeekPro showModalBottomSheet 不吃壁纸配色）
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        dragHandle = null,
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        containerColor = scheme.surface,
-    ) {
-        Column(Modifier.fillMaxWidth().height(panelH).testTag("detailIntroSheet")) {
+    if (anchorTop != null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Box(Modifier.fillMaxSize().padding(top = anchorTop, bottom = navBottom)) {
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(onClick = onDismiss),
+                )
+                Column(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(panelH)
+                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                        .background(scheme.surface)
+                        .testTag("detailIntroSheet"),
+                ) {
+                    IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            dragHandle = null,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            containerColor = scheme.surface,
+        ) {
+            Column(Modifier.fillMaxWidth().height(panelH).testTag("detailIntroSheet")) {
+                IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun ColumnScope.IntroDetailSheetContent(
+    info: DetailInfo,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onOpenLink: (VodLinkSpan) -> Unit,
+    scheme: androidx.compose.material3.ColorScheme,
+) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("详情", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭详情") }
@@ -1717,9 +1773,6 @@ private fun IntroDetailSheet(
                     )
                 }
             }
-        }
-    }
-    }
 }
 
 @Composable
@@ -1836,10 +1889,10 @@ private fun QualitySelector(
 }
 
 /** 选集格高度 */
-private val EpisodeCellHeight = 44.dp
+private val EpisodeCellHeight = 38.dp
 
 /** 选集格间距 */
-private val EpisodeSpacing = 6.dp
+private val EpisodeSpacing = 8.dp
 
 /** 每行标题距上一块的留白 */
 private val ItemTopGap = 16.dp
@@ -1973,39 +2026,64 @@ private fun EpisodeCell(
     episode: Episode,
     index: Int,
     selected: Boolean,
+    compact: Boolean,
+    wallpaperActive: Boolean,
+    wallpaperUseLightText: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(8.dp)
+    val wallpaperContrastBase = if (wallpaperUseLightText) Color.Black else Color.White
+    val label = if (compact) compactEpisodeLabel(episode.name, index) else episode.name.ifBlank { "第${index + 1}集" }
     Box(
         Modifier
             .fillMaxWidth()
-            .height(EpisodeCellHeight)
+            .height(if (compact) EpisodeCellHeight else 46.dp)
             .clip(shape)
             .background(
-                if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest.copy(alpha = 0.45f),
-            )
-            .then(
-                if (selected) {
-                    Modifier.border(1.2.dp, scheme.primary, shape)
-                } else {
-                    Modifier
+                when {
+                    wallpaperActive && selected -> wallpaperContrastBase.copy(alpha = 0.28f)
+                    wallpaperActive -> wallpaperContrastBase.copy(alpha = 0.12f)
+                    selected -> scheme.primaryContainer
+                    else -> scheme.surfaceContainerHighest.copy(alpha = 0.45f)
                 },
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp),
+            .then(
+                when {
+                    wallpaperActive && selected -> Modifier.border(1.5.dp, scheme.onSurface.copy(alpha = 0.92f), shape)
+                    wallpaperActive -> Modifier
+                    selected -> Modifier.border(1.2.dp, scheme.primary, shape)
+                    else -> Modifier
+                },
+            )
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = episode.name.ifBlank { "第${index + 1}集" },
+            text = label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) scheme.primary else scheme.onSurface,
+            color = if (wallpaperActive) scheme.onSurface else if (selected) scheme.primary else scheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
     }
+}
+
+private fun compactEpisodeLabel(name: String, index: Int): String {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return name.ifBlank { "第${index + 1}集" }
+    val episodeCode = Regex("\\bS\\d{1,3}E(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
+        .find(trimmed)?.groupValues?.getOrNull(1)
+        ?: Regex("\\b(?:EP|Episode)[ ._-]?(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
+            .find(trimmed)?.groupValues?.getOrNull(1)
+    if (episodeCode != null) return "第${episodeCode.toIntOrNull() ?: episodeCode}集"
+    Regex("第\\s*(\\d{1,4})\\s*集").find(trimmed)?.groupValues?.getOrNull(1)?.let {
+        return "第${it.toIntOrNull() ?: it}集"
+    }
+    if (trimmed.matches(Regex("\\d{1,4}"))) return "第${trimmed.toIntOrNull() ?: trimmed}集"
+    return trimmed
 }
 
 /** 头部简介：TMDB 优先（类型 · 年份 / 简介 / 演员 / 导演），否则用接口数据 */

@@ -46,8 +46,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.data.live.LiveEpgProgram
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
+import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
+import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
+import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import java.util.Date
 
 /** 列表配色：竖屏走 App 主题，全屏抽屉走暗色 */
@@ -67,11 +71,22 @@ data class LivePalette(
 @Composable
 fun themePalette(): LivePalette {
     val s = MaterialTheme.colorScheme
+    val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
+    val wallpaperActive = wallpaper.isActive
+    val railTint = when {
+        !wallpaperActive -> s.surfaceVariant.copy(alpha = 0.55f)
+        else -> Color.Transparent
+    }
+    val selectionTint = when {
+        !wallpaperActive -> s.primary.copy(alpha = 0.10f)
+        wallpaper.useLightText -> Color.White.copy(alpha = 0.16f)
+        else -> Color.Black.copy(alpha = 0.12f)
+    }
     return LivePalette(
-        surface = s.surface,
-        rail = s.surfaceVariant.copy(alpha = 0.55f),
+        surface = if (wallpaperActive) Color.Transparent else s.surface,
+        rail = railTint,
         card = s.surfaceVariant.copy(alpha = 0.6f),
-        selected = s.primary.copy(alpha = 0.10f),
+        selected = selectionTint,
         accent = s.primary,
         onAccent = s.onPrimary,
         text = s.onSurface,
@@ -143,7 +158,7 @@ private fun GroupRail(
         itemsIndexed(state.groups, key = { i, g -> "$i:${g.name}" }) { index, group ->
             val selected = index == state.browseGroup
             val playing = index == state.playGroup
-            val bg by animateColorAsState(if (selected) palette.surface.takeIf { it != Color.Transparent } ?: palette.selected else Color.Transparent, label = "rail")
+            val bg by animateColorAsState(if (selected) palette.surface.takeIf { it.alpha > 0f } ?: palette.selected else Color.Transparent, label = "rail")
             Box(
                 Modifier
                     .fillMaxWidth()

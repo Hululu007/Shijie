@@ -113,7 +113,7 @@ fun DoubanReviewDetailScreen(
     // BaseThemeOverlay 恢复原主题底色/文字，声明主题基调图标防止底页浅色声明踩踏
     BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
-    SystemBarIconClaim(lightIcons = !scheme.background.isDarkTone())
+    SystemBarIconClaim(lightIcons = scheme.background.isDarkTone())
     Column(
         Modifier
             .fillMaxSize()

@@ -103,6 +103,8 @@ import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
 import com.github.tvbox.osc.mobile.data.live.LiveViewModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
+import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
 import com.github.tvbox.osc.util.HawkConfig
@@ -122,6 +124,8 @@ fun LiveScreen(
     val vm: LiveViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val revision by LiveConfigStore.revision.collectAsStateWithLifecycle()
+    val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
+    val wallpaperActive = wallpaper.isActive
     val player = remember(context) { LivePlayer(context) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var pip by remember { mutableStateOf(false) }
@@ -268,7 +272,9 @@ fun LiveScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val showPlayer = state.hasConfig && (state.hasData || state.playback != null)
     // 播放器顶在状态栏下，状态栏铺白底 + 深色图标
-    if (!immersive && state.hasConfig && (showPlayer || state.loading)) SystemBarIconClaim(lightIcons = false)
+    if (!wallpaperActive && !immersive && state.hasConfig && (showPlayer || state.loading)) {
+        SystemBarIconClaim(lightIcons = false)
+    }
 
     Box(Modifier.fillMaxSize()) {
         if (!immersive) {
@@ -281,7 +287,7 @@ fun LiveScreen(
                     onAction = onOpenConfig,
                     modifier = Modifier.padding(top = statusTop),
                 )
-                !state.hasData && state.loading -> LoadingSkeleton(statusTop, state.configName)
+                !state.hasData && state.loading -> LoadingSkeleton(statusTop, state.configName, wallpaperActive)
                 !state.hasData && state.error.isNotEmpty() -> EmptyState(
                     icon = Icons.Rounded.CloudOff,
                     title = "直播源加载失败",
@@ -292,7 +298,12 @@ fun LiveScreen(
                     modifier = Modifier.padding(top = statusTop),
                 )
                 else -> Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxWidth().height(statusTop).background(Color.White))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(statusTop)
+                            .then(if (wallpaperActive) Modifier else Modifier.background(Color.White)),
+                    )
                     // 播放器叠在这块占位上，全屏时同一个节点直接铺满，切换不重建画面
                     Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                     ChannelStrip(
@@ -643,11 +654,16 @@ private fun EmptyState(
 }
 
 @Composable
-private fun LoadingSkeleton(statusTop: Dp, configName: String) {
+private fun LoadingSkeleton(statusTop: Dp, configName: String, wallpaperActive: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val block = scheme.onSurface.copy(alpha = 0.06f)
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().height(statusTop).background(Color.White))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(statusTop)
+                .then(if (wallpaperActive) Modifier else Modifier.background(Color.White)),
+        )
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.size(26.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.4.dp)

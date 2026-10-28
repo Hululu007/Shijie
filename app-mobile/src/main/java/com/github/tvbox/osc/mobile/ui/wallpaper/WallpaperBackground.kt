@@ -4,11 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -46,13 +41,6 @@ import dev.chrisbanes.haze.hazeSource
 fun WallpaperBackground(
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
-    /**
-     * 壁纸顶部下移量（详情页=状态栏+播放器高度）。>0 时壁纸分两段渲染：
-     * 让位区（播放器+状态栏）照常透壁纸（cover 顶部对齐，状态栏后是壁纸最上层），
-     * 内容区（播放器下方）把同一张壁纸以"只看内容区对应部分"重新起头铺——
-     * 渐变/图片在内容区里显示完整（PeekPro 详情页：播放器下面能露完整壁纸）。
-     */
-    topOffset: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val state by WallpaperStore.state.collectAsStateWithLifecycle()
@@ -66,7 +54,6 @@ fun WallpaperBackground(
     // 有壁纸时状态栏/导航栏图标深浅随文字模式（PeekPro AnnotatedRegion overlayStyle）
     SystemBarIconClaim(lightIcons = state.useLightText)
 
-    val offset = if (topOffset.value.isNaN()) 0.dp else topOffset
     Box(modifier) {
         // 加载中/图片缺失时的底色兜底（PeekPro frameBuilder 占位）
         Box(Modifier.matchParentSize().background(scheme.background))
@@ -76,22 +63,7 @@ fun WallpaperBackground(
                 .alpha(state.opacity)
                 .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier),
         ) {
-            if (offset > 0.dp) {
-                // 上段：整页 cover——状态栏后面是壁纸最上层，播放器黑底压在其上
-                Box(Modifier.fillMaxSize()) { WallpaperLayer(state) }
-                // 下段：从播放器底缘起完整显示整张壁纸（Fit 不裁剪）
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                        .padding(top = offset),
-                ) {
-                    WallpaperLayer(state, fit = ContentScale.Fit)
-                }
-            } else {
-                WallpaperLayer(state)
-            }
+            WallpaperLayer(state)
         }
         if (state.darkOverlay > 0f) {
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = state.darkOverlay)))
@@ -114,8 +86,7 @@ fun WallpaperBackground(
     }
 }
 
-/** 当前壁纸图层：渐变色 / 本地文件 / 网络缓存文件（无缓存时回退在线加载）。
- *  fit=ContentScale.Fit 时整张图完整显示（详情页内容区用），默认 Crop 铺满。 */
+/** 当前壁纸图层：渐变色 / 本地文件 / 网络缓存文件（无缓存时回退在线加载）。 */
 @Composable
 private fun WallpaperLayer(state: WallpaperState, fit: ContentScale = ContentScale.Crop) {
     when (state.type) {

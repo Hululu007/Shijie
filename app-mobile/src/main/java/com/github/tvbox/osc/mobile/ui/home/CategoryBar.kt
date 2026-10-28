@@ -120,16 +120,16 @@ fun CategoryBar(
             )
             Spacer(Modifier.width(4.dp))
         }
-        val iconCount = (if (hasFilters) 1 else 0) + 1 + (if (classes.size > 5) 1 else 0)
-        Box(
+        Row(
             Modifier
                 .weight(1f)
                 .height(50.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             LazyRow(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(end = (iconCount * 24 + 16).dp),
+                modifier = Modifier.weight(1f).height(50.dp),
+                contentPadding = PaddingValues(end = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -144,10 +144,8 @@ fun CategoryBar(
             }
             Row(
                 Modifier
-                    .align(Alignment.CenterEnd)
                     .height(50.dp)
-                    .background(wallpaperSurface(scheme.surface))
-                    .padding(start = 12.dp),
+                    .padding(start = 4.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (hasFilters) {

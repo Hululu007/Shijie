@@ -228,6 +228,7 @@ private fun LocalFileBrowser(title: String, onDismiss: () -> Unit, onPick: (File
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
+            sheetGesturesEnabled = false,
             containerColor = scheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {

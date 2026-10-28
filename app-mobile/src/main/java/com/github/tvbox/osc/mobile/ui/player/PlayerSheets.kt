@@ -1,5 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.player
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +41,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -118,6 +123,7 @@ internal fun PlayerSheets(
     onDismiss: () -> Unit,
     episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
     visible: Boolean = true,
+    sheetAnchorTop: Dp? = null,
 ) {
     when (sheet) {
         PlayerSheet.None -> Unit
@@ -158,7 +164,7 @@ internal fun PlayerSheets(
         PlayerSheet.Subtitle -> PlayerPanel(
             title = "字幕",
             subtitle = if (session.subtitleOn) "已开启" else "已关闭",
-            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
             onDismiss = onDismiss,
         ) {
@@ -167,13 +173,21 @@ internal fun PlayerSheets(
 
         PlayerSheet.Url -> PlayerPanel(
             "播放地址",
-            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
             onDismiss = onDismiss,
         ) {
+            val context = LocalContext.current
+            val address = session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty()
             PanelInfo("影片", session.title)
             PanelDivider()
-            PanelInfo("地址", session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty())
+            CopyablePanelInfo("地址", address) {
+                if (address.isNotBlank()) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("播放地址", address))
+                    Toast.makeText(context, "播放地址已复制", Toast.LENGTH_SHORT).show()
+                }
+            }
             val headers = session.requestHeaders()
             if (headers.isNotEmpty()) {
                 PanelDivider()
@@ -184,7 +198,7 @@ internal fun PlayerSheets(
 
         PlayerSheet.Cast -> PlayerPanel(
             "投屏",
-            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
             onDismiss = onDismiss,
         ) {
@@ -194,7 +208,7 @@ internal fun PlayerSheets(
         PlayerSheet.DanmakuSearch -> PlayerPanel(
             title = "弹幕搜索",
             scrollable = false,
-            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
             onDismiss = onDismiss,
         ) {
@@ -203,7 +217,7 @@ internal fun PlayerSheets(
 
         PlayerSheet.DanmakuSettings -> PlayerPanel(
             "弹幕设置",
-            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
             onDismiss = onDismiss,
         ) {
@@ -212,7 +226,7 @@ internal fun PlayerSheets(
 
         PlayerSheet.DanmakuDelay -> PlayerPanel(
             "弹幕时延",
-            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
             onDismiss = onDismiss,
         ) {
@@ -263,7 +277,7 @@ internal fun PlayerSheets(
         PlayerSheet.Episodes -> PlayerPanel(
             title = null,
             scrollable = false,
-            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
             onDismiss = onDismiss,
         ) {
@@ -290,6 +304,7 @@ internal fun PlayerSheets(
             onToggleOrientation = onToggleOrientation,
             onDismiss = onDismiss,
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            anchorTop = sheetAnchorTop,
             visible = visible,
         )
     }

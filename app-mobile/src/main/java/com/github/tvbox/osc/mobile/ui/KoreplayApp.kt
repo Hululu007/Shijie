@@ -22,7 +22,7 @@ import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 fun KoreplayApp(onDecline: () -> Unit = {}) {
     val dark by ThemeState.dark.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val lightIcons = SystemBarIcons.effective ?: !dark
+    val lightIcons = SystemBarIcons.effective ?: dark
 
     LaunchedEffect(lightIcons) {
         val activity = context as? ComponentActivity ?: return@LaunchedEffect

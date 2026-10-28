@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +56,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
@@ -80,6 +84,7 @@ fun TmdbPersonSheet(
     initialName: String?,
     onDismiss: () -> Unit,
     onOpenItem: (Int, Boolean) -> Unit,
+    anchorTop: Dp? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val vm: TmdbPersonViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "tmdb_person_sheet_$personId")
@@ -87,18 +92,8 @@ fun TmdbPersonSheet(
     val state by vm.state.collectAsStateWithLifecycle()
     var bioExpanded by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        dragHandle = null,
-        containerColor = SheetBg,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.85f),
-        ) {
+    val personContent: @Composable (Modifier) -> Unit = { panelModifier ->
+        Column(panelModifier) {
             // 标题栏
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 Box(
@@ -266,6 +261,45 @@ fun TmdbPersonSheet(
                     }
                 }
             }
+        }
+    }
+
+    if (anchorTop != null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val panelHeight = (maxHeight - anchorTop).coerceAtLeast(0.dp)
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = anchorTop)
+                            .background(Color.Black.copy(alpha = 0.4f))
+                            .clickable(onClick = onDismiss),
+                    )
+                    personContent(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(top = anchorTop)
+                            .height(panelHeight)
+                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                            .background(SheetBg),
+                    )
+                }
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            dragHandle = null,
+            containerColor = SheetBg,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        ) {
+            personContent(Modifier.fillMaxWidth().fillMaxHeight(0.85f))
         }
     }
 }
