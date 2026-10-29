@@ -3,7 +3,9 @@ package com.github.tvbox.osc.mobile.ui.shortdrama
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,11 +22,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -45,17 +49,15 @@ import com.github.tvbox.osc.mobile.data.shortdrama.*
 import com.github.tvbox.osc.mobile.node.NodeUiEvents
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-internal val DramaOrange = Color(0xFFFF6D3A)
 internal val DramaAccent: Color
-    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < .5f) Color(0xFFFF8A65) else DramaOrange
-internal val DramaBackground: Color
-    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < .5f) Color(0xFF121212) else Color(0xFFFAF8F5)
+    @Composable get() = dramaPalette().accent
 
 private data class DramaPlayerRoute(val detail: DramaDetail, val episode: Int, val source: Int)
 
@@ -89,7 +91,8 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
     val immersive = state.tab == 0 || player != null
     val feedActive = active && resumed && state.tab == 0 && !overlay && !sourcesOpen
 
-    if (active) SystemBarIconClaim(immersive || MaterialTheme.colorScheme.surface.luminance() < .5f)
+    val palette = dramaPalette()
+    if (active) SystemBarIconClaim(immersive || palette.lightContent)
     LaunchedEffect(active, sourceRevision) { if (active) vm.syncSources() }
     LaunchedEffect(feedActive) { vm.setFeedActive(feedActive) }
     LaunchedEffect(Unit) { NodeUiEvents.sitesMerged.collect { vm.syncSources(force = true) } }
@@ -151,7 +154,7 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
     }
 
     CompositionLocalProvider(LocalDramaPlaybackPool provides playbackPool) {
-    Box(Modifier.fillMaxSize().background(if (state.tab == 0) Color.Black else DramaBackground)) {
+    Box(Modifier.fillMaxSize().background(if (state.tab == 0) Color.Black else palette.background)) {
         KeepAliveDramaTab(visible = state.tab == 0) {
             DramaFeed(
                 state = state, active = feedActive, bottomInset = bottomInset,
@@ -174,7 +177,7 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
         KeepAliveDramaTab(visible = state.tab == 2) {
             DramaHistory(bottomInset, onItem = { item, resume -> openItem(item, resume) })
         }
-        DramaBottomBar(state.tab, bottomPadding, onSelect = vm::selectTab,
+        DramaBottomBar(state.tab, bottomPadding, sourceName = state.sourceName, onSelect = vm::selectTab,
             onSources = { sourcesOpen = true }, onExit = onExit, modifier = Modifier.align(Alignment.BottomCenter))
 
         if (searchOpen) DramaSearchScreen(
@@ -206,15 +209,9 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
         comments?.let { (detail, episode) ->
             ShortDramaCommentSheet(detail, episode, onDismiss = { comments = null })
         }
-        if (opening != null) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .32f)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
-                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
-                    Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(Modifier.size(28.dp), color = DramaAccent, strokeWidth = 2.5.dp)
-                        Spacer(Modifier.height(14.dp))
-                        Text("加载中...", fontSize = 14.sp)
-                    }
-                }
+        opening?.let { item ->
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .42f)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
+                DramaOpeningCard(item)
             }
         }
     }
@@ -309,40 +306,64 @@ private fun DramaFeed(
 }
 
 @Composable
-private fun DramaBottomBar(tab: Int, bottomPadding: Dp, onSelect: (Int) -> Unit, onSources: () -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
+private fun DramaOpeningCard(item: DramaItem) {
+    Column(Modifier.width(168.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xE6161619)).padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.width(92.dp).aspectRatio(.72f).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .08f))) {
+            if (item.pic.isNotBlank()) AsyncImage(model = rememberPicModel(item.pic), contentDescription = null,
+                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = .2f))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(stripDramaHtml(item.name), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(3.dp))
+        Text("正在打开…", color = Color.White.copy(alpha = .55f), fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun DramaBottomBar(
+    tab: Int, bottomPadding: Dp, sourceName: String, onSelect: (Int) -> Unit, onSources: () -> Unit,
+    onExit: () -> Unit, modifier: Modifier = Modifier,
+) {
     val immersive = tab == 0
-    val inactive = if (immersive) Color.White.copy(alpha = .6f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val active = if (immersive) Color.White else DramaOrange
+    val palette = dramaPalette()
+    val inactive = if (immersive) Color.White.copy(alpha = .62f) else palette.secondary
+    val active = if (immersive) Color.White else palette.text
     val haptic = LocalHapticFeedback.current
-    Column(modifier.fillMaxWidth().background(if (immersive) Color.Black.copy(alpha = .4f) else MaterialTheme.colorScheme.surface)) {
-        if (!immersive) HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f))
+    val background = if (immersive) Brush.verticalGradient(listOf(Color.Black.copy(alpha = .6f), Color.Black.copy(alpha = .92f)))
+        else SolidColor(palette.bar)
+    Column(modifier.fillMaxWidth().background(background).dramaTouchBlocker()) {
+        HorizontalDivider(thickness = .5.dp, color = if (immersive) Color.White.copy(alpha = .08f) else palette.divider)
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable
-            fun RowScope.tabButton(index: Int, name: String, icon: ImageVector, selectedIcon: ImageVector) {
-                val selected = tab == index
-                Column(Modifier.weight(1f).fillMaxHeight().clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(index)
+            fun RowScope.tabButton(name: String, icon: ImageVector, selectedIcon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+                Column(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick()
                 }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(if (selected) selectedIcon else icon, name, Modifier.size(22.dp), tint = if (selected) active else inactive)
+                    Icon(if (selected) selectedIcon else icon, name, Modifier.size(23.dp), tint = if (selected) active else inactive)
                     Spacer(Modifier.height(2.dp))
-                    Text(name, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = if (selected) active else inactive)
+                    Text(name, fontSize = 10.5.sp, lineHeight = 12.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) active else inactive)
                 }
             }
-            tabButton(0, "推荐", Icons.Outlined.LocalFireDepartment, Icons.Rounded.LocalFireDepartment)
-            tabButton(1, "剧场", Icons.Outlined.Movie, Icons.Rounded.Movie)
-            Box(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onSources), contentAlignment = Alignment.Center) {
-                Box(Modifier.clip(RoundedCornerShape(10.dp)).background(DramaOrange).padding(6.dp)) {
-                    Icon(Icons.Rounded.SwapHoriz, "选择短剧源", Modifier.size(18.dp), tint = Color.White)
+            tabButton("推荐", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle, tab == 0) { onSelect(0) }
+            tabButton("剧场", Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary, tab == 1) { onSelect(1) }
+            Column(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.width(42.dp).height(27.dp).clip(RoundedCornerShape(9.dp)).background(Brush.horizontalGradient(DramaGradient)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.SwapHoriz, "选择短剧源", Modifier.size(19.dp), tint = Color.White)
                 }
+                Spacer(Modifier.height(3.dp))
+                Text(sourceName.ifBlank { "换源" }, fontSize = 9.5.sp, lineHeight = 11.sp, color = inactive, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
             }
-            tabButton(2, "历史", Icons.Outlined.History, Icons.Rounded.History)
-            Column(Modifier.weight(1f).fillMaxHeight().clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onExit()
-            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(Icons.Outlined.Home, "首页", Modifier.size(22.dp), tint = inactive)
-                Spacer(Modifier.height(2.dp))
-                Text("首页", fontSize = 10.sp, lineHeight = 12.sp, color = inactive)
-            }
+            tabButton("历史", Icons.Outlined.History, Icons.Rounded.History, tab == 2) { onSelect(2) }
+            tabButton("首页", Icons.Outlined.Home, Icons.Rounded.Home, false) { onExit() }
         }
         Spacer(Modifier.height(bottomPadding))
     }
@@ -351,28 +372,44 @@ private fun DramaBottomBar(tab: Int, bottomPadding: Dp, onSelect: (Int) -> Unit,
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DramaSourceSheet(state: DramaHomeState, onDismiss: () -> Unit, onSelect: (String) -> Unit, onOpenApi: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface, dragHandle = null) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.5f)) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 8.dp).width(40.dp).height(4.dp)
-                .clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outlineVariant))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("选择短剧源", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${state.sources.size} 个源", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            HorizontalDivider(thickness = .5.dp)
-            if (state.sources.isEmpty()) DramaEmpty("没有找到短剧源", button = "配置接口", onClick = onOpenApi)
-            else LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                items(state.sources, key = { it.key }) { source ->
-                    val selected = state.sourceKey == source.key
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) DramaOrange.copy(alpha = .1f) else Color.Transparent)
-                        .clickable { onSelect(source.key) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (selected) Icons.Rounded.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp),
-                            tint = if (selected) DramaOrange else MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(Modifier.width(16.dp))
-                        Text(source.name, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (selected) DramaOrange else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    BaseThemeOverlay {
+        val palette = dramaSheetPalette()
+        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.background, contentColor = palette.text, dragHandle = null,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * .62f).dp)) {
+                DramaSheetHandle(palette.divider)
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("切换短剧源", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(2.dp))
+                        Text("共 ${state.sources.size} 个可用源", fontSize = 12.sp, color = palette.secondary)
+                    }
+                    TextButton(onClick = onOpenApi) { Text("接口管理", fontSize = 13.sp, color = palette.secondary) }
+                }
+                if (state.sources.isEmpty()) Box(Modifier.fillMaxWidth().height(280.dp)) {
+                    DramaEmpty("没有找到短剧源", subtitle = "添加接口，或在设置里把站源归类为短剧", button = "配置接口", onClick = onOpenApi)
+                }
+                else LazyColumn(Modifier.navigationBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.sources, key = { it.key }) { source ->
+                        val selected = state.sourceKey == source.key
+                        val shape = RoundedCornerShape(12.dp)
+                        Row(Modifier.fillMaxWidth().clip(shape)
+                            .background(if (selected) palette.accentSoft else palette.card)
+                            .border(1.dp, if (selected) palette.accent.copy(alpha = .45f) else Color.Transparent, shape)
+                            .clickable { onSelect(source.key) }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
+                                .background(if (selected) Brush.linearGradient(DramaGradient) else SolidColor(palette.fill)),
+                                contentAlignment = Alignment.Center) {
+                                Text(dramaSourceInitial(source.name), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else palette.secondary)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(source.name, Modifier.weight(1f), fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) palette.accent else palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (selected) Icon(Icons.Rounded.CheckCircle, "当前源", Modifier.size(20.dp), tint = palette.accent)
+                        }
                     }
                 }
             }
@@ -380,28 +417,9 @@ private fun DramaSourceSheet(state: DramaHomeState, onDismiss: () -> Unit, onSel
     }
 }
 
-@Composable
-internal fun DramaLoading(label: String = "", dark: Boolean = false) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = DramaOrange, strokeWidth = 2.5.dp)
-            if (label.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                Text(label, color = if (dark) Color.Gray else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun DramaEmpty(message: String, subtitle: String = "", dark: Boolean = false, button: String = "", onClick: () -> Unit = {}) {
-    Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Outlined.MovieFilter, null, Modifier.size(48.dp), tint = if (dark) Color.Gray else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .4f))
-            Spacer(Modifier.height(16.dp))
-            Text(message, color = if (dark) Color.LightGray else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-            if (subtitle.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(subtitle, fontSize = 12.sp, color = if (dark) Color.Gray else MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (button.isNotEmpty()) { Spacer(Modifier.height(16.dp)); Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = DramaOrange)) { Text(button) } }
-        }
-    }
+/** First meaningful character of a source name, skipping decorations such as "[短]" or emoji. */
+private fun dramaSourceInitial(name: String): String {
+    val cleaned = name.replace(Regex("[\\[【(（].*?[]】)）]"), "").trim()
+    val first = (cleaned.ifEmpty { name }).firstOrNull { it.isLetterOrDigit() } ?: return "源"
+    return first.uppercaseChar().toString()
 }

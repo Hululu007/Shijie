@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -38,6 +39,7 @@ import com.github.tvbox.osc.mobile.data.shortdrama.DramaDetail
 import com.github.tvbox.osc.mobile.data.shortdrama.DramaEpisode
 import com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -69,12 +71,11 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
     val scope = rememberCoroutineScope()
     val scroll = rememberLazyListState()
     val context = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
-    val dark = scheme.background.red + scheme.background.green + scheme.background.blue < 1.5f
-    val background = if (dark) Color(0xFF1A1A1A) else Color.White
-    val foreground = if (dark) Color.White else Color(0xFF1A1A1A)
-    val secondary = if (dark) Color.White.copy(alpha = .6f) else Color(0xFF9E9E9E)
-    val divider = if (dark) Color.White.copy(alpha = .12f) else Color(0xFFEEEEEE)
+    val palette = dramaSheetPalette()
+    val background = palette.background
+    val foreground = palette.text
+    val secondary = palette.secondary
+    val divider = palette.divider
     fun load(first: Boolean) {
         if (!first && (loading || loadingMore || !hasMore)) return
         if (first) loading = true else loadingMore = true
@@ -108,6 +109,7 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
             if (last >= comments.size - 3 && error.isEmpty()) load(false)
         }
     }
+    BaseThemeOverlay {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -118,20 +120,36 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
         Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * .72f).dp)) {
-            Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
-                IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterStart)) { Icon(Icons.Rounded.KeyboardArrowDown, "关闭评论", Modifier.size(28.dp)) }
-                Text("评论" + if (total > 0) " ${dramaDetailCount(total)}" else "", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                IconButton(onClick = { ShortDramaRepository.invalidateComments(sourceKey, id); load(true) }, enabled = !loading && !loadingMore, modifier = Modifier.align(Alignment.CenterEnd)) {
-                    Icon(Icons.Rounded.Refresh, "刷新评论", Modifier.size(22.dp), tint = secondary)
+            Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
+                Text(if (total > 0) "${dramaDetailCount(total)} 条评论" else "评论", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {
+                    IconButton(onClick = { ShortDramaRepository.invalidateComments(sourceKey, id); load(true) }, enabled = !loading && !loadingMore) {
+                        Icon(Icons.Rounded.Refresh, "刷新评论", Modifier.size(20.dp), tint = secondary)
+                    }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭评论", Modifier.size(22.dp), tint = foreground) }
                 }
             }
             HorizontalDivider(thickness = .5.dp, color = divider)
-            if (loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.4.dp) }
-            else if (comments.isEmpty()) Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error.ifEmpty { "还没有评论" }, color = secondary, fontSize = 13.sp)
-                if (error.isNotEmpty()) TextButton(onClick = { load(true) }) { Text("重试") }
+            if (loading) Column(Modifier.fillMaxSize().padding(16.dp).dramaPulse(), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                repeat(5) {
+                    Row {
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(palette.fill))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.fillMaxWidth(.3f).height(11.dp).clip(RoundedCornerShape(4.dp)).background(palette.fill))
+                            Box(Modifier.fillMaxWidth(.9f).height(13.dp).clip(RoundedCornerShape(4.dp)).background(palette.fill))
+                            Box(Modifier.fillMaxWidth(.6f).height(13.dp).clip(RoundedCornerShape(4.dp)).background(palette.fill))
+                        }
+                    }
+                }
             }
-            else LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            else if (comments.isEmpty()) Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.ChatBubbleOutline, null, Modifier.size(40.dp), tint = palette.tertiary)
+                Spacer(Modifier.height(12.dp))
+                Text(error.ifEmpty { "还没有评论，暂时安静" }, color = secondary, fontSize = 14.sp)
+                if (error.isNotEmpty()) { Spacer(Modifier.height(14.dp)); DramaOutlineButton("重试", palette.accent, { load(true) }) }
+            }
+            else LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 itemsIndexed(comments, key = { index, comment -> "${comment.stableId()}_$index" }) { _, comment ->
                     DramaCommentRow(comment, secondary, divider, 0, { image = it }) {
                         Toast.makeText(context, "该源暂不支持发表评论", Toast.LENGTH_SHORT).show()
@@ -140,14 +158,15 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
                 item {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         when {
-                            loadingMore -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            error.isNotEmpty() -> { Text(error, fontSize = 12.sp, color = secondary); TextButton(onClick = { load(false) }) { Text("重试") } }
-                            !hasMore -> Text("没有更多评论了", fontSize = 12.sp, color = secondary)
+                            loadingMore -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = palette.accent, trackColor = palette.fill)
+                            error.isNotEmpty() -> { Text(error, fontSize = 12.sp, color = secondary); Spacer(Modifier.height(10.dp)); DramaOutlineButton("重试", palette.accent, { load(false) }) }
+                            !hasMore -> Text("没有更多评论了", fontSize = 12.sp, color = palette.tertiary)
                         }
                     }
                 }
             }
         }
+    }
     }
     image?.let { url -> Dialog(onDismissRequest = { image = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -170,7 +189,7 @@ private fun DramaCommentRow(comment: JSONObject, secondary: Color, divider: Colo
         CommentAvatar(avatar, if (depth == 0) 36.dp else 26.dp, secondary)
         Spacer(Modifier.width(if (depth == 0) 10.dp else 8.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, color = secondary, fontSize = if (depth == 0) 13.sp else 12.sp)
+            Text(name, color = secondary, fontSize = if (depth == 0) 13.sp else 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(if (depth == 0) 4.dp else 2.dp))
             SelectionContainer {
                 Text(if (replyTo.isNotEmpty()) "回复 @$replyTo：$body" else body,
@@ -186,7 +205,7 @@ private fun DramaCommentRow(comment: JSONObject, secondary: Color, divider: Colo
             Spacer(Modifier.height(if (depth == 0) 6.dp else 4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(commentDate(comment.text("timeText")), fontSize = if (depth == 0) 12.sp else 11.5.sp, color = secondary)
-                if (depth == 0) Text("回复", Modifier.padding(start = 18.dp).clickable(onClick = onReply), fontSize = 12.sp, color = secondary)
+                if (depth == 0) Text("回复", Modifier.padding(start = 16.dp).clickable(onClick = onReply), fontSize = 12.sp, color = secondary, fontWeight = FontWeight.Medium)
             }
             if (replies.isNotEmpty() && depth < 5) {
                 Spacer(Modifier.height(10.dp))

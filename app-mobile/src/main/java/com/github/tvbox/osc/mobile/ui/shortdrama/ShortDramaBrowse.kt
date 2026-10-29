@@ -7,14 +7,16 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -31,7 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -39,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,49 +67,49 @@ internal fun DramaTheater(
 ) {
     val large = LocalConfiguration.current.screenWidthDp >= 600
     val haptic = LocalHapticFeedback.current
+    val palette = dramaPalette()
+    val horizontal = if (large) 20.dp else 16.dp
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = if (large) 20.dp else 16.dp).padding(top = 6.dp, bottom = 4.dp)
-            .height(if (large) 44.dp else 38.dp).clip(RoundedCornerShape(10.dp)).background(dramaInputColor()).clickable(onClick = onSearch)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Search, null, Modifier.size(if (large) 22.dp else 20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(8.dp))
-                Text("搜索短剧...", fontSize = if (large) 15.sp else 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().padding(start = horizontal, end = horizontal, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("剧场", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.text)
+            Spacer(Modifier.width(14.dp))
+            Row(Modifier.weight(1f).height(if (large) 40.dp else 36.dp).clip(CircleShape).background(palette.fill)
+                .clickable(onClick = onSearch).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Search, null, Modifier.size(19.dp), tint = palette.tertiary)
+                Spacer(Modifier.width(6.dp))
+                Text(state.sourceName.takeIf { it.isNotBlank() }?.let { "在 $it 中搜索" } ?: "搜索短剧", Modifier.weight(1f),
+                    fontSize = 14.sp, color = palette.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         when {
-            state.homeLoading -> DramaLoading()
+            state.homeLoading -> DramaGridSkeleton(if (large) 5 else 3, horizontal, palette)
             state.homeError.isNotEmpty() -> DramaEmpty(state.homeError, button = if (state.sources.isEmpty()) "配置接口" else "重试",
-                onClick = if (state.sources.isEmpty()) onOpenApi else onRetry)
+                onClick = if (state.sources.isEmpty()) onOpenApi else onRetry, icon = Icons.Rounded.CloudOff)
             state.categories.isEmpty() -> DramaEmpty("暂无分类数据", button = "刷新", onClick = onRetry)
             else -> {
                 if (state.levels.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth().height(if (large) 48.dp else 42.dp).padding(horizontal = if (large) 16.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.clickable(onClick = onBackFolder).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回上一级", Modifier.size(16.dp), tint = DramaAccent)
-                            Spacer(Modifier.width(4.dp)); Text("返回", fontSize = 13.sp, color = DramaAccent)
+                    Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = horizontal - 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.clip(CircleShape).background(palette.fill).clickable(onClick = onBackFolder)
+                            .padding(start = 10.dp, end = 12.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回上一级", Modifier.size(13.dp), tint = palette.text)
+                            Spacer(Modifier.width(2.dp)); Text("返回", fontSize = 13.sp, color = palette.text)
                         }
-                        Spacer(Modifier.width(6.dp)); Text(state.folderTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(10.dp))
+                        Text(state.folderTitle, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.text,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     val tabs = rememberLazyListState()
                     LaunchedEffect(state.selectedCategory, state.categories) {
                         val index = state.categories.indexOfFirst { it.id == state.selectedCategory }
-                        if (index >= 0) tabs.animateScrollToItem(index, -80)
+                        if (index >= 0) tabs.animateScrollToItem(index, -120)
                     }
-                    LazyRow(state = tabs, modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).height(if (large) 48.dp else 42.dp),
-                        contentPadding = PaddingValues(horizontal = if (large) 20.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(if (large) 12.dp else 10.dp)) {
+                    LazyRow(state = tabs, modifier = Modifier.fillMaxWidth().height(if (large) 46.dp else 42.dp),
+                        contentPadding = PaddingValues(horizontal = horizontal - 2.dp), horizontalArrangement = Arrangement.spacedBy(if (large) 24.dp else 20.dp)) {
                         itemsIndexed(state.categories, key = { index, item -> "${item.id}#$index" }) { _, category ->
-                            val selected = category.id == state.selectedCategory
-                            Surface(shape = RoundedCornerShape(10.dp), color = if (selected) DramaAccent else Color.Transparent,
-                                border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .25f)),
-                                modifier = Modifier.fillMaxHeight().clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelectCategory(category.id)
-                                }) {
-                                Box(Modifier.padding(horizontal = if (large) 18.dp else 14.dp), contentAlignment = Alignment.Center) {
-                                    Text(category.name, fontSize = if (large) 14.sp else 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface)
-                                }
-                            }
+                            DramaTab(category.name, category.id == state.selectedCategory, palette, onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelectCategory(category.id)
+                            })
                         }
                     }
                 }
@@ -125,8 +128,8 @@ internal fun DramaTheater(
                         )
                     }) {
                         when {
-                            state.listLoading -> DramaLoading()
-                            state.listError.isNotEmpty() && state.items.isEmpty() -> DramaEmpty(state.listError, button = "重试", onClick = onRefresh)
+                            state.listLoading -> if (state.levels.isNotEmpty()) DramaListSkeleton(palette) else DramaGridSkeleton(if (large) 5 else 3, horizontal, palette)
+                            state.listError.isNotEmpty() && state.items.isEmpty() -> DramaEmpty(state.listError, button = "重试", onClick = onRefresh, icon = Icons.Rounded.CloudOff)
                             else -> DramaItemCollection(
                                 items = state.items, folderMode = state.levels.isNotEmpty(), bottomInset = bottomInset,
                                 loadingMore = state.loadingMore, hasMore = state.hasMore,
@@ -148,7 +151,8 @@ private fun DramaItemCollection(
 ) {
     val width = LocalConfiguration.current.screenWidthDp
     val large = width >= 600
-    val horizontal = if (large && !folderMode) 20.dp else 12.dp
+    val palette = dramaPalette()
+    val horizontal = if (large) 20.dp else 16.dp
     val grid = rememberLazyGridState()
     val list = rememberLazyListState()
     val currentMore by rememberUpdatedState(onMore)
@@ -161,19 +165,23 @@ private fun DramaItemCollection(
     }
     PullToRefreshBox(isRefreshing = false, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         when {
-            items.isEmpty() -> DramaEmpty("暂无内容")
-            folderMode -> LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 8.dp, bottom = bottomInset + 16.dp)) {
+            items.isEmpty() -> DramaEmpty("暂无内容", subtitle = "下拉刷新试试")
+            folderMode -> LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 6.dp, bottom = bottomInset + 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 itemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item -> DramaListTile(item, onClick = { onItem(item) }) }
-                if (loadingMore) item { DramaMoreLoading() }
+                if (loadingMore) item { DramaMoreLoading(palette) }
+                else if (!hasMore && items.size > 8) item { DramaEndFooter(palette) }
             }
             else -> {
-                val maximum = when { width >= 1200 -> 220; width >= 900 -> 200; width >= 600 -> 170; else -> 130 }
+                val maximum = when { width >= 1200 -> 200; width >= 900 -> 180; width >= 600 -> 160; else -> 130 }
                 val columns = ceil((width - horizontal.value * 2) / maximum).toInt().coerceAtLeast(1)
                 LazyVerticalGrid(state = grid, columns = GridCells.Fixed(columns), modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 8.dp, bottom = bottomInset + 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (large) 14.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(if (large) 16.dp else 12.dp)) {
-                    gridItemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item -> DramaPosterCard(item, onClick = { onItem(item) }) }
-                    if (loadingMore) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { DramaMoreLoading() }
+                    contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 6.dp, bottom = bottomInset + 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (large) 14.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(if (large) 18.dp else 14.dp)) {
+                    gridItemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item -> DramaPosterCard(item, palette, onClick = { onItem(item) }) }
+                    if (loadingMore) item(span = { GridItemSpan(maxLineSpan) }) { DramaMoreLoading(palette) }
+                    else if (!hasMore && items.size > 9) item(span = { GridItemSpan(maxLineSpan) }) { DramaEndFooter(palette) }
                 }
             }
         }
@@ -181,32 +189,51 @@ private fun DramaItemCollection(
 }
 
 @Composable
-private fun DramaPosterCard(item: DramaItem, onClick: () -> Unit) {
+private fun DramaEndFooter(palette: DramaPalette) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Box(Modifier.width(28.dp).height(.5.dp).background(palette.tertiary.copy(alpha = .5f)))
+        Text("已经到底了", Modifier.padding(horizontal = 10.dp), fontSize = 12.sp, color = palette.tertiary)
+        Box(Modifier.width(28.dp).height(.5.dp).background(palette.tertiary.copy(alpha = .5f)))
+    }
+}
+
+@Composable
+private fun DramaPosterCard(item: DramaItem, palette: DramaPalette, onClick: () -> Unit) {
     val width = LocalConfiguration.current.screenWidthDp
     val large = width >= 600
-    Column(Modifier.fillMaxWidth().aspectRatio(.52f).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(if (large) 10.dp else 8.dp)).background(dramaInputColor())) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(.72f).clip(RoundedCornerShape(8.dp)).background(palette.fill)) {
             DramaPoster(item, Modifier.fillMaxSize())
-            if (item.remarks.isNotEmpty()) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .72f))))
-                    .padding(start = 5.dp, end = 5.dp, top = 16.dp, bottom = 5.dp)) {
-                    Text(stripDramaHtml(item.remarks), color = Color.White, fontSize = when { width >= 900 -> 11.sp; large -> 10.sp; else -> 9.sp }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val remarks = stripDramaHtml(item.remarks)
+            if (remarks.isNotEmpty()) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .66f))))
+                    .padding(start = 7.dp, end = 7.dp, top = 22.dp, bottom = 6.dp)) {
+                    Text(remarks, color = Color.White, fontSize = if (large) 11.sp else 10.5.sp, lineHeight = 13.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, style = DramaVideoText)
                 }
             }
-            if (item.isFolder) Icon(Icons.Rounded.FolderOpen, null, Modifier.align(Alignment.Center).size(36.dp), tint = DramaAccent)
+            if (item.isFolder) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(5.dp))
+                .background(Color.Black.copy(alpha = .5f)).padding(horizontal = 5.dp, vertical = 2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(11.dp), tint = Color.White)
+                    Spacer(Modifier.width(2.dp)); Text("合集", fontSize = 9.5.sp, lineHeight = 11.sp, color = Color.White)
+                }
+            }
         }
-        Spacer(Modifier.height(if (large) 7.dp else 5.dp))
-        Text(stripDramaHtml(item.name), fontSize = when { width >= 1200 -> 15.sp; large -> 14.sp; else -> 13.sp },
-            lineHeight = if (large) 19.sp else 18.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.height(if (large) 38.dp else 36.dp))
+        Spacer(Modifier.height(7.dp))
+        Text(stripDramaHtml(item.name), fontSize = when { width >= 1200 -> 15.sp; large -> 14.sp; else -> 13.5.sp },
+            lineHeight = if (large) 19.sp else 18.sp, fontWeight = FontWeight.Medium, color = palette.text,
+            maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 1.dp))
     }
 }
 
 @Composable
 internal fun DramaPoster(item: DramaItem, modifier: Modifier = Modifier, folderIcon: Boolean = false) {
-    Box(modifier.background(dramaInputColor()), contentAlignment = Alignment.Center) {
+    val palette = dramaPalette()
+    Box(modifier.background(palette.fill), contentAlignment = Alignment.Center) {
         Icon(if (item.isFolder && folderIcon) Icons.Rounded.Folder else Icons.Outlined.MovieFilter, null,
-            Modifier.size(if (folderIcon) 28.dp else 32.dp), tint = if (item.isFolder && folderIcon) DramaAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .3f))
+            Modifier.size(if (folderIcon) 28.dp else 30.dp), tint = if (item.isFolder && folderIcon) palette.accent else palette.tertiary.copy(alpha = .6f))
         if (item.pic.isNotBlank() && !(item.isFolder && folderIcon)) AsyncImage(
             model = rememberPicModel(item.pic), contentDescription = item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
         )
@@ -215,21 +242,38 @@ internal fun DramaPoster(item: DramaItem, modifier: Modifier = Modifier, folderI
 
 @Composable
 internal fun DramaListTile(item: DramaItem, onClick: () -> Unit, search: Boolean = false) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(if (search) 10.dp else 8.dp))
-        .background(if (search) MaterialTheme.colorScheme.surface else Color.Transparent).clickable(onClick = onClick)
-        .padding(horizontal = if (search) 10.dp else 4.dp, vertical = if (search) 10.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        DramaPoster(item, Modifier.width(70.dp).height(94.dp).clip(RoundedCornerShape(if (search) 6.dp else 8.dp)), folderIcon = !search)
+    val palette = dramaPalette()
+    val shape = RoundedCornerShape(12.dp)
+    Row(Modifier.fillMaxWidth().clip(shape)
+        .then(if (search && palette.wallpaper) Modifier.background(palette.card) else Modifier)
+        .clickable(onClick = onClick)
+        .padding(horizontal = if (search && palette.wallpaper) 10.dp else 2.dp, vertical = if (search) 10.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        DramaPoster(item, Modifier.width(if (search) 78.dp else 66.dp).aspectRatio(.72f).clip(RoundedCornerShape(8.dp)), folderIcon = !search)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(stripDramaHtml(item.name), fontSize = if (search) 15.sp else 14.sp, fontWeight = if (search) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = if (search) 1 else 2, overflow = TextOverflow.Ellipsis)
-            if (item.remarks.isNotBlank()) { Spacer(Modifier.height(4.dp)); Text(stripDramaHtml(item.remarks), fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            if (search && item.year.isNotBlank()) { Spacer(Modifier.height(4.dp)); Text(item.year, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f)) }
+            Text(stripDramaHtml(item.name), fontSize = if (search) 16.sp else 15.sp, lineHeight = if (search) 21.sp else 20.sp,
+                fontWeight = FontWeight.SemiBold, color = palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val meta = listOf(stripDramaHtml(item.remarks), item.year.takeIf { search }.orEmpty(), item.type.takeIf { search }.orEmpty())
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            if (meta.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(meta, fontSize = 12.5.sp, color = palette.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (search) {
+                val content = stripDramaHtml(item.content)
+                if (content.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(content, fontSize = 12.sp, lineHeight = 17.sp, color = palette.tertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(if (item.isFolder) Icons.Rounded.ChevronRight else if (search) Icons.Rounded.ChevronRight else Icons.Rounded.PlayCircleOutline, null,
-            Modifier.size(20.dp), tint = if (item.isFolder) DramaAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f))
+        Spacer(Modifier.width(10.dp))
+        when {
+            item.isFolder -> Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = palette.tertiary)
+            search -> DramaPillButton("播放", onClick, compact = true, icon = Icons.Rounded.PlayArrow)
+            else -> Icon(Icons.Rounded.PlayCircleOutline, null, Modifier.size(22.dp), tint = palette.tertiary)
+        }
     }
 }
 
@@ -265,25 +309,44 @@ internal fun DramaSearchScreen(sourceKey: String, initial: String, onBack: () ->
     LaunchedEffect(sourceKey) { if (initial.isNotBlank()) search() else { delay(100); focus.requestFocus() } }
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(DramaBackground).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextField(value = keyword, onValueChange = { keyword = it }, modifier = Modifier.weight(1f).heightIn(min = 44.dp).focusRequester(focus),
-                singleLine = true, placeholder = { Text("搜索短剧", fontSize = 14.sp) }, leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(20.dp)) },
-                trailingIcon = { if (keyword.isNotEmpty()) IconButton(onClick = { keyword = "" }) { Icon(Icons.Rounded.Cancel, "清空关键词", Modifier.size(18.dp)) } },
-                shape = RoundedCornerShape(10.dp), textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
-                colors = TextFieldDefaults.colors(focusedContainerColor = dramaInputColor(), unfocusedContainerColor = dramaInputColor(),
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = DramaAccent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }))
-            TextButton(onClick = onBack) { Text("取消", fontSize = 15.sp, color = DramaAccent) }
-        }
-        when {
-            loading -> DramaLoading("搜索中...")
-            error.isNotEmpty() -> DramaEmpty(error, button = "重试", onClick = { search() })
-            !searched -> DramaEmpty("输入关键词搜索短剧")
-            results.isEmpty() -> DramaEmpty("未找到相关短剧", subtitle = "换个关键词试试")
-            else -> LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { Text("找到 ${results.size} 部短剧", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f), modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)) }
-                itemsIndexed(results, key = { index, item -> "${item.key}#$index" }) { _, item -> DramaListTile(item, onClick = { onItem(item) }, search = true) }
+    DramaPageBackdrop {
+        val palette = dramaPalette()
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.size(20.dp), tint = palette.text) }
+                Row(Modifier.weight(1f).height(38.dp).clip(CircleShape).background(palette.fill).padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Search, null, Modifier.size(19.dp), tint = palette.tertiary)
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (keyword.isEmpty()) Text("搜索短剧名称", fontSize = 14.sp, color = palette.tertiary, maxLines = 1)
+                        BasicTextField(value = keyword, onValueChange = { keyword = it }, singleLine = true,
+                            textStyle = TextStyle(fontSize = 14.sp, color = palette.text), cursorBrush = SolidColor(palette.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus))
+                    }
+                    if (keyword.isNotEmpty()) Box(Modifier.size(30.dp).clip(CircleShape).clickable { keyword = "" }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Cancel, "清空关键词", Modifier.size(17.dp), tint = palette.tertiary)
+                    }
+                }
+                Text("搜索", Modifier.clip(CircleShape).clickable { search() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (keyword.isBlank()) palette.tertiary else palette.accent)
+                Text("取消", Modifier.clip(CircleShape).clickable(onClick = onBack).padding(start = 2.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    fontSize = 15.sp, color = palette.secondary)
+            }
+            when {
+                loading -> DramaListSkeleton(palette)
+                error.isNotEmpty() -> DramaEmpty(error, button = "重试", onClick = { search() }, icon = Icons.Rounded.CloudOff)
+                !searched -> DramaEmpty("搜索你想看的短剧", subtitle = "输入剧名后点击键盘上的搜索", icon = Icons.Rounded.Search)
+                results.isEmpty() -> DramaEmpty("未找到相关短剧", subtitle = "换个关键词试试", icon = Icons.Rounded.SearchOff)
+                else -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (palette.wallpaper) 10.dp else 2.dp)) {
+                    item {
+                        Text("共找到 ${results.size} 部相关短剧", fontSize = 12.5.sp, color = palette.tertiary,
+                            modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 6.dp))
+                    }
+                    itemsIndexed(results, key = { index, item -> "${item.key}#$index" }) { _, item -> DramaListTile(item, onClick = { onItem(item) }, search = true) }
+                }
             }
         }
     }
@@ -323,28 +386,25 @@ internal fun DramaFolderScreen(folder: DramaItem, onBack: () -> Unit, onItem: (D
     LaunchedEffect(folder.key) { load() }
     DisposableEffect(folder.key) { onDispose { job?.cancel() } }
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(DramaBackground).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.size(20.dp)) }
-            Text(folder.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        }
-        when {
-            loading -> DramaLoading()
-            error.isNotEmpty() && items.isEmpty() -> DramaEmpty(error, button = "重试", onClick = { load() })
-            else -> DramaItemCollection(items, folderMode = true, bottomInset = 8.dp, loadingMore = more, hasMore = hasMore,
-                onRefresh = { load() }, onMore = { load(true) }, onItem = onItem)
+    DramaPageBackdrop {
+        val palette = dramaPalette()
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(52.dp).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.size(20.dp), tint = palette.text) }
+                Column(Modifier.weight(1f)) {
+                    Text(stripDramaHtml(folder.name), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = palette.text,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (items.isNotEmpty()) Text("${items.size}${if (hasMore) "+" else ""} 部", fontSize = 11.sp, color = palette.tertiary)
+                }
+            }
+            when {
+                loading -> DramaListSkeleton(palette)
+                error.isNotEmpty() && items.isEmpty() -> DramaEmpty(error, button = "重试", onClick = { load() }, icon = Icons.Rounded.CloudOff)
+                else -> DramaItemCollection(items, folderMode = true, bottomInset = 8.dp, loadingMore = more, hasMore = hasMore,
+                    onRefresh = { load() }, onMore = { load(true) }, onItem = onItem)
+            }
         }
     }
 }
-
-@Composable
-private fun DramaMoreLoading() {
-    Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(Modifier.size(24.dp), color = DramaAccent, strokeWidth = 2.5.dp)
-    }
-}
-
-@Composable
-internal fun dramaInputColor(): Color = if (MaterialTheme.colorScheme.surface.luminance() < .5f) Color(0xFF2A2A2A) else Color(0xFFF0EDE8)
 
 internal fun stripDramaHtml(text: String): String = android.text.Html.fromHtml(text, android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim()

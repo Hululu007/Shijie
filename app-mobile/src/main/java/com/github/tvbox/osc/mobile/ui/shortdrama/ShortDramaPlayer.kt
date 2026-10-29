@@ -11,21 +11,25 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,8 +71,6 @@ import kotlinx.coroutines.launch
 import xyz.doikki.videoplayer.player.VideoView
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
-
-private val PlayerDramaOrange = Color(0xFFFF6D3A)
 
 /** Dedicated portrait short-drama player; the feed supplies its outer vertical pager. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -371,6 +374,56 @@ fun ShortDramaPlayer(
             },
         )
     }
+    fun selectQuality(quality: DramaQuality) {
+        val decoder = activeDecoder?.takeUnless { it.released }
+        panel = ""
+        val seek = decoder?.position ?: 0
+        val requestSource = sourceIndex
+        val requestEpisode = currentIndex
+        val generation = ++qualityGeneration
+        scope.launch {
+            try {
+                val play = resolvePlay(sourceKey, detail.sources[requestSource].flag, quality.url)
+                if (generation != qualityGeneration || requestSource != sourceIndex || requestEpisode != currentIndex) return@launch
+                decoder?.let(pool::release)
+                val next = pool.acquire(DramaDecoderKey(owner, requestSource, requestEpisode), foreground = true) {
+                    DramaDecoder(context, play.copy(headers = play.headers + quality.headers), false, seek, resolutionId = quality.url)
+                } ?: return@launch
+                decoders[currentIndex] = next
+                activeDecoder = next
+                next.onComplete = { latestComplete() }
+                next.activate(activeNow && !pager.isScrollInProgress && pager.settledPage == requestEpisode, normalSpeed)
+                qualityName = quality.name
+                error = null
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                ShortDramaRepository.invalidatePlay(sourceKey, detail.sources[requestSource].flag, quality.url)
+                if (generation == qualityGeneration) error = failure.message ?: "切换画质失败"
+            }
+        }
+    }
+    fun retryPlayback() {
+        releaseDecoder(currentIndex)
+        activeDecoder = null
+        episodes.getOrNull(currentIndex)?.let {
+            ShortDramaRepository.invalidatePlay(sourceKey, detail.sources[sourceIndex].flag, it.url)
+        }
+        refresh++
+    }
+    fun cycleSpeed() {
+        val speeds = listOf(1f, 1.25f, 1.5f, 2f, .75f)
+        normalSpeed = speeds[(speeds.indexOf(normalSpeed) + 1) % speeds.size]
+        activeDecoder?.takeUnless { it.released }?.changeSpeed(normalSpeed)
+    }
+
+    val video = DramaVideoPalette
+    // Short connects stay quiet; the spinner only appears when the wait is noticeable.
+    val waiting = connecting && displayedError == null
+    var spinner by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) { spinner = false; if (waiting) { delay(350); spinner = true } }
+    val remarks = stripDramaHtml(detail.item.remarks)
+    val description = stripDramaHtml(detail.item.content)
+    val progress = if ((decoder?.duration ?: 0) > 0) (decoder!!.position.toFloat() / decoder.duration).coerceIn(0f, 1f) else 0f
     Box(Modifier.fillMaxSize().background(Color.Black).then(gestures)) {
         if (feedMode) DramaVideoSurface(detail.item.pic, decoder, Modifier.fillMaxSize())
         else if (episodes.isNotEmpty()) VerticalPager(
@@ -389,175 +442,193 @@ fun ShortDramaPlayer(
             position = { decoder.position }, playing = { decoder.playing && activeNow },
             modifier = Modifier.fillMaxSize(),
         )
-        if (connecting && displayedError == null) CircularProgressIndicator(Modifier.align(Alignment.Center).size(32.dp), color = Color.White.copy(.55f), strokeWidth = 2.dp)
+        // Top and bottom scrims keep overlay copy readable on bright frames.
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.42f)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .62f)))))
+        if (!feedMode) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxWidth().height(140.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .55f), Color.Transparent))))
+        }
+        if (spinner) CircularProgressIndicator(Modifier.align(Alignment.Center).size(30.dp), color = Color.White.copy(.7f),
+            strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = .12f))
         if (!connecting && !decoder?.playing.orFalse() && displayedError == null && (controls || feedMode)) {
-            Icon(Icons.Rounded.PlayArrow, "播放", Modifier.align(Alignment.Center).size(64.dp).clickable { decoder?.toggle() }, tint = Color.White.copy(.4f))
+            Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).clickable { decoder?.toggle() }, contentAlignment = Alignment.Center) {
+                DramaShadowIcon(Icons.Rounded.PlayArrow, "播放", 68.dp, Color.White.copy(alpha = .78f))
+            }
         }
         displayedError?.let { message ->
-            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(42.dp), tint = Color.White.copy(.65f))
-                Text(message, color = Color.White.copy(.65f), modifier = Modifier.padding(vertical = 12.dp))
-                Button(onClick = {
-                    releaseDecoder(currentIndex)
-                    activeDecoder = null
-                    episodes.getOrNull(currentIndex)?.let {
-                        ShortDramaRepository.invalidatePlay(sourceKey, detail.sources[sourceIndex].flag, it.url)
-                    }
-                    refresh++
-                }, colors = ButtonDefaults.buttonColors(containerColor = PlayerDramaOrange)) { Text("重试") }
+            Column(Modifier.align(Alignment.Center).padding(32.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = .55f))
+                .padding(horizontal = 24.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(36.dp), tint = Color.White.copy(.8f))
+                Text(message, color = Color.White.copy(.85f), fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp, bottom = 16.dp))
+                DramaPillButton("重新加载", ::retryPlayback, icon = Icons.Rounded.Refresh)
             }
         }
         if (!feedMode) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(.6f), Color.Transparent))).statusBarsPadding()) {
-                Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White) }
-                    Text("第${currentIndex + 1}集", Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = {
-                        val speeds = listOf(1f, 1.25f, 1.5f, 2f, .75f)
-                        normalSpeed = speeds[(speeds.indexOf(normalSpeed) + 1) % speeds.size]
-                        decoder?.changeSpeed(normalSpeed)
-                    }) { Text("${normalSpeed}x 倍速", color = Color.White) }
-                    IconButton(onClick = { panel = "settings" }) { Icon(Icons.Rounded.MoreVert, "播放设置", tint = Color.White) }
+            Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { DramaShadowIcon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", 20.dp, Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text(detail.item.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = DramaVideoText)
+                    Text("第${currentIndex + 1}集 / 共${episodes.size}集", color = Color.White.copy(.72f), fontSize = 11.5.sp, style = DramaVideoText)
                 }
-                Text("${currentIndex + 1}/${episodes.size}", color = Color.White, fontSize = 12.sp, modifier = Modifier.align(Alignment.End).padding(end = 16.dp).background(Color.Black.copy(.45f), RoundedCornerShape(16.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
+                Row(Modifier.height(30.dp).clip(CircleShape).background(Color.White.copy(alpha = .14f)).clickable(onClick = ::cycleSpeed)
+                    .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Speed, null, Modifier.size(15.dp), tint = Color.White)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (normalSpeed == 1f) "倍速" else dramaSpeedLabel(normalSpeed), color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
+                IconButton(onClick = { panel = "settings" }) { DramaShadowIcon(Icons.Rounded.MoreHoriz, "播放设置", 24.dp, Color.White) }
             }
         }
-        AnimatedVisibility(controls || feedMode, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (feedMode) bottomInset + 80.dp else screenHeight * .25f), enter = fadeIn(), exit = fadeOut()) {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                DramaSideAction(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, "收藏", if (favorite) Color(0xFFFFC107) else Color.White) { toggleFavorite() }
-                if (!feedMode && commentAvailable) DramaSideAction(Icons.Rounded.ChatBubbleOutline, if (commentTotal > 0) dramaPlayerCount(commentTotal) else "评论") { episodes.getOrNull(currentIndex)?.let { onComments(detail, it) } }
-                if (feedMode) DramaSideAction(Icons.Rounded.Info, "详情") { onOpenPlayer(detail, 0) }
-                if (!feedMode || episodes.size > 1) DramaSideAction(Icons.AutoMirrored.Rounded.List, "选集") { panel = "episodes" }
+        AnimatedVisibility(controls || feedMode, Modifier.align(Alignment.BottomEnd)
+            .padding(end = 8.dp, bottom = if (feedMode) bottomInset + 112.dp else bottomInset + 176.dp), enter = fadeIn(), exit = fadeOut()) {
+            Column(verticalArrangement = Arrangement.spacedBy(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (feedMode) DramaCoverAction(detail.item.pic, "详情") { onOpenPlayer(detail, 0) }
+                DramaSideAction(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "已收藏" else "收藏",
+                    if (favorite) DramaFavorite else Color.White) { toggleFavorite() }
+                if (!feedMode && commentAvailable) DramaSideAction(Icons.Rounded.Sms, if (commentTotal > 0) dramaPlayerCount(commentTotal) else "评论") { episodes.getOrNull(currentIndex)?.let { onComments(detail, it) } }
+                if (!feedMode || episodes.size > 1) DramaSideAction(Icons.Rounded.VideoLibrary, "选集") { panel = "episodes" }
                 if (!feedMode && detail.info != null && detail.info.length() > 0) DramaSideAction(Icons.Rounded.Info, "详情") { onDetails(detail) }
                 if (!feedMode && qualities.size > 1) DramaSideAction(Icons.Rounded.HighQuality, qualityName.ifBlank { "画质" }) { panel = "quality" }
                 if (!feedMode && detail.sources.size > 1) DramaSideAction(Icons.Rounded.Layers, detail.sources[sourceIndex].name.take(5)) { panel = "sources" }
             }
         }
         if (feedMode) {
-            Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 80.dp, bottom = bottomInset + 14.dp)) {
-                Text(detail.item.name + " ›", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { onOpenPlayer(detail, 0) })
-                Text("第1集 | 共${episodes.size}集" + detail.item.remarks.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(), color = Color.White.copy(.6f), fontSize = 13.sp, maxLines = 1)
-                if (detail.item.content.isNotBlank()) Text(detail.item.content.replace(Regex("<[^>]*>"), ""), color = Color.White.copy(.54f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 80.dp, bottom = bottomInset + 62.dp)) {
+                Text(detail.item.name, color = Color.White, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, style = DramaVideoText, modifier = Modifier.clickable { onOpenPlayer(detail, 0) })
+                Spacer(Modifier.height(5.dp))
+                Text(listOf("第1集", "共${episodes.size}集", remarks.takeUnless { it.contains("集") }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "),
+                    color = Color.White.copy(.82f), fontSize = 13.sp, maxLines = 1, style = DramaVideoText)
+                if (description.isNotBlank()) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(description, color = Color.White.copy(.72f), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, style = DramaVideoText)
+                }
             }
-            LinearProgressIndicator(progress = { if ((decoder?.duration ?: 0) > 0) decoder!!.position.toFloat() / decoder.duration else 0f }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 4.dp).fillMaxWidth().height(2.dp), color = PlayerDramaOrange, trackColor = Color.White.copy(.12f))
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = bottomInset + 12.dp).height(40.dp)
+                .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .14f)).clickable { onOpenPlayer(detail, 0) }.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.VideoLibrary, null, Modifier.size(17.dp), tint = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text("看全集", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(" · " + dramaEpisodeSummary(remarks, episodes.size), Modifier.weight(1f), color = Color.White.copy(.72f), fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = Color.White.copy(.72f))
+            }
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset).fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .16f))) {
+                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White.copy(alpha = .9f)))
+            }
         } else {
             AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
-                Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.9f)))).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 76.dp + bottomInset)) {
-                    Text(detail.item.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { panel = "episodes" })
-                    Text("${episodes.getOrNull(currentIndex)?.name.orEmpty()} · 共${episodes.size}集", color = Color.White.copy(.6f), fontSize = 13.sp)
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 60.dp + bottomInset)) {
+                    Column(Modifier.padding(end = 64.dp)) {
+                        Text(detail.item.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, style = DramaVideoText, modifier = Modifier.clickable { panel = "episodes" })
+                        Spacer(Modifier.height(4.dp))
+                        Text(episodes.getOrNull(currentIndex)?.name.orEmpty().ifBlank { "第${currentIndex + 1}集" } + " · 共${episodes.size}集",
+                            color = Color.White.copy(.78f), fontSize = 13.sp, style = DramaVideoText)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(dramaTime(decoder?.position ?: 0), color = Color.White.copy(.6f), fontSize = 11.sp)
-                        Slider(value = if ((decoder?.duration ?: 0) > 0) (decoder!!.position.toFloat() / decoder.duration).coerceIn(0f, 1f) else 0f, onValueChange = { decoder?.seek((it * decoder.duration).toLong()) }, modifier = Modifier.weight(1f), colors = SliderDefaults.colors(thumbColor = PlayerDramaOrange, activeTrackColor = PlayerDramaOrange, inactiveTrackColor = Color.White.copy(.24f)))
-                        Text(dramaTime(decoder?.duration ?: 0), color = Color.White.copy(.6f), fontSize = 11.sp)
+                        Text(dramaTime(decoder?.position ?: 0), color = Color.White.copy(.85f), fontSize = 11.sp, style = DramaVideoText)
+                        DramaThinSlider(value = progress, onValueChange = { decoder?.seek((it * decoder.duration).toLong()) },
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                        Text(dramaTime(decoder?.duration ?: 0), color = Color.White.copy(.85f), fontSize = 11.sp, style = DramaVideoText)
                     }
                 }
             }
-            val remarks = detail.item.remarks
-            val label = "选集 · " + if (remarks.isBlank()) "全${episodes.size}集" else if (remarks.contains("集")) remarks else "$remarks · 全${episodes.size}集"
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp + bottomInset).height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(.08f)).clickable { panel = "episodes" }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.Rounded.ExpandLess, null, tint = Color.White.copy(.6f), modifier = Modifier.size(20.dp))
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp + bottomInset)
+                .height(42.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(.12f)).clickable { panel = "episodes" }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.VideoLibrary, null, Modifier.size(17.dp), tint = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text("选集", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(" · " + dramaEpisodeSummary(remarks, episodes.size), Modifier.weight(1f), color = Color.White.copy(.72f), fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(.72f), modifier = Modifier.size(20.dp))
             }
         }
-        if (boost) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 80.dp).background(Color.Black.copy(.6f), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (boost) Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp).clip(CircleShape)
+            .background(Color.Black.copy(.55f)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
-            Text("${longPressSpeed}x 倍速快进中", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))
+            Text("${dramaSpeedLabel(longPressSpeed)} 快进中", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
         }
     }
     if (panel.isNotEmpty()) ModalBottomSheet(
         onDismissRequest = { panel = "" },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF1A1A1A),
+        containerColor = DramaVideoSheet,
         contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        dragHandle = { DramaSheetHandle(Color.White.copy(alpha = .18f)) },
     ) {
         when (panel) {
-            "episodes" -> Column(Modifier.fillMaxWidth().height(screenHeight * if (feedMode) .55f else .6f)) {
-                if (feedMode) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(detail.item.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("共${episodes.size}集", color = Color.White.copy(.54f), fontSize = 13.sp)
-                } else Row(Modifier.fillMaxWidth()) {
-                    listOf("选集 (${episodes.size})", "简介").forEachIndexed { index, label ->
-                        Column(Modifier.weight(1f).clickable { infoTab = index }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(label, color = if (infoTab == index) Color.White else Color.White.copy(.54f), modifier = Modifier.padding(vertical = 14.dp))
-                            Box(Modifier.width(64.dp).height(2.dp).background(if (infoTab == index) PlayerDramaOrange else Color.Transparent))
-                        }
+            "episodes" -> Column(Modifier.fillMaxWidth().height(screenHeight * if (feedMode) .58f else .62f)) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(42.dp).height(58.dp).clip(RoundedCornerShape(6.dp)).background(video.fill)) {
+                        if (detail.item.pic.isNotBlank()) AsyncImage(model = rememberPicModel(detail.item.pic), contentDescription = null,
+                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(detail.item.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
+                        Text(dramaEpisodeSummary(remarks, episodes.size), color = video.secondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                HorizontalDivider(color = Color.White.copy(.12f), thickness = .5.dp)
-                if (infoTab == 0 || feedMode) LazyVerticalGrid(columns = GridCells.Fixed(6), contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(episodes) { index, episode ->
-                        Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(if (!feedMode && index == currentIndex) PlayerDramaOrange else Color.White.copy(.12f)).clickable { selectEpisode(index) }, contentAlignment = Alignment.Center) {
-                            if (!feedMode && index == currentIndex) Icon(Icons.Rounded.PlayArrow, episode.name, Modifier.size(20.dp), tint = Color.White)
-                            else Text("${index + 1}", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                        }
+                if (!feedMode) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    listOf("选集", "简介").forEachIndexed { index, label ->
+                        DramaTab(label, infoTab == index, video, onClick = { infoTab = index })
                     }
-                } else Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
-                    Text(detail.item.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
-                    listOf("状态" to detail.item.remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集", "年份" to detail.item.year, "演员" to detail.item.actor, "导演" to detail.item.director, "简介" to detail.item.content.replace(Regex("<[^>]*>"), "")).filter { it.second.isNotBlank() }.forEach { (name, value) ->
-                        Text(name, color = Color.White.copy(.55f), fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
-                        Text(value, color = Color.White.copy(.9f), fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                }
+                HorizontalDivider(color = video.divider, thickness = .5.dp)
+                if (infoTab == 0 || feedMode) DramaEpisodeGrid(episodes, if (feedMode) -1 else currentIndex, ::selectEpisode)
+                else Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.height(8.dp))
+                    listOf("状态" to remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集", "年份" to detail.item.year,
+                        "演员" to detail.item.actor, "导演" to detail.item.director, "简介" to description).filter { it.second.isNotBlank() }.forEach { (name, value) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
+                            Text(name, color = video.tertiary, fontSize = 13.5.sp, modifier = Modifier.width(48.dp))
+                            Text(value, color = Color.White.copy(.9f), fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f))
+                        }
                     }
                     Spacer(Modifier.height(24.dp))
                 }
             }
-            "sources" -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
-                Text("播放线路", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                detail.sources.forEachIndexed { index, source ->
-                    Text(source.name, color = if (index == sourceIndex) PlayerDramaOrange else Color.White, modifier = Modifier.fillMaxWidth().clickable { changeSource(index) }.padding(vertical = 16.dp))
-                }
-            }
-            "quality" -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
-                Text("画质", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                qualities.forEach { quality ->
-                    Text(quality.name, color = if (quality.name == qualityName) PlayerDramaOrange else Color.White, modifier = Modifier.fillMaxWidth().clickable {
-                        panel = ""
-                        val seek = decoder?.position ?: 0
-                        val requestSource = sourceIndex
-                        val requestEpisode = currentIndex
-                        val generation = ++qualityGeneration
-                        scope.launch {
-                            try {
-                                val play = resolvePlay(sourceKey, detail.sources[requestSource].flag, quality.url)
-                                if (generation != qualityGeneration || requestSource != sourceIndex || requestEpisode != currentIndex) return@launch
-                                decoder?.let(pool::release)
-                                val next = pool.acquire(DramaDecoderKey(owner, requestSource, requestEpisode), foreground = true) {
-                                    DramaDecoder(context, play.copy(headers = play.headers + quality.headers), false, seek, resolutionId = quality.url)
-                                } ?: return@launch
-                                decoders[currentIndex] = next
-                                activeDecoder = next
-                                next.onComplete = { latestComplete() }
-                                next.activate(activeNow && !pager.isScrollInProgress && pager.settledPage == requestEpisode, normalSpeed)
-                                qualityName = quality.name
-                                error = null
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (failure: Exception) {
-                                ShortDramaRepository.invalidatePlay(sourceKey, detail.sources[requestSource].flag, quality.url)
-                                if (generation == qualityGeneration) error = failure.message ?: "切换画质失败"
-                            }
-                        }
-                    }.padding(vertical = 16.dp))
-                }
-            }
+            "sources" -> DramaPanelList("播放线路", detail.sources.mapIndexed { index, source -> source.name to (index == sourceIndex) }) { changeSource(it) }
+            "quality" -> DramaPanelList("清晰度", qualities.map { it.name to (it.name == qualityName) }) { selectQuality(qualities[it]) }
             "settings" -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-                Text("播放设置", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("长按倍速", fontSize = 14.sp, color = Color.White.copy(.7f), modifier = Modifier.padding(top = 20.dp, bottom = 10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("播放设置", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+                DramaSettingTitle("长按倍速", "长按画面时临时使用")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1.5f, 2f, 2.5f, 3f, 4f, 5f).forEach { value ->
-                        Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp)).background(if (value == longPressSpeed) PlayerDramaOrange.copy(.2f) else Color.White.copy(.08f)).clickable { longPressSpeed = value; Hawk.put("short_drama_long_press_speed", value) }, contentAlignment = Alignment.Center) { Text("${value}x", color = if (value == longPressSpeed) PlayerDramaOrange else Color.White, fontSize = 13.sp) }
+                        val selected = value == longPressSpeed
+                        Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) video.accentSoft else video.fill)
+                            .border(1.dp, if (selected) video.accent else Color.Transparent, RoundedCornerShape(10.dp))
+                            .clickable { longPressSpeed = value; Hawk.put("short_drama_long_press_speed", value) }, contentAlignment = Alignment.Center) {
+                            Text(dramaSpeedLabel(value), color = if (selected) video.accent else Color.White, fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                        }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("弹幕", Modifier.weight(1f), color = Color.White)
-                    Switch(checked = options.enabled, onCheckedChange = { options = options.copy(enabled = it); saveDramaDanmakuOptions(options) })
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("弹幕", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("仅在源提供弹幕时显示", color = video.tertiary, fontSize = 12.sp)
+                    }
+                    Switch(checked = options.enabled, onCheckedChange = { options = options.copy(enabled = it); saveDramaDanmakuOptions(options) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = video.accent, checkedBorderColor = Color.Transparent,
+                            uncheckedThumbColor = Color.White.copy(.8f), uncheckedTrackColor = video.fill, uncheckedBorderColor = Color.Transparent))
                 }
-                if (options.enabled) {
+                if (options.enabled) Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(video.card).padding(horizontal = 14.dp, vertical = 6.dp)) {
                     DramaSettingSlider("透明度", "${(options.opacity * 100).toInt()}%", options.opacity, .2f..1f) { options = options.copy(opacity = it); saveDramaDanmakuOptions(options) }
                     DramaSettingSlider("字号", String.format(Locale.ROOT, "%.1fx", options.fontScale), options.fontScale, .7f..1.6f) { options = options.copy(fontScale = it); saveDramaDanmakuOptions(options) }
                     DramaSettingSlider("滚动时长", String.format(Locale.ROOT, "%.1fs", options.durationSeconds), options.durationSeconds, 4f..14f) { options = options.copy(durationSeconds = it); saveDramaDanmakuOptions(options) }
                     DramaSettingSlider("显示区域", "${(options.area * 100).toInt()}%", options.area, .25f..1f) { options = options.copy(area = it); saveDramaDanmakuOptions(options) }
                     DramaSettingSlider("描边", String.format(Locale.ROOT, "%.1f", options.stroke), options.stroke, 0f..3f) { options = options.copy(stroke = it); saveDramaDanmakuOptions(options) }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -578,21 +649,101 @@ private fun DramaVideoSurface(cover: String, decoder: DramaDecoder?, modifier: M
     }
 }
 
+/** Episode grid with range shortcuts for long series; the current episode shows a playing badge. */
+@Composable
+private fun DramaEpisodeGrid(episodes: List<DramaEpisode>, current: Int, onSelect: (Int) -> Unit) {
+    val video = DramaVideoPalette
+    val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val rangeSize = 30
+    val ranges = (episodes.size + rangeSize - 1) / rangeSize
+    LaunchedEffect(Unit) { if (current > 0) grid.scrollToItem(current) }
+    val visibleRange by remember { derivedStateOf { grid.firstVisibleItemIndex / rangeSize } }
+    Column {
+        if (ranges > 1) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(ranges) { range ->
+                val selected = range == visibleRange
+                val label = "${range * rangeSize + 1}-${minOf((range + 1) * rangeSize, episodes.size)}"
+                Text(label, Modifier.clip(CircleShape).background(if (selected) Color.White.copy(.16f) else Color.Transparent)
+                    .clickable { scope.launch { grid.animateScrollToItem(range * rangeSize) } }.padding(horizontal = 12.dp, vertical = 5.dp),
+                    color = if (selected) Color.White else video.secondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+        LazyVerticalGrid(state = grid, columns = GridCells.Adaptive(52.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (ranges > 1) 2.dp else 14.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            itemsIndexed(episodes) { index, episode ->
+                val selected = index == current
+                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(if (selected) video.accentSoft else video.fill)
+                    .border(1.dp, if (selected) video.accent else Color.Transparent, RoundedCornerShape(10.dp))
+                    .clickable { onSelect(index) }, contentAlignment = Alignment.Center) {
+                    Text("${index + 1}", color = if (selected) video.accent else Color.White, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp)
+                    if (selected) Icon(Icons.Rounded.GraphicEq, episode.name, Modifier.align(Alignment.BottomEnd).padding(4.dp).size(11.dp), tint = video.accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DramaPanelList(title: String, rows: List<Pair<String, Boolean>>, onSelect: (Int) -> Unit) {
+    val video = DramaVideoPalette
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        rows.forEachIndexed { index, (name, selected) ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) video.accentSoft else video.card)
+                .clickable { onSelect(index) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), color = if (selected) video.accent else Color.White, fontSize = 15.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (selected) Icon(Icons.Rounded.Check, "当前", Modifier.size(18.dp), tint = video.accent)
+            }
+        }
+    }
+}
+
 @Composable
 private fun DramaSideAction(icon: ImageVector, label: String, color: Color = Color.White, onClick: () -> Unit) {
-    Column(Modifier.widthIn(min = 44.dp, max = 64.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, Modifier.size(30.dp), tint = color)
-        Text(label, color = Color.White.copy(.7f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.widthIn(min = 48.dp, max = 64.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        DramaShadowIcon(icon, label, 31.dp, color)
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = Color.White.copy(.92f), fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = DramaVideoText)
+    }
+}
+
+@Composable
+private fun DramaCoverAction(cover: String, label: String, onClick: () -> Unit) {
+    Column(Modifier.width(56.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.width(40.dp).height(54.dp).clip(RoundedCornerShape(7.dp)).border(1.5.dp, Color.White.copy(.9f), RoundedCornerShape(7.dp))
+            .background(Color.White.copy(.1f))) {
+            if (cover.isNotBlank()) AsyncImage(model = rememberPicModel(cover), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = Color.White.copy(.92f), fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 1, style = DramaVideoText)
+    }
+}
+
+@Composable
+private fun DramaSettingTitle(title: String, subtitle: String) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(subtitle, color = DramaVideoPalette.tertiary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
     }
 }
 
 @Composable
 private fun DramaSettingSlider(title: String, display: String, value: Float, range: ClosedFloatingPointRange<Float>, changed: (Float) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = Color.White.copy(.7f), fontSize = 13.sp, modifier = Modifier.width(65.dp))
-        Slider(value = value.coerceIn(range), onValueChange = changed, valueRange = range, modifier = Modifier.weight(1f), colors = SliderDefaults.colors(thumbColor = PlayerDramaOrange, activeTrackColor = PlayerDramaOrange))
-        Text(display, color = Color.White.copy(.55f), fontSize = 12.sp, modifier = Modifier.width(44.dp))
+    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Color.White.copy(.82f), fontSize = 13.5.sp, modifier = Modifier.width(68.dp))
+        DramaThinSlider(value = value.coerceIn(range), onValueChange = changed, valueRange = range, modifier = Modifier.weight(1f))
+        Text(display, color = DramaVideoPalette.secondary, fontSize = 12.5.sp, textAlign = TextAlign.End, modifier = Modifier.width(48.dp))
     }
+}
+
+/** "全80集" / "更新至20集 · 共20集" style summary built from the source remark. */
+private fun dramaEpisodeSummary(remarks: String, count: Int): String = when {
+    remarks.isBlank() -> "全${count}集"
+    remarks.contains("集") -> remarks
+    else -> "$remarks · 全${count}集"
 }
 
 private fun loadDramaDanmakuOptions() = DramaDanmakuOptions(

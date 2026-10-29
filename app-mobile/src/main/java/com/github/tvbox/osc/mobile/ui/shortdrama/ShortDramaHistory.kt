@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,6 +41,7 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.mobile.data.shortdrama.DramaItem
 import com.github.tvbox.osc.mobile.data.shortdrama.DramaProgress
 import com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -59,52 +61,47 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
     val scope = rememberCoroutineScope()
     var clear by remember { mutableIntStateOf(-1) }
     val labels = listOf("浏览", "观看", "收藏")
+    val palette = dramaPalette()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(38.dp)
-            .clip(RoundedCornerShape(10.dp)).background(dramaInputColor()).padding(3.dp)) {
-            labels.forEachIndexed { index, label ->
-                val selected = pager.currentPage == index
-                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-                    .clickable { scope.launch { pager.animateScrollToPage(index) } }, contentAlignment = Alignment.Center) {
-                    Text(label + pages[index].size.takeIf { it > 0 }?.let { " $it" }.orEmpty(), fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) DramaAccent else MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                labels.forEachIndexed { index, label ->
+                    DramaTab(label, pager.currentPage == index, palette, onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                        badge = pages[index].size.takeIf { it > 0 }?.let { if (it > 99) "99+" else "$it" }.orEmpty())
                 }
+            }
+            val current = pager.currentPage
+            if (pages[current].isNotEmpty()) Row(Modifier.clip(CircleShape).clickable { clear = current }.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.DeleteSweep, null, Modifier.size(16.dp), tint = palette.secondary)
+                Spacer(Modifier.width(3.dp)); Text("清空", fontSize = 13.sp, color = palette.secondary)
             }
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
             val rows = pages[page]
             if (rows.isEmpty()) {
-                DramaHistoryEmpty(page)
+                DramaHistoryEmpty(page, palette)
             } else {
-                Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${rows.size} ${if (page == 2) "部收藏" else "条记录"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Row(Modifier.clickable { clear = page }.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.DeleteSweep, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.width(3.dp)); Text("清空", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val grouped = remember(rows) { if (page == 2) linkedMapOf("" to rows) else rows.groupBy { dramaDateGroup(it.updatedAt) } }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomInset + 16.dp)) {
+                    grouped.forEach { (label, group) ->
+                        if (label.isNotEmpty()) item(key = "date_$label") {
+                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.secondary,
+                                modifier = Modifier.padding(start = 2.dp, top = 12.dp, bottom = 8.dp))
+                        }
+                        items(group, key = { "${it.item.key}#$page" }) { row ->
+                            DramaHistoryRow(row, page, palette, onClick = { onItem(row.item, page != 0) }, onDelete = {
+                                when (page) {
+                                    0 -> ShortDramaRepository.removeBrowse(row.item.sourceKey, row.item.id)
+                                    1 -> ShortDramaRepository.removeHistory(row.item.sourceKey, row.item.id)
+                                    else -> ShortDramaRepository.removeFavorite(row.item.sourceKey, row.item.id)
+                                }
+                            })
                         }
                     }
-                    val grouped = remember(rows) { if (page == 2) linkedMapOf("" to rows) else rows.groupBy { dramaDateGroup(it.updatedAt) } }
-                    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomInset + 16.dp)) {
-                        grouped.forEach { (label, group) ->
-                            if (label.isNotEmpty()) item(key = "date_$label") {
-                                Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.width(3.dp).height(12.dp).clip(RoundedCornerShape(2.dp)).background(DramaAccent))
-                                    Spacer(Modifier.width(8.dp)); Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            items(group, key = { "${it.item.key}#$page" }) { row ->
-                                DramaHistoryRow(row, page, onClick = { onItem(row.item, page != 0) }, onDelete = {
-                                    when (page) {
-                                        0 -> ShortDramaRepository.removeBrowse(row.item.sourceKey, row.item.id)
-                                        1 -> ShortDramaRepository.removeHistory(row.item.sourceKey, row.item.id)
-                                        else -> ShortDramaRepository.removeFavorite(row.item.sourceKey, row.item.id)
-                                    }
-                                })
-                            }
-                        }
+                    item(key = "hint") {
+                        Text("左滑可删除单条记录", Modifier.fillMaxWidth().padding(vertical = 14.dp), fontSize = 11.5.sp,
+                            color = palette.tertiary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
             }
@@ -112,95 +109,108 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
     }
     if (clear >= 0) {
         val label = if (clear == 2) "收藏" else "${labels[clear]}记录"
-        AlertDialog(onDismissRequest = { clear = -1 }, title = { Text("清空$label") }, text = { Text("确定要清空所有${label}吗？") },
-            dismissButton = { TextButton(onClick = { clear = -1 }) { Text("取消") } },
-            confirmButton = { TextButton(onClick = {
-                when (clear) { 0 -> ShortDramaRepository.clearBrowse(); 1 -> ShortDramaRepository.clearHistory(); 2 -> ShortDramaRepository.clearFavorites() }
-                clear = -1
-            }) { Text("确定", color = Color.Red) } })
-    }
-}
-
-@Composable
-private fun DramaHistoryEmpty(page: Int) {
-    val title = when (page) { 0 -> "暂无浏览记录"; 1 -> "暂无观看记录"; else -> "暂无收藏" }
-    val subtitle = when (page) { 0 -> "推荐页刷到的短剧会出现在这里"; 1 -> "播放过的短剧会出现在这里"; else -> "双击或点击收藏的短剧会出现在这里" }
-    val icon = when (page) { 0 -> Icons.Outlined.Explore; 1 -> Icons.Outlined.PlayCircleOutline; else -> Icons.Outlined.StarOutline }
-    Box(Modifier.fillMaxSize().padding(bottom = 72.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.clip(CircleShape).background(DramaAccent.copy(alpha = .08f)).padding(24.dp)) {
-                Icon(icon, null, Modifier.size(48.dp), tint = DramaAccent.copy(alpha = .4f))
-            }
-            Spacer(Modifier.height(20.dp)); Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp)); Text(subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        BaseThemeOverlay {
+            val sheet = dramaSheetPalette()
+            AlertDialog(onDismissRequest = { clear = -1 }, containerColor = sheet.background, titleContentColor = sheet.text, textContentColor = sheet.secondary,
+                shape = RoundedCornerShape(18.dp),
+                title = { Text("清空$label", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
+                text = { Text("将清空全部 ${pages[clear].size} 条${label}，此操作无法撤销。", fontSize = 14.sp, lineHeight = 20.sp) },
+                dismissButton = { TextButton(onClick = { clear = -1 }) { Text("取消", color = sheet.secondary) } },
+                confirmButton = { TextButton(onClick = {
+                    when (clear) { 0 -> ShortDramaRepository.clearBrowse(); 1 -> ShortDramaRepository.clearHistory(); 2 -> ShortDramaRepository.clearFavorites() }
+                    clear = -1
+                }) { Text("清空", color = DramaDanger, fontWeight = FontWeight.SemiBold) } })
         }
     }
 }
 
 @Composable
-private fun DramaHistoryRow(row: DramaProgress, page: Int, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun DramaHistoryEmpty(page: Int, palette: DramaPalette) {
+    val title = when (page) { 0 -> "还没有浏览记录"; 1 -> "还没有观看记录"; else -> "还没有收藏" }
+    val subtitle = when (page) { 0 -> "在推荐页刷到的短剧会出现在这里"; 1 -> "看过的短剧会记住进度，方便接着看"; else -> "在推荐页双击视频，或点右侧收藏按钮" }
+    val icon = when (page) { 0 -> Icons.Outlined.Explore; 1 -> Icons.Outlined.PlayCircleOutline; else -> Icons.Outlined.StarOutline }
+    Box(Modifier.fillMaxSize().padding(bottom = 72.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(88.dp).clip(CircleShape).background(palette.accentSoft), contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(40.dp), tint = palette.accent.copy(alpha = .75f))
+            }
+            Spacer(Modifier.height(18.dp)); Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+            Spacer(Modifier.height(6.dp)); Text(subtitle, fontSize = 13.sp, color = palette.secondary)
+        }
+    }
+}
+
+@Composable
+private fun DramaHistoryRow(row: DramaProgress, page: Int, palette: DramaPalette, onClick: () -> Unit, onDelete: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val threshold = with(density) { 80.dp.toPx() }
     var drag by remember(row.item.key, page) { mutableFloatStateOf(0f) }
     val delete by rememberUpdatedState(onDelete)
     val sourceName = ApiConfig.get().getSource(row.item.sourceKey)?.name.orEmpty()
-    val accent = DramaAccent
-    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp))) {
-        Box(Modifier.matchParentSize().background(Color(0xFFEF5350)).clickable { delete() }.padding(end = 20.dp), contentAlignment = Alignment.CenterEnd) {
-            Icon(Icons.Rounded.Delete, "删除记录", Modifier.size(20.dp), tint = Color.White)
+    val shape = RoundedCornerShape(12.dp)
+    // Wallpaper rows are translucent glass; while dragging they turn solid so the red delete layer
+    // does not bleed through the row face.
+    val face = when {
+        !palette.wallpaper -> palette.background
+        drag < 0f -> if (palette.lightContent) Color(0xFF1C1C21) else Color.White
+        else -> palette.card
+    }
+    Box(Modifier.fillMaxWidth().padding(bottom = if (palette.wallpaper) 10.dp else 4.dp).clip(shape)) {
+        if (drag < 0f) Box(Modifier.matchParentSize().background(DramaDanger).clickable { delete() }.padding(end = 22.dp), contentAlignment = Alignment.CenterEnd) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.Delete, "删除记录", Modifier.size(20.dp), tint = Color.White)
+                Text("删除", fontSize = 11.sp, color = Color.White)
+            }
         }
         Row(Modifier.fillMaxWidth().offset { IntOffset(drag.roundToInt(), 0) }
-            .background(MaterialTheme.colorScheme.surface).pointerInput(row.item.key, page) {
+            .background(face)
+            .pointerInput(row.item.key, page) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, amount -> drag = (drag + amount).coerceIn(-threshold * 2f, 0f); if (drag < 0) change.consume() },
                     onDragEnd = { if (drag < -threshold) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); delete() }; drag = 0f },
                     onDragCancel = { drag = 0f },
                 )
-            }.clickable(onClick = onClick).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(if (page == 1) 72.dp else 60.dp).height(if (page == 1) 96.dp else 80.dp).clip(RoundedCornerShape(6.dp))) {
+            }.clickable(onClick = onClick).padding(horizontal = if (palette.wallpaper) 10.dp else 0.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(if (page == 1) 116.dp else 70.dp).aspectRatio(if (page == 1) 1.4f else .72f).clip(RoundedCornerShape(8.dp))) {
                 DramaPoster(row.item, Modifier.fillMaxSize())
                 if (page == 1) {
-                    Box(Modifier.align(Alignment.Center).clip(CircleShape).background(Color.Black.copy(alpha = .38f)).padding(5.dp)) {
-                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp), tint = Color.White)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .55f)))))
+                    Box(Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(Color.Black.copy(alpha = .4f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp), tint = Color.White)
                     }
-                    if (row.durationMs > 0) LinearProgressIndicator(
-                        progress = { (row.positionMs.toFloat() / row.durationMs).coerceIn(0f, 1f) },
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp), color = accent,
-                        trackColor = Color.Black.copy(alpha = .26f), gapSize = 0.dp, drawStopIndicator = {},
-                    )
+                    if (row.durationMs > 0) Text("${dramaDuration(row.positionMs)}/${dramaDuration(row.durationMs)}",
+                        Modifier.align(Alignment.BottomEnd).padding(end = 5.dp, bottom = 6.dp), fontSize = 9.5.sp, lineHeight = 11.sp,
+                        color = Color.White, style = DramaVideoText)
+                    if (row.durationMs > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.5.dp).background(Color.White.copy(alpha = .25f))) {
+                        Box(Modifier.fillMaxWidth((row.positionMs.toFloat() / row.durationMs).coerceIn(0f, 1f)).fillMaxHeight().background(palette.accent))
+                    }
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(stripDramaHtml(row.item.name), fontSize = 14.sp, fontWeight = if (page == 1) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(if (page == 1) 5.dp else 4.dp))
+                Text(stripDramaHtml(row.item.name), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = palette.text,
+                    maxLines = if (page == 1) 1 else 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(5.dp))
                 if (page == 1) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.PlayCircleOutline, null, Modifier.size(13.dp), tint = accent)
-                        Spacer(Modifier.width(3.dp)); Text("看到 ${row.episodeName}", fontSize = 12.sp, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (row.durationMs > 0) { Spacer(Modifier.height(4.dp)); Text("${dramaDuration(row.positionMs)} / ${dramaDuration(row.durationMs)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Text("看到 ${row.episodeName.ifBlank { "第${row.episodeIndex + 1}集" }}", fontSize = 12.5.sp, color = palette.accent,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else if (row.item.remarks.isNotBlank()) {
-                    Text(stripDramaHtml(row.item.remarks), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stripDramaHtml(row.item.remarks), fontSize = 12.5.sp, color = palette.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (page == 2) { Icon(Icons.Rounded.Star, null, Modifier.size(13.dp), tint = Color(0xFFFFB300)); Spacer(Modifier.width(3.dp)) }
-                    if (page != 2 && sourceName.isNotEmpty()) { HistorySourceTag(sourceName); Spacer(Modifier.width(6.dp)) }
-                    Text(dramaTimestamp(row.updatedAt), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (page == 2 && sourceName.isNotEmpty()) { Spacer(Modifier.width(8.dp)); HistorySourceTag(sourceName) }
+                    if (page == 2) { Icon(Icons.Rounded.Star, null, Modifier.size(13.dp), tint = DramaFavorite); Spacer(Modifier.width(4.dp)) }
+                    Text(listOf(dramaTimestamp(row.updatedAt), sourceName).filter { it.isNotEmpty() }.joinToString(" · "),
+                        fontSize = 11.5.sp, color = palette.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (page != 1) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            if (page == 1) DramaOutlineButton("续播", palette.accent, onClick)
+            else Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = palette.tertiary)
         }
     }
-}
-
-@Composable
-private fun HistorySourceTag(name: String) {
-    Text(name, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.widthIn(max = 130.dp).clip(RoundedCornerShape(3.dp)).background(dramaInputColor()).padding(horizontal = 4.dp, vertical = 1.dp))
 }
 
 private fun dramaDuration(ms: Long): String = "%02d:%02d".format(ms / 60_000, ms / 1000 % 60)
