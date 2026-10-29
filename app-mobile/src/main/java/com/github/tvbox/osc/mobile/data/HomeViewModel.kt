@@ -526,15 +526,19 @@ class HomeViewModel : ViewModel() {
     /** 该站源有没有手动切过样式（没切过就让源声明的 style 生效） */
     private fun manualStyleOf(sourceKey: String): Boolean = Hawk.contains(displayStyleKey(sourceKey))
 
-    /** 站源声明可能是 {"type":"rect","ratio":1.33} 也可能直接是 "list" */
+    /** 站源声明可能是 {"type":"rect","ratio":1.33} 也可能直接是 "list"。圆形默认正方形。 */
     private fun parseSourceStyle(raw: String?): VodStyle? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
-        if (!text.startsWith("{")) return VodStyle(text.lowercase(), 0f)
+        if (!text.startsWith("{")) {
+            val type = text.lowercase()
+            return VodStyle(type, if (type == "oval") 1f else 0f)
+        }
         return runCatching {
             val obj = JsonParser.parseString(text).asJsonObject
             val type = obj.get("type")?.asString?.lowercase().orEmpty().ifEmpty { "rect" }
-            val ratio = obj.get("ratio")?.asFloat ?: 0f
+            val ratio = obj.get("ratio")?.asFloat?.takeIf { it > 0f }
+                ?: if (type == "oval") 1f else 0f
             VodStyle(type, ratio)
         }.getOrNull()
     }

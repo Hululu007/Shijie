@@ -430,10 +430,13 @@ private fun PosterGrid(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
+            val itemOval = item.style?.type.equals("oval", true) ||
+                (item.style == null && oval)
             PosterCard(
                 item,
-                ratio = item.style?.ratio?.takeIf { it > 0f } ?: ratio,
-                oval = if (item.style != null) item.style.type.equals("oval", true) else oval,
+                // PeekPro 的 oval holder 始终按 1:1 裁切，不能沿用海报比例导致椭圆。
+                ratio = if (itemOval) 1f else item.style?.ratio?.takeIf { it > 0f } ?: ratio,
+                oval = itemOval,
                 onClick = { onItemTap(item) },
                 onLongClick = { onItemLongPress(item) },
             )
