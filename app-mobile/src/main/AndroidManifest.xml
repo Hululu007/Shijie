@@ -39,14 +39,24 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" android:pathPattern=".*\\.py" />
-                <data android:scheme="file" android:pathPattern=".*\\.py" />
+                <data android:scheme="content" android:pathPattern=".*\.py" />
+                <data android:scheme="file" android:pathPattern=".*\.py" />
+                <data android:pathSuffix=".py" />
+                <data android:mimeType="text/x-python" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" android:pathPattern=".*\\.js" />
-                <data android:scheme="file" android:pathPattern=".*\\.js" />
+                <data android:scheme="content" android:pathPattern=".*\.js" />
+                <data android:scheme="file" android:pathPattern=".*\.js" />
+                <data android:pathSuffix=".js" />
+                <data android:mimeType="text/javascript" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="application/x-javascript" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -55,6 +65,24 @@
                 <data android:mimeType="text/x-python" />
                 <data android:mimeType="text/javascript" />
                 <data android:mimeType="application/javascript" />
+            </intent-filter>
+            <!-- DocumentsUI 经常不给 content:// 文件提供扩展名，只提供通用 MIME。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:scheme="content" android:mimeType="text/plain" />
+                <data android:scheme="content" android:mimeType="text/x-python" />
+                <data android:scheme="content" android:mimeType="text/javascript" />
+                <data android:scheme="content" android:mimeType="application/javascript" />
+                <data android:scheme="content" android:mimeType="application/x-javascript" />
+                <data android:scheme="content" android:mimeType="application/octet-stream" />
+                <data android:scheme="file" android:mimeType="text/plain" />
+                <data android:scheme="file" android:mimeType="text/x-python" />
+                <data android:scheme="file" android:mimeType="text/javascript" />
+                <data android:scheme="file" android:mimeType="application/javascript" />
+                <data android:scheme="file" android:mimeType="application/x-javascript" />
+                <data android:scheme="file" android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
 

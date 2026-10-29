@@ -89,6 +89,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedTextField
 
 /** 接口配置页，对应 T4ApiConfigPage */
 @Composable
@@ -120,6 +121,7 @@ fun ApiConfigScreen(
     var dragDelta by remember { mutableFloatStateOf(0f) }
     var cardHeight by remember { mutableIntStateOf(0) }
     var showCustomSourceDialog by remember { mutableStateOf(false) }
+    var showCustomSourcesDialog by remember { mutableStateOf(false) }
 
     val pickLocalScripts = rememberLocalScriptMultiPicker { uris ->
         vm.importLocalScripts(activity, uris) { count ->
@@ -245,7 +247,7 @@ fun ApiConfigScreen(
                         },
                         onEdit = {
                             if (LocalScriptSourceStore.isAggregate(line.url)) {
-                                pickLocalScripts()
+                                showCustomSourcesDialog = true
                             } else {
                                 editing = line
                                 showEdit = true
@@ -337,15 +339,27 @@ fun ApiConfigScreen(
     if (showCustomSourceDialog) {
         CustomHttpSourceDialog(
             onDismiss = { showCustomSourceDialog = false },
-            onConfirm = { name, key, url, type ->
+            onConfirm = { name, key, url, type, ext, header ->
                 showCustomSourceDialog = false
-                vm.addCustomHttpSource(activity, name, key, url, type) { ok ->
+                vm.addCustomHttpSource(activity, name, key, url, type, ext, header) { ok ->
                     Toast.makeText(
                         context,
                         if (ok) "已添加自定义站源" else "自定义站源参数无效或已存在",
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
+            },
+        )
+    }
+
+    if (showCustomSourcesDialog) {
+        CustomSourcesManagerDialog(
+            onDismiss = { showCustomSourcesDialog = false },
+            onUpdate = { record, done ->
+                vm.updateCustomSource(activity, record) { ok -> done(ok) }
+            },
+            onDelete = { record, done ->
+                vm.deleteCustomSource(activity, record.id) { ok -> done(ok) }
             },
         )
     }
@@ -715,15 +729,211 @@ private fun nodeCacheHint(minutes: Int): String = when (minutes) {
 }
 
 @Composable
+private fun CustomSourcesManagerDialog(
+    onDismiss: () -> Unit,
+    onUpdate: (LocalScriptSourceStore.Record, (Boolean) -> Unit) -> Unit,
+    onDelete: (LocalScriptSourceStore.Record, (Boolean) -> Unit) -> Unit,
+) {
+    var records by remember { mutableStateOf(LocalScriptSourceStore.records()) }
+    var editing by remember { mutableStateOf<LocalScriptSourceStore.Record?>(null) }
+    var deleting by remember { mutableStateOf<LocalScriptSourceStore.Record?>(null) }
+    val context = LocalContext.current
+
+    BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = scheme.surface,
+            title = { Text("自定义站源", color = scheme.onSurface) },
+            text = {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (records.isEmpty()) {
+                        Text("暂无已添加的自定义站源", color = scheme.onSurfaceVariant)
+                    } else {
+                        records.forEach { record ->
+                            Surface(
+                                color = scheme.surfaceContainer,
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(
+                                        record.name,
+                                        color = scheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "key: ${record.key}",
+                                        color = scheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        if (record.path.isNotBlank()) record.path else record.apiUrl.orEmpty(),
+                                        color = scheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!record.ext.isNullOrBlank()) {
+                                        Text("ext: ${record.ext}", color = scheme.primary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        TextButton(onClick = { editing = record }) { Text("编辑") }
+                                        TextButton(onClick = { deleting = record }) { Text("删除", color = scheme.error) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        )
+
+        editing?.let { record ->
+            CustomSourceEditDialog(
+                record = record,
+                onDismiss = { editing = null },
+                onConfirm = { updated ->
+                    onUpdate(updated) { ok ->
+                        if (ok) {
+                            records = LocalScriptSourceStore.records()
+                            editing = null
+                            Toast.makeText(context, "已更新自定义站源", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "保存失败，key 可能与其他站源重复", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+            )
+        }
+
+        deleting?.let { record ->
+            AlertDialog(
+                onDismissRequest = { deleting = null },
+                containerColor = scheme.surface,
+                title = { Text("删除自定义站源", color = scheme.onSurface) },
+                text = { Text("确定删除“${record.name}”吗？", color = scheme.onSurfaceVariant) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        onDelete(record) { ok ->
+                            deleting = null
+                            if (ok) {
+                                records = LocalScriptSourceStore.records()
+                                Toast.makeText(context, "已删除自定义站源", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }) { Text("删除", color = scheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomSourceEditDialog(
+    record: LocalScriptSourceStore.Record,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalScriptSourceStore.Record) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var name by remember(record.id) { mutableStateOf(record.name) }
+    var key by remember(record.id) { mutableStateOf(record.key) }
+    var api by remember(record.id) { mutableStateOf(record.apiUrl.orEmpty()) }
+    var ext by remember(record.id) { mutableStateOf(record.ext.orEmpty()) }
+    var header by remember(record.id) { mutableStateOf(record.header.orEmpty()) }
+    var type by remember(record.id) { mutableIntStateOf(record.siteType ?: 4) }
+    val isHttp = record.path.isBlank()
+
+    BaseThemeOverlay {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = scheme.surface,
+            title = { Text("编辑自定义站源", color = scheme.onSurface) },
+            text = {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 560.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("源名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("源 key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = if (isHttp) api else record.path,
+                        onValueChange = { if (isHttp) api = it },
+                        label = { Text(if (isHttp) "站源 API" else "脚本文件") },
+                        readOnly = !isHttp,
+                        minLines = if (isHttp) 1 else 2,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (isHttp) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to "T0 XML", 1 to "T1 JSON", 4 to "T4 HTTP").forEach { (value, label) ->
+                                val selected = type == value
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (selected) scheme.primary else Color.Transparent)
+                                        .border(1.dp, if (selected) scheme.primary else scheme.outlineVariant, RoundedCornerShape(9.dp))
+                                        .clickable { type = value }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text(label, fontSize = 12.sp, color = if (selected) scheme.onPrimary else scheme.onSurface) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = ext, onValueChange = { ext = it }, label = { Text("ext") }, placeholder = { Text("可填 JSON 或文本参数") }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = header, onValueChange = { header = it }, label = { Text("header JSON（可选）") }, placeholder = { Text("{\"User-Agent\":\"...\"}") }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isBlank() || key.isBlank() || (isHttp && api.isBlank())) {
+                        Toast.makeText(context, "名称、key 和接口地址不能为空", Toast.LENGTH_SHORT).show()
+                    } else {
+                        onConfirm(record.copy(name = name.trim(), key = key.trim(), apiUrl = if (isHttp) api.trim() else null, siteType = if (isHttp) type else record.siteType, ext = ext.trim().takeIf { it.isNotBlank() }, header = header.trim().takeIf { it.isNotBlank() }))
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
 private fun CustomHttpSourceDialog(
     onDismiss: () -> Unit,
-    onConfirm: (String, String, String, Int) -> Unit,
+    onConfirm: (String, String, String, Int, String?, String?) -> Unit,
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var type by remember { mutableIntStateOf(4) }
+    var ext by remember { mutableStateOf("") }
+    var header by remember { mutableStateOf("") }
     BaseThemeOverlay {
         val scheme = MaterialTheme.colorScheme
         AlertDialog(
@@ -771,13 +981,31 @@ private fun CustomHttpSourceDialog(
                             ) { Text(label, fontSize = 12.sp, color = if (selected) scheme.onPrimary else scheme.onSurface) }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = ext,
+                        onValueChange = { ext = it },
+                        label = { Text("ext（可选）") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = header,
+                        onValueChange = { header = it },
+                        label = { Text("header JSON（可选）") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     if (name.isBlank() || key.isBlank() || url.isBlank()) {
                         Toast.makeText(context, "请填写名称、key 和接口地址", Toast.LENGTH_SHORT).show()
-                    } else onConfirm(name.trim(), key.trim(), url.trim(), type)
+                    } else onConfirm(name.trim(), key.trim(), url.trim(), type, ext.trim().takeIf { it.isNotBlank() }, header.trim().takeIf { it.isNotBlank() })
                 }) { Text("添加") }
             },
             dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },

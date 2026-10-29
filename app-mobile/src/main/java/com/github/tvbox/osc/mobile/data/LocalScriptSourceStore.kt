@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.github.tvbox.osc.mobile.ui.local.LocalConfig
 import com.orhanobut.hawk.Hawk
 import java.io.File
@@ -29,6 +30,8 @@ object LocalScriptSourceStore {
         val type: String,
         val apiUrl: String? = null,
         val siteType: Int? = null,
+        val ext: String? = null,
+        val header: String? = null,
     )
 
     fun aggregateApi(): String = "clan://localhost/$DIRECTORY/$AGGREGATE_NAME"
@@ -99,7 +102,14 @@ object LocalScriptSourceStore {
         return imported.size
     }
 
-    fun addHttpSource(name: String, key: String, apiUrl: String, siteType: Int): Boolean {
+    fun addHttpSource(
+        name: String,
+        key: String,
+        apiUrl: String,
+        siteType: Int,
+        ext: String? = null,
+        header: String? = null,
+    ): Boolean {
         val cleanUrl = apiUrl.trim()
         if (name.isBlank() || key.isBlank() || cleanUrl.isBlank()) return false
         val merged = records().toMutableList()
@@ -111,11 +121,47 @@ object LocalScriptSourceStore {
             type = "t4",
             apiUrl = cleanUrl,
             siteType = siteType,
+            ext = ext?.trim()?.takeIf { it.isNotBlank() },
+            header = header?.trim()?.takeIf { it.isNotBlank() },
         )
         val index = merged.indexOfFirst { it.id == record.id || it.key == record.key || it.apiUrl == cleanUrl }
         if (index >= 0) merged[index] = record else merged += record
         saveRecords(merged)
         rebuildAggregate(merged)
+        return true
+    }
+
+    fun updateRecord(record: Record): Boolean {
+        val cleanName = record.name.trim()
+        val cleanKey = record.key.trim()
+        val cleanUrl = record.apiUrl?.trim().orEmpty()
+        if (cleanName.isBlank() || cleanKey.isBlank()) return false
+        if (record.path.isBlank() && cleanUrl.isBlank()) return false
+        val merged = records().toMutableList()
+        val index = merged.indexOfFirst { it.id == record.id }
+        if (index < 0) return false
+        if (merged.withIndex().any { it.index != index && it.value.key == cleanKey }) return false
+        merged[index] = record.copy(
+            name = cleanName,
+            key = cleanKey,
+            apiUrl = cleanUrl.takeIf { it.isNotBlank() },
+            ext = record.ext?.trim()?.takeIf { it.isNotBlank() },
+            header = record.header?.trim()?.takeIf { it.isNotBlank() },
+        )
+        saveRecords(merged)
+        rebuildAggregate(merged)
+        return true
+    }
+
+    fun deleteRecord(id: String): Boolean {
+        val merged = records().filterNot { it.id == id }
+        if (merged.size == records().size) return false
+        if (merged.isEmpty()) {
+            deleteAll()
+        } else {
+            saveRecords(merged)
+            rebuildAggregate(merged)
+        }
         return true
     }
 
@@ -140,6 +186,8 @@ object LocalScriptSourceStore {
             key = old?.key ?: prefix + digest(path).take(12),
             path = path,
             type = type,
+            ext = old?.ext,
+            header = old?.header,
         )
     }
 
@@ -154,6 +202,8 @@ object LocalScriptSourceStore {
                 "api",
                 item.apiUrl ?: (LocalConfig.toApi(File(item.path)) ?: item.path),
             )
+            addFlexibleProperty(site, "ext", item.ext)
+            addFlexibleProperty(site, "header", item.header)
             site.addProperty("searchable", 1)
             site.addProperty("quickSearch", 1)
             site.addProperty("changeable", 1)
@@ -163,6 +213,13 @@ object LocalScriptSourceStore {
         val output = File(managedDirectory(), AGGREGATE_NAME)
         output.parentFile?.mkdirs()
         output.writeText(gson.toJson(root), Charsets.UTF_8)
+    }
+
+    private fun addFlexibleProperty(target: JsonObject, name: String, raw: String?) {
+        val value = raw?.trim().orEmpty()
+        if (value.isBlank()) return
+        val json = runCatching { JsonParser.parseString(value) }.getOrNull()
+        if (json != null && !json.isJsonNull) target.add(name, json) else target.addProperty(name, value)
     }
 
     private fun saveRecords(items: List<Record>) {

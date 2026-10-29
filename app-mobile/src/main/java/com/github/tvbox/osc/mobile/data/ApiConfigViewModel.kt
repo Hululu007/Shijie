@@ -113,11 +113,13 @@ class ApiConfigViewModel : ViewModel() {
         key: String,
         apiUrl: String,
         siteType: Int = 4,
+        ext: String? = null,
+        header: String? = null,
         onDone: (Boolean) -> Unit = {},
     ) {
         viewModelScope.launch {
             val added = withContext(Dispatchers.IO) {
-                LocalScriptSourceStore.addHttpSource(name, key, apiUrl, siteType)
+                LocalScriptSourceStore.addHttpSource(name, key, apiUrl, siteType, ext, header)
             }
             if (!added) {
                 onDone(false)
@@ -126,6 +128,46 @@ class ApiConfigViewModel : ViewModel() {
             ensureCustomSourceLine()
             activate(activity, LocalScriptSourceStore.aggregateApi()) {
                 onDone(true)
+            }
+        }
+    }
+
+    fun updateCustomSource(
+        activity: Activity,
+        record: LocalScriptSourceStore.Record,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                LocalScriptSourceStore.updateRecord(record)
+            }
+            if (!updated) {
+                onDone(false)
+                return@launch
+            }
+            ensureCustomSourceLine()
+            activate(activity, LocalScriptSourceStore.aggregateApi()) {
+                onDone(true)
+            }
+        }
+    }
+
+    fun deleteCustomSource(
+        activity: Activity,
+        id: String,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) { LocalScriptSourceStore.deleteRecord(id) }
+            if (!deleted) {
+                onDone(false)
+                return@launch
+            }
+            if (LocalScriptSourceStore.records().isEmpty()) {
+                removeCustomSources(activity) { onDone(true) }
+            } else {
+                ensureCustomSourceLine()
+                activate(activity, LocalScriptSourceStore.aggregateApi()) { onDone(true) }
             }
         }
     }
