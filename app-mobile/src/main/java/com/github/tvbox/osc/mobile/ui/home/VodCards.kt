@@ -128,7 +128,7 @@ fun PosterCard(
                 .background(scheme.surfaceVariant),
         ) {
             VodImage(item, Modifier.fillMaxSize())
-            if (item.year > 0) {
+            if (item.yearText.isNotBlank() || item.year > 0) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -137,7 +137,7 @@ fun PosterCard(
                         .background(Color(0x8A000000))
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 ) {
-                    Text("${item.year}", color = Color.White, fontSize = 10.sp)
+                    Text(item.yearText.ifBlank { "${item.year}" }, color = Color.White, fontSize = 10.sp)
                 }
             }
             if (item.note.isNotBlank()) {
@@ -196,7 +196,7 @@ fun BannerCard(
                 .background(scheme.surfaceContainerHighest.copy(alpha = 0.35f)),
         ) {
             VodImage(item, Modifier.fillMaxSize())
-            if (item.year > 0) {
+            if (item.yearText.isNotBlank() || item.year > 0) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -205,7 +205,7 @@ fun BannerCard(
                         .background(Color(0xA6000000))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
-                    Text("${item.year}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text(item.yearText.ifBlank { "${item.year}" }, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             if (item.note.isNotBlank()) {
@@ -279,10 +279,10 @@ fun ListCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (item.year > 0) {
+                if (item.yearText.isNotBlank() || item.year > 0) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${item.year}",
+                        text = item.yearText.ifBlank { "${item.year}" },
                         fontSize = 12.sp,
                         color = scheme.onSurfaceVariant,
                     )
@@ -502,10 +502,10 @@ fun LargeCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (item.year > 0) {
+                if (item.yearText.isNotBlank() || item.year > 0) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${item.year}",
+                        text = item.yearText.ifBlank { "${item.year}" },
                         fontSize = 12.sp,
                         color = scheme.onSurfaceVariant,
                     )
@@ -544,7 +544,7 @@ private fun FolderBadge(modifier: Modifier = Modifier) {
 
 private fun metaLine(item: VodItem, separator: String = "  "): String {
     val parts = ArrayList<String>(2)
-    if (item.year > 0) parts.add("${item.year}")
+    if (item.yearText.isNotBlank()) parts.add(item.yearText) else if (item.year > 0) parts.add("${item.year}")
     if (item.type.isNotBlank()) parts.add(item.type)
     return parts.joinToString(separator)
 }

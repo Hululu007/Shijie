@@ -520,6 +520,7 @@ class HomeViewModel : ViewModel() {
             area = video.area.orEmpty(),
             sourceKey = video.sourceKey.orEmpty().ifEmpty { _state.value.sourceKey },
             tag = video.tag.orEmpty(),
+            yearText = video.yearText.orEmpty(),
             action = video.action,
             style = parseSourceStyle(video.style),
         )

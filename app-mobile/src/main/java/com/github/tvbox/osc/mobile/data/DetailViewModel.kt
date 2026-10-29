@@ -845,6 +845,7 @@ class DetailViewModel : ViewModel() {
         area = area.orEmpty(),
         sourceKey = sourceKey,
         tag = tag.orEmpty(),
+        yearText = yearText.orEmpty(),
         action = action,
     )
 

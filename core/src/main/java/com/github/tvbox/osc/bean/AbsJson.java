@@ -131,6 +131,7 @@ public class AbsJson implements Serializable {
         public Movie.Video toXmlVideo() {
             Movie.Video video = new Movie.Video();
             video.tag = vod_tag;
+            video.yearText = nonNumericYearText();
             video.action = action;
             video.last = vod_time;
             video.id = vod_id;
@@ -201,6 +202,16 @@ public class AbsJson implements Serializable {
                 if (value != null && !value.trim().isEmpty()) return value.trim();
             }
             return "";
+        }
+
+        private String nonNumericYearText() {
+            String value = firstNonBlank(vod_year, year, vodYear);
+            try {
+                Integer.parseInt(value);
+                return "";
+            } catch (Throwable ignored) {
+                return value;
+            }
         }
 
         /** PeekPro T4 的 vod_flags/vodFlags 完整选集格式；没有传统 vod_play_url 时也要生成播放源。 */

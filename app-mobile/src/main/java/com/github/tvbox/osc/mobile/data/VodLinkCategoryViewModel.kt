@@ -105,6 +105,7 @@ class VodLinkCategoryViewModel : ViewModel() {
         area = video.area.orEmpty(),
         sourceKey = video.sourceKey.orEmpty().ifEmpty { fallbackSource },
         tag = video.tag.orEmpty(),
+        yearText = video.yearText.orEmpty(),
         action = video.action,
     )
 

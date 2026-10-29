@@ -29,6 +29,8 @@ data class VodItem(
     val area: String,
     val sourceKey: String,
     val tag: String,
+    /** 源返回的非数值年份文本，例如红果的“爆剧”“新剧”。 */
+    val yearText: String = "",
     val action: String? = null,
     /** 条目自带的展示风格（node 源会逐条给） */
     val style: VodStyle? = null,

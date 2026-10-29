@@ -64,6 +64,8 @@ public class Movie implements Serializable {
         public String sourceKey;
         @XStreamAlias("tag")
         public String tag;
+        /** JSON 源 vod_year 的非数值展示文本，例如“爆剧”“新剧”。 */
+        public String yearText;
         @XStreamAlias("action")
         public String action;
         /** 结构化图文详情原文（vod_content_json） */

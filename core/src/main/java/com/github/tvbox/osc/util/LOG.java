@@ -27,6 +27,21 @@ public class LOG {
         longLog(Log.ERROR, prefix, msg);
     }
 
+    /**
+     * 输出可通过 logcat 统一检索的调试链路。长内容会自动分段，适合接口原文。
+     */
+    public static void trace(String flow, String sourceKey, String sourceName, String phase, String detail) {
+        StringBuilder prefix = new StringBuilder("Koreplay-debug/");
+        if (flow != null) prefix.append(flow);
+        prefix.append(" [");
+        if (sourceName != null) prefix.append(sourceName);
+        prefix.append("|");
+        if (sourceKey != null) prefix.append(sourceKey);
+        prefix.append("] ");
+        if (phase != null) prefix.append(phase).append(" ");
+        longI(prefix.toString(), detail == null ? "null" : detail);
+    }
+
     private static void longLog(int priority, String prefix, String msg) {
         String text = msg == null ? "null" : msg;
         String title = prefix == null ? "" : prefix;
