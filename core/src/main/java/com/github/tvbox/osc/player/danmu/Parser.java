@@ -85,6 +85,7 @@ public class Parser extends BaseDanmakuParser {
     private int beforeCursor;
     private int afterCursor;
     private boolean initialComplete;
+    private int invalidCount;
 
     public Parser(String input) {
         this(input, null);
@@ -276,7 +277,8 @@ public class Parser extends BaseDanmakuParser {
         afterCursor = end;
         List<BaseDanmaku> items = createDanmakus(data, start, end);
         initialComplete = !isCancelled();
-        LOG.i("echo-danmu rendered initial count: " + items.size() + ", pending: " + (data.size() - (end - start)));
+        LOG.i("echo-danmu rendered initial count: " + items.size() + ", pending: " + (data.size() - (end - start))
+                + ", invalid: " + invalidCount);
         Danmakus result = new Danmakus(IDanmakus.ST_BY_TIME);
         for (BaseDanmaku item : items) result.addItem(item);
         return result;
@@ -309,7 +311,11 @@ public class Parser extends BaseDanmakuParser {
         for (int i = from; i < to; i++) {
             if (isCancelled()) break;
             BaseDanmaku danmaku = createDanmaku(data.get(i));
-            if (danmaku != null) items.add(danmaku);
+            if (danmaku != null) {
+                items.add(danmaku);
+            } else {
+                invalidCount++;
+            }
         }
         return items;
     }
@@ -326,14 +332,26 @@ public class Parser extends BaseDanmakuParser {
         try {
             String[] values = data.getParam().split(",", 5);
             if (values.length < 4) return null;
-            int type = Integer.parseInt(values[1]);
+            int type = parseType(values[1]);
             BaseDanmaku item = mContext.mDanmakuFactory.createDanmaku(type, mContext);
             if (item == null) return null;
             long time = (long) (Float.parseFloat(values[0]) * 1000);
-            float size = Float.parseFloat(values[2]) * Math.max(1.0f, mDispDensity - 0.6f);
+            // Some Node/DanDanPlay sources use p=time,mode,color,userId,...
+            // while the Bilibili XML layout is p=time,mode,size,color,... .
+            // Detect the former instead of treating the color as a gigantic text size
+            // and the user id as a color (which makes every item fail conversion).
+            String sizeValue = values[2].trim();
+            String colorValue = values[3].trim();
+            if (looksLikeColor(sizeValue) || looksLikeUserId(colorValue)) {
+                colorValue = sizeValue;
+                sizeValue = "25";
+            }
+            float parsedSize = Float.parseFloat(sizeValue);
+            if (Float.isNaN(parsedSize) || Float.isInfinite(parsedSize) || parsedSize <= 0f) parsedSize = 25f;
+            float size = parsedSize * Math.max(1.0f, mDispDensity - 0.6f);
             int color = DanmuHelper.useRandomColor()
                     ? DanmuHelper.randomColor()
-                    : (int) ((0x00000000ff000000L | Long.parseLong(values[3])) & 0x00000000ffffffffL);
+                    : parseColor(colorValue);
             item.setTime(time);
             item.setTimer(mTimer);
             item.textSize = size;
@@ -351,6 +369,57 @@ public class Parser extends BaseDanmakuParser {
             return item;
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    private int parseType(String value) {
+        int type;
+        try {
+            type = Math.round(Float.parseFloat(value.trim()));
+        } catch (Throwable ignored) {
+            type = 1;
+        }
+        // 0 is used by a few sources for ordinary scrolling comments.
+        if (type <= 0) type = 1;
+        // DFM supports the Bilibili modes 1..7. Unknown modes are safest as scroll.
+        return type >= 1 && type <= 7 ? type : BaseDanmaku.TYPE_SCROLL_RL;
+    }
+
+    private boolean looksLikeColor(String value) {
+        String text = value == null ? "" : value.trim();
+        if (text.startsWith("#") || text.startsWith("0x") || text.startsWith("0X")) return true;
+        try {
+            return Long.parseLong(text) > 255L;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean looksLikeUserId(String value) {
+        String text = value == null ? "" : value.trim();
+        try {
+            // In the alternate layout this slot is usually a uid, while a color is
+            // always a 24-bit RGB value.
+            return Long.parseLong(text) > 0x00ffffffL;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private int parseColor(String value) {
+        String text = value == null ? "" : value.trim();
+        try {
+            long color;
+            if (text.startsWith("#")) {
+                color = Long.parseLong(text.substring(1), 16);
+            } else if (text.startsWith("0x") || text.startsWith("0X")) {
+                color = Long.parseLong(text.substring(2), 16);
+            } else {
+                color = Long.parseLong(text);
+            }
+            return (int) ((0x00000000ff000000L | color) & 0x00000000ffffffffL);
+        } catch (Throwable ignored) {
+            return Color.WHITE;
         }
     }
 
