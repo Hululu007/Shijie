@@ -1,5 +1,10 @@
 package com.github.tvbox.osc.bean;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
@@ -111,6 +116,11 @@ public class AbsJson implements Serializable {
         public Object vod_content_json;
         public Object vodContentJson;
         public Object vod_article;
+        /** 每集增强字段：[{show,episodes:[{name,url,subtitle,desc,pic,cover}]}] */
+        public Object vod_flags;
+        public Object vodFlags;
+        public Object vod_play_detail;
+        public Object vodPlayDetail;
 
         public Movie.Video toXmlVideo() {
             Movie.Video video = new Movie.Video();
@@ -154,10 +164,122 @@ public class AbsJson implements Serializable {
                 urlBean.infoList = infoList;
             }
             video.urlBean = urlBean;
+            applyVodFlagEpisodes(video, firstPresent(vod_flags, vodFlags, vod_play_detail, vodPlayDetail));
             video.des = vod_content;// <![CDATA[权来]
             video.contentJson = articleJson();
             video.style = rawText(style);
+            Object flags = firstPresent(vod_flags, vodFlags, vod_play_detail, vodPlayDetail);
+            video.episodeMetaJson = jsonText(flags);
             return video;
+        }
+
+        private Object firstPresent(Object... values) {
+            if (values == null) return null;
+            for (Object value : values) {
+                if (value == null) continue;
+                if (value instanceof String && ((String) value).trim().isEmpty()) continue;
+                if (value instanceof java.util.Collection && ((java.util.Collection<?>) value).isEmpty()) continue;
+                if (value instanceof java.util.Map && ((java.util.Map<?, ?>) value).isEmpty()) continue;
+                return value;
+            }
+            return null;
+        }
+
+        /** PeekPro T4 的 vod_flags/vodFlags 完整选集格式；没有传统 vod_play_url 时也要生成播放源。 */
+        private void applyVodFlagEpisodes(Movie.Video video, Object raw) {
+            if (raw == null) return;
+            try {
+                JsonElement element = JsonParser.parseString(jsonText(raw));
+                JsonArray sources;
+                if (element.isJsonArray()) {
+                    sources = element.getAsJsonArray();
+                } else if (element.isJsonObject()) {
+                    JsonArray wrapped = firstArray(element.getAsJsonObject(), "sources", "playSources", "vodFlags", "vod_flags");
+                    if (wrapped == null) return;
+                    sources = wrapped;
+                } else {
+                    return;
+                }
+                if (video.urlBean == null) video.urlBean = new Movie.Video.UrlBean();
+                if (video.urlBean.infoList == null) video.urlBean.infoList = new ArrayList<>();
+                int sourceIndex = 0;
+                for (JsonElement sourceElement : sources) {
+                    if (!sourceElement.isJsonObject()) {
+                        sourceIndex++;
+                        continue;
+                    }
+                    JsonObject source = sourceElement.getAsJsonObject();
+                    String flag = firstString(source, "flag", "show", "name");
+                    if (flag.isEmpty() && sourceIndex < video.urlBean.infoList.size()) {
+                        flag = video.urlBean.infoList.get(sourceIndex).flag;
+                    }
+                    JsonArray episodes = firstArray(source, "episodes", "items");
+                    if (episodes == null || episodes.size() == 0) {
+                        sourceIndex++;
+                        continue;
+                    }
+                    Movie.Video.UrlBean.UrlInfo target = null;
+                    for (Movie.Video.UrlBean.UrlInfo info : video.urlBean.infoList) {
+                        if (info.flag != null && info.flag.equals(flag)) {
+                            target = info;
+                            break;
+                        }
+                    }
+                    if (target == null) {
+                        target = new Movie.Video.UrlBean.UrlInfo();
+                        target.flag = flag;
+                        video.urlBean.infoList.add(target);
+                    }
+                    target.beanList = new ArrayList<>();
+                    for (JsonElement episodeElement : episodes) {
+                        if (!episodeElement.isJsonObject()) continue;
+                        JsonObject episode = episodeElement.getAsJsonObject();
+                        String name = firstString(episode, "name", "title");
+                        String url = firstString(episode, "url", "play", "play_url");
+                        if (url.isEmpty()) continue;
+                        if (name.isEmpty()) name = String.valueOf(target.beanList.size() + 1);
+                        target.beanList.add(new Movie.Video.UrlBean.UrlInfo.InfoBean(
+                                name,
+                                url,
+                                firstString(episode, "subtitle"),
+                                firstString(episode, "desc", "description"),
+                                firstString(episode, "pic", "image"),
+                                firstString(episode, "cover")));
+                    }
+                    sourceIndex++;
+                }
+            } catch (Throwable ignored) {
+                // 非标准字段不影响传统 vod_play_url 播放。
+            }
+        }
+
+        private JsonArray firstArray(JsonObject object, String... names) {
+            for (String name : names) {
+                JsonElement value = object.get(name);
+                if (value != null && value.isJsonArray()) return value.getAsJsonArray();
+            }
+            return null;
+        }
+
+        private String firstString(JsonObject object, String... names) {
+            for (String name : names) {
+                JsonElement value = object.get(name);
+                if (value != null && !value.isJsonNull()) {
+                    String text = value.getAsString();
+                    if (text != null && !text.trim().isEmpty()) return text.trim();
+                }
+            }
+            return "";
+        }
+
+        private String jsonText(Object raw) {
+            if (raw == null) return "";
+            if (raw instanceof String) return ((String) raw).trim();
+            try {
+                return new Gson().toJson(raw);
+            } catch (Throwable ignored) {
+                return String.valueOf(raw);
+            }
         }
 
         /** 对象/字符串统一转成 JSON 文本 */

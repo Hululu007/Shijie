@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -61,7 +62,7 @@ private const val EpisodesPerPage = 50
  * 选集面板，照 PeekPro T4EpisodePanel 一比一还原：
  * 工具栏（合集 + 倒序/跳顶部/跳底部/跳当前/关闭）→ 播放源 chips → 分页 chips → 集数网格。
  * 网格列数按最长集名的目标宽度自适应（60/72/88/104dp），格子高 54、圆角 10。
- * [episodeMeta] 非空时（TMDB 每集刮削）改用带剧照/标题/简介的富卡片列表（PeekPro 带介绍的卡片样式）。
+ * TMDB 或源自带集元数据时改用带剧照/标题/简介的富卡片列表（PeekPro T4Episode 样式）。
  */
 @Composable
 internal fun EpisodePanel(
@@ -284,7 +285,7 @@ internal fun EpisodePanel(
                 .padding(horizontal = 16.dp),
         ) {
             // 有 TMDB 每集元数据 = 富卡片单列（PeekPro 带介绍卡片样式）；否则自适应网格
-            val hasMeta = episodeMeta.isNotEmpty()
+            val hasMeta = episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata }
             // PeekPro: (width/82).floor() 无上限钳制；列数随面板宽度走，格子才不会变大
             val columns = if (hasMeta) 1 else ((maxWidth.value / targetWidth).toInt())
                 .coerceIn(1, Int.MAX_VALUE)
@@ -302,6 +303,7 @@ internal fun EpisodePanel(
                     val isCurrent = originalIndex == episodeIndex
                     if (hasMeta) {
                         RichEpisodeCell(
+                            episode = episode,
                             fallbackName = episode.name.ifBlank { "第${originalIndex + 1}集" },
                             meta = episodeMeta.getOrNull(originalIndex),
                             isCurrent = isCurrent,
@@ -374,13 +376,14 @@ private fun ToolbarIcon(
 /** 带剧照/标题/简介的富集卡（PeekPro 有 TMDB 元数据时的卡片样式） */
 @Composable
 private fun RichEpisodeCell(
+    episode: Episode,
     fallbackName: String,
     meta: com.github.tvbox.osc.mobile.data.EpisodeMeta?,
     isCurrent: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val title = meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName
+    val title = episode.name.ifBlank { meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName }
     val epLabel = meta?.episodeNumber?.let { "第${it}集" }
     Row(
         Modifier
@@ -401,13 +404,15 @@ private fun RichEpisodeCell(
     ) {
         Box(
             Modifier
-                .size(width = 120.dp, height = 84.dp)
+                .size(width = 100.dp, height = 75.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(scheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center,
         ) {
-            val still = meta?.stillPath?.takeIf { it.isNotEmpty() }
-                ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
+            val still = episode.displayImage.ifBlank {
+                meta?.stillPath?.takeIf { it.isNotEmpty() }
+                    ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
+            }
             if (still.isNotEmpty()) {
                 coil3.compose.AsyncImage(
                     model = com.github.tvbox.osc.mobile.ui.image.rememberPicModel(still),
@@ -434,10 +439,11 @@ private fun RichEpisodeCell(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!meta?.overview.isNullOrBlank()) {
+            val description = episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() }
+            if (description.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = meta!!.overview!!,
+                    text = description,
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     color = scheme.onSurfaceVariant,

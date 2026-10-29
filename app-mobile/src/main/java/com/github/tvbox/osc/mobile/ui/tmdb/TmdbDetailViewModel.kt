@@ -41,6 +41,8 @@ import androidx.lifecycle.LiveData
 import kotlinx.coroutines.CoroutineStart
 import okhttp3.Request
 import kotlin.random.Random
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** TMDB 详情页关联的站源影片（用于播放/选集） */
 data class TmdbVodRef(
@@ -438,11 +440,22 @@ class TmdbDetailViewModel : ViewModel() {
                     _inline.update { it.copy(loading = false) }
                     return@launch
                 }
+                val visualMeta = parseEpisodeVisualMetadata(video.episodeMetaJson)
                 val playSources = video.urlBean?.infoList.orEmpty()
-                    .map { urlInfo ->
+                    .mapIndexed { sourceIndex, urlInfo ->
                         PlaySource(
                             flag = urlInfo.flag.orEmpty(),
-                            episodes = urlInfo.beanList.orEmpty().map { Episode(it.name.orEmpty(), it.url.orEmpty()) },
+                            episodes = urlInfo.beanList.orEmpty().mapIndexed { episodeIndex, bean ->
+                                val meta = visualMeta.getOrNull(sourceIndex)?.getOrNull(episodeIndex)
+                                Episode(
+                                    name = bean.name.orEmpty(),
+                                    url = bean.url.orEmpty(),
+                                    subtitle = bean.subtitle.orEmpty().ifBlank { meta?.subtitle.orEmpty() },
+                                    desc = bean.desc.orEmpty().ifBlank { meta?.desc.orEmpty() },
+                                    pic = bean.pic.orEmpty().ifBlank { meta?.pic.orEmpty() },
+                                    cover = bean.cover.orEmpty().ifBlank { meta?.cover.orEmpty() },
+                                )
+                            },
                         )
                     }
                     .filter { it.episodes.isNotEmpty() }
@@ -499,12 +512,22 @@ class TmdbDetailViewModel : ViewModel() {
             if (rawUrl.isEmpty()) return null
             val headers = com.github.tvbox.osc.mobile.data.playHeaders(result)
             val (url, qualities) = parsePlayUrlAndQualities(rawUrl)
+            val extra = result.optJSONObject("extra")
+            val responseLrc = result.optString("lrc").ifBlank {
+                result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
+            }
             com.github.tvbox.osc.mobile.data.PlayRequest(
                 title = "",
                 url = url,
                 headers = headers,
                 danmaku = result.optString("danmaku"),
                 subtitle = subtitleUrlOf(result),
+                poster = result.optString("pic").ifBlank {
+                    result.optString("cover").ifBlank { extra?.optString("pic").orEmpty() }
+                },
+                lrc = responseLrc,
+                singer = result.optString("singer").ifBlank { extra?.optString("singer").orEmpty() },
+                audioOnly = isAudioPlayback(result, url) || responseLrc.isNotBlank(),
             ) to qualities
         } catch (_: Exception) {
             null
@@ -553,6 +576,52 @@ class TmdbDetailViewModel : ViewModel() {
             if (url.isNotBlank()) return url
         }
         return ""
+    }
+
+    private data class EpisodeVisualMeta(
+        val subtitle: String = "",
+        val desc: String = "",
+        val pic: String = "",
+        val cover: String = "",
+    )
+
+    private fun parseEpisodeVisualMetadata(raw: String): List<List<EpisodeVisualMeta>> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val root = if (raw.trimStart().startsWith("[")) JSONArray(raw) else JSONObject(raw)
+            val sources = when (root) {
+                is JSONArray -> root
+                is JSONObject -> root.optJSONArray("sources")
+                    ?: root.optJSONArray("playSources")
+                    ?: root.optJSONArray("vodFlags")
+                    ?: root.optJSONArray("vod_flags")
+                    ?: JSONArray().put(root)
+                else -> JSONArray()
+            }
+            List(sources.length()) { sourceIndex ->
+                val source = sources.optJSONObject(sourceIndex)
+                val episodes = source?.optJSONArray("episodes") ?: source?.optJSONArray("items") ?: JSONArray()
+                List(episodes.length()) { episodeIndex ->
+                    val item = episodes.optJSONObject(episodeIndex)
+                    EpisodeVisualMeta(
+                        subtitle = item?.optString("subtitle").orEmpty(),
+                        desc = item?.optString("desc").orEmpty(),
+                        pic = item?.optString("pic").orEmpty(),
+                        cover = item?.optString("cover").orEmpty(),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun isAudioPlayback(result: JSONObject, url: String): Boolean {
+        val format = result.optString("format").lowercase()
+        if (format.startsWith("audio/") || format.contains("audio") || format.contains("mp3")) return true
+        val extra = result.optJSONObject("extra")
+        if (extra?.optBoolean("audioOnly", false) == true || extra?.optBoolean("audio_only", false) == true) return true
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return listOf(".mp3", ".flac", ".m4a", ".aac", ".wav", ".ogg", ".opus")
+            .any(path::endsWith) || path.startsWith("mp3://")
     }
 
     /** 详情页 LiveData 观察包装（先注册再请求），同 DetailViewModel.request */

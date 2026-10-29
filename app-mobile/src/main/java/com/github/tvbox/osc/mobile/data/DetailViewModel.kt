@@ -266,12 +266,23 @@ class DetailViewModel : ViewModel() {
                 if (detailNotice != null) {
                     _state.update { it.copy(message = detailNotice) }
                 }
+                val sourceEpisodeMeta = parseEpisodeVisualMetadata(video.episodeMetaJson)
                 val playSources = video.urlBean?.infoList.orEmpty()
-                    .map { urlInfo ->
+                    .mapIndexed { sourceIndex, urlInfo ->
                         PlaySource(
                             flag = urlInfo.flag.orEmpty(),
-                            episodes = urlInfo.beanList.orEmpty().map { bean ->
-                                Episode(bean.name.orEmpty(), bean.url.orEmpty())
+                            episodes = urlInfo.beanList.orEmpty().mapIndexed { episodeIndex, bean ->
+                                val visual = sourceEpisodeMeta
+                                    .getOrNull(sourceIndex)
+                                    ?.getOrNull(episodeIndex)
+                                Episode(
+                                    name = bean.name.orEmpty(),
+                                    url = bean.url.orEmpty(),
+                                    subtitle = bean.subtitle.orEmpty().ifBlank { visual?.subtitle.orEmpty() },
+                                    desc = bean.desc.orEmpty().ifBlank { visual?.desc.orEmpty() },
+                                    pic = bean.pic.orEmpty().ifBlank { visual?.pic.orEmpty() },
+                                    cover = bean.cover.orEmpty().ifBlank { visual?.cover.orEmpty() },
+                                )
                             },
                         )
                     }
@@ -539,6 +550,10 @@ class DetailViewModel : ViewModel() {
             // 多画质（PeekPro T4PlayUrlResponse.fromMap / TV 端 publishQuality 同判据）：
             // url 是 ["画质名","url",...] 成对数组时拆成画质列表，默认播第一个
             val (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
+            val extra = result.optJSONObject("extra")
+            val responseLrc = result.optString("lrc").ifBlank {
+                result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
+            }
             _state.update {
                 it.copy(
                     qualities = qualities,
@@ -552,6 +567,14 @@ class DetailViewModel : ViewModel() {
                             result.optJSONObject("extra")?.optString("danmaku").orEmpty()
                         },
                         subtitle = subtitleUrl(result),
+                        poster = result.optString("pic").ifBlank {
+                            result.optString("cover").ifBlank { extra?.optString("pic").orEmpty() }
+                        },
+                        lrc = responseLrc,
+                        singer = result.optString("singer").ifBlank {
+                            extra?.optString("singer").orEmpty()
+                        },
+                        audioOnly = isAudioPlayback(result, playUrl) || responseLrc.isNotBlank(),
                         autoplay = autoplay,
                     ),
                 )
@@ -617,6 +640,55 @@ class DetailViewModel : ViewModel() {
             if (url.isNotBlank()) return url
         }
         return ""
+    }
+
+    private data class EpisodeVisualMeta(
+        val subtitle: String = "",
+        val desc: String = "",
+        val pic: String = "",
+        val cover: String = "",
+    )
+
+    /** PeekPro vodFlags/vod_flags：每条线路的 episodes 保留源自带的副标题和分级图片。 */
+    private fun parseEpisodeVisualMetadata(raw: String): List<List<EpisodeVisualMeta>> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val root = if (raw.trimStart().startsWith("[")) JSONArray(raw) else JSONObject(raw)
+            val sources = when (root) {
+                is JSONArray -> root
+                is JSONObject -> root.optJSONArray("sources")
+                    ?: root.optJSONArray("playSources")
+                    ?: root.optJSONArray("vodFlags")
+                    ?: root.optJSONArray("vod_flags")
+                    ?: JSONArray().put(root)
+                else -> JSONArray()
+            }
+            List(sources.length()) { sourceIndex ->
+                val source = sources.optJSONObject(sourceIndex)
+                val episodes = source?.optJSONArray("episodes")
+                    ?: source?.optJSONArray("items")
+                    ?: JSONArray()
+                List(episodes.length()) { episodeIndex ->
+                    val item = episodes.optJSONObject(episodeIndex)
+                    EpisodeVisualMeta(
+                        subtitle = item?.optString("subtitle").orEmpty(),
+                        desc = item?.optString("desc").orEmpty(),
+                        pic = item?.optString("pic").orEmpty(),
+                        cover = item?.optString("cover").orEmpty(),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun isAudioPlayback(result: JSONObject, url: String): Boolean {
+        val format = result.optString("format").lowercase()
+        if (format.startsWith("audio/") || format.contains("audio") || format.contains("mp3")) return true
+        val extra = result.optJSONObject("extra")
+        if (extra?.optBoolean("audioOnly", false) == true || extra?.optBoolean("audio_only", false) == true) return true
+        val path = url.substringBefore('?').lowercase()
+        return listOf(".mp3", ".flac", ".m4a", ".aac", ".wav", ".ogg", ".opus")
+            .any(path::endsWith) || path.startsWith("mp3://")
     }
 
     private fun parseHeaders(json: JSONObject): Map<String, String> = playHeaders(json)

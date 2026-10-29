@@ -903,8 +903,9 @@ private fun IntroTab(
                                     val meta = richMeta.getOrNull(index)
                                     // 列表模式 + 有 TMDB 元数据 = 富卡片（剧照/标题/简介）；
                                     // 网格模式保持紧凑格，切换按钮随时可用
-                                    if (!state.episodeGrid && meta != null) {
+                                    if (!state.episodeGrid && (meta != null || episode.hasVisualMetadata)) {
                                         InlineRichEpisodeCell(
+                                            episode = episode,
                                             fallbackName = episode.name.ifBlank { "第${index + 1}集" },
                                             meta = meta,
                                             selected = index == state.episodeIndex,
@@ -2238,14 +2239,15 @@ private fun TmdbAmbientBackground(urls: List<String>) {
 /** 详情页内嵌选集的富集卡：剧照 + 第X集标题 + 简介（PeekPro 带 TMDB 元数据的卡片样式） */
 @Composable
 private fun InlineRichEpisodeCell(
+    episode: Episode,
     fallbackName: String,
-    meta: com.github.tvbox.osc.mobile.data.EpisodeMeta,
+    meta: com.github.tvbox.osc.mobile.data.EpisodeMeta?,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
-    val title = meta.name?.takeIf { it.isNotBlank() } ?: fallbackName
+    val title = episode.name.ifBlank { meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName }
     Row(
         Modifier
             .fillMaxWidth()
@@ -2263,8 +2265,10 @@ private fun InlineRichEpisodeCell(
                 .background(scheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center,
         ) {
-            val still = meta.stillPath?.takeIf { it.isNotEmpty() }
-                ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
+            val still = episode.displayImage.ifBlank {
+                meta?.stillPath?.takeIf { it.isNotEmpty() }
+                    ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
+            }
             if (still.isNotEmpty()) {
                 AsyncImage(
                     model = rememberPicModel(still),
@@ -2277,17 +2281,18 @@ private fun InlineRichEpisodeCell(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = meta.episodeNumber?.let { "第${it}集 $title" } ?: title,
+                text = meta?.episodeNumber?.let { "第${it}集 $title" } ?: title,
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected) scheme.primary else scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!meta.overview.isNullOrBlank()) {
+            val description = episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() }
+            if (description.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = meta.overview!!,
+                    text = description,
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     color = scheme.onSurfaceVariant,

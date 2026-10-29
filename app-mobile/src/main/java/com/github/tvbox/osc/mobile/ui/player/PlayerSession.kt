@@ -153,6 +153,13 @@ class PlayerSession(context: Context) {
     /** 纯音频：画面变透明，声音继续 */
     var audioOnly by mutableStateOf(false)
         private set
+    /** 当前播放请求提供的封面、歌手和歌词行，供纯音频视觉层使用。 */
+    var mediaPoster by mutableStateOf("")
+        private set
+    var singer by mutableStateOf("")
+        private set
+    var currentLyric by mutableStateOf("")
+        private set
     var backgroundPlayback by mutableStateOf(Hawk.get<Boolean>("mobile_bg_play", false))
         private set
     var sleepMinutes by mutableIntStateOf(0)
@@ -206,6 +213,8 @@ class PlayerSession(context: Context) {
 
     private var request: PlayRequest? = null
     private var resumePosition = 0L
+    private data class LyricLine(val at: Long, val text: String)
+    private var lyricLines: List<LyricLine> = emptyList()
 
     /** 历史记录进度回写（详情页把进度存进 Room 的 VodRecord，见 DetailViewModel） */
     var onHistoryProgress: ((position: Long, duration: Long) -> Unit)? = null
@@ -296,6 +305,12 @@ class PlayerSession(context: Context) {
         this.request = request
         pauseOnPrepared = !request.autoplay
         title = request.title
+        mediaPoster = request.poster.trim()
+        singer = request.singer.trim()
+        lyricLines = parseLrc(request.lrc)
+        currentLyric = ""
+        audioOnly = request.audioOnly || isAudioUrl(request.url)
+        videoView.alpha = if (audioOnly) 0f else 1f
         message = ""
         // 切画质（PeekPro _playWithNewQuality）：同集只换地址，起播前记住进度，
         // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段
@@ -1077,6 +1092,41 @@ class PlayerSession(context: Context) {
         videoView.alpha = if (audioOnly) 0f else 1f
     }
 
+    private fun isAudioUrl(raw: String): Boolean {
+        val path = raw.substringBefore('?').substringBefore('#').lowercase()
+        return listOf(".mp3", ".flac", ".m4a", ".aac", ".wav", ".ogg", ".opus")
+            .any(path::endsWith) || path.startsWith("mp3://")
+    }
+
+    private fun parseLrc(raw: String): List<LyricLine> {
+        if (raw.isBlank() || raw.trimStart().startsWith("http://") || raw.trimStart().startsWith("https://")) {
+            return emptyList()
+        }
+        val pattern = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]")
+        return raw.lineSequence().flatMap { line ->
+            val matches = pattern.findAll(line).toList()
+            if (matches.isEmpty()) return@flatMap emptySequence()
+            val text = line.substring(matches.last().range.last + 1).trim()
+            if (text.isBlank()) return@flatMap emptySequence()
+            matches.asSequence().mapNotNull { match ->
+                val minutes = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+                val seconds = match.groupValues[2].toLongOrNull() ?: return@mapNotNull null
+                val fraction = match.groupValues[3].toLongOrNull() ?: 0L
+                val millis = if (match.groupValues[3].length <= 2) fraction * 10 else fraction
+                LyricLine((minutes * 60 + seconds) * 1000 + millis, text)
+            }
+        }.sortedBy { it.at }.toList()
+    }
+
+    private fun updateCurrentLyric(at: Long) {
+        if (lyricLines.isEmpty()) {
+            if (currentLyric.isNotEmpty()) currentLyric = ""
+            return
+        }
+        val line = lyricLines.lastOrNull { it.at <= at }?.text.orEmpty()
+        if (line != currentLyric) currentLyric = line
+    }
+
     /** 重载当前视频，进度归零 */
     fun reload() {
         val current = request ?: return
@@ -1167,6 +1217,7 @@ class PlayerSession(context: Context) {
         tcpSpeed = videoView.tcpSpeed.coerceAtLeast(0L)
         duration = videoView.duration.coerceAtLeast(0L)
         position = videoView.currentPosition.coerceAtLeast(0L)
+        updateCurrentLyric(position)
         // 片头：起播后跳过去；已经播过片头位置就不再回跳（中途才设置片头时不拉回）
         if (!introApplied && skipIntro > 0 && duration > 0) {
             if (position >= skipIntro * 1000L + 500) {

@@ -1,7 +1,18 @@
 package com.github.tvbox.osc.mobile.data
 
-/** 一集 */
-data class Episode(val name: String, val url: String)
+/** 一集；源可能额外返回副标题/简介/分级图片（PeekPro T4Episode） */
+data class Episode(
+    val name: String,
+    val url: String,
+    val subtitle: String = "",
+    val desc: String = "",
+    val pic: String = "",
+    val cover: String = "",
+) {
+    val displaySubtitle: String get() = subtitle.ifBlank { desc }.trim()
+    val displayImage: String get() = pic.ifBlank { cover }.trim()
+    val hasVisualMetadata: Boolean get() = displaySubtitle.isNotBlank() || displayImage.isNotBlank()
+}
 
 /** 一条播放线路（对应接口里的 vod_play_from） */
 data class PlaySource(val flag: String, val episodes: List<Episode>)
@@ -110,6 +121,14 @@ data class PlayRequest(
     var danmaku: String = "",
     /** 外挂字幕地址 */
     var subtitle: String = "",
+    /** 播放响应返回的优先封面（音乐/音频源常用） */
+    var poster: String = "",
+    /** 播放响应返回的 LRC 歌词正文 */
+    var lrc: String = "",
+    /** 歌手/演唱者信息 */
+    var singer: String = "",
+    /** 源明确标记为音频或其它无画面媒体 */
+    var audioOnly: Boolean = false,
     /** false = 只预置画面（停在首帧）不自动播；图文正文视频同 PeekPro autoplay:false */
     val autoplay: Boolean = true,
 )

@@ -70,6 +70,8 @@ public class Movie implements Serializable {
         public String contentJson;
         /** 列表项自带的展示风格，形如 {"type":"rect","ratio":1.33} 或 list */
         public String style;
+        /** JSON 源 vod_flags/vodFlags 原文，详情页用于保留每集副标题与图片等增强字段 */
+        public String episodeMetaJson;
 
         @XStreamAlias("dl")
         public static class UrlBean implements Serializable {
@@ -88,10 +90,23 @@ public class Movie implements Serializable {
                 public static class InfoBean implements Serializable {
                     public String name;
                     public String url;
+                    public String subtitle;
+                    public String desc;
+                    public String pic;
+                    public String cover;
 
                     public InfoBean(String name, String url) {
                         this.name = name;
                         this.url = url;
+                    }
+
+                    public InfoBean(String name, String url, String subtitle, String desc, String pic, String cover) {
+                        this.name = name;
+                        this.url = url;
+                        this.subtitle = subtitle;
+                        this.desc = desc;
+                        this.pic = pic;
+                        this.cover = cover;
                     }
 
                 }

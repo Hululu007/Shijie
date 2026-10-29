@@ -296,11 +296,22 @@ fun PlayerHost(
     ) {
         AndroidView(factory = { session.host }, modifier = Modifier.fillMaxSize())
 
+        // 纯音频没有视频渲染层：用播放响应里的封面（优先）或详情页海报铺底，
+        // 同时把当前 LRC 行叠在封面上，避免播放器进入黑屏状态。
+        if (started && session.audioOnly) {
+            AudioVisualLayer(
+                poster = session.mediaPoster.ifBlank { poster },
+                title = title,
+                singer = session.singer,
+                lyric = session.currentLyric,
+            )
+        }
+
         // 起播准备期间用封面盖住渲染层：换剧/切集时旧帧不会露出来
         val preparing = session.playState == VideoView.STATE_PREPARING
         if (!started || preparing) {
             PosterLayer(
-                poster = poster,
+                poster = session.mediaPoster.ifBlank { poster },
                 resolving = resolving || preparing,
                 canPlay = canPlay,
                 onPlay = onPlay,
@@ -540,6 +551,84 @@ private fun PosterLayer(poster: String, resolving: Boolean, canPlay: Boolean, on
                     modifier = Modifier.size(34.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AudioVisualLayer(
+    poster: String,
+    title: String,
+    singer: String,
+    lyric: String,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF101318)),
+    ) {
+        if (poster.isNotBlank()) {
+            AsyncImage(
+                model = rememberPicModel(poster),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.72f },
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.24f),
+                        0.55f to Color.Black.copy(alpha = 0.42f),
+                        1f to Color.Black.copy(alpha = 0.78f),
+                    ),
+                ),
+            )
+        }
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = TextStyle(shadow = textShadow()),
+            )
+            if (singer.isNotBlank()) {
+                Text(
+                    text = singer,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 5.dp),
+                    style = TextStyle(shadow = textShadow()),
+                )
+            }
+        }
+        if (lyric.isNotBlank()) {
+            Text(
+                text = lyric,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 24.dp, end = 24.dp, bottom = 54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.34f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                style = TextStyle(shadow = textShadow()),
+            )
         }
     }
 }
