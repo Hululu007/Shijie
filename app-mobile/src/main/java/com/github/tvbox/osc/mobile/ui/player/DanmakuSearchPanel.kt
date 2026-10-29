@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ui.player
 
 import android.annotation.SuppressLint
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -1048,6 +1049,11 @@ private fun InterfaceSourceWebView(url: String, keyword: String) {
     val loadError = remember(url) { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val webView = remember(url) {
         WebView(context).apply {
+            // 使用容器高度计算 CSS 的百分比和视口单位，避免 WRAP_CONTENT 的零高度视口。
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -1087,7 +1093,6 @@ private fun InterfaceSourceWebView(url: String, keyword: String) {
                 override fun onPageFinished(view: WebView, finishedUrl: String?) {
                     loading.value = false
                     android.util.Log.i("DanmakuWeb", "page finished $finishedUrl")
-                    view.evaluateJavascript(DANMAKU_LAYOUT_FIX_JS, null)
                     view.evaluateJavascript(DANMAKU_FOCUS_FIX_JS, null)
                     val current = latestKeyword.trim()
                     if (current.isNotEmpty()) view.evaluateJavascript(danmakuPrefillScript(current), null)
@@ -1168,19 +1173,6 @@ private fun InterfaceSourceWebView(url: String, keyword: String) {
         }
     }
 }
-
-private const val DANMAKU_LAYOUT_FIX_JS = """
-(function () {
-  var h = window.innerHeight || document.documentElement.clientHeight;
-  if (h > 0) {
-    document.documentElement.style.height = h + 'px';
-    if (document.body) document.body.style.height = h + 'px';
-    var app = document.getElementById('app');
-    if (app) app.style.height = h + 'px';
-  }
-  window.dispatchEvent(new Event('resize'));
-})();
-"""
 
 private const val DANMAKU_FOCUS_FIX_JS = """
 (function () {

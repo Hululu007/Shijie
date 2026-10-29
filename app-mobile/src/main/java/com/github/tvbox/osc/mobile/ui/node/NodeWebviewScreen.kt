@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Message
 import android.util.Log
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
 import android.webkit.JsPromptResult
@@ -41,6 +42,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,6 +65,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -92,6 +95,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +105,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -110,6 +115,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.github.tvbox.osc.mobile.node.NodeWebAssets
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -209,6 +215,8 @@ fun NodeWebviewScreen(
     var currentUrl by remember { mutableStateOf(url) }
     var progress by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var blankPage by remember { mutableStateOf(false) }
     var bodyMissing by remember { mutableStateOf(false) }
@@ -240,6 +248,20 @@ fun NodeWebviewScreen(
 
     var popupWebView by remember { mutableStateOf<WebView?>(null) }
     var popupTitle by remember { mutableStateOf("") }
+    var popupCanGoBack by remember { mutableStateOf(false) }
+    var popupCanGoForward by remember { mutableStateOf(false) }
+
+    WebviewImmersiveMode(context.findActivity()?.window, fullscreen)
+
+    fun enterFullscreen() {
+        menuOpen = false
+        fullscreen = true
+    }
+
+    fun closeBrowser() {
+        fullscreen = false
+        onBack()
+    }
 
     fun openExternal(targetUrl: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))) }
@@ -318,6 +340,11 @@ fun NodeWebviewScreen(
     }
 
     fun configure(view: WebView, isPopup: Boolean) {
+        // AndroidView 默认的 WRAP_CONTENT 会让 WebView 把 CSS 布局视口高度固定为 0。
+        view.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
         applyCommonSettings(
             view.settings,
             if (desktopMode) DESKTOP_UA else defaultUserAgent,
@@ -345,21 +372,28 @@ fun NodeWebviewScreen(
             }
 
             override fun onPageFinished(view: WebView, u: String?) {
-                applyViewportFix(view)
                 if (isPopup) {
                     popupTitle = view.title?.takeIf { it.isNotBlank() } ?: popupTitle
+                    popupCanGoBack = view.canGoBack()
+                    popupCanGoForward = view.canGoForward()
                     return
                 }
                 pageTitle = view.title?.takeIf { it.isNotBlank() } ?: pageTitle
                 currentUrl = u ?: currentUrl
                 canGoBack = view.canGoBack()
+                canGoForward = view.canGoForward()
                 progress = 100
             }
 
             override fun doUpdateVisitedHistory(view: WebView, u: String?, isReload: Boolean) {
-                if (isPopup) return
+                if (isPopup) {
+                    popupCanGoBack = view.canGoBack()
+                    popupCanGoForward = view.canGoForward()
+                    return
+                }
                 currentUrl = u ?: currentUrl
                 canGoBack = view.canGoBack()
+                canGoForward = view.canGoForward()
             }
 
             override fun onReceivedError(
@@ -516,6 +550,8 @@ fun NodeWebviewScreen(
                 transport.webView = popup
                 resultMsg.sendToTarget()
                 popupTitle = ""
+                popupCanGoBack = false
+                popupCanGoForward = false
                 popupWebView = popup
                 return true
             }
@@ -573,58 +609,67 @@ fun NodeWebviewScreen(
 
     BackHandler {
         val view = webView
-        if (view != null && view.canGoBack()) view.goBack() else onBack()
+        when {
+            menuOpen -> menuOpen = false
+            fullscreen -> fullscreen = false
+            view != null && view.canGoBack() -> view.goBack()
+            else -> closeBrowser()
+        }
     }
 
     Column(
         Modifier
             .fillMaxSize()
             .background(chromeBg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding().navigationBarsPadding()),
     ) {
-        Surface(color = chromeBg, tonalElevation = 0.dp) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = {
-                    val view = webView
-                    if (view != null && view.canGoBack()) view.goBack() else onBack()
-                }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = chromeFg)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = pageTitle.ifBlank { "网页" },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = chromeFg,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = currentUrl,
-                        fontSize = 11.sp,
-                        color = chromeMuted,
-                        maxLines = 1,
-                    )
-                }
-                IconButton(onClick = { reload() }) {
-                    Icon(Icons.Rounded.Refresh, "刷新", tint = chromeFg)
-                }
-                IconButton(onClick = { menuOpen = !menuOpen }) {
-                    Icon(
-                        if (menuOpen) Icons.Rounded.Close else Icons.Rounded.OpenInBrowser,
-                        "菜单",
-                        tint = chromeFg,
-                    )
+        if (!fullscreen) {
+            Surface(color = chromeBg, tonalElevation = 0.dp) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = {
+                        val view = webView
+                        if (view != null && view.canGoBack()) view.goBack() else onBack()
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = chromeFg)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = pageTitle.ifBlank { "网页" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = chromeFg,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = currentUrl,
+                            fontSize = 11.sp,
+                            color = chromeMuted,
+                            maxLines = 1,
+                        )
+                    }
+                    IconButton(onClick = { reload() }) {
+                        Icon(Icons.Rounded.Refresh, "刷新", tint = chromeFg)
+                    }
+                    IconButton(onClick = { enterFullscreen() }) {
+                        Icon(Icons.Rounded.Fullscreen, "进入全屏", tint = chromeFg)
+                    }
+                    IconButton(onClick = { menuOpen = !menuOpen }) {
+                        Icon(
+                            if (menuOpen) Icons.Rounded.Close else Icons.Rounded.OpenInBrowser,
+                            "菜单",
+                            tint = chromeFg,
+                        )
+                    }
                 }
             }
+            HorizontalDivider(color = chromeDivider)
         }
-        HorizontalDivider(color = chromeDivider)
-        if (progress in 1..99) {
+        if (!fullscreen && progress in 1..99) {
             LinearProgressIndicator(
                 progress = { progress / 100f },
                 modifier = Modifier.fillMaxWidth().height(2.dp),
@@ -632,7 +677,7 @@ fun NodeWebviewScreen(
             )
         }
 
-        if (blankPage) {
+        if (!fullscreen && blankPage) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -650,7 +695,7 @@ fun NodeWebviewScreen(
             }
         }
 
-        if (bodyMissing && !blankPage) {
+        if (!fullscreen && bodyMissing && !blankPage) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -753,6 +798,7 @@ fun NodeWebviewScreen(
                     colors = CardDefaults.cardColors(containerColor = chromeBg),
                 ) {
                     Column(Modifier.width(240.dp)) {
+                        MenuRow("全屏浏览", Icons.Rounded.Fullscreen) { enterFullscreen() }
                         MenuRow("复制链接", Icons.Rounded.ContentCopy) {
                             clipboard.setText(AnnotatedString(currentUrl))
                             Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
@@ -798,6 +844,19 @@ fun NodeWebviewScreen(
                         }
                     }
                 }
+            }
+
+            if (fullscreen && popupWebView == null) {
+                WebviewFloatingControls(
+                    onBack = { webView?.goBack() },
+                    onForward = { webView?.goForward() },
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
+                    onReload = { reload() },
+                    onExitFullscreen = { fullscreen = false },
+                    onClose = { closeBrowser() },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
     }
@@ -906,40 +965,68 @@ fun NodeWebviewScreen(
                 decorFitsSystemWindows = false,
             ),
         ) {
+            WebviewImmersiveMode((LocalView.current.parent as? DialogWindowProvider)?.window, fullscreen)
             Box(Modifier.fillMaxSize().background(scheme.background)) {
-                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-                    Surface(color = chromeBg, tonalElevation = 0.dp) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = popupTitle.ifBlank { "新窗口" },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = { popupWebView = null }) {
-                                Icon(Icons.Rounded.Close, "关闭", tint = scheme.onSurface)
+                BackHandler {
+                    when {
+                        fullscreen -> fullscreen = false
+                        popup.canGoBack() -> popup.goBack()
+                        else -> popupWebView = null
+                    }
+                }
+                Column(
+                    Modifier.fillMaxSize()
+                        .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding().navigationBarsPadding())
+                        .imePadding(),
+                ) {
+                    if (!fullscreen) {
+                        Surface(color = chromeBg, tonalElevation = 0.dp) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = popupTitle.ifBlank { "新窗口" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(onClick = { enterFullscreen() }) {
+                                    Icon(Icons.Rounded.Fullscreen, "进入全屏", tint = chromeFg)
+                                }
+                                IconButton(onClick = { popupWebView = null }) {
+                                    Icon(Icons.Rounded.Close, "关闭", tint = scheme.onSurface)
+                                }
                             }
                         }
                     }
-                    AndroidView(
-                        factory = { popup },
-                        onRelease = { view ->
-                            runCatching { view.stopLoading() }
-                            runCatching { view.destroy() }
-                            if (popupWebView === view) popupWebView = null
-                        },
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                    )
-                }
-                BackHandler {
-                    if (popup.canGoBack()) popup.goBack() else popupWebView = null
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        AndroidView(
+                            factory = { popup },
+                            onRelease = { view ->
+                                runCatching { view.stopLoading() }
+                                runCatching { view.destroy() }
+                                if (popupWebView === view) popupWebView = null
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (fullscreen) {
+                            WebviewFloatingControls(
+                                onBack = { popup.goBack() },
+                                onForward = { popup.goForward() },
+                                canGoBack = popupCanGoBack,
+                                canGoForward = popupCanGoForward,
+                                onReload = { popup.reload() },
+                                onExitFullscreen = { fullscreen = false },
+                                onClose = { popupWebView = null },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1065,18 +1152,6 @@ private suspend fun pageProbe(view: WebView): Pair<Int, Boolean> =
 private class BrowserDensityContext(base: Context, private val resources: Resources) :
     ContextWrapper(base) {
     override fun getResources(): Resources = resources
-}
-
-// 部分 WebView 的 1vh 为 0，按 innerHeight 把视口单位换成 px
-private const val VH_FIX_JS = """(function(){var h=window.innerHeight||0;if(!h)return 0;var re=/([0-9]*\.?[0-9]+)(?:d|s|l)?vh/g;function fix(el){if(!el||!el.style)return;for(var i=0;i<el.style.length;i++){var p=el.style[i],v=el.style.getPropertyValue(p);if(v&&v.indexOf('vh')>=0){el.style.setProperty(p,v.replace(re,function(_,x){return parseFloat(x)*h/100+'px'}),el.style.getPropertyPriority(p));}}}function walk(rules){for(var i=0;i<rules.length;i++){var r=rules[i];if(r.style)fix(r);if(r.cssRules)walk(r.cssRules);else if(r.styleSheet&&r.styleSheet.cssRules)walk(r.styleSheet.cssRules);}}for(var s=0;s<document.styleSheets.length;s++){try{var sh=document.styleSheets[s];if(sh.cssRules)walk(sh.cssRules);}catch(e){}}var els=document.querySelectorAll('[style*="vh"]');for(var k=0;k<els.length;k++)fix(els[k]);return 1})()"""
-
-private fun applyViewportFix(view: WebView) {
-    runCatching { view.evaluateJavascript(VH_FIX_JS, null) }
-    listOf(400L, 1200L, 2500L, 4000L).forEach { delayMs ->
-        view.postDelayed({
-            runCatching { view.evaluateJavascript(VH_FIX_JS, null) }
-        }, delayMs)
-    }
 }
 
 private fun browserContext(base: Context): Context {
