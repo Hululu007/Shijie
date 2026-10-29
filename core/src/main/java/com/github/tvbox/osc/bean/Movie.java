@@ -72,6 +72,8 @@ public class Movie implements Serializable {
         public String style;
         /** JSON 源 vod_flags/vodFlags 原文，详情页用于保留每集副标题与图片等增强字段 */
         public String episodeMetaJson;
+        /** JSON 源 vod_play_detail/vodPlayDetail 原文，详情页用于切线路时动态切换简介 */
+        public String playDetailJson;
 
         @XStreamAlias("dl")
         public static class UrlBean implements Serializable {
@@ -83,6 +85,8 @@ public class Movie implements Serializable {
             public static class UrlInfo implements Serializable {
                 @XStreamAsAttribute
                 public String flag;//zuidam3u8,zuidall(MP4)
+                /** 源通过 vod_play_detail 为当前线路关联的详情 ID。 */
+                public String linkedDetailId;
                 // <![CDATA[第01集$http://video.zuidajiexi.com/20170825/txpkmcnK/index.m3u8#第02集$http://video.zuidajiexi.com/20170825/YOApVCHc/index.m3u8]]
                 public String urls;
                 public List<InfoBean> beanList;

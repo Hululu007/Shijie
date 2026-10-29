@@ -344,7 +344,7 @@ fun DetailScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     // 结构化图文详情（PeekPro _buildArticleDetailPage）：整页换成标题+内容块，不铺播放器
-    val article = state.info?.article?.takeIf { it.isNotEmpty }
+    val article = state.effectiveInfo?.article?.takeIf { it.isNotEmpty }
     var articleImage by remember { mutableStateOf<Pair<String, String>?>(null) }
     // 图文里选中的视频块：那块原地播（全程只有一个播放器实例，浮层按块的位置摆过去）
     var articleVideoKey by remember { mutableStateOf<String?>(null) }
@@ -631,7 +631,7 @@ fun DetailScreen(
             fullscreen = fullscreen || pip,
             poster = state.tmdb?.posterPath?.takeIf { it.isNotEmpty() }
                 ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w500") }
-                ?: state.info?.pic.orEmpty(),
+                ?: state.effectiveInfo?.pic.orEmpty(),
             resolving = state.resolving,
             canPlay = state.currentSource?.episodes.orEmpty().isNotEmpty(),
             sources = state.sources,
@@ -639,7 +639,7 @@ fun DetailScreen(
             episodes = state.visibleEpisodes,
             episodeIndex = state.episodeIndex,
             episodeName = state.currentEpisode?.name.orEmpty(),
-            title = state.info?.name.orEmpty(),
+            title = state.effectiveInfo?.name.orEmpty(),
             meta = detailMeta(state),
             hasPrev = state.visibleEpisodes.any { it.first < state.episodeIndex },
             hasNext = state.visibleEpisodes.any { it.first > state.episodeIndex },
@@ -698,7 +698,7 @@ fun DetailScreen(
     }
 
     if (state.summaryExpanded && !pip) {
-        state.info?.let {
+        state.effectiveInfo?.let {
             // 非全屏：顶边不得高过播放器底边（状态栏 + 屏宽 16:9），
             // 再减导航栏 inset（ModalBottomSheet 会在内容下垫这一段）
             val config = LocalConfiguration.current
@@ -750,7 +750,7 @@ fun DetailScreen(
                     model = rememberPicModel(
                         state.tmdb?.posterPath?.takeIf { it.isNotEmpty() }
                             ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w780") }
-                            ?: state.info?.pic.orEmpty(),
+                            ?: state.effectiveInfo?.pic.orEmpty(),
                     ),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
@@ -816,7 +816,7 @@ private fun IntroTab(
                 .onGloballyPositioned(gate::setContent),
             content = {
                 Box(Modifier.fillMaxWidth()) {
-                    state.info?.let { info ->
+                    state.effectiveInfo?.let { info ->
                         IntroCard(
                             info = info,
                             tmdb = state.tmdb,

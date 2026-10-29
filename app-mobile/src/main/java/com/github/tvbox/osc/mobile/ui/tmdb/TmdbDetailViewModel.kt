@@ -445,6 +445,7 @@ class TmdbDetailViewModel : ViewModel() {
                     .mapIndexed { sourceIndex, urlInfo ->
                         PlaySource(
                             flag = urlInfo.flag.orEmpty(),
+                            linkedDetailId = urlInfo.linkedDetailId.orEmpty(),
                             episodes = urlInfo.beanList.orEmpty().mapIndexed { episodeIndex, bean ->
                                 val meta = visualMeta.getOrNull(sourceIndex)?.getOrNull(episodeIndex)
                                 Episode(

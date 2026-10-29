@@ -34,6 +34,7 @@ class DetailViewModel : ViewModel() {
     private var searchJob: Job? = null
     private var quickJob: Job? = null
     private var playJob: Job? = null
+    private var linkedDetailJob: Job? = null
     private var detailRequestId = 0
     private var quickSession = 0
 
@@ -62,6 +63,8 @@ class DetailViewModel : ViewModel() {
         resumeIndex: Int = -1,
     ) {
         pendingTmdbMeta = null
+        linkedDetailCache.clear()
+        linkedDetailJob?.cancel()
         _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError, resumeFlag, resumeIndex)
     }
@@ -85,6 +88,8 @@ class DetailViewModel : ViewModel() {
             year = meta.year,
             genres = meta.genres,
         )
+        linkedDetailCache.clear()
+        linkedDetailJob?.cancel()
         _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
     }
@@ -100,6 +105,7 @@ class DetailViewModel : ViewModel() {
 
     /** 沉浸背景缓存：movie:id / tv:id -> 剧照 url 列表 */
     private val tmdbAmbientCache = HashMap<String, List<String>>()
+    private val linkedDetailCache = HashMap<String, DetailInfo>()
 
     /** 拉详情页沉浸背景（PeekPro _buildTmdbAmbientBackground：backdrops w1280，取 8 张轮换） */
     private fun loadTmdbAmbient(info: DetailTmdbInfo) {
@@ -206,6 +212,7 @@ class DetailViewModel : ViewModel() {
         searchJob?.cancel()
         quickJob?.cancel()
         playJob?.cancel()
+        linkedDetailJob?.cancel()
     }
 
     fun retry() {
@@ -271,6 +278,7 @@ class DetailViewModel : ViewModel() {
                     .mapIndexed { sourceIndex, urlInfo ->
                         PlaySource(
                             flag = urlInfo.flag.orEmpty(),
+                            linkedDetailId = urlInfo.linkedDetailId.orEmpty(),
                             episodes = urlInfo.beanList.orEmpty().mapIndexed { episodeIndex, bean ->
                                 val visual = sourceEpisodeMeta
                                     .getOrNull(sourceIndex)
@@ -334,6 +342,7 @@ class DetailViewModel : ViewModel() {
                     loadTmdbCast(it)
                     loadTmdbAmbient(it)
                 }
+                loadLinkedDisplayDetail(resumeSource)
                 // 每集 TMDB 元数据按线路匹配（PeekPro _ensureTmdbEpisodeMetadata）
                 ensureEpisodeMeta()
                 checkFavorite()
@@ -490,11 +499,72 @@ class DetailViewModel : ViewModel() {
                 episodeMeta = emptyList(),
                 qualities = emptyList(),
                 qualityIndex = 0,
+                displayInfo = null,
             )
         }
+        loadLinkedDisplayDetail(index)
         // 换线路重新对齐每集元数据（PeekPro 的 key 含线路名）
         ensureEpisodeMeta()
     }
+
+    /** PeekPro displayDetail：vod_play_detail 为每条线路关联另一条详情时，简介区动态切换。 */
+    private fun loadLinkedDisplayDetail(sourceIndex: Int) {
+        val snapshot = _state.value
+        val base = snapshot.info ?: return
+        val source = snapshot.sources.getOrNull(sourceIndex)
+        val linkedId = source?.linkedDetailId?.trim().orEmpty()
+        if (linkedId.isEmpty() || linkedId == base.id) {
+            _state.update { it.copy(displayInfo = null) }
+            return
+        }
+        linkedDetailCache[linkedId]?.let { cached ->
+            if (_state.value.sourceIndex == sourceIndex &&
+                _state.value.sources.getOrNull(sourceIndex)?.linkedDetailId?.trim() == linkedId
+            ) {
+                _state.update { it.copy(displayInfo = cached) }
+            }
+            return
+        }
+        linkedDetailJob?.cancel()
+        linkedDetailJob = viewModelScope.launch {
+            val sourceVm = SourceViewModel()
+            val xml = sourceVm.detailResult.request {
+                withContext(Dispatchers.IO) { sourceVm.getDetail(base.sourceKey, linkedId) }
+            }
+            val video = xml?.movie?.videoList?.firstOrNull() ?: return@launch
+            val linked = detailInfoFromVideo(video, base.sourceKey, base.sourceName, linkedId, base.name)
+            linkedDetailCache[linkedId] = linked
+            val current = _state.value
+            if (current.sourceIndex == sourceIndex &&
+                current.sources.getOrNull(sourceIndex)?.linkedDetailId?.trim() == linkedId
+            ) {
+                _state.update { it.copy(displayInfo = linked) }
+            }
+        }
+    }
+
+    private fun detailInfoFromVideo(
+        video: Movie.Video,
+        sourceKey: String,
+        sourceName: String,
+        fallbackId: String,
+        fallbackName: String,
+    ): DetailInfo = DetailInfo(
+        id = video.id.orEmpty().ifBlank { fallbackId },
+        tid = video.tid.takeIf { it > 0 }?.toString().orEmpty(),
+        name = video.name.orEmpty().ifBlank { fallbackName },
+        pic = video.pic.orEmpty(),
+        year = video.year,
+        area = video.area.orEmpty(),
+        type = video.type.orEmpty(),
+        remarks = video.note.orEmpty(),
+        actor = video.actor.orEmpty(),
+        director = video.director.orEmpty(),
+        content = video.des.orEmpty(),
+        sourceKey = sourceKey,
+        sourceName = sourceName,
+        article = DetailArticle.parse(video.contentJson),
+    )
 
     fun selectEpisode(index: Int) {
         if (index < 0) return

@@ -15,7 +15,12 @@ data class Episode(
 }
 
 /** 一条播放线路（对应接口里的 vod_play_from） */
-data class PlaySource(val flag: String, val episodes: List<Episode>)
+data class PlaySource(
+    val flag: String,
+    val episodes: List<Episode>,
+    /** PeekPro vod_play_detail 关联的展示详情 ID；切线路时简介区会动态切换。 */
+    val linkedDetailId: String = "",
+)
 
 /** 一个画质档（PeekPro T4QualityItem：playerContent 返回的 url 成对数组拆出） */
 data class QualityItem(val name: String, val url: String)
@@ -203,6 +208,8 @@ data class DetailUiState(
     val tmdbAmbient: List<String> = emptyList(),
     /** 当前线路每集对齐后的 TMDB 元数据（无则空表；PeekPro _ensureTmdbEpisodeMetadata） */
     val episodeMeta: List<EpisodeMeta?> = emptyList(),
+    /** 当前播放线路关联的详情展示数据（PeekPro displayDetail），播放列表仍保留基础详情。 */
+    val displayInfo: DetailInfo? = null,
     /** 已收藏（TV 端 RoomDataManger.isVodCollect） */
     val isFavorite: Boolean = false,
     /** 快搜：全站源并发结果按源分组（PeekPro _quickSearchState） */
@@ -214,6 +221,27 @@ data class DetailUiState(
     val currentSource: PlaySource? get() = sources.getOrNull(sourceIndex)
 
     val currentEpisode: Episode? get() = currentSource?.episodes?.getOrNull(episodeIndex)
+
+    /** 详情简介区实际展示的数据：关联详情只覆盖非空字段。 */
+    val effectiveInfo: DetailInfo?
+        get() {
+            val base = info ?: return null
+            val linked = displayInfo ?: return base
+            return base.copy(
+                id = linked.id.ifBlank { base.id },
+                tid = linked.tid.ifBlank { base.tid },
+                name = linked.name.ifBlank { base.name },
+                pic = linked.pic.ifBlank { base.pic },
+                year = linked.year.takeIf { it > 0 } ?: base.year,
+                area = linked.area.ifBlank { base.area },
+                type = linked.type.ifBlank { base.type },
+                remarks = linked.remarks.ifBlank { base.remarks },
+                actor = linked.actor.ifBlank { base.actor },
+                director = linked.director.ifBlank { base.director },
+                content = linked.content.ifBlank { base.content },
+                article = linked.article ?: base.article,
+            )
+        }
 
     /** 当前选中的画质（PeekPro currentQualityName：无选择时取第一个） */
     val currentQuality: QualityItem? get() = qualities.getOrNull(qualityIndex) ?: qualities.firstOrNull()

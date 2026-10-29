@@ -164,12 +164,16 @@ public class AbsJson implements Serializable {
                 urlBean.infoList = infoList;
             }
             video.urlBean = urlBean;
-            applyVodFlagEpisodes(video, firstPresent(vod_flags, vodFlags, vod_play_detail, vodPlayDetail));
+            Object visualFlags = firstPresent(vod_flags, vodFlags);
+            Object playDetail = firstPresent(vod_play_detail, vodPlayDetail);
+            applyPlayDetailTargets(video, playDetail);
+            applyVodFlagEpisodes(video, visualFlags);
+            applyPlayDetailTargets(video, playDetail);
             video.des = vod_content;// <![CDATA[权来]
             video.contentJson = articleJson();
             video.style = rawText(style);
-            Object flags = firstPresent(vod_flags, vodFlags, vod_play_detail, vodPlayDetail);
-            video.episodeMetaJson = jsonText(flags);
+            video.episodeMetaJson = jsonText(visualFlags);
+            video.playDetailJson = jsonText(playDetail);
             return video;
         }
 
@@ -250,6 +254,40 @@ public class AbsJson implements Serializable {
                 }
             } catch (Throwable ignored) {
                 // 非标准字段不影响传统 vod_play_url 播放。
+            }
+        }
+
+        /** 解析 PeekPro 的 vod_play_detail：每条播放线路对应一个可展示详情 ID。 */
+        private void applyPlayDetailTargets(Movie.Video video, Object raw) {
+            if (raw == null || video.urlBean == null || video.urlBean.infoList == null) return;
+            try {
+                List<String> targets = new ArrayList<>();
+                String text = jsonText(raw);
+                String trimmed = text.trim();
+                if (raw instanceof String && !trimmed.startsWith("[")) {
+                    for (String item : text.split("\\$\\$\\$")) targets.add(item.trim());
+                } else {
+                    JsonElement element = JsonParser.parseString(text);
+                    if (element.isJsonArray()) {
+                        for (JsonElement item : element.getAsJsonArray()) {
+                            targets.add(item == null || item.isJsonNull() ? "" : item.getAsString().trim());
+                        }
+                    } else if (raw instanceof java.util.Collection) {
+                        for (Object item : (java.util.Collection<?>) raw) {
+                            targets.add(item == null ? "" : String.valueOf(item).trim());
+                        }
+                    }
+                }
+                for (int i = 0; i < video.urlBean.infoList.size() && i < targets.size(); i++) {
+                    String target = targets.get(i);
+                    if (!target.isEmpty() &&
+                            (video.urlBean.infoList.get(i).linkedDetailId == null ||
+                                    video.urlBean.infoList.get(i).linkedDetailId.trim().isEmpty())) {
+                        video.urlBean.infoList.get(i).linkedDetailId = target;
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 非标准关联字段不影响正常播放。
             }
         }
 
