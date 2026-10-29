@@ -336,8 +336,10 @@ private fun ToolbarIconButton(onClick: () -> Unit, content: @Composable () -> Un
 
 @Composable
 private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
-    val scheme = MaterialTheme.colorScheme
     if (!state.suggestionsLoading && state.suggestions.isEmpty()) return
+    // 浮层要压住下面的历史卡/热搜，壁纸模式下也得实底：恢复原主题取色
+    BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
             .fillMaxSize()
@@ -400,6 +402,7 @@ private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
                 }
             }
         }
+    }
     }
 }
 
