@@ -551,7 +551,7 @@ public class ApiConfig {
                             if (success) {
                                 callback.success();
                             } else {
-                                callback.error("md5缓存失效");
+                                jarLoadWarning(callback, "站源 Jar 加载失败，已继续加载接口");
                             }
                         }
                     });
@@ -560,7 +560,7 @@ public class ApiConfig {
                 if (jarLoader.load(cache.getAbsolutePath())) {
                     callback.success();
                 } else {
-                    callback.error("md5缓存失效");
+                    jarLoadWarning(callback, "站源 Jar 加载失败，已继续加载接口");
                 }
                 return;
             }
@@ -614,7 +614,7 @@ public class ApiConfig {
                             } else {
                                 LOG.e("echo---jar Loader returned false");
                                 if (retryLoad("loader_false")) return;
-                                callback.error("JAR加载失败");
+                                jarLoadWarning(callback, "站源 Jar 加载失败，已继续加载接口");
                             }
                         }
                     });
@@ -631,16 +631,23 @@ public class ApiConfig {
                                 callback.success();
                             } else {
                                 if (retryLoad("request_error")) return;
-                                callback.error("网络错误");
+                                jarLoadWarning(callback, "站源 Jar 加载失败，已继续加载接口");
                             }
                         }
                     });
                     return;
                 }
                 if (retryLoad("request_error")) return;
-                callback.error("网络错误");
+                jarLoadWarning(callback, "站源 Jar 加载失败，已继续加载接口");
             }
         });
+    }
+
+    /** Jar 是可选扩展，失败时提示用户但不能阻断主接口配置加载。 */
+    private void jarLoadWarning(LoadConfigCallback callback, String message) {
+        LOG.i("echo---jar ignored: " + message);
+        callback.notice(message);
+        callback.success();
     }
 
     private void parseJson(String apiUrl, File f) throws Throwable {

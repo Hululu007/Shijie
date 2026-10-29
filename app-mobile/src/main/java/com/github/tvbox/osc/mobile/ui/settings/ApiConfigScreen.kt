@@ -123,6 +123,9 @@ fun ApiConfigScreen(
         if (current is ApiStatus.Fail) {
             failMessage = current.message
             vm.clearStatus()
+        } else if (current is ApiStatus.Ok && current.message.isNotBlank()) {
+            Toast.makeText(context, current.message, Toast.LENGTH_SHORT).show()
+            vm.clearStatus()
         }
     }
 

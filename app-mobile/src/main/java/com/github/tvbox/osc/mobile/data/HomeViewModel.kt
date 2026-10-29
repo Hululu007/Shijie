@@ -636,7 +636,9 @@ class HomeViewModel : ViewModel() {
                     if (cont.isActive) cont.resume(false)
                 }
 
-                override fun notice(msg: String) = Unit
+                override fun notice(msg: String) {
+                    if (msg.isNotBlank()) _actionMessage.value = msg
+                }
             })
         }
 }

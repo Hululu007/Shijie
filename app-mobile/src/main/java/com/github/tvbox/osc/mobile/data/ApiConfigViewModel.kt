@@ -171,7 +171,7 @@ class ApiConfigViewModel : ViewModel() {
 
             val result = if (isNode) activateNodeJs(activity, target) else activateTraditional(activity)
             if (result.first) {
-                _status.value = ApiStatus.Ok("加载成功，共 ${ApiConfig.get().sourceBeanList.size} 个站点")
+                _status.value = ApiStatus.Ok(result.second.trim())
                 onDone()
             } else {
                 _status.value = ApiStatus.Loading("正在恢复上一个接口...")
@@ -217,14 +217,16 @@ class ApiConfigViewModel : ViewModel() {
         if (!ok) return false to "加载失败，检查地址或网络"
         val spider = ApiConfig.get().spider.orEmpty()
         if (spider.isNotEmpty()) {
+            var jarWarning = ""
             val jarReady = suspendCancellableCoroutine { cont ->
                 ApiConfig.get().loadJar(true, spider, object : ApiConfig.LoadConfigCallback {
                     override fun success() { if (cont.isActive) cont.resume(true) }
                     override fun error(msg: String) { if (cont.isActive) cont.resume(false) }
-                    override fun notice(msg: String) = Unit
+                    override fun notice(msg: String) { jarWarning = msg }
                 })
             }
             if (!jarReady) return false to "站源 Jar 加载失败"
+            return true to jarWarning
         }
         return true to ""
     }
