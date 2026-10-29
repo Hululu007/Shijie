@@ -306,23 +306,27 @@ class HomeViewModel : ViewModel() {
 
         if (refresh) {
             _state.update {
-                it.copy(page = 1, pageCount = 1, listPhase = LoadPhase.Loading, listMessage = "", items = emptyList())
+                it.copy(
+                    page = 1,
+                    pageCount = 1,
+                    listPhase = LoadPhase.Loading,
+                    listMessage = "",
+                    items = emptyList(),
+                    // 条目样式只属于当前分类，切换分类时不能沿用上一分类的圆形状态。
+                    sourceStyle = declaredStyle,
+                )
             }
         }
 
         // 精选直接用首页带的推荐，没有分页
         if (typeId == RECOMMEND_TYPE_ID) {
             if (requestId != listRequestId) return
+            val mapped = recommend.map(::toVodItem)
             _state.update {
                 it.copy(
-                    listPhase = if (recommend.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
-                    items = recommend.map(::toVodItem).also { mapped ->
-                        if (declaredStyle == null) {
-                            mapped.firstOrNull { it.style != null }?.style?.let { style ->
-                                _state.update { s -> s.copy(sourceStyle = style) }
-                            }
-                        }
-                    },
+                    listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                    items = mapped,
+                    sourceStyle = declaredStyle ?: mapped.firstOrNull { it.style != null }?.style,
                     page = 1,
                     pageCount = 1,
                 )
@@ -344,10 +348,12 @@ class HomeViewModel : ViewModel() {
             val cached = categoryCache[cacheKey]
             if (cached != null) {
                 if (requestId != listRequestId) return
+                val mapped = cached.videos.map(::toVodItem)
                 _state.update {
                     it.copy(
-                        listPhase = if (cached.videos.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
-                        items = cached.videos.map(::toVodItem),
+                        listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                        items = mapped,
+                        sourceStyle = declaredStyle ?: mapped.firstOrNull { item -> item.style != null }?.style,
                         page = cached.page,
                         pageCount = maxOf(cached.pageCount, 1),
                     )
@@ -376,16 +382,11 @@ class HomeViewModel : ViewModel() {
 
         if (refresh) {
             val mapped = feed.videos.map(::toVodItem)
-            // 站源自己没声明样式时，用条目自带的 style 当列表风格（node 源常见）
-            if (declaredStyle == null) {
-                mapped.firstOrNull { it.style != null }?.style?.let { style ->
-                    _state.update { s -> s.copy(sourceStyle = style) }
-                }
-            }
             _state.update {
                 it.copy(
                     listPhase = if (feed.videos.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = mapped,
+                    sourceStyle = declaredStyle ?: mapped.firstOrNull { item -> item.style != null }?.style,
                     page = feed.page,
                     pageCount = maxOf(feed.pageCount, 1),
                 )

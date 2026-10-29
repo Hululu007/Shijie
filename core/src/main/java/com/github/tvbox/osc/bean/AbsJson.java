@@ -112,6 +112,9 @@ public class AbsJson implements Serializable {
         public String vod_weekday; //: ""
         public String vod_writer; //: "周炎青,刘恒,支雅雪,孙露军,李璐,王梦璇"
         public String vod_year; //: "2021"
+        /** 非标准 JSON 源的年份别名。 */
+        public String year;
+        public String vodYear;
         public String action;
         /** 结构化图文详情（blocks 数组），对象或 JSON 字符串两种写法都有源在用 */
         /** 列表项自带的展示风格（对象或字符串） */
@@ -143,7 +146,7 @@ public class AbsJson implements Serializable {
             video.lang = vod_lang;
             video.area = vod_area;
             try {
-                video.year = Integer.parseInt(vod_year);
+                video.year = Integer.parseInt(firstNonBlank(vod_year, year, vodYear));
             } catch (Throwable th) {
                 video.year = 0;
             }
