@@ -289,10 +289,8 @@ fun PlayerHost(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val audioTitle = session.title.substringAfter(" · ", "").trim()
-        .ifBlank { episodeName.trim() }
-        .ifBlank { title.trim() }
-    val playerTitle = if (session.audioOnly && audioTitle.isNotBlank()) audioTitle else title
+    // 纯音频画面层只保留歌词；播放器操作栏仍显示原有标题。
+    val playerTitle = title
 
     Box(
         modifier
@@ -306,8 +304,6 @@ fun PlayerHost(
         if (started && session.audioOnly) {
             AudioVisualLayer(
                 poster = session.mediaPoster.ifBlank { poster },
-                title = audioTitle,
-                singer = session.singer,
                 lyric = session.currentLyric,
                 nextLyric = session.nextLyric,
             )
@@ -564,8 +560,6 @@ private fun PosterLayer(poster: String, resolving: Boolean, canPlay: Boolean, on
 @Composable
 private fun AudioVisualLayer(
     poster: String,
-    title: String,
-    singer: String,
     lyric: String,
     nextLyric: String,
 ) {
@@ -590,34 +584,6 @@ private fun AudioVisualLayer(
                     ),
                 ),
             )
-        }
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                style = TextStyle(shadow = textShadow()),
-            )
-            if (singer.isNotBlank()) {
-                Text(
-                    text = singer,
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 5.dp),
-                    style = TextStyle(shadow = textShadow()),
-                )
-            }
         }
         if (lyric.isNotBlank() || nextLyric.isNotBlank()) {
             Crossfade(
