@@ -26,6 +26,16 @@ android {
     packaging {
         exclude 'META-INF/DEPENDENCIES'
         exclude 'META-INF/beans.xml'
+        exclude 'META-INF/*.kotlin_module'
+        exclude 'META-INF/**/DebugProbesKt.bin'
+        exclude 'kotlin/**'
+        exclude 'org/intellij/**'
+        exclude 'org/jetbrains/**'
+    }
+
+    dependenciesInfo {
+        includeInApk false
+        includeInBundle false
     }
 
     signingConfigs {
