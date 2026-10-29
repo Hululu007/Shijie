@@ -183,6 +183,9 @@ data class DetailUiState(
     val sources: List<PlaySource> = emptyList(),
     val sourceIndex: Int = 0,
     val episodeIndex: Int = -1,
+    /** 实际已经交给播放器播放的线路与集；切换线路时只在该线路恢复选中态。 */
+    val playingSourceIndex: Int = -1,
+    val playingEpisodeIndex: Int = -1,
     /** 当前集的多画质列表（playerContent url 成对数组，TV 端 publishQuality 同判据：偶数长度且 ≥4） */
     val qualities: List<QualityItem> = emptyList(),
     val qualityIndex: Int = 0,

@@ -289,6 +289,10 @@ fun PlayerHost(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val audioTitle = session.title.substringAfter(" · ", "").trim()
+        .ifBlank { episodeName.trim() }
+        .ifBlank { title.trim() }
+    val playerTitle = if (session.audioOnly && audioTitle.isNotBlank()) audioTitle else title
 
     Box(
         modifier
@@ -302,7 +306,7 @@ fun PlayerHost(
         if (started && session.audioOnly) {
             AudioVisualLayer(
                 poster = session.mediaPoster.ifBlank { poster },
-                title = title,
+                title = audioTitle,
                 singer = session.singer,
                 lyric = session.currentLyric,
                 nextLyric = session.nextLyric,
@@ -349,7 +353,7 @@ fun PlayerHost(
                             session.seekTo(it)
                             dragging = -1f
                         },
-                        title = title,
+                        title = playerTitle,
                         meta = meta,
                         episodeName = episodeName,
                         tmdbLogoUrl = tmdbLogoUrl,
@@ -377,7 +381,7 @@ fun PlayerHost(
                             session.seekTo(it)
                             dragging = -1f
                         },
-                        title = title,
+                        title = playerTitle,
                         meta = meta,
                         onBack = onBack,
                         showBack = showInlineBack,

@@ -329,7 +329,8 @@ class DetailViewModel : ViewModel() {
                         ),
                         sources = playSources,
                         sourceIndex = resumeSource,
-                        episodeIndex = startEpisode,
+                        // 选中态只代表已经实际交给播放器的线路/集；自动播放成功后由 play() 写入。
+                        episodeIndex = -1,
                         tmdb = tmdbInfoFor(
                             sourceKey,
                             video.id.orEmpty().ifEmpty { vodId },
@@ -349,7 +350,7 @@ class DetailViewModel : ViewModel() {
                 _openingItem.value = null
                 onReady?.invoke()
                 // 进页面直接放第一集；图文详情不自动起播，正文视频由文章页预置首帧
-                if (_state.value.info?.article == null) play(_state.value.episodeIndex)
+                if (_state.value.info?.article == null && startEpisode >= 0) play(startEpisode)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -493,9 +494,16 @@ class DetailViewModel : ViewModel() {
     fun selectSource(index: Int) {
         if (index !in _state.value.sources.indices) return
         _state.update {
+            val selectedEpisode = if (index == it.playingSourceIndex) {
+                it.playingEpisodeIndex
+            } else {
+                -1
+            }
             it.copy(
                 sourceIndex = index,
-                episodeIndex = if (it.sources[index].episodes.isNotEmpty()) 0 else -1,
+                episodeIndex = selectedEpisode.takeIf { episode ->
+                    episode >= 0 && episode < it.sources[index].episodes.size
+                } ?: -1,
                 episodeMeta = emptyList(),
                 qualities = emptyList(),
                 qualityIndex = 0,
@@ -628,6 +636,9 @@ class DetailViewModel : ViewModel() {
                 it.copy(
                     qualities = qualities,
                     qualityIndex = 0,
+                    playingSourceIndex = current.sourceIndex,
+                    playingEpisodeIndex = episodeIndex,
+                    episodeIndex = episodeIndex,
                     inlinePlay = PlayRequest(
                         title = "${sourceInfo.name} · ${episode.name}",
                         url = playUrl,
