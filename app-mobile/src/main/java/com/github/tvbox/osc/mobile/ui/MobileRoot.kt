@@ -208,6 +208,22 @@ fun MobileRoot() {
         if (activity != null) homeVm.load(activity)
     }
 
+    // 其它应用通过“打开方式”把 .py/.js 交给 Koreplay/Peek 时，直接进入
+    // 自定义站源聚合导入流程，不要求用户先手动打开接口配置页。
+    LaunchedEffect(activity) {
+        val host = activity ?: return@LaunchedEffect
+        MainActivity.externalScriptUris.collect { uris ->
+            page = Page.ApiList
+            apiVm.importLocalScripts(host, uris) { count ->
+                Toast.makeText(
+                    context,
+                    if (count > 0) "已快速添加 $count 个自定义站源" else "未找到可导入的 .py/.js 文件",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
     // node 源推来的 openInternalWebview：配置中心里的「通用配置/弹幕服务」会再推一次，
     // 已经在 WebView 页时原地跳转，不能吞掉。
     LaunchedEffect(Unit) {

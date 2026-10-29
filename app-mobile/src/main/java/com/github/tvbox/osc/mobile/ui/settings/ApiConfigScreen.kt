@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Cached
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -79,6 +81,8 @@ import com.github.tvbox.osc.mobile.data.ApiLine
 import com.github.tvbox.osc.mobile.data.ApiStatus
 import kotlin.math.roundToInt
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
+import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
+import com.github.tvbox.osc.mobile.ui.local.rememberLocalScriptMultiPicker
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ListItem
@@ -115,6 +119,17 @@ fun ApiConfigScreen(
     var draggingIndex by remember { mutableIntStateOf(-1) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
     var cardHeight by remember { mutableIntStateOf(0) }
+    var showCustomSourceDialog by remember { mutableStateOf(false) }
+
+    val pickLocalScripts = rememberLocalScriptMultiPicker { uris ->
+        vm.importLocalScripts(activity, uris) { count ->
+            Toast.makeText(
+                context,
+                if (count > 0) "已批量导入 $count 个自定义站源" else "未找到可导入的 .py/.js 文件",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     LaunchedEffect(Unit) { vm.refresh() }
 
@@ -153,6 +168,16 @@ fun ApiConfigScreen(
                 color = scheme.onSurface,
             )
             Spacer(Modifier.weight(1f))
+            IconButton(onClick = { showCustomSourceDialog = true }) {
+                Icon(Icons.Rounded.Link, contentDescription = "添加自定义站源", tint = scheme.onSurface)
+            }
+            IconButton(onClick = pickLocalScripts) {
+                Icon(
+                    Icons.Rounded.FolderOpen,
+                    contentDescription = "批量导入 py/js 站源",
+                    tint = scheme.onSurface,
+                )
+            }
             IconButton(
                 onClick = {
                     editing = null
@@ -219,14 +244,27 @@ fun ApiConfigScreen(
                             }
                         },
                         onEdit = {
-                            editing = line
-                            showEdit = true
+                            if (LocalScriptSourceStore.isAggregate(line.url)) {
+                                pickLocalScripts()
+                            } else {
+                                editing = line
+                                showEdit = true
+                            }
                         },
                         onCopy = {
                             clipboard.setText(AnnotatedString(line.url))
                             Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
                         },
-                        onDelete = { deleting = line },
+                        onDelete = {
+                            if (LocalScriptSourceStore.isAggregate(line.url)) {
+                                vm.removeCustomSources(activity) {
+                                    onApplied()
+                                    Toast.makeText(context, "已清除自定义站源", Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                deleting = line
+                            }
+                        },
                         onNodeCacheSettings = { cacheSettings = line },
                         modifier = Modifier
                             .zIndex(if (index == draggingIndex) 1f else 0f)
@@ -289,6 +327,22 @@ fun ApiConfigScreen(
                     Toast.makeText(
                         context,
                         if (target == null) "已添加接口" else "已更新接口",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        )
+    }
+
+    if (showCustomSourceDialog) {
+        CustomHttpSourceDialog(
+            onDismiss = { showCustomSourceDialog = false },
+            onConfirm = { name, key, url, type ->
+                showCustomSourceDialog = false
+                vm.addCustomHttpSource(activity, name, key, url, type) { ok ->
+                    Toast.makeText(
+                        context,
+                        if (ok) "已添加自定义站源" else "自定义站源参数无效或已存在",
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
@@ -658,4 +712,75 @@ private fun nodeCacheHint(minutes: Int): String = when (minutes) {
     60 -> "1 小时内复用，启动很快，接口更新最多延迟 1 小时。"
     360 -> "6 小时内复用，启动最快，接口更新可能延迟。"
     else -> "1 天内复用，启动最快，接口更新可能延迟 1 天。"
+}
+
+@Composable
+private fun CustomHttpSourceDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, String, Int) -> Unit,
+) {
+    val context = LocalContext.current
+    var name by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var type by remember { mutableIntStateOf(4) }
+    BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = scheme.surface,
+            title = { Text("添加自定义站源", color = scheme.onSurface) },
+            text = {
+                Column {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("源名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = key,
+                        onValueChange = { key = it },
+                        label = { Text("源 key") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { Text("站源 API") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0 to "T0 XML", 1 to "T1 JSON", 4 to "T4 HTTP").forEach { (value, label) ->
+                            val selected = type == value
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) scheme.primary else Color.Transparent)
+                                    .border(1.dp, if (selected) scheme.primary else scheme.outlineVariant, RoundedCornerShape(9.dp))
+                                    .clickable { type = value }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(label, fontSize = 12.sp, color = if (selected) scheme.onPrimary else scheme.onSurface) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isBlank() || key.isBlank() || url.isBlank()) {
+                        Toast.makeText(context, "请填写名称、key 和接口地址", Toast.LENGTH_SHORT).show()
+                    } else onConfirm(name.trim(), key.trim(), url.trim(), type)
+                }) { Text("添加") }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        )
+    }
 }

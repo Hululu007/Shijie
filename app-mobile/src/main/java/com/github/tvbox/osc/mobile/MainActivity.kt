@@ -1,6 +1,9 @@
 package com.github.tvbox.osc.mobile
 
 import android.graphics.Color
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -12,6 +15,8 @@ import com.github.tvbox.osc.base.MediaInfoProvider
 import com.github.tvbox.osc.mobile.ui.KoreplayApp
 import com.github.tvbox.osc.util.AppManager
 import com.google.gson.JsonObject
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * spider 的弹幕自动匹配（wexautodanmu）通过本地代理的 /media 接口反向查询
@@ -20,6 +25,14 @@ import com.google.gson.JsonObject
  * 上下文、永远返回空。
  */
 class MainActivity : ComponentActivity(), MediaInfoProvider {
+
+    companion object {
+        private val _externalScriptUris = MutableSharedFlow<List<Uri>>(
+            replay = 1,
+            extraBufferCapacity = 8,
+        )
+        val externalScriptUris = _externalScriptUris.asSharedFlow()
+    }
 
     /** Compose 的虚拟详情页承接 TV 独立 DetailActivity 的 finish 语义。 */
     internal var onSpiderFinish: (() -> Boolean)? = null
@@ -30,6 +43,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        publishExternalScriptIntent(intent)
         // Compose installs its own callbacks after this one. This callback is the
         // fallback for a back press at the root screen, where finishing is valid.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -42,6 +56,36 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
         setContent {
             KoreplayApp(onDecline = { finishFromUserBack() })
         }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent == null) return
+        setIntent(intent)
+        publishExternalScriptIntent(intent)
+    }
+
+    private fun publishExternalScriptIntent(intent: Intent) {
+        val uris = ArrayList<Uri>()
+        val scriptMime = intent.type?.lowercase()?.let {
+            it == "text/x-python" || it == "text/javascript" ||
+                it == "application/javascript" || it == "application/x-javascript"
+        } == true
+        intent.data?.let { if (scriptMime || isScriptUri(it)) uris += it }
+        val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        if (stream != null && (scriptMime || isScriptUri(stream))) uris += stream
+        val clipData: ClipData? = intent.clipData
+        if (clipData != null) {
+            for (index in 0 until clipData.itemCount) {
+                clipData.getItemAt(index).uri?.let { if (scriptMime || isScriptUri(it)) uris += it }
+            }
+        }
+        if (uris.isNotEmpty()) _externalScriptUris.tryEmit(uris.distinct())
+    }
+
+    private fun isScriptUri(uri: Uri): Boolean {
+        val path = uri.path.orEmpty().lowercase()
+        return path.endsWith(".py") || path.endsWith(".js")
     }
 
     override fun onDestroy() {

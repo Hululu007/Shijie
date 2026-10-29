@@ -192,6 +192,19 @@ fun rememberLocalConfigPicker(title: String, onPicked: (api: String, name: Strin
     }
 }
 
+/** 批量选择本地 py/js 脚本，交给自定义站源聚合器统一导入。 */
+@Composable
+fun rememberLocalScriptMultiPicker(onPicked: (List<Uri>) -> Unit): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) onPicked(uris)
+    }
+    return {
+        launcher.launch(arrayOf("*/*"))
+    }
+}
+
 private fun requestStorage(context: Context, runtime: (Array<String>) -> Unit, onSettings: () -> Unit) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val activity = context as? Activity

@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.data
 
 import android.app.Activity
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
@@ -57,6 +58,84 @@ class ApiConfigViewModel : ViewModel() {
         _activeUrl.value = Hawk.get(HawkConfig.API_URL, "")
         _lines.value = readLines().map {
             ApiLine(HistoryHelper.getApiLineName(it), HistoryHelper.getApiLineUrl(it), it)
+        }
+    }
+
+    /** 批量导入本地 py/js，并生成 PeekPro 同款聚合“自定义站源”接口。 */
+    fun importLocalScripts(
+        activity: Activity,
+        uris: List<Uri>,
+        onDone: (Int) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val count = withContext(Dispatchers.IO) {
+                LocalScriptSourceStore.importUris(activity.applicationContext, uris)
+            }
+            if (count <= 0) {
+                onDone(0)
+                return@launch
+            }
+            ensureCustomSourceLine()
+            activate(activity, LocalScriptSourceStore.aggregateApi()) {
+                onDone(count)
+            }
+        }
+    }
+
+    /** 清除聚合自定义站源及其接口记录。 */
+    fun removeCustomSources(activity: Activity, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val wasActive = _activeUrl.value == LocalScriptSourceStore.aggregateApi()
+            withContext(Dispatchers.IO) { LocalScriptSourceStore.deleteAll() }
+            val remaining = readLines().filter {
+                HistoryHelper.getApiLineUrl(it) != LocalScriptSourceStore.aggregateApi()
+            }
+            Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(remaining))
+            refresh()
+            if (wasActive) {
+                val next = remaining.firstOrNull()?.let { HistoryHelper.getApiLineUrl(it) }
+                if (next.isNullOrBlank()) {
+                    Hawk.put(HawkConfig.API_URL, "")
+                    ApiConfig.get().clearNodeSites()
+                    onDone()
+                } else {
+                    activate(activity, next, onDone)
+                }
+            } else {
+                onDone()
+            }
+        }
+    }
+
+    fun addCustomHttpSource(
+        activity: Activity,
+        name: String,
+        key: String,
+        apiUrl: String,
+        siteType: Int = 4,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val added = withContext(Dispatchers.IO) {
+                LocalScriptSourceStore.addHttpSource(name, key, apiUrl, siteType)
+            }
+            if (!added) {
+                onDone(false)
+                return@launch
+            }
+            ensureCustomSourceLine()
+            activate(activity, LocalScriptSourceStore.aggregateApi()) {
+                onDone(true)
+            }
+        }
+    }
+
+    private fun ensureCustomSourceLine() {
+        val url = LocalScriptSourceStore.aggregateApi()
+        val line = HistoryHelper.buildApiLine(LocalScriptSourceStore.configName(), url)
+        writeLines { list ->
+            list.removeAll { HistoryHelper.getApiLineUrl(it) == url }
+            list.add(0, line)
         }
     }
 
