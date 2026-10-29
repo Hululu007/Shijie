@@ -13,6 +13,7 @@ import android.util.Rational
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -304,6 +305,7 @@ fun PlayerHost(
                 title = title,
                 singer = session.singer,
                 lyric = session.currentLyric,
+                nextLyric = session.nextLyric,
             )
         }
 
@@ -561,6 +563,7 @@ private fun AudioVisualLayer(
     title: String,
     singer: String,
     lyric: String,
+    nextLyric: String,
 ) {
     Box(
         Modifier
@@ -612,23 +615,46 @@ private fun AudioVisualLayer(
                 )
             }
         }
-        if (lyric.isNotBlank()) {
-            Text(
-                text = lyric,
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        if (lyric.isNotBlank() || nextLyric.isNotBlank()) {
+            Crossfade(
+                targetState = lyric to nextLyric,
+                animationSpec = androidx.compose.animation.core.tween(180),
+                label = "ktvLyrics",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 24.dp, end = 24.dp, bottom = 54.dp)
+                    .padding(start = 20.dp, end = 20.dp, bottom = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black.copy(alpha = 0.34f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                style = TextStyle(shadow = textShadow()),
-            )
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) { (active, upcoming) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (active.isNotBlank()) {
+                        Text(
+                            text = active,
+                            color = Color(0xFFFFE56B),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            style = TextStyle(shadow = textShadow()),
+                        )
+                    }
+                    if (upcoming.isNotBlank()) {
+                        Text(
+                            text = upcoming,
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.padding(top = 3.dp),
+                            style = TextStyle(shadow = textShadow()),
+                        )
+                    }
+                }
+            }
         }
     }
 }

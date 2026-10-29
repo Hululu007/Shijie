@@ -160,6 +160,8 @@ class PlayerSession(context: Context) {
         private set
     var currentLyric by mutableStateOf("")
         private set
+    var nextLyric by mutableStateOf("")
+        private set
     var backgroundPlayback by mutableStateOf(Hawk.get<Boolean>("mobile_bg_play", false))
         private set
     var sleepMinutes by mutableIntStateOf(0)
@@ -309,6 +311,7 @@ class PlayerSession(context: Context) {
         singer = request.singer.trim()
         lyricLines = parseLrc(request.lrc)
         currentLyric = ""
+        nextLyric = lyricLines.firstOrNull()?.text.orEmpty()
         audioOnly = request.audioOnly || isAudioUrl(request.url)
         videoView.alpha = if (audioOnly) 0f else 1f
         message = ""
@@ -1121,10 +1124,14 @@ class PlayerSession(context: Context) {
     private fun updateCurrentLyric(at: Long) {
         if (lyricLines.isEmpty()) {
             if (currentLyric.isNotEmpty()) currentLyric = ""
+            if (nextLyric.isNotEmpty()) nextLyric = ""
             return
         }
-        val line = lyricLines.lastOrNull { it.at <= at }?.text.orEmpty()
+        val currentIndex = lyricLines.indexOfLast { it.at <= at }
+        val line = lyricLines.getOrNull(currentIndex)?.text.orEmpty()
+        val upcoming = lyricLines.getOrNull(currentIndex + 1)?.text.orEmpty()
         if (line != currentLyric) currentLyric = line
+        if (upcoming != nextLyric) nextLyric = upcoming
     }
 
     /** 重载当前视频，进度归零 */
