@@ -17,7 +17,7 @@ import okhttp3.RequestBody
 
 /**
  * Node 服务管理器：整个进程只启动一次 libnode，跑 service_manager.cjs；
- * 每个爬虫包在独立 Worker Thread 里运行。不同接口可同时常驻，单独停止或重启。
+ * 每个爬虫包在独立 Worker Thread 里运行。确认端口冲突时才回收旧 Worker 并重试。
  */
 object NodeServiceManager {
     private const val TAG = "NodeServiceManager"
@@ -176,6 +176,18 @@ object NodeServiceManager {
                     throw NodeServiceException("停止 Node 服务失败：HTTP ${response.code()}")
                 }
                 Log.i(TAG, "stopService $id -> ${response.code()}")
+            }
+    }
+
+    /** 停止除 keepId 外的所有 Worker，清理切换接口时遗留的端口占用。 */
+    suspend fun stopOtherServices(keepId: String) {
+        listServices()
+            .map { it.id }
+            .filter { it.isNotBlank() && it != keepId }
+            .distinct()
+            .forEach { id ->
+                runCatching { stopService(id) }
+                    .onFailure { Log.w(TAG, "stop stale service $id failed: ${it.message}") }
             }
     }
 

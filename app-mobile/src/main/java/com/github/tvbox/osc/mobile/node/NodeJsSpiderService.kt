@@ -39,7 +39,7 @@ import okhttp3.RequestBody
 /**
  * node 接口运行时（对齐 PeekPro NodeJsSpiderService）：
  * 1. 按 URL 准备 index.js（有缓存先启动，md5 只做限时检查）
- * 2. 复用常驻 libnode + service_manager，各接口 Worker 在进程内独立常驻
+ * 2. 复用常驻 libnode + service_manager，仅端口冲突时回收旧 Worker 并重试
  * 3. Worker 主动上报端口，/config 即就绪信号
  * 4. /msg 接收 toast / openInternalWebview / danmuPush / queryProfile / saveProfile
  */
@@ -117,8 +117,7 @@ object NodeJsSpiderService {
     private val profileSnapshotJobs = ConcurrentHashMap<String, Job>()
     private val recentNetworkLogs = ArrayDeque<String>()
 
-    /** A worker is kept alive for the whole app process. Switching interfaces
-     * only changes the active binding; an already started package is reused. */
+    /** 当前接口可复用；仅确认端口冲突时才回收旧 Worker。 */
     private data class RunningInstance(
         val url: String,
         val dir: File,
@@ -445,19 +444,39 @@ object NodeJsSpiderService {
                 put("NODE_PATH", dir.absolutePath)
                 put("T4_STARTUP_CACHE_TTL_MS", if (forceRefresh) "0" else
                     (NodeJsApiStore.cacheDurationMinutes(target) * 60_000L).toString())
-                // The package owns its listening port; other instances stay alive.
+                // The package owns its listening port; other instances are left untouched
+                // unless startup confirms a port conflict and enters the retry path.
             }
-            val reported = NodeServiceManager.startService(
-                context = context,
-                scriptPath = SCRIPT_NAME,
-                workingDir = dir.absolutePath,
-                env = env,
-                id = targetServiceId,
-            )
-            mark("worker")
+            val ready = try {
+                val reported = NodeServiceManager.startService(
+                    context = context,
+                    scriptPath = SCRIPT_NAME,
+                    workingDir = dir.absolutePath,
+                    env = env,
+                    id = targetServiceId,
+                )
+                mark("worker")
 
-            setState(NodePhase.Starting, step = "正在获取 Node.js 配置信息...", url = target)
-            val ready = awaitConfig(context, dir, reported, targetServiceId)
+                setState(NodePhase.Starting, step = "正在获取 Node.js 配置信息...", url = target)
+                awaitConfig(context, dir, reported, targetServiceId)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (!hasPortConflict(dir, error)) throw error
+                Log.w(TAG, "node start hit port conflict, stopping stale workers before retry: ${error.message}")
+                runCatching { NodeServiceManager.stopService(targetServiceId) }
+                    .onFailure { Log.w(TAG, "stop failed node worker before port retry: ${it.message}") }
+                stopOtherWorkersLocked(target)
+                setState(NodePhase.Starting, step = "端口被占用，正在回收旧 Node 服务并重试...", url = target)
+                val retryReported = NodeServiceManager.startService(
+                    context = context,
+                    scriptPath = SCRIPT_NAME,
+                    workingDir = dir.absolutePath,
+                    env = env,
+                    id = targetServiceId,
+                )
+                mark("workerRetry")
+                awaitConfig(context, dir, retryReported, targetServiceId)
+            }
             mark("ready")
 
             if (NodeJsApiStore.activeUrl() != target) throw NodeSpiderException("接口已切换")
@@ -606,6 +625,34 @@ object NodeJsSpiderService {
             builder.append("\nNode 运行时已退出，请重启应用")
         }
         return builder.toString()
+    }
+
+    /** 停止本地登记和管理器中除目标接口外的所有 Worker。 */
+    private suspend fun stopOtherWorkersLocked(target: String) {
+        runningInstances.keys
+            .filter { it != target }
+            .toList()
+            .forEach { oldUrl ->
+                runCatching { stopInstanceLocked(oldUrl) }
+                    .onFailure { Log.w(TAG, "stop old node worker failed url=$oldUrl: ${it.message}") }
+            }
+        NodeServiceManager.stopOtherServices(serviceId(target))
+    }
+
+    private fun hasPortConflict(dir: File, error: Throwable): Boolean {
+        val text = buildString {
+            append(error.message.orEmpty())
+            append('\n')
+            listOf("startup_error.log", "service.log").forEach { name ->
+                File(dir, name).takeIf { it.exists() && it.lastModified() >= launchAtMs - 2_000L }?.let {
+                    append(runCatching { it.readText().takeLast(12_000) }.getOrDefault(""))
+                }
+            }
+        }.lowercase()
+        return text.contains("eaddrinuse") ||
+            text.contains("address already in use") ||
+            text.contains("address in use") ||
+            text.contains("port is already in use")
     }
 
     private suspend fun stopWorkerLocked() {
