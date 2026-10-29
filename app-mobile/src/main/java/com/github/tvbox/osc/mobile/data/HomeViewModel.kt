@@ -102,7 +102,13 @@ class HomeViewModel : ViewModel() {
         folderStack.clear()
         folderTypeId = null
         sortDataList.firstOrNull { it.id == typeId }?.filterSelect = HashMap()
-        _state.update { it.copy(selectedTypeId = typeId, canGoBack = false) }
+        _state.update {
+            it.copy(
+                selectedTypeId = typeId,
+                canGoBack = false,
+                sourceStyle = declaredStyle ?: categoryStyle(typeId),
+            )
+        }
         applyFilters(typeId)
         viewModelScope.launch { loadCategory(typeId, refresh = true) }
     }
@@ -313,7 +319,7 @@ class HomeViewModel : ViewModel() {
                     listMessage = "",
                     items = emptyList(),
                     // 条目样式只属于当前分类，切换分类时不能沿用上一分类的圆形状态。
-                    sourceStyle = declaredStyle,
+                    sourceStyle = declaredStyle ?: categoryStyle(typeId),
                 )
             }
         }
@@ -326,7 +332,7 @@ class HomeViewModel : ViewModel() {
                 it.copy(
                     listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = mapped,
-                    sourceStyle = declaredStyle ?: mapped.firstOrNull { it.style != null }?.style,
+                    sourceStyle = declaredStyle ?: categoryStyle(typeId, mapped),
                     page = 1,
                     pageCount = 1,
                 )
@@ -353,7 +359,7 @@ class HomeViewModel : ViewModel() {
                     it.copy(
                         listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                         items = mapped,
-                        sourceStyle = declaredStyle ?: mapped.firstOrNull { item -> item.style != null }?.style,
+                        sourceStyle = declaredStyle ?: categoryStyle(typeId, mapped),
                         page = cached.page,
                         pageCount = maxOf(cached.pageCount, 1),
                     )
@@ -386,7 +392,7 @@ class HomeViewModel : ViewModel() {
                 it.copy(
                     listPhase = if (feed.videos.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = mapped,
-                    sourceStyle = declaredStyle ?: mapped.firstOrNull { item -> item.style != null }?.style,
+                    sourceStyle = declaredStyle ?: categoryStyle(typeId, mapped),
                     page = feed.page,
                     pageCount = maxOf(feed.pageCount, 1),
                 )
@@ -519,6 +525,12 @@ class HomeViewModel : ViewModel() {
         )
     }
 
+    /** PeekPro 按当前分类读取 class.style；条目 style 只作为该分类的兜底。 */
+    private fun categoryStyle(typeId: String, items: List<VodItem> = emptyList()): VodStyle? {
+        val raw = sortDataList.firstOrNull { it.id == typeId }?.style
+        return parseSourceStyle(raw) ?: items.firstOrNull { it.style != null }?.style
+    }
+
     private fun showFiltersKey(sourceKey: String) = "t4ProShowFilters_$sourceKey"
 
     private fun displayStyleKey(sourceKey: String) = "t4ProDisplayStyle_" + sourceKey
@@ -532,14 +544,23 @@ class HomeViewModel : ViewModel() {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
         if (!text.startsWith("{")) {
-            val type = text.lowercase()
+            val type = if (text.equals("circle", true)) "oval" else text.lowercase()
             return VodStyle(type, if (type == "oval") 1f else 0f)
         }
         return runCatching {
             val obj = JsonParser.parseString(text).asJsonObject
-            val type = obj.get("type")?.asString?.lowercase().orEmpty().ifEmpty { "rect" }
+            var type = obj.get("type")?.asString?.lowercase().orEmpty()
+            val circle = obj.get("circle")?.asInt == 1
+            val land = obj.get("land")?.asInt == 1
+            if (type.equals("circle", true)) type = "oval"
+            if (type.isEmpty() && circle) type = "oval"
+            if (type.isEmpty()) type = "rect"
             val ratio = obj.get("ratio")?.asFloat?.takeIf { it > 0f }
-                ?: if (type == "oval") 1f else 0f
+                ?: when {
+                    type == "oval" -> 1f
+                    land -> 1.33f
+                    else -> 0f
+                }
             VodStyle(type, ratio)
         }.getOrNull()
     }

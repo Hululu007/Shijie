@@ -33,6 +33,8 @@ public class MovieSort implements Serializable {
         public ArrayList<SortFilter> filters = new ArrayList<>();
         public HashMap<String, String> filterSelect = new HashMap<>();
         public String flag; // 类型
+        /** JSON 源分类自带的展示样式（rect/oval/list 或 JSON 对象）。 */
+        public String style;
 
         public SortData() {
         }
