@@ -12,6 +12,7 @@ import org.w3c.dom.Element
 import java.io.StringReader
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -23,6 +24,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 /** 节目单 + 台标解析，逐行对齐 TV 端 LivePlayActivity.getEpg / requestEpg / parse*Epg */
 object LiveEpg {
     const val DEFAULT_EPG_ADDRESS = "http://epg.51zmt.top:8000/api/diyp/?ch={name}&date={date}"
+    private const val REPLAY_DAYS = 7
 
     private val GMT8: TimeZone = TimeZone.getTimeZone("GMT+8:00")
     private val cache = HashMap<String, List<LiveEpgProgram>>()
@@ -54,29 +56,37 @@ object LiveEpg {
 
     fun cached(channel: LiveChannel): List<LiveEpgProgram>? = cache[cacheKey(channel)]
 
-    /** 阻塞调用，放 IO 线程。按候选名依次查询，失败回落默认地址 */
+    /** 阻塞调用，放 IO 线程。加载今天及过去 6 天，供节目单七天回看。 */
     fun fetch(channel: LiveChannel, tagName: String, configEpg: String): List<LiveEpgProgram> {
         cache[cacheKey(channel)]?.let { return it }
         val address = address(configEpg)
         val names = queryNames(channel.name, tagName)
-        val date = Date()
         val template = address.contains("{name}") || address.contains("{date}")
         val tries = if (template) names else names.take(1)
-        for (name in tries) {
-            val list = request(buildUrl(address, name, date), tagName, date)
-            if (list != null && list.isNotEmpty()) {
-                cache[cacheKey(channel)] = list
-                return list
+        val all = ArrayList<LiveEpgProgram>()
+        val seen = HashSet<String>()
+        val today = Date()
+        for (offset in 0 until REPLAY_DAYS) {
+            val date = Calendar.getInstance().apply {
+                time = today
+                add(Calendar.DAY_OF_YEAR, -offset)
+            }.time
+            var day = emptyList<LiveEpgProgram>()
+            for (name in tries) {
+                day = request(buildUrl(address, name, date), tagName, date).orEmpty()
+                if (day.isNotEmpty()) break
+            }
+            if (day.isEmpty() && address != DEFAULT_EPG_ADDRESS) {
+                day = request(buildUrl(DEFAULT_EPG_ADDRESS, names.first(), date), tagName, date).orEmpty()
+            }
+            for (program in day) {
+                val key = "${program.start.time}|${program.stop.time}|${program.title}"
+                if (seen.add(key)) all.add(program)
             }
         }
-        if (address != DEFAULT_EPG_ADDRESS) {
-            val list = request(buildUrl(DEFAULT_EPG_ADDRESS, names.first(), date), tagName, date)
-            if (!list.isNullOrEmpty()) {
-                cache[cacheKey(channel)] = list
-                return list
-            }
-        }
-        return emptyList()
+        val result = all.sortedBy { it.start }
+        cache[cacheKey(channel)] = result
+        return result
     }
 
     private fun cacheKey(channel: LiveChannel): String =
