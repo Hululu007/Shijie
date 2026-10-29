@@ -172,6 +172,10 @@ fun MobileRoot() {
     var nodeWebviewUrl by remember { mutableStateOf<String?>(null) }
     var nodeWebviewTitle by remember { mutableStateOf<String?>(null) }
     var detailItem by remember { mutableStateOf<VodItem?>(null) }
+    // 详情页的来路：从搜索结果/收藏/历史点进去的，返回时回那一页
+    var detailOrigin by remember { mutableStateOf(Page.Tabs) }
+    // 配置中心 WebView 的来路
+    var webviewOrigin by remember { mutableStateOf(Page.Tabs) }
     // 页面切换方向：TMDB↔详情等跳转的进/退场与 Page 序号无关，显式记录
     var navForward by remember { mutableStateOf(true) }
 
@@ -189,6 +193,20 @@ fun MobileRoot() {
     var personSheet by remember { mutableStateOf<Pair<Int, String?>?>(null) }
     // 简介超链接的分类页（PeekPro navigateToCategory）：站源 + 链接
     var vodLinkCategory by remember { mutableStateOf<Pair<String, com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan>?>(null) }
+
+    val enterDetail: () -> Unit = {
+        if (page != Page.Detail) detailOrigin = page
+        navForward = true
+        page = Page.Detail
+    }
+
+    val enterWebview: (String, String?) -> Unit = { url, title ->
+        if (page != Page.NodeWebview) webviewOrigin = page
+        nodeWebviewUrl = url
+        nodeWebviewTitle = title
+        navForward = true
+        page = Page.NodeWebview
+    }
 
     val homeVm: HomeViewModel = viewModel()
     val homeState by homeVm.state.collectAsStateWithLifecycle()
@@ -234,10 +252,7 @@ fun MobileRoot() {
                     nodeWebviewTitle = null
                 }
             } else {
-                nodeWebviewUrl = url
-                nodeWebviewTitle = null
-                navForward = true
-                page = Page.NodeWebview
+                enterWebview(url, null)
             }
         }
     }
@@ -256,7 +271,8 @@ fun MobileRoot() {
                 detailVm.cancelOpening() -> true
                 page == Page.Detail -> {
                     detailVm.close()
-                    page = Page.Tabs
+                    page = detailOrigin
+                    detailOrigin = Page.Tabs
                     true
                 }
                 else -> false
@@ -299,8 +315,7 @@ fun MobileRoot() {
     val openVodDetail: (VodItem) -> Unit = { item ->
         // 秒进：立刻进详情页（页面自身显示加载态），数据到了再填
         detailItem = item
-        navForward = true
-        page = Page.Detail
+        enterDetail()
         detailVm.open(
             item,
             detailVm.sourceNameOf(item.sourceKey),
@@ -320,8 +335,7 @@ fun MobileRoot() {
             page = Page.Search
         } else {
             detailItem = item
-            navForward = true
-            page = Page.Detail
+            enterDetail()
             detailVm.open(
                 item,
                 detailVm.sourceNameOf(item.sourceKey),
@@ -346,9 +360,8 @@ fun MobileRoot() {
     /** 播放选中的绑定源结果：跳该源 VOD 详情页（带 TMDB 信息，PeekPro _playSearchResult） */
     val playBoundResult: (VodItem, TmdbPlayMeta) -> Unit = { item, meta ->
         detailItem = item
-        navForward = true
         tmdbStack = emptyList()
-        page = Page.Detail
+        enterDetail()
         detailVm.openWithTmdb(
             item,
             detailVm.sourceNameOf(item.sourceKey),
@@ -409,8 +422,7 @@ fun MobileRoot() {
                 action = null,
             )
             detailItem = item
-            navForward = true
-            page = Page.Detail
+            enterDetail()
             detailVm.open(
                 item,
                 detailVm.sourceNameOf(item.sourceKey),
@@ -432,10 +444,7 @@ fun MobileRoot() {
             // PeekPro resolves baseset QR/proxy pictures before action/folder/search.
             configPage != null -> {
                 detailVm.cancelOpening()
-                nodeWebviewUrl = configPage
-                nodeWebviewTitle = item.name
-                navForward = true
-                page = Page.NodeWebview
+                enterWebview(configPage, item.name)
             }
             com.github.tvbox.osc.mobile.data.action.MobileActionHandler.isActionItem(
                 item,
@@ -450,10 +459,7 @@ fun MobileRoot() {
                         source = actionSource,
                         onRefresh = { homeVm.refresh() },
                         onOpenWebview = { url, title ->
-                            nodeWebviewUrl = url
-                            nodeWebviewTitle = title
-                            navForward = true
-                            page = Page.NodeWebview
+                            enterWebview(url, title)
                         },
                         onNavigateDetail = { ids, skey ->
                             val key = skey?.takeIf { it.isNotBlank() } ?: item.sourceKey
@@ -523,7 +529,8 @@ fun MobileRoot() {
     /** 关配置中心时重新拉 /config：页面里改了站点开关/排序要立刻反映到源列表 */
     val closeNodeWebview: () -> Unit = {
         navForward = false
-        page = Page.Tabs
+        page = webviewOrigin
+        webviewOrigin = Page.Tabs
         scope.launch {
             runCatching {
                 com.github.tvbox.osc.mobile.node.NodeJsSpiderService.refreshConfig(context)
@@ -575,7 +582,8 @@ fun MobileRoot() {
             page == Page.Detail -> {
                 navForward = false
                 detailVm.close()
-                page = Page.Tabs
+                page = detailOrigin
+                detailOrigin = Page.Tabs
             }
             homeState.canGoBack -> homeVm.closeFolder()
             else -> tab = Tab.Home
@@ -756,7 +764,8 @@ fun MobileRoot() {
                     onBack = {
                         navForward = false
                         detailVm.close()
-                        page = Page.Tabs
+                        page = detailOrigin
+                        detailOrigin = Page.Tabs
                     },
                     onRetry = detailVm::retry,
                     onSelectSource = detailVm::selectSource,
@@ -975,8 +984,7 @@ fun MobileRoot() {
                                 )
                                 detailItem = item
                                 tmdbStack = emptyList()
-                                navForward = true
-                                page = Page.Detail
+                                enterDetail()
                             }
                         },
                         onOpenPersonSheet = { personId, name -> personSheet = personId to name },

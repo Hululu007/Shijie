@@ -12,6 +12,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -121,6 +124,8 @@ private val SafeSpace = 12.dp
 private val CardSpace = 8.dp
 private val MdRadius = 12.dp
 private const val CardMaxExtent = 144f
+// 历史词单个 chip 最大宽，超长片名省略
+private val HistoryChipMaxWidth = 220.dp
 
 private val TrendingCategories = listOf(1 to "电影", 2 to "剧集", 3 to "综艺", 4 to "少儿")
 
@@ -141,7 +146,9 @@ fun SearchScreen(
     var confirmClearHistory by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    LaunchedEffect(state.hasKeyword) {
+        if (!state.hasKeyword) runCatching { focusRequester.requestFocus() }
+    }
 
     Box(Modifier.fillMaxSize().background(scheme.background)) {
         Column(Modifier.fillMaxSize()) {
@@ -475,25 +482,26 @@ private fun PortraitTrendingView(state: SearchUiState, vm: SearchViewModel, conf
 }
 
 /** 历史词 chips：竖屏 SearchText 样式（onInverseSurface 底、6dp 圆角），长按删除 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryChipWrap(history: List<String>, onOpen: (String) -> Unit, onDelete: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Column {
-        history.chunked(3).forEach { rowWords ->
-            Row(horizontalArrangement = Arrangement.spacedBy(CardSpace)) {
-                rowWords.forEach { word ->
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(scheme.surfaceVariant)
-                            .combinedClickable(onClick = { onOpen(word) }, onLongClick = { onDelete(word) })
-                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                    ) {
-                        Text(word, fontSize = 14.sp, color = scheme.onSurface)
-                    }
-                }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(CardSpace),
+        verticalArrangement = Arrangement.spacedBy(CardSpace),
+    ) {
+        history.forEach { word ->
+            Box(
+                Modifier
+                    .widthIn(max = HistoryChipMaxWidth)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(scheme.surfaceVariant)
+                    .combinedClickable(onClick = { onOpen(word) }, onLongClick = { onDelete(word) })
+                    .padding(horizontal = 11.dp, vertical = 5.dp),
+            ) {
+                Text(word, fontSize = 14.sp, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(CardSpace))
         }
     }
 }
@@ -1006,29 +1014,30 @@ private fun LandscapeTrendingView(state: SearchUiState, vm: SearchViewModel, con
 }
 
 /** 横屏历史 chips：圆角 20 胶囊（PeekPro _WallpaperSearchText） */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LandscapeHistoryChips(history: List<String>, vm: SearchViewModel) {
     val scheme = MaterialTheme.colorScheme
-    Column {
-        history.chunked(3).forEach { rowWords ->
-            Row(horizontalArrangement = Arrangement.spacedBy(CardSpace)) {
-                rowWords.forEach { word ->
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(scheme.surfaceVariant.copy(alpha = 0.3f))
-                            .border(1.dp, scheme.outline.copy(alpha = 0.3f), RoundedCornerShape(20.dp))
-                            .combinedClickable(
-                                onClick = { vm.search(word) },
-                                onLongClick = { vm.deleteHistoryItem(word) },
-                            )
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(word, fontSize = 13.sp, color = scheme.onSurfaceVariant)
-                    }
-                }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(CardSpace),
+        verticalArrangement = Arrangement.spacedBy(CardSpace),
+    ) {
+        history.forEach { word ->
+            Box(
+                Modifier
+                    .widthIn(max = HistoryChipMaxWidth)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(scheme.surfaceVariant.copy(alpha = 0.3f))
+                    .border(1.dp, scheme.outline.copy(alpha = 0.3f), RoundedCornerShape(20.dp))
+                    .combinedClickable(
+                        onClick = { vm.search(word) },
+                        onLongClick = { vm.deleteHistoryItem(word) },
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(word, fontSize = 13.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(CardSpace))
         }
     }
 }

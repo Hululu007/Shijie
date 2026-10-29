@@ -15,7 +15,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $adb = Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { throw "找不到 adb: $adb" }
 
-$appId = "com.koreplay.mobile"
+$appId = "com.koreplay.mobile.debug"
 $activity = "com.github.tvbox.osc.mobile.MainActivity"
 
 if (-not $SkipBuild) {
