@@ -53,9 +53,13 @@ object LocalScriptSourceStore {
             }?.path
             val target = File(directory, existingPath?.let { File(it).name } ?: uniqueFileName(directory, name))
             val copied = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                } ?: false
+                val input = context.contentResolver.openInputStream(uri) ?: return@runCatching false
+                input.use {
+                    target.outputStream().use { output ->
+                        it.copyTo(output)
+                    }
+                }
+                true
             }.getOrDefault(false)
             if (copied) imported += upsertRecord(target, extension)
         }
