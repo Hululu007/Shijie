@@ -1,155 +1,127 @@
 # Koreplay
 
-**PeekPro 移动端的 Android 原生重构**
+Koreplay 是面向 Android TV、手机和平板的原生媒体客户端，兼容 TVBoxOS 接口协议，提供统一的数据层、播放能力和可扩展的站源运行时。
 
-> AGPL-3.0 开源 · Android 8.0+ · Kotlin / Jetpack Compose
+项目不内置影视内容、内容源列表或第三方账号服务。应用展示的内容来自用户自行配置的接口。
 
-## 免责声明
+<p>
+  <img src="https://img.shields.io/badge/platform-Android%20TV%20%7C%20Android-3ddc84" alt="Platform">
+  <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License">
+  <img src="https://img.shields.io/badge/compileSdk-37-6f42c1" alt="compileSdk">
+</p>
 
-**本项目仅为本地播放客户端，不提供任何音视频内容。**
+> [!WARNING]
+> **免责声明**
+>
+> Koreplay 仅提供客户端、协议适配和播放能力，不托管、索引或分发任何影视及直播内容。应用中的内容、接口和播放地址均来自用户自行配置的第三方服务，项目作者不保证其合法性、准确性或可用性。使用者应遵守所在地区法律法规及相关服务条款，并自行承担使用第三方接口产生的责任。
 
-1. **不提供内容。** Koreplay 是播放器与数据解析工具，不制作、不托管、不索引、不推荐、不分发任何音视频内容；仓库内不包含影视资源、内容源地址或破解组件，示例配置仅用于说明接口字段格式。
-2. **内容来源。** 软件运行时的全部内容来自用户自行添加的第三方接口（下称“源”）。这些接口由第三方独立运营，本项目作者与其不存在隶属、合作或代理关系，无法控制其内容，也不对其合法性、准确性、可用性作任何保证。
-3. **使用责任。** 用户应确保所配置的接口与所观看的内容符合所在地法律法规，并自行承担由此产生的全部责任。请勿用于观看、下载或传播未经授权的作品，请支持正版。
-4. **不规避技术措施。** 本项目不包含破解、去除 DRM、绕过付费墙或规避版权保护措施的功能，也不接受此类功能的提交。
-5. **担保与责任限制。** 软件按“现状”提供，不作任何明示或默示担保，包括但不限于适销性、特定用途适用性与不侵权担保。因使用或无法使用本软件造成的任何直接或间接损失，作者与贡献者不承担责任。
-6. **权利人通知。** 如权利人认为本项目（含文档、示例与图标）侵犯其合法权益，请通过 Issue 说明具体内容与权利依据，我们将在核实后及时删除或调整。
-7. **与许可的关系。** 本声明不构成对 AGPL-3.0 的附加限制，也不减损该许可授予的任何权利；二者冲突时以许可条款为准。
+## 能力
 
-应用首次启动时展示完整条款，需点击「同意并继续」后方可使用；选择「不同意」将直接退出。条款内容更新后会重新确认。
+- TV 端与移动端双客户端，共享接口、数据和播放底座。
+- 支持多站源、分类、筛选、搜索、详情、历史、收藏和直播。
+- 支持 JSON/XML 接口、JAR 爬虫、JavaScript、Python 和 Node.js 扩展。
+- 支持 ExoPlayer、IJK、HLS、DASH、RTSP、RTMP、字幕和弹幕。
+- 支持线路切换、倍速、音轨、外部播放器、DLNA、画中画和后台播放。
+- 移动端使用 Jetpack Compose，并内置 Node.js 运行时。
 
-**使用本项目即表示你已阅读、理解并接受上述条款。如不同意，请停止使用并删除本软件。**
+移动端界面参考 PeekPro 的内容组织和交互方向；TV 端保留面向大屏和遥控器的交互模型。两端使用同一套核心能力，各自维护平台界面。
 
-Koreplay 是 PeekPro 移动端的一比一 Android 原生重构。PeekPro 以 Flutter 构建，本项目将其页面结构、控件规格、动效节奏与手势模型在 Kotlin + Jetpack Compose 上逐项重写，逾四万行 Kotlin 代码；媒体与数据能力复用 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 生态的接口协议、插件引擎与播放内核封装，作为统一底座。仓库另含一个 TV 客户端，界面与交互沿用上游原状，仅完成模块拆分，与移动端共用同一底座。
+## 架构
 
-## 设计目标
-
-- **体验一致**：PeekPro 的页面结构、控件规格、动效节奏与手势响应在 Android 端逐项对齐，间距、字号、色值、曲线均取自参考实现，不另立一套设计语言。
-- **原生优先**：渲染、手势、媒体解码、画中画、后台播放、投屏全部走平台能力，不引入跨端运行时，也不使用 WebView 承载主界面。
-- **分层清晰**：界面与能力解耦，能力层不感知 UI，客户端不反向依赖；两端共用数据与播放，界面各自实现。
-- **可演进**：源生态（HTTP 接口 / jar / JS / Python / Node）与播放内核（EXO / IJK）均可替换、可扩展。
-
-## 能力概览
-
-**内容浏览**：首页采用分类、筛选、样式三合一的顶栏结构，提供六种卡片布局、站源选择器（搜索、TAG、单双列切换）、文件夹条目逐层下钻、下拉刷新与滚动翻页，并处理多请求并发下的时序与缓存一致性。
-
-**详情与播放**：详情页按简介、追更、剧评、推荐、快搜组织页签，承载播放源、选集与多画质切换；图文型内容整页渲染为标题与内容块。播放器为单会话模型，内嵌与全屏共用同一实例，支持手势控制、锁屏、画中画、DLNA 投屏、截图与后台播放，倍速、音轨、字幕、画面比例、播放内核、选集均以面板形式提供。
-
-**弹幕**：内置弹幕库自动匹配、壳子服务搜索、Node 源推送三路来源并行，支持 WebSocket 实时弹幕；样式、透明度、时延调整即时生效，不触发重新加载。
-
-**个人中心**：搜索、收藏、历史、设置。设置页覆盖接口管理（新增、编辑、删除、拖拽排序、Node 接口自动识别）、服务地址、追剧推荐、壁纸、深色模式与缓存管理。
-
-**扩展内容**：TMDB 自动匹配与刮削、沉浸详情、人物、分季、剧情与内联播放；追更周历、豆瓣剧评、剧集推荐、壁纸库。
-
-## 系统架构
-
-```
-┌──────────────────────────────────────────────────────┐
-│  表现层    Compose 界面 · 导航 · 主题 · 动效          │
-├──────────────────────────────────────────────────────┤
-│  状态层    ViewModel · 单向数据流 · 页面会话          │
-├──────────────────────────────────────────────────────┤
-│  运行时    Node.js 宿主 · 内置 WebView · 后台播放服务 │
-├──────────────────────────────────────────────────────┤
-│  能力层    core：接口协议 · 插件引擎 · 播放内核封装   │
-│            弹幕 · 字幕 · DLNA · 局域网服务            │
-└──────────────────────────────────────────────────────┘
+```text
+app-tv ───────┐
+              ├──> core ───> player
+app-mobile ───┘       ├────> quickjs
+                      └────> pyramid（Python flavor）
 ```
 
-| 模块 | 职责 |
+| 模块 | 作用 |
 |---|---|
-| `core` | 与界面无关的全部逻辑：接口解析、爬虫插件引擎、网络、播放内核封装、弹幕、字幕、DLNA、局域网服务端 |
-| `player` | doikki 播放器框架、IjkPlayer 源码、ExoPlayer 2.19.1、jniLibs |
-| `quickjs` | QuickJS 封装，供 JS 插件使用 |
-| `pyramid` | Chaquopy Python 运行时与 Python 侧插件宿主 |
-| `app-tv` | TV 客户端，界面与交互保持上游原状 |
-| `app-mobile` | 移动客户端，Compose 原生实现 |
+| `app-tv` | Android TV 客户端与大屏播放控制 |
+| `app-mobile` | Compose 移动客户端与 Node.js 宿主 |
+| `core` | 接口协议、站源、搜索、详情、播放编排、直播、弹幕、字幕和 DLNA |
+| `player` | ExoPlayer、IJK 和播放器封装 |
+| `quickjs` | JavaScript 扩展运行时 |
+| `pyramid` | Python 扩展运行时 |
+| `tools` | Node 运行时和构建辅助脚本 |
 
-依赖单向：`app-tv`、`app-mobile` → `core` → `player` / `quickjs` / `pyramid`。
+## 构建
 
-## 关键技术
-
-### 嵌入式 Node.js 运行时
-
-移动端需要运行 Node 编写的源。运行时未采用系统 Node，也未使用 nodejs-mobile 产物，而是由本仓库交叉编译 libnode（Node v24.22.1，关闭 ICU、保留 WebAssembly，产物由 90.4MB 降至 67.0MB），JNI 侧以 `dlopen` 加载、`dlsym` 定位 `node::Start`，在独立线程常驻 `service_manager`。每个 Node 接口对应一个 Worker，切换接口仅重建 Worker，运行时本身不重启。端口交由系统分配，以 `/config` 返回 200 作为唯一就绪信号；配合 V8 编译缓存与启动期 HTTP 缓存，慢速源不再阻塞启动路径。配置中心由内置 WebView 承载，React 与 antd 使用打包副本，不依赖外部 CDN。
-
-### 单会话播放器
-
-详情页的 `PlayerSession` 将播放器、弹幕层与字幕层挂在同一容器，内嵌与全屏只切换布局修饰，`AndroidView` 工厂仅执行一次，因此全屏切换不重建解码器、不重播、进度与弹幕保持连续。全屏方向依据画面比例决定：横屏片横屏铺满，竖屏短剧竖屏全屏。
-
-### 玻璃质感界面体系
-
-界面基于 Material 3 与 Haze 2.0.1 构建，取源层与模糊层分离，所有玻璃面通过统一的 `GlassSurface` 控制模糊半径与色调，保证跨页面的质感一致。转场由一套统一的动效规范驱动：页面前进与返回的视差、底部导航的淡切、详情页的方向性滑动、播放器弹层的升起与两段式关闭；系统栏图标随背景明暗自动切换。
-
-### 图文详情
-
-源返回 `vod_content_json` 时，详情页整页渲染为标题与内容块（正文、小标题、配图、视频）。视频块依据 `play` / `url` 定位到播放源后在原位置起播，整页维持单一播放器实例，浮层按块坐标摆放，退出后回到图文。
-
-### 包体积控制
-
-自建 libnode 叠加原生库压缩，剔除移动端不使用的 P2P 与迅雷 so，配合 R8 与资源收缩，arm64 正式包由 115.5MB 降至 38.4MB。
-
-## 兼容性与构建
-
-需要 JDK 17。
-
-| 客户端 | applicationId | minSdk | targetSdk | ABI |
-|---|---|---|---|---|
-| TV | `com.koreplay.tv` | 19（java64 为 21，python 系为 24） | 28 | armeabi-v7a / arm64-v8a |
-| 移动端 | `com.koreplay.mobile`（debug 为 `.debug`） | 26 | 36 | armeabi-v7a / arm64-v8a |
+需要 JDK 17、Android SDK 37。移动端 Node bridge 需要 NDK 和 CMake 3.22.1；Python flavor 还需要在 `gradle.properties` 中配置 `pythonExe`。
 
 ```bash
-./gradlew :app-tv:assembleJavaRelease        # TV 客户端
-./gradlew :app-mobile:assembleJavaRelease    # 移动客户端，armeabi-v7a + arm64
-./gradlew :app-mobile:assembleJava64Release  # 移动客户端，仅 arm64
+# TV 客户端
+./gradlew :app-tv:assembleJavaRelease
+
+# 移动端，双 ABI
+./gradlew :app-mobile:assembleJavaRelease
+
+# 移动端，仅 arm64-v8a
+./gradlew :app-mobile:assembleJava64Release
+
+# 移动端，启用 Python 扩展
+./gradlew :app-mobile:assemblePython64Release
 ```
 
-flavor 提供 `java` / `java32` / `java64` / `python` / `python32` / `python64` 六种组合，python 系引入 Chaquopy 运行时，minSdk 相应提升至 24。release 签名读取根目录 `keystore.properties`（不入库），文件缺失时产出未签名包，debug 构建不受影响。
+Windows PowerShell 将 `./gradlew` 替换为 `gradlew.bat`。APK 位于对应模块的 `build/outputs/apk/` 目录。
 
-## 接口接入
+Release 签名从根目录的 `keystore.properties` 读取。该文件不应提交；缺少时仍可生成未签名的 Release APK。
 
-接口沿用 TVBox JSON 协议：
+## 接口配置
+
+接口沿用 TVBox JSON 结构。下面只展示字段格式，不提供可用内容源：
 
 ```json
 {
-  "spider": "./your.jar",
-  "wallpaper": "./api/img",
+  "spider": "./spider.jar",
   "sites": [],
   "parses": [],
   "lives": [],
   "rules": [],
-  "doh": [{ "name": "腾讯", "url": "https://doh.pub/dns-query" }]
+  "doh": []
 }
 ```
 
-| 字段 | 说明 |
+`sites` 用于站源，`parses` 用于播放解析，`lives` 用于直播，`rules` 用于内容提取，`spider` 用于扩展入口，`doh` 用于 DNS over HTTPS 配置。
+
+移动端可在同一列表中管理普通接口和 Node 接口，Node 接口由 URL 自动识别并在应用内启动本地服务。
+
+## 兼容性
+
+| 客户端 | applicationId | targetSdk | Java flavor | Python flavor |
+|---|---|---:|---|---|
+| TV | `com.koreplay.tv` | 28 | API 19（`java64` 为 API 21） | API 24 |
+| 移动端 | `com.koreplay.mobile` | 36 | API 26 | API 26 |
+
+| Flavor | ABI |
 |---|---|
-| `sites[].searchable` | 是否参与搜索，0 关闭 / 1 启用 |
-| `sites[].filterable` | 是否在首页提供筛选，0 否 / 1 是 |
-| `sites[].playerType` | 播放器类型，0 系统 / 1 IJK / 2 EXO |
-| `sites[].type` | 采集接口类型，0 XML / 1 JSON / 3 JAR / 4 远程 |
-| `parses[].type` | 解析类型，0 嗅探（内置播放器）/ 1 解析（返回直链） |
-| `lives[]` | 直播参数，`ua` 自定义 UA、`epg` 节目单、`logo` 台标 |
+| `java` / `python` | `armeabi-v7a` + `arm64-v8a` |
+| `java32` / `python32` | `armeabi-v7a` |
+| `java64` / `python64` | `arm64-v8a` |
 
-移动端支持在同一列表中混排普通接口与 Node 接口：URL 去除查询串后以 `index.js.md5` 结尾者按 Node 接口处理，自动启动本地服务并读取 `/config`，无需独立的配置入口。
+移动端不打包 TV 专用的 P2P 和迅雷点播原生库。移动端部分直播和 TV 专属交互仍在持续完善。
 
-## 已知限制
+## 开发
 
-- 移动端直播频道页尚未实现，底部导航中保留占位
-- 移动端不包含 P2P 与迅雷点播，对应原生库已从安装包剔除
+常用检查命令：
 
-## 开源与许可
+```bash
+./gradlew :app-mobile:compileJavaDebugKotlin
+./gradlew :app-mobile:assembleJavaDebug
+./gradlew :app-mobile:connectedJavaDebugAndroidTest
+node --test tools/node-runtime-cache.test.cjs
+```
 
-Koreplay 以 **GNU AGPL-3.0** 发布，全文见 `LICENSE`，版权与来源声明见 `NOTICE`。
+涉及 `core`、播放器、JNI 或接口协议的改动，应同时验证 TV 和移动端对应 flavor。
 
-**为什么开源。** 起点是 TVBoxOS 把整套播放底座以 AGPL-3.0 公开：接口协议、插件引擎、播放内核封装。我们从中取用的只是最底下的播放与数据能力，但协议并不按“用了多少”打折——链接进来就受约束。既然如此，索性把整个移动端放出来：四万余行原生实现、Node 运行时宿主、构建脚本、仪器化测试，一样不藏。
+## 贡献
 
-**为什么是 AGPL-3.0。** 它是 OSI 认可的开源协议里约束最强的一档：分发要开源，以网络服务形式对外提供同样要开源。这个项目的形态正好落在它的覆盖范围里——客户端之外还有局域网服务端、Node 宿主对外暴露的 HTTP 接口，只在“分发 APK”这一层设限，等于只堵了一半。我们不接受有人拿这套代码换个壳闭源上线。
+提交 Issue 或 Pull Request 时，请提供复现步骤、客户端类型、Android 版本、ABI 和构建 flavor。日志与配置中请移除账号、Cookie、Token 等敏感信息。
 
-对二次开发者的要求：
+项目不接受用于绕过 DRM、付费墙或其他访问控制的改动。
 
-- 分发修改后的版本，或以网络服务形式对外提供，必须以 AGPL-3.0 提供完整的对应源码、构建方式与安装信息。改配色、换图标、改文案、增删页面都算修改，不因改动量小而豁免；仅自己使用的修改不需要公开。
-- 保留版权声明、`LICENSE`、`NOTICE` 与上游署名，不得移除或替换。
-- 欢迎 fork、学习、二次开发，也欢迎把改动提回来。闭源分发、抹掉署名、换壳上架不在授权范围内：实际处置是先向分发渠道（应用商店、代码托管平台）发起投诉与下架请求，必要时再走法律程序。发现违规分发可通过 Issue 反馈。
+## 许可证
 
-**授权关系。** 上游 TVBoxOS 与本项目同为 AGPL-3.0，上游署名保留，见 `NOTICE`。PeekPro 是本项目作者的 Flutter 客户端，作为移动端的设计基准与还原目标，其源码不在本仓库内，也不在本项目的授权范围内。
+本项目以 [GNU Affero General Public License v3.0](LICENSE) 发布，来源与版权信息见 [`NOTICE`](NOTICE)。项目复用了 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的接口协议、数据模型、扩展机制和播放相关能力。
+
+分发修改版本或基于本项目提供网络服务时，请遵守 AGPL-3.0 及第三方依赖各自的许可证要求。
