@@ -28,10 +28,9 @@ import okhttp3.OkHttpClient;
 public final class ExoMediaSourceHelper {
     public static final String HEADER_FORMAT = "TVBox-Format";
 
-    private static ExoMediaSourceHelper sInstance;
+    private static volatile ExoMediaSourceHelper sInstance;
 
     private final Context mAppContext;
-    private OkHttpDataSource.Factory mHttpDataSourceFactory;
     private Cache mCache;
     private OkHttpClient mClient;
 
@@ -50,9 +49,8 @@ public final class ExoMediaSourceHelper {
         return sInstance;
     }
 
-    public void setOkClient(OkHttpClient client) {
+    public synchronized void setOkClient(OkHttpClient client) {
         mClient = client;
-        mHttpDataSourceFactory = null;
     }
 
     public MediaSource getMediaSource(String uri) {
@@ -85,11 +83,10 @@ public final class ExoMediaSourceHelper {
         }
         DataSource.Factory factory;
         if (isCache) {
-            factory = getCacheDataSourceFactory();
+            factory = getCacheDataSourceFactory(headers);
         } else {
-            factory = getDataSourceFactory();
+            factory = getDataSourceFactory(headers);
         }
-        applyHeaders(headers);
         switch (contentType) {
             case C.TYPE_DASH:
                 return new DashMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(contentUri));
@@ -183,13 +180,13 @@ public final class ExoMediaSourceHelper {
                 || path.endsWith(".amr");
     }
 
-    private DataSource.Factory getCacheDataSourceFactory() {
+    private synchronized DataSource.Factory getCacheDataSourceFactory(Map<String, String> headers) {
         if (mCache == null) {
             mCache = newCache();
         }
         return new CacheDataSource.Factory()
                 .setCache(mCache)
-                .setUpstreamDataSourceFactory(getDataSourceFactory())
+                .setUpstreamDataSourceFactory(getDataSourceFactory(headers))
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
     }
 
@@ -213,24 +210,19 @@ public final class ExoMediaSourceHelper {
      *
      * @return A new DataSource factory.
      */
-    private DataSource.Factory getDataSourceFactory() {
-        return new com.google.android.exoplayer2.upstream.DefaultDataSourceFactory(mAppContext, getHttpDataSourceFactory());
+    private DataSource.Factory getDataSourceFactory(Map<String, String> headers) {
+        return new com.google.android.exoplayer2.upstream.DefaultDataSourceFactory(mAppContext, getHttpDataSourceFactory(headers));
     }
 
-    /**
-     * Returns a new HttpDataSource factory.
-     *
-     * @return A new HttpDataSource factory.
-     */
-    private OkHttpDataSource.Factory getHttpDataSourceFactory() {
-        if (mHttpDataSourceFactory == null) {
-            OkHttpClient client = mClient != null ? mClient : new OkHttpClient.Builder().build();
-            mHttpDataSourceFactory = new OkHttpDataSource.Factory(client);
-        }
-        return mHttpDataSourceFactory;
+    /** Shares connections across sources without sharing their request properties. */
+    private synchronized OkHttpClient getOkClient() {
+        if (mClient == null) mClient = new OkHttpClient.Builder().build();
+        return mClient;
     }
 
-    private void applyHeaders(Map<String, String> headers) {
+    // A factory belongs to one MediaSource. Share connections, never mutable source headers.
+    OkHttpDataSource.Factory getHttpDataSourceFactory(Map<String, String> headers) {
+        OkHttpDataSource.Factory factory = new OkHttpDataSource.Factory(getOkClient());
         Map<String, String> requestHeaders = new HashMap<>();
         String userAgent = null;
         if (headers != null && headers.size() > 0) {
@@ -250,11 +242,12 @@ public final class ExoMediaSourceHelper {
                 }
             }
         }
-        mHttpDataSourceFactory.setUserAgent(userAgent);
-        mHttpDataSourceFactory.setDefaultRequestProperties(requestHeaders);
+        factory.setUserAgent(userAgent);
+        factory.setDefaultRequestProperties(requestHeaders);
+        return factory;
     }
 
-    public void setCache(Cache cache) {
+    public synchronized void setCache(Cache cache) {
         this.mCache = cache;
     }
 }

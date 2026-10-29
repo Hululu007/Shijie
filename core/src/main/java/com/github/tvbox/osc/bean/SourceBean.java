@@ -20,6 +20,9 @@ public class SourceBean {
     private int timeout; // 站点播放信息获取超时，单位秒
     private String clickSelector; // 需要点击播放的嗅探站点selector   ddrk.me;#id
     private String style; // 展示风格
+    private String category; // 内容归属，如 短剧 / shortdrama（与列表 categories 不同）
+    private int hide;
+    private String header;
 
     private String safeString(String value) {
         return value == null ? "" : value;
@@ -145,4 +148,11 @@ public class SourceBean {
     public String getStyle() { return safeString(style); }
 
     public void setStyle(String style) { this.style = safeString(style); }
+
+    public String getCategory() { return safeString(category); }
+    public void setCategory(String category) { this.category = safeString(category); }
+    public int getHide() { return hide; }
+    public void setHide(int hide) { this.hide = hide; }
+    public String getHeader() { return safeString(header); }
+    public void setHeader(String header) { this.header = safeString(header); }
 }

@@ -212,6 +212,15 @@ def detailContent(ru,array):
     formatJo = json.dumps(result,ensure_ascii=False)
     return formatJo
 
+def callExtension(ru, method, args):
+    payload = json.loads(args)
+    target = getattr(ru, method)
+    if method in ('commentContent', 'comment'):
+        result = target(payload.get('ids', []), str(payload.get('pg', 1)))
+    else:
+        result = target(payload)
+    return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
 def playerContent(ru,flag,id,vipFlags):
     result = ru.playerContent(flag,id,str2json(vipFlags))
     formatJo = json.dumps(result,ensure_ascii=False)

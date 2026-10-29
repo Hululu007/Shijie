@@ -342,13 +342,18 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void pause() {
+        // Explicit pause cancels pending focus recovery even if playback is already paused
+        // by the system or is still preparing.
+        if (mAudioFocusHelper != null) mAudioFocusHelper.abandonFocus();
+        pauseForAudioFocusLoss();
+    }
+
+    /** System focus loss keeps its request alive so a subsequent gain may resume playback. */
+    void pauseForAudioFocusLoss() {
         if (isInPlaybackState()
                 && mMediaPlayer.isPlaying()) {
             mMediaPlayer.pause();
             setPlayState(STATE_PAUSED);
-            if (mAudioFocusHelper != null && !isMute()) {
-                mAudioFocusHelper.abandonFocus();
-            }
             mPlayerContainer.setKeepScreenOn(false);
         }
     }
@@ -407,6 +412,10 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      * 释放播放器
      */
     public void release() {
+        if (mAudioFocusHelper != null) {
+            mAudioFocusHelper.abandonFocus();
+            mAudioFocusHelper = null;
+        }
         if (!isInIdleState()) {
             //释放播放器
             if (mMediaPlayer != null) {
@@ -426,11 +435,6 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
                 } catch (IOException e) {
                     e.printStackTrace();
                 }
-            }
-            //关闭AudioFocus监听
-            if (mAudioFocusHelper != null) {
-                mAudioFocusHelper.abandonFocus();
-                mAudioFocusHelper = null;
             }
             //关闭屏幕常亮
             mPlayerContainer.setKeepScreenOn(false);

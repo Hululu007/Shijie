@@ -8,6 +8,7 @@ import android.view.SurfaceHolder;
 
 import androidx.annotation.NonNull;
 
+import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultLoadControl;
 import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.LoadControl;
@@ -16,6 +17,7 @@ import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.RenderersFactory;
 import com.google.android.exoplayer2.SimpleExoPlayer;
+import com.google.android.exoplayer2.Tracks;
 import com.google.android.exoplayer2.analytics.DefaultAnalyticsCollector;
 import com.google.android.exoplayer2.source.DefaultMediaSourceFactory;
 import com.google.android.exoplayer2.source.MediaSource;
@@ -44,6 +46,10 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private PlaybackParameters mSpeedPlaybackParameters;
 
     private boolean mIsPreparing;
+    private boolean mPlayWhenPrepared = true;
+    private boolean mRenderedFirstFrame;
+    private boolean mRenderingStartSent;
+    private Runnable mOnRenderedFirstFrameListener;
 
     private LoadControl mLoadControl;
     private RenderersFactory mRenderersFactory;
@@ -102,12 +108,40 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         mLoadControl = loadControl;
     }
 
+    /** Initial preparation policy; ordinary players retain automatic playback. */
+    protected final void setPlayWhenPrepared(boolean playWhenPrepared) {
+        mPlayWhenPrepared = playWhenPrepared;
+    }
+
+    /** Register on the application thread; replays a frame already rendered for this source. */
+    public final void setOnRenderedFirstFrameListener(Runnable listener) {
+        mOnRenderedFirstFrameListener = listener;
+        if (listener != null && mRenderedFirstFrame) listener.run();
+    }
+
+    public final boolean hasRenderedFirstFrame() {
+        return mRenderedFirstFrame;
+    }
+
+    /** Audio-only media can be ready for playback without ever rendering a video frame. */
+    public final boolean isAudioOnlyReady() {
+        if (mInternalPlayer == null || mInternalPlayer.getPlaybackState() != Player.STATE_READY) return false;
+        Tracks tracks = mInternalPlayer.getCurrentTracks();
+        return tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO);
+    }
+
+    private void resetRenderingState() {
+        mRenderedFirstFrame = false;
+        mRenderingStartSent = false;
+    }
+
     @Override
     public void setDataSource(String path, Map<String, String> headers) {
         Log.i("Tvbox-runtime","echo-setDataSource:"+path);
         currentPlayPath = path;
         currentHeaders = copyHeaders(headers);
         mRetriedAsHls = false;
+        resetRenderingState();
         mMediaSource = mMediaSourceHelper.getMediaSource(path, copyHeaders(currentHeaders));
     }
 
@@ -146,6 +180,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             mInternalPlayer.setPlaybackParameters(mSpeedPlaybackParameters);
         }
         mIsPreparing = true;
+        resetRenderingState();
         mInternalPlayer.setMediaSource(mMediaSource, getStartPosition());
         markStartPositionApplied();
         mInternalPlayer.prepare();
@@ -153,6 +188,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void reset() {
+        resetRenderingState();
         if (mInternalPlayer != null) {
             mInternalPlayer.stop();
             mInternalPlayer.clearMediaItems();
@@ -198,6 +234,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
         mIsPreparing = false;
         mSpeedPlaybackParameters = null;
+        resetRenderingState();
+        mOnRenderedFirstFrameListener = null;
     }
 
     @Override
@@ -248,8 +286,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void setOptions() {
-        //准备好就开始播放
-        mInternalPlayer.setPlayWhenReady(true);
+        mInternalPlayer.setPlayWhenReady(mPlayWhenPrepared);
     }
 
     @Override
@@ -276,25 +313,58 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
-        if (mPlayerEventListener == null) return;
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
-                mPlayerEventListener.onPrepared();
-                mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
                 mIsPreparing = false;
+                if (mPlayerEventListener != null) mPlayerEventListener.onPrepared();
+                maybeNotifyRenderingStart();
             }
             return;
         }
+        if (mPlayerEventListener == null) return;
         switch (playbackState) {
             case Player.STATE_BUFFERING:
                 mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_START, getBufferedPercentage());
                 break;
             case Player.STATE_READY:
                 mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_END, getBufferedPercentage());
+                maybeNotifyRenderingStart();
                 break;
             case Player.STATE_ENDED:
                 mPlayerEventListener.onCompletion();
                 break;
+        }
+    }
+
+    @Override
+    public void onRenderedFirstFrame() {
+        if (mInternalPlayer == null) return;
+        if (!mRenderedFirstFrame) {
+            mRenderedFirstFrame = true;
+            Runnable listener = mOnRenderedFirstFrameListener;
+            if (listener != null) listener.run();
+        }
+        maybeNotifyRenderingStart();
+    }
+
+    @Override
+    public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        if (playWhenReady) maybeNotifyRenderingStart();
+    }
+
+    @Override
+    public void onTracksChanged(Tracks tracks) {
+        maybeNotifyRenderingStart();
+    }
+
+    private void maybeNotifyRenderingStart() {
+        if (mRenderingStartSent || mIsPreparing || mInternalPlayer == null
+                || !mInternalPlayer.getPlayWhenReady() || mPlayerEventListener == null) return;
+        // Audio has no video first-frame callback. Keep its existing PLAYING notification,
+        // but do not expose it through the video-only first-frame listener.
+        if (mRenderedFirstFrame || isAudioOnlyReady()) {
+            mRenderingStartSent = true;
+            mPlayerEventListener.onInfo(MEDIA_INFO_RENDERING_START, 0);
         }
     }
 
@@ -320,10 +390,11 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         Log.i("Tvbox-runtime", "echo-Exo retry as HLS: " + currentPlayPath);
         mMediaSource = mMediaSourceHelper.getHlsMediaSource(currentPlayPath, copyHeaders(currentHeaders));
         mIsPreparing = true;
+        resetRenderingState();
         mInternalPlayer.setMediaSource(mMediaSource, getStartPosition());
         markStartPositionApplied();
         mInternalPlayer.prepare();
-        mInternalPlayer.setPlayWhenReady(true);
+        // Preserve an explicitly paused preload when retrying a misidentified HLS source.
         return true;
     }
 

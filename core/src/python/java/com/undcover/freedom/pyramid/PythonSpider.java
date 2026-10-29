@@ -332,6 +332,11 @@ public class PythonSpider extends Spider {
         }
     }
 
+    @Override
+    public String callExtension(String method, Map<String, Object> args) {
+        return app.callAttr("callExtension", pySpider, method, new JSONObject(args).toString()).toString();
+    }
+
     public static byte[] decode(String s) {
         return decode(s, Base64.DEFAULT | Base64.NO_WRAP);
     }

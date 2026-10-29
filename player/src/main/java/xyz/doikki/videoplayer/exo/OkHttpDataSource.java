@@ -101,8 +101,7 @@ public final class OkHttpDataSource extends BaseDataSource implements HttpDataSo
     private final String userAgent;
     @Nullable
     private final CacheControl cacheControl;
-    @Nullable
-    private final RequestProperties defaultRequestProperties;
+    private final Map<String, String> defaultRequestProperties;
     @Nullable
     private Predicate<String> contentTypePredicate;
     @Nullable
@@ -132,7 +131,9 @@ public final class OkHttpDataSource extends BaseDataSource implements HttpDataSo
         this.callFactory = Assertions.checkNotNull(callFactory);
         this.userAgent = userAgent;
         this.cacheControl = cacheControl;
-        this.defaultRequestProperties = defaultRequestProperties;
+        this.defaultRequestProperties = defaultRequestProperties == null
+                ? Collections.emptyMap()
+                : new HashMap<>(defaultRequestProperties.getSnapshot());
         this.contentTypePredicate = contentTypePredicate;
         this.requestProperties = new RequestProperties();
     }
@@ -278,9 +279,7 @@ public final class OkHttpDataSource extends BaseDataSource implements HttpDataSo
         }
 
         Map<String, String> headers = new HashMap<>();
-        if (defaultRequestProperties != null) {
-            headers.putAll(defaultRequestProperties.getSnapshot());
-        }
+        headers.putAll(defaultRequestProperties);
         headers.putAll(requestProperties.getSnapshot());
         headers.putAll(dataSpec.httpRequestHeaders);
         for (Map.Entry<String, String> header : headers.entrySet()) {

@@ -1,0 +1,179 @@
+package com.github.tvbox.osc.mobile.ui.shortdrama
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.ViewGroup
+import androidx.compose.runtime.*
+import com.github.tvbox.osc.mobile.data.shortdrama.DramaPlay
+import com.github.tvbox.osc.player.ExoPlayer
+import xyz.doikki.videoplayer.player.PlayerFactory
+import xyz.doikki.videoplayer.player.VideoView
+import xyz.doikki.videoplayer.render.TextureRenderViewFactory
+
+internal data class DramaDecoderKey(val owner: Any, val source: Int, val episode: Int)
+internal class DramaPlaybackPool {
+    private val resources = DramaResourcePool<DramaDecoderKey, DramaDecoder>(2) { it.release() }
+    val size: Int get() = resources.size
+    val peakSize: Int get() = resources.peakSize
+    fun acquire(key: DramaDecoderKey, foreground: Boolean, create: () -> DramaDecoder) = resources.acquire(key, foreground, create)
+    fun release(decoder: DramaDecoder) = resources.release(decoder)
+    fun clear() = resources.clear()
+}
+internal val LocalDramaPlaybackPool = staticCompositionLocalOf<DramaPlaybackPool?> { null }
+
+/** A warm decoder prepares while paused; only the visible decoder polls progress and takes focus. */
+internal class DramaDecoder(
+    context: Context, val play: DramaPlay, loop: Boolean, startAt: Long = 0,
+    val resolutionId: String = "",
+) {
+    val view = VideoView<ExoPlayer>(context)
+    private var engine: ExoPlayer? = null
+    var state by mutableIntStateOf(VideoView.STATE_IDLE)
+        private set
+    var position by mutableLongStateOf(startAt)
+        private set
+    var duration by mutableLongStateOf(0L)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var firstFrame by mutableStateOf(false)
+        private set
+    var audioReady by mutableStateOf(false)
+        private set
+    val renderReady: Boolean get() = firstFrame || audioReady
+    var released by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var wanted = false
+        private set
+    private var userPaused = false
+    private var available = false
+    private var speed = 1f
+    private var activationAt = 0L
+    private var bufferingStarted = 0L
+    private var bufferingCycles = 0
+    private var wasBuffering = false
+    var onComplete: (() -> Unit)? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (released || !wanted) return
+            readProgress()
+            playing = view.isPlaying
+            view.keepScreenOn = playing
+            handler.postDelayed(this, 100)
+        }
+    }
+
+    init {
+        view.setBackgroundColor(android.graphics.Color.BLACK)
+        view.setPlayerFactory(object : PlayerFactory<ExoPlayer>() {
+            override fun createPlayer(context: Context): ExoPlayer = ExoPlayer.forShortDrama(context).also { player ->
+                engine = player
+                player.setOnRenderedFirstFrameListener {
+                    if (!released) {
+                        firstFrame = true
+                        if (activationAt > 0) reportFirstFrame(false)
+                    }
+                }
+            }
+        })
+        view.setRenderViewFactory(TextureRenderViewFactory.create())
+        view.setScreenScaleType(VideoView.SCREEN_SCALE_DEFAULT)
+        view.setProgressManager(null)
+        view.setEnableAudioFocus(true)
+        view.setMute(true)
+        view.setLooping(loop)
+        if (startAt > 0) view.skipPositionWhenPlay(startAt.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        view.addOnStateChangeListener(object : VideoView.OnStateChangeListener {
+            override fun onPlayerStateChanged(playerState: Int) = Unit
+            override fun onPlayStateChanged(playState: Int) {
+                if (released) return
+                state = playState
+                if (playState == VideoView.STATE_ERROR) error = "视频源异常，暂时无法播放"
+                if (playState == VideoView.STATE_PLAYBACK_COMPLETED && wanted) onComplete?.invoke()
+                if (playState == VideoView.STATE_PREPARED) {
+                    audioReady = engine?.isAudioOnlyReady == true
+                    readProgress()
+                    view.setSpeed(speed)
+                    if (wanted) view.start() else view.pause()
+                }
+                if (!wanted && (playState == VideoView.STATE_PLAYING || playState == VideoView.STATE_BUFFERED)) view.pause()
+                val buffering = playState == VideoView.STATE_BUFFERING
+                if (wanted && wasBuffering && !buffering) {
+                    val now = SystemClock.uptimeMillis()
+                    if (now - bufferingStarted < 5000) bufferingCycles++
+                    else { bufferingStarted = now; bufferingCycles = 1 }
+                    if (bufferingCycles >= 8) {
+                        error = "音视频数据异常，无法正常播放"
+                        activate(false)
+                    }
+                }
+                wasBuffering = buffering
+                playing = wanted && view.isPlaying
+            }
+        })
+        view.setUrl(play.url, HashMap(play.headers))
+        // VideoView.start creates/prepares the engine; the short-drama engine starts paused.
+        view.start()
+    }
+
+    fun activate(enabled: Boolean, rate: Float = speed) {
+        if (released) return
+        available = enabled
+        speed = rate
+        val nextWanted = enabled && !userPaused
+        val becomingActive = nextWanted && !wanted
+        wanted = nextWanted
+        engine?.setPreloadMode(!wanted)
+        view.setSpeed(speed)
+        handler.removeCallbacks(ticker)
+        if (wanted) {
+            if (becomingActive) {
+                activationAt = SystemClock.elapsedRealtime()
+                if (firstFrame) reportFirstFrame(true)
+            }
+            view.setMute(false)
+            view.start()
+            handler.post(ticker)
+        } else {
+            activationAt = 0L
+            readProgress()
+            view.pause()
+            view.setMute(true)
+            playing = false
+        }
+        view.keepScreenOn = wanted
+    }
+
+    private fun readProgress() {
+        if (released) return
+        if (view.currentPosition > 0 || firstFrame) position = view.currentPosition.coerceAtLeast(0L)
+        duration = view.duration.coerceAtLeast(0L)
+    }
+    private fun reportFirstFrame(preloaded: Boolean) {
+        Log.d("DramaPreload", "first_frame switchMs=${SystemClock.elapsedRealtime() - activationAt} preloadHit=$preloaded")
+        activationAt = 0L
+    }
+    fun changeSpeed(value: Float) { if (!released) { speed = value; view.setSpeed(value) } }
+    fun toggle() { userPaused = !userPaused; activate(available) }
+    fun seek(ms: Long) { if (!released) { position = ms.coerceAtLeast(0L); view.seekTo(position) } }
+    fun release() {
+        if (released) return
+        readProgress()
+        released = true
+        wanted = false
+        playing = false
+        onComplete = null
+        engine?.setOnRenderedFirstFrameListener(null)
+        handler.removeCallbacksAndMessages(null)
+        view.keepScreenOn = false
+        view.release()
+        engine = null
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+}

@@ -1,0 +1,447 @@
+package com.github.tvbox.osc.mobile.data.shortdrama
+
+import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.bean.SourceBean
+import com.github.tvbox.osc.mobile.data.playHeaders
+import com.github.tvbox.osc.mobile.data.network.awaitTextResponse
+import com.github.tvbox.osc.mobile.node.NodeJsApiStore
+import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
+import com.github.tvbox.osc.util.HawkConfig
+import com.orhanobut.hawk.Hawk
+import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** 短剧独立源上下文；不会切换首页选中的源，也不会丢弃源扩展字段。 */
+object ShortDramaRepository {
+    private val gson = Gson()
+    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS).build()
+    private data class PlayKey(val interfaceUrl: String, val sourceKey: String, val sourceIdentity: String, val runtime: String, val flag: String, val id: String)
+    private const val PLAY_CACHE_TTL_MS = 120_000L
+    private val playRequests = SharedRequestCache<PlayKey, DramaPlay>(
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        capacity = 32,
+        ttlMs = PLAY_CACHE_TTL_MS,
+        idleGraceMs = 200,
+        valueTtlMs = ::playCacheTtl,
+    )
+    private val _revision = MutableStateFlow(0)
+    val revision = _revision.asStateFlow()
+    private val _sourceRevision = MutableStateFlow(0)
+    val sourceRevision = _sourceRevision.asStateFlow()
+    private fun scope() = Hawk.get(HawkConfig.API_URL, "").trim().ifEmpty { "__default__" }
+    private fun scoped(key: String) = "short_drama_${key}_${NodeJsApiStore.md5(scope())}"
+
+    fun allSources(): List<SourceBean> = ApiConfig.get().sourceBeanList.filter { it.hide != 1 }
+    fun isAutomatic(source: SourceBean): Boolean = source.category.trim().lowercase() in
+        setOf("短剧", "shortdrama", "short_drama") || source.name.contains("[短]")
+    fun isManual(source: SourceBean): Boolean = Hawk.get(scoped("assignments"), arrayListOf<String>()).contains(source.key)
+    fun isShortDramaSource(source: SourceBean): Boolean = isAutomatic(source) || isManual(source)
+    fun sources(): List<SourceBean> = allSources().filter(::isShortDramaSource)
+    fun selectedSource(): SourceBean? {
+        val selected = Hawk.get(scoped("selected"), "")
+        return sources().firstOrNull { it.key == selected } ?: sources().firstOrNull()
+    }
+    fun selectSource(key: String) {
+        if (sources().none { it.key == key }) return
+        Hawk.put(scoped("selected"), key)
+        _sourceRevision.update { it + 1 }
+    }
+    fun setManual(source: SourceBean, enabled: Boolean) {
+        if (isAutomatic(source)) return
+        val keys = Hawk.get(scoped("assignments"), arrayListOf<String>()).toMutableSet()
+        if (enabled) keys.add(source.key) else keys.remove(source.key)
+        Hawk.put(scoped("assignments"), ArrayList(keys.sorted()))
+        _sourceRevision.update { it + 1 }
+        _revision.update { it + 1 }
+    }
+    fun clearManual() {
+        Hawk.delete(scoped("assignments"))
+        _sourceRevision.update { it + 1 }
+        _revision.update { it + 1 }
+    }
+
+    suspend fun home(sourceKey: String): DramaHome {
+        val json = call(sourceKey, "home", mapOf("filter" to true))
+        var items = items(json.optJSONArray("list"), sourceKey)
+        if (items.isEmpty()) items = optional { items(call(sourceKey, "homeVod").optJSONArray("list"), sourceKey) }.orEmpty()
+        val classes = json.optJSONArray("class").objects().map {
+            DramaCategory(it.text("type_id"), it.text("type_name"))
+        }.toMutableList()
+        if (items.isNotEmpty() && classes.none { it.id == "recommend" }) classes.add(0, DramaCategory("recommend", "推荐"))
+        val declared = ApiConfig.get().getSource(sourceKey)?.categories.orEmpty()
+        val filteredClasses = if (declared.isEmpty()) classes else classes.filter { it.id == "recommend" || it.name in declared || it.id in declared }
+        val filterJson = json.optJSONObject("filters")
+        val filters = filterJson?.keys()?.asSequence()?.associateWith { id ->
+            filterJson.optJSONArray(id).objects().map { group ->
+                val options = group.optJSONArray("value").objects().map { DramaFilterOption(it.text("n"), it.text("v")) }
+                val init = group.text("init")
+                DramaFilter(group.text("key"), group.text("name"), options,
+                    options.firstOrNull { it.value == init || it.name == init }?.value.orEmpty())
+            }
+        }.orEmpty()
+        return DramaHome(filteredClasses, filters, items)
+    }
+
+    suspend fun category(sourceKey: String, id: String, page: Int, filters: Map<String, String> = emptyMap()): DramaPage =
+        page(call(sourceKey, "category", mapOf("id" to id, "tid" to id, "page" to page, "pg" to page,
+            "filter" to true, "filters" to filters, "extend" to filters)), sourceKey, page)
+
+    suspend fun search(sourceKey: String, keyword: String, page: Int = 1): DramaPage =
+        page(call(sourceKey, "search", mapOf("wd" to keyword, "page" to page, "pg" to page, "quick" to false)), sourceKey, page)
+
+    suspend fun detail(item: DramaItem): DramaDetail {
+        val json = call(item.sourceKey, "detail", mapOf("id" to item.id, "ids" to listOf(item.id)))
+        val data = json.optJSONArray("list")?.optJSONObject(0)
+            ?: throw IllegalStateException(json.text("msg").ifEmpty { "详情加载失败" })
+        return parseDetail(data, item)
+    }
+
+    internal fun parseDetail(data: JSONObject, fallback: DramaItem): DramaDetail {
+        val incoming = item(data, fallback.sourceKey)
+        val item = incoming.copy(id = incoming.id.ifEmpty { fallback.id }, name = incoming.name.ifEmpty { fallback.name },
+            pic = incoming.pic.ifEmpty { fallback.pic }, remarks = incoming.remarks.ifEmpty { fallback.remarks },
+            content = incoming.content.ifEmpty { fallback.content })
+        val structured = data.optJSONArray("vod_play_sources").objects().mapIndexed { index, source ->
+            val name = source.text("name").trim().ifBlank { source.text("show").trim() }
+                .ifBlank { source.text("flag").trim() }.ifBlank { "线路${index + 1}" }
+            DramaPlaySource(name, parseEpisodes(source), source.text("flag").trim().ifBlank { name })
+        }.filter { it.episodes.isNotEmpty() }
+        val baseSources = if (structured.isNotEmpty()) structured else {
+            val flags = data.text("vod_play_from").split("$$$")
+            data.text("vod_play_url").split("$$$").mapIndexed { index, raw ->
+                DramaPlaySource(flags.getOrNull(index).orEmpty().trim().ifBlank { "线路${index + 1}" },
+                    raw.split('#').filter { it.isNotBlank() }.mapIndexed { episode, untrimmed ->
+                        val entry = untrimmed.trim()
+                        val separator = entry.indexOf('$')
+                        if (separator >= 0) DramaEpisode(entry.substring(0, separator).trim().ifBlank { "第${episode + 1}集" }, entry.substring(separator + 1).trim())
+                        else DramaEpisode("第${episode + 1}集", entry)
+                    }.filter { it.url.isNotBlank() })
+            }.filter { it.episodes.isNotEmpty() }
+        }
+        // PeekPro's vodFlags separates the displayed line name from the backend play flag.
+        val rawFlags = data.optJSONArray("vodFlags") ?: data.optJSONArray("vod_flags")
+            ?: optionalArray(data.text("vodFlags")) ?: optionalArray(data.text("vod_flags"))
+        val flagSources = rawFlags.objects().mapIndexed { index, source ->
+            val fallbackName = baseSources.getOrNull(index)?.name.orEmpty()
+            val name = source.text("show").trim().ifBlank { source.text("flag").trim() }
+                .ifBlank { fallbackName }.ifBlank { "线路${index + 1}" }
+            val flag = source.text("flag").trim().ifBlank { fallbackName }.ifBlank { name }
+            DramaPlaySource(name, parseEpisodes(source), flag)
+        }.filter { it.episodes.isNotEmpty() }
+        val sources = flagSources.ifEmpty { baseSources }
+        val info = data.optJSONObject("vod_detail") ?: data.optJSONObject("vodDetail")
+            ?: optionalJson(data.text("vod_detail")) ?: optionalJson(data.text("vodDetail"))
+        return DramaDetail(item, sources, info?.takeIf(::hasInfoContent))
+    }
+
+    private fun parseEpisodes(source: JSONObject) = source.optJSONArray("episodes").objects().mapIndexed { index, episode ->
+        DramaEpisode(episode.text("name").trim().ifBlank { "第${index + 1}集" }, episode.text("url").trim())
+    }.filter { it.url.isNotBlank() }
+
+    suspend fun play(sourceKey: String, flag: String, id: String): DramaPlay {
+        val requestScope = scope()
+        val source = ApiConfig.get().getSource(sourceKey) ?: error("该短剧源已不存在")
+        val key = PlayKey(requestScope, sourceKey, sourceIdentity(source),
+            if (ApiConfig.isNodeJsSource(source)) NodeJsSpiderService.serverBaseUrl else "", flag, id)
+        val result = playRequests.get(key) {
+            check(scope() == requestScope) { "接口已切换" }
+            val json = if (source.type == 0 || source.type == 1) JSONObject().put("url", id)
+                else call(sourceKey, "play", mapOf("id" to id, "flag" to flag), expectedScope = requestScope)
+            check(scope() == requestScope && ApiConfig.get().getSource(sourceKey)?.let(::sourceIdentity) == key.sourceIdentity) { "短剧源已更新，请重试" }
+            parsePlay(json, source)
+        }
+        currentCoroutineContext().ensureActive()
+        check(scope() == requestScope) { "接口已切换" }
+        check(ApiConfig.get().getSource(sourceKey)?.let(::sourceIdentity) == key.sourceIdentity) { "短剧源已更新，请重试" }
+        return result
+    }
+
+    /** Call before retrying a failed/expired media URL; existing consumers retain their request. */
+    fun invalidatePlay(sourceKey: String, flag: String, id: String) {
+        val currentScope = scope()
+        playRequests.invalidateWhere { it.interfaceUrl == currentScope && it.sourceKey == sourceKey && it.flag == flag && it.id == id }
+    }
+
+    /** Refresh the current interface, or one source. Detached old requests cannot refill the cache. */
+    fun invalidatePlayCache(sourceKey: String? = null) {
+        val currentScope = scope()
+        playRequests.invalidateWhere { it.interfaceUrl == currentScope && (sourceKey == null || it.sourceKey == sourceKey) }
+    }
+
+    private fun sourceIdentity(source: SourceBean): String = NodeJsApiStore.md5(listOf(
+        source.type.toString(), source.api, source.ext, source.header, source.jar,
+    ).joinToString("\u0001"))
+
+    private fun playCacheTtl(play: DramaPlay): Long = playUrlCacheTtlMs(
+        listOf(play.url) + play.qualities.map { it.url }, System.currentTimeMillis(), PLAY_CACHE_TTL_MS,
+    )
+
+    internal fun parsePlay(json: JSONObject, source: SourceBean): DramaPlay {
+        val rawUrl = json.opt("url")
+        val qualities = (json.optJSONArray("qualities") ?: json.optJSONArray("quality")).objects().mapNotNull {
+            val name = it.text("name").trim().ifBlank { it.text("quality").trim() }
+            val url = normalizeUrl(it.text("url").trim(), source)
+            if (name.isBlank() || url.isBlank()) null else DramaQuality(name, url, playHeaders(it))
+        }.toMutableList()
+        // TVBox 多清晰度 url 数组：标签、地址交错。
+        if (rawUrl is JSONArray) {
+            for (i in 0 until rawUrl.length() - 1 step 2) {
+                val name = if (rawUrl.isNull(i)) "" else rawUrl.optString(i).trim()
+                val url = if (rawUrl.isNull(i + 1)) "" else normalizeUrl(rawUrl.optString(i + 1).trim(), source)
+                if (name.isNotBlank() && url.isNotBlank()) qualities += DramaQuality(name, url)
+            }
+        }
+        var url = (rawUrl as? String)?.trim().orEmpty().ifBlank { qualities.firstOrNull()?.url.orEmpty() }
+        if (url.isBlank()) throw IllegalStateException(json.text("msg").ifBlank { "未取得播放地址" })
+        url = normalizeUrl(url, source)
+        val header = sourceHeaders(source) + playHeaders(json)
+        val quality = (json.opt("quality") as? String).orEmpty()
+        return DramaPlay(url, header, normalizeUrl(json.text("danmaku").ifBlank { json.text("danmu") }, source), qualities, quality)
+    }
+
+    suspend fun info(sourceKey: String, id: String): JSONObject? = optional {
+        call(sourceKey, "dramaInfo", mapOf("id" to id, "series_id" to id)).takeIf(::hasInfoContent)
+    }
+    suspend fun reviews(sourceKey: String, id: String, cursor: String = "", count: Int = 10): JSONObject =
+        call(sourceKey, "dramaReview", mapOf("id" to id, "series_id" to id, "cursor" to cursor, "count" to count))
+    private val actorCache = ConcurrentHashMap<String, JSONObject>()
+    suspend fun actor(sourceKey: String, celebrity: JSONObject): JSONObject? {
+        val key = "${scope()}|$sourceKey|${celebrity.text("id")}|${celebrity.text("user_id")}"
+        actorCache[key]?.let { return it }
+        return optional { call(sourceKey, "dramaActor", mapOf("actor_id" to celebrity.text("id"), "celebrity_id" to celebrity.text("id"),
+            "user_id" to celebrity.text("user_id"), "name" to celebrity.text("name"), "avatar" to celebrity.text("avatar"), "intro" to celebrity.text("intro"))) }
+            ?.takeIf { it.text("name").isNotBlank() || it.optJSONArray("works").objects().isNotEmpty() }
+            ?.also { if (actorCache.size > 64) actorCache.clear(); actorCache[key] = it }
+    }
+
+    private fun hasInfoContent(info: JSONObject) = info.text("title").isNotBlank() ||
+        info.text("intro").isNotBlank() || info.optJSONArray("celebrities").objects().isNotEmpty()
+
+    private data class CommentCache(val at: Long, val data: JSONObject)
+    private val commentsCache = ConcurrentHashMap<String, CommentCache>()
+    private val unsupportedUntil = ConcurrentHashMap<String, Long>()
+    private val supportedComments = ConcurrentHashMap.newKeySet<String>()
+    private val commentLocks = ConcurrentHashMap<String, Mutex>()
+    private const val COMMENT_TTL = 600_000L
+    fun invalidateComments(sourceKey: String, id: String) {
+        val prefix = "${scope()}|$sourceKey|$id|"
+        commentsCache.keys.filter { it.startsWith(prefix) }.forEach(commentsCache::remove)
+        unsupportedUntil.remove("${scope()}|$sourceKey")
+    }
+    suspend fun commentPreview(detail: DramaDetail, episode: DramaEpisode): JSONObject? {
+        val sourceKey = detail.item.sourceKey
+        val sourceId = "${scope()}|$sourceKey"
+        if (sourceId !in supportedComments && (unsupportedUntil[sourceId] ?: 0) > System.currentTimeMillis()) return null
+        val ids = listOf(detail.item.id) + episode.url.trim().takeIf { it.isNotEmpty() }.let { if (it == null) emptyList() else listOf(it) }
+        return optional { comments(sourceKey, ids) }
+    }
+    suspend fun comments(sourceKey: String, ids: List<String>, page: Int = 1): JSONObject {
+        val source = ApiConfig.get().getSource(sourceKey) ?: error("该短剧源已不存在")
+        val sourceId = "${scope()}|$sourceKey"
+        val key = "$sourceId|${ids.joinToString("|")}|$page"
+        return commentLocks.getOrPut(key) { Mutex() }.withLock {
+            commentsCache[key]?.takeIf { page == 1 && System.currentTimeMillis() - it.at < COMMENT_TTL }?.let { return@withLock it.data }
+            var failure: Exception? = null
+            val methods = if (ApiConfig.isNodeJsSource(source)) listOf("comment", "commentContent") else listOf("commentContent", "comment")
+            for (method in methods) {
+                try {
+                    val json = call(sourceKey, method, mapOf("ids" to ids, "pg" to page, "page" to page))
+                    if (json.optJSONArray("list") == null || listOf("hasMore", "pageSize", "pageCount", "version").none(json::has)) {
+                        error("该源未实现评论接口")
+                    }
+                    supportedComments.add(sourceId)
+                    unsupportedUntil.remove(sourceId)
+                    if (page == 1) {
+                        if (commentsCache.size > 100) commentsCache.clear()
+                        commentsCache[key] = CommentCache(System.currentTimeMillis(), json)
+                    }
+                    return@withLock json
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (error: Exception) { failure = error }
+            }
+            // A temporary paging/network error must not hide a previously working comment source.
+            if (sourceId !in supportedComments) unsupportedUntil[sourceId] = System.currentTimeMillis() + COMMENT_TTL
+            throw failure ?: IllegalStateException("该源未实现评论接口")
+        }
+    }
+
+    suspend fun action(item: DramaItem): JSONObject = call(item.sourceKey, "action", mapOf("action" to item.action.ifEmpty { item.id }, "id" to item.id))
+
+    private suspend fun call(sourceKey: String, method: String, args: Map<String, Any?> = emptyMap(), expectedScope: String? = null): JSONObject {
+        val source = ApiConfig.get().getSource(sourceKey) ?: error("该短剧源已不存在，请切换源")
+        val requestScope = scope()
+        check(expectedScope == null || requestScope == expectedScope) { "接口已切换" }
+        return withShortDramaRequestTimeout(90_000, method) {
+            val result = if (ApiConfig.isNodeJsSource(source)) {
+                JSONObject(NodeJsSpiderService.callSpider(sourceKey, source.type, method, args, source.api, NodeJsApiStore.activeUrl()).toString())
+            } else withContext(Dispatchers.IO) {
+                if (source.type == 3) {
+                    val spider = ApiConfig.get().getCSP(source)
+                    val result = when (method) {
+                        "home" -> spider.homeContent(true)
+                        "homeVod" -> spider.homeVideoContent()
+                        "category" -> {
+                            @Suppress("UNCHECKED_CAST") val filters = args["filters"] as? Map<String, String> ?: emptyMap()
+                            spider.categoryContent(args["id"].toString(), args["page"].toString(), true, HashMap(filters))
+                        }
+                        "search" -> spider.searchContent(args["wd"].toString(), false, args["page"].toString())
+                        "detail" -> spider.detailContent(listOf(args["id"].toString()))
+                        "play" -> spider.playerContent(args["flag"].toString(), args["id"].toString(), ApiConfig.get().vipParseFlags)
+                        "action" -> spider.action(args["action"].toString())
+                        else -> spider.callExtension(method, HashMap(args))
+                    }
+                    JSONObject(result?.takeIf { it.isNotBlank() } ?: throw IllegalStateException("源未返回 $method 数据"))
+                } else httpCall(source, method, args)
+            }
+            check(scope() == requestScope) { "接口已切换" }
+            if (result.has("error") && !result.has("list") && !result.has("url")) error(result.text("error"))
+            result
+        }
+    }
+
+    private suspend fun httpCall(source: SourceBean, method: String, args: Map<String, Any?>): JSONObject {
+        val url = HttpUrl.parse(source.api)?.newBuilder() ?: error("接口地址无效")
+        when (method) {
+            "home" -> url.addQueryParameter("filter", "true")
+            "homeVod" -> url.addQueryParameter("ac", "detail")
+            "category" -> {
+                url.addQueryParameter("ac", if (source.type == 0) "videolist" else "detail")
+                url.addQueryParameter("t", args["id"].toString()).addQueryParameter("pg", args["page"].toString())
+                url.addQueryParameter("ext", android.util.Base64.encodeToString(gson.toJson(args["filters"]).toByteArray(), android.util.Base64.NO_WRAP))
+            }
+            "detail" -> url.addQueryParameter("ac", if (source.type == 0) "videolist" else "detail").addQueryParameter("ids", args["id"].toString())
+            "search" -> url.addQueryParameter("ac", "detail").addQueryParameter("wd", args["wd"].toString()).addQueryParameter("pg", args["page"].toString())
+            "play" -> url.addQueryParameter("play", args["id"].toString()).addQueryParameter("flag", args["flag"].toString())
+            "comment", "commentContent" -> url.addQueryParameter("ac", "comment")
+                .addQueryParameter("ids", (args["ids"] as? List<*>)?.joinToString(",").orEmpty()).addQueryParameter("pg", args["page"].toString())
+            else -> error("该源未实现 $method")
+        }
+        if (source.ext.isNotBlank()) url.addQueryParameter("extend", source.ext)
+        val request = Request.Builder().url(url.build())
+        sourceHeaders(source).forEach { (key, value) -> request.header(key, value) }
+        val response = client.newCall(request.build()).awaitTextResponse()
+        check(response.isSuccessful) { "请求失败 HTTP ${response.code}" }
+        return if (response.body.trimStart().startsWith('<')) parseXml(response.body) else JSONObject(response.body)
+    }
+
+    private fun parseXml(raw: String): JSONObject {
+        val parser = android.util.Xml.newPullParser().apply { setInput(raw.reader()) }
+        val result = JSONObject(); val list = JSONArray(); val classes = JSONArray()
+        var video: JSONObject? = null; var tag = ""; var flag = ""; var categoryId = ""
+        val flags = mutableListOf<String>(); val urls = mutableListOf<String>()
+        var event = parser.eventType
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                    tag = parser.name
+                    if (tag == "list") for (key in listOf("page", "pagecount", "total")) parser.getAttributeValue(null, key)?.let { result.put(key, it) }
+                    if (tag == "video") { video = JSONObject(); flags.clear(); urls.clear() }
+                    if (tag == "ty") categoryId = parser.getAttributeValue(null, "id").orEmpty()
+                    if (tag == "dd") flag = parser.getAttributeValue(null, "flag").orEmpty()
+                }
+                org.xmlpull.v1.XmlPullParser.TEXT -> {
+                    val text = parser.text.orEmpty()
+                    if (tag == "ty" && text.isNotBlank()) classes.put(JSONObject().put("type_id", categoryId).put("type_name", text))
+                    if (tag == "dd" && text.isNotBlank()) { flags.add(flag); urls.add(text) }
+                    val key = mapOf("id" to "vod_id", "name" to "vod_name", "pic" to "vod_pic", "note" to "vod_remarks", "des" to "vod_content", "year" to "vod_year", "actor" to "vod_actor", "director" to "vod_director", "type" to "type_name")[tag]
+                    if (key != null && video != null) video.put(key, video.optString(key) + text)
+                }
+                org.xmlpull.v1.XmlPullParser.END_TAG -> {
+                    if (parser.name == "video") { video?.put("vod_play_from", flags.joinToString("$$$"))?.put("vod_play_url", urls.joinToString("$$$")); list.put(video); video = null }
+                    tag = ""
+                }
+            }
+            event = parser.next()
+        }
+        return result.put("list", list).put("class", classes)
+    }
+
+    private fun sourceHeaders(source: SourceBean) = optionalJson(source.header)?.let { json -> json.keys().asSequence().associateWith { json.optString(it) } }.orEmpty()
+    private fun normalizeUrl(raw: String, source: SourceBean): String {
+        if (raw.isBlank()) return ""
+        if (ApiConfig.isNodeJsSource(source)) {
+            val base = NodeJsSpiderService.serverBaseUrl
+            if (raw.startsWith('/')) return base + raw
+            val uri = runCatching { java.net.URI(raw) }.getOrNull()
+            if (uri?.host in listOf("localhost", "127.0.0.1", "0.0.0.0") && base.isNotEmpty()) {
+                return base + uri!!.rawPath.orEmpty() + (uri.rawQuery?.let { "?$it" } ?: "")
+            }
+        }
+        return raw
+    }
+    internal fun item(json: JSONObject, sourceKey: String) = DramaItem(
+        id = json.text("vod_id").ifEmpty { json.text("id") }, name = json.text("vod_name").ifEmpty { json.text("name") },
+        pic = json.text("vod_pic").ifEmpty { json.text("cover") }, remarks = json.text("vod_remarks"), content = json.text("vod_content"),
+        tag = json.text("vod_tag").ifEmpty { json.text("tag") }, sourceKey = sourceKey, year = json.text("vod_year"),
+        type = json.text("type_name"), actor = json.text("vod_actor"), director = json.text("vod_director"), action = json.text("vod_action").ifEmpty { json.text("action") },
+    )
+    private fun items(array: JSONArray?, sourceKey: String) = array.objects().map { item(it, sourceKey) }.distinctBy { it.id.ifEmpty { it.name } }
+    private fun page(json: JSONObject, sourceKey: String, requested: Int): DramaPage {
+        val list = items(json.optJSONArray("list"), sourceKey)
+        val current = json.optInt("page", requested).coerceAtLeast(1)
+        val pageCount = json.optInt("pagecount", json.optInt("pageCount", if (list.isEmpty()) current else current + 1)).coerceAtLeast(current)
+        return DramaPage(list, current, if (list.isEmpty()) current else pageCount, json.optInt("total", list.size))
+    }
+
+    private fun readProgress(key: String): List<DramaProgress> = runCatching {
+        gson.fromJson(Hawk.get(scoped(key), "[]"), Array<DramaProgress>::class.java).toList().sortedByDescending { it.updatedAt }
+    }.getOrDefault(emptyList())
+    private fun writeProgress(key: String, rows: List<DramaProgress>) {
+        Hawk.put(scoped(key), gson.toJson(rows)); _revision.update { it + 1 }
+    }
+    fun history(): List<DramaProgress> = readProgress("history")
+    fun browseHistory(): List<DramaProgress> = readProgress("browse")
+    fun favorites(): List<DramaProgress> = readProgress("favorites")
+    fun progress(sourceKey: String, id: String) = history().firstOrNull { it.item.sourceKey == sourceKey && it.item.id == id }
+    @Synchronized fun saveProgress(detail: DramaDetail, sourceIndex: Int, episodeIndex: Int, positionMs: Long, durationMs: Long, historyType: Int = 1) {
+        val key = if (historyType == 0) "browse" else "history"
+        val episode = detail.sources.getOrNull(sourceIndex)?.episodes?.getOrNull(episodeIndex) ?: return
+        val row = DramaProgress(detail.item, sourceIndex, episodeIndex, episode.name, positionMs.coerceAtLeast(0), durationMs.coerceAtLeast(0), historyType = historyType)
+        writeProgress(key, (listOf(row) + readProgress(key).filterNot { same(it, detail.item.sourceKey, detail.item.id) }).take(200))
+    }
+    @Synchronized fun recordBrowse(item: DramaItem) {
+        val existing = browseHistory().firstOrNull { same(it, item.sourceKey, item.id) }
+        val row = existing?.copy(updatedAt = System.currentTimeMillis()) ?: DramaProgress(item, historyType = 0)
+        writeProgress("browse", (listOf(row) + browseHistory().filterNot { same(it, item.sourceKey, item.id) }).take(200))
+    }
+    fun isFavorite(sourceKey: String, id: String) = favorites().any { same(it, sourceKey, id) }
+    @Synchronized fun toggleFavorite(detail: DramaDetail, sourceIndex: Int = 0, episodeIndex: Int = 0): Boolean {
+        val old = favorites(); val item = detail.item; val enabled = old.none { same(it, item.sourceKey, item.id) }
+        val remaining = old.filterNot { same(it, item.sourceKey, item.id) }
+        writeProgress("favorites", if (enabled) listOf(DramaProgress(item, sourceIndex, episodeIndex,
+            detail.sources.getOrNull(sourceIndex)?.episodes?.getOrNull(episodeIndex)?.name.orEmpty())) + remaining else remaining)
+        return enabled
+    }
+    private fun same(row: DramaProgress, sourceKey: String, id: String) = row.item.sourceKey == sourceKey && row.item.id == id
+    fun removeHistory(sourceKey: String, id: String) = writeProgress("history", history().filterNot { same(it, sourceKey, id) })
+    fun removeBrowse(sourceKey: String, id: String) = writeProgress("browse", browseHistory().filterNot { same(it, sourceKey, id) })
+    fun removeFavorite(sourceKey: String, id: String) = writeProgress("favorites", favorites().filterNot { same(it, sourceKey, id) })
+    fun clearHistory() = writeProgress("history", emptyList())
+    fun clearBrowse() = writeProgress("browse", emptyList())
+    fun clearFavorites() = writeProgress("favorites", emptyList())
+
+    private suspend fun <T> optional(block: suspend () -> T): T? = try { block() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+    private fun optionalJson(value: String) = runCatching { JSONObject(value) }.getOrNull()
+    private fun optionalArray(value: String) = runCatching { JSONArray(value) }.getOrNull()
+    private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key, "")
+    private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
+}

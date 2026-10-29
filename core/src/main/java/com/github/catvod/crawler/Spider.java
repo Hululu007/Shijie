@@ -162,4 +162,29 @@ public class Spider {
     public String action(String action) {
         return null;
     }
+
+    /** Optional source extension protocol; old jars need not implement it. */
+    public String callExtension(String method, Map<String, Object> args) throws Exception {
+        java.lang.reflect.Method target;
+        Object result;
+        if ("comment".equals(method) || "commentContent".equals(method)) {
+            try {
+                target = getClass().getMethod(method, List.class, String.class);
+                result = target.invoke(this, args.get("ids"), String.valueOf(args.get("pg")));
+            } catch (NoSuchMethodException missing) {
+                try {
+                    target = getClass().getMethod(method, List.class);
+                    result = target.invoke(this, args.get("ids"));
+                } catch (NoSuchMethodException noSingleIds) {
+                    target = getClass().getMethod(method, Map.class);
+                    result = target.invoke(this, args);
+                }
+            }
+        } else {
+            target = getClass().getMethod(method, Map.class);
+            result = target.invoke(this, args);
+        }
+        if (result instanceof Map) return new JSONObject((Map<?, ?>) result).toString();
+        return result == null ? null : result.toString();
+    }
 }

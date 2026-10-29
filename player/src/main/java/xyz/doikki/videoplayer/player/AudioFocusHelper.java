@@ -12,39 +12,58 @@ import java.lang.ref.WeakReference;
 /**
  * 音频焦点改变监听
  */
-final class AudioFocusHelper implements AudioManager.OnAudioFocusChangeListener {
+final class AudioFocusHelper {
 
-    private Handler mHandler = new Handler(Looper.getMainLooper());
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
 
-    private WeakReference<VideoView> mWeakVideoView;
+    private final WeakReference<VideoView> mWeakVideoView;
 
-    private AudioManager mAudioManager;
+    private final FocusRequester mFocusRequester;
+    private AudioManager.OnAudioFocusChangeListener mFocusListener;
+    private volatile long mFocusGeneration;
 
     private boolean mStartRequested = false;
     private boolean mPausedForLoss = false;
     private int mCurrentFocus = 0;
 
     AudioFocusHelper(@NonNull VideoView videoView) {
-        mWeakVideoView = new WeakReference<>(videoView);
-        mAudioManager = (AudioManager) videoView.getContext().getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+        this(videoView, systemFocusRequester(videoView.getContext()));
     }
 
-    @Override
-    public void onAudioFocusChange(final int focusChange) {
-        if (mCurrentFocus == focusChange) {
-            return;
-        }
+    // Keep platform focus requests replaceable in tests without taking focus from other apps.
+    interface FocusRequester {
+        int request(AudioManager.OnAudioFocusChangeListener listener);
+        void abandon(AudioManager.OnAudioFocusChangeListener listener);
+    }
 
-        //由于onAudioFocusChange有可能在子线程调用，
-        //故通过此方式切换到主线程去执行
-        mHandler.post(new Runnable() {
+    AudioFocusHelper(@NonNull VideoView videoView, @NonNull FocusRequester focusRequester) {
+        mWeakVideoView = new WeakReference<>(videoView);
+        mFocusRequester = focusRequester;
+    }
+
+    private static FocusRequester systemFocusRequester(Context context) {
+        final AudioManager manager = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+        return new FocusRequester() {
             @Override
-            public void run() {
-                handleAudioFocusChange(focusChange);
+            public int request(AudioManager.OnAudioFocusChangeListener listener) {
+                return manager == null ? AudioManager.AUDIOFOCUS_REQUEST_FAILED
+                        : manager.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
             }
-        });
 
-        mCurrentFocus = focusChange;
+            @Override
+            public void abandon(AudioManager.OnAudioFocusChangeListener listener) {
+                if (manager != null) manager.abandonAudioFocus(listener);
+            }
+        };
+    }
+
+    private void postFocusChange(long generation, int focusChange) {
+        // The platform may notify on another thread, including after abandon/re-request.
+        mHandler.post(() -> {
+            if (generation != mFocusGeneration || mFocusListener == null || mCurrentFocus == focusChange) return;
+            mCurrentFocus = focusChange;
+            handleAudioFocusChange(focusChange);
+        });
     }
 
     private void handleAudioFocusChange(int focusChange) {
@@ -56,9 +75,9 @@ final class AudioFocusHelper implements AudioManager.OnAudioFocusChangeListener 
             case AudioManager.AUDIOFOCUS_GAIN://获得焦点
             case AudioManager.AUDIOFOCUS_GAIN_TRANSIENT://暂时获得焦点
                 if (mStartRequested || mPausedForLoss) {
-                    videoView.start();
                     mStartRequested = false;
                     mPausedForLoss = false;
+                    videoView.start();
                 }
                 if (!videoView.isMute())//恢复音量
                     videoView.setVolume(1.0f, 1.0f);
@@ -67,7 +86,7 @@ final class AudioFocusHelper implements AudioManager.OnAudioFocusChangeListener 
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT://焦点暂时丢失
                 if (videoView.isPlaying()) {
                     mPausedForLoss = true;
-                    videoView.pause();
+                    videoView.pauseForAudioFocusLoss();
                 }
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK://此时需降低音量
@@ -82,15 +101,14 @@ final class AudioFocusHelper implements AudioManager.OnAudioFocusChangeListener 
      * Requests to obtain the audio focus
      */
     void requestFocus() {
-        if (mCurrentFocus == AudioManager.AUDIOFOCUS_GAIN) {
+        if (mFocusListener != null && mCurrentFocus == AudioManager.AUDIOFOCUS_GAIN) {
             return;
         }
 
-        if (mAudioManager == null) {
-            return;
-        }
-
-        int status = mAudioManager.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        abandonFocus();
+        final long generation = mFocusGeneration;
+        mFocusListener = focusChange -> postFocusChange(generation, focusChange);
+        int status = mFocusRequester.request(mFocusListener);
         if (AudioManager.AUDIOFOCUS_REQUEST_GRANTED == status) {
             mCurrentFocus = AudioManager.AUDIOFOCUS_GAIN;
             return;
@@ -103,12 +121,13 @@ final class AudioFocusHelper implements AudioManager.OnAudioFocusChangeListener 
      * Requests the system to drop the audio focus
      */
     void abandonFocus() {
-
-        if (mAudioManager == null) {
-            return;
-        }
-
+        mFocusGeneration++;
+        mHandler.removeCallbacksAndMessages(null);
+        AudioManager.OnAudioFocusChangeListener listener = mFocusListener;
+        mFocusListener = null;
+        mCurrentFocus = 0;
         mStartRequested = false;
-        mAudioManager.abandonAudioFocus(this);
+        mPausedForLoss = false;
+        if (listener != null) mFocusRequester.abandon(listener);
     }
 }

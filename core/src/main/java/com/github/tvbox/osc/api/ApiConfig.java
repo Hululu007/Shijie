@@ -800,6 +800,9 @@ public class ApiConfig {
             sb.setTimeout(DefaultConfig.safeJsonInt(obj, "timeout", 0));
             sb.setClickSelector(DefaultConfig.safeJsonString(obj, "click", ""));
             sb.setStyle(DefaultConfig.safeJsonString(obj, "style", ""));
+            sb.setCategory(DefaultConfig.safeJsonString(obj, "category", ""));
+            sb.setHide(DefaultConfig.safeJsonInt(obj, "hide", 0));
+            sb.setHeader(DefaultConfig.safeJsonString(obj, "header", ""));
             if (firstSite == null) firstSite = sb;
             sourceBeanList.put(siteKey, sb);
         }

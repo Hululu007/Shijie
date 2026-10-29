@@ -116,6 +116,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,10 +139,11 @@ private enum class Tab(
     Recommend("推荐", Icons.Outlined.Recommend, Icons.Rounded.Recommend),
     Weekly("周历", Icons.Outlined.CalendarMonth, Icons.Rounded.CalendarMonth),
     Channel("频道", Icons.Outlined.LiveTv, Icons.Rounded.LiveTv),
+    ShortDrama("短剧", Icons.Outlined.Movie, Icons.Rounded.Movie),
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -217,10 +219,20 @@ fun MobileRoot() {
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
     val activeApiUrl by apiVm.activeUrl.collectAsStateWithLifecycle()
     val nodeState by com.github.tvbox.osc.mobile.node.NodeJsSpiderService.state.collectAsStateWithLifecycle()
+    val dramaSourceRevision by com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository.sourceRevision.collectAsStateWithLifecycle()
+    var sourceCatalogRevision by remember { mutableIntStateOf(0) }
+    // 分类标记来自接口，也可由用户手动归类；无合格站源时不占主导航位置。
+    val shortDramaAvailable = remember(homeState.sites, homeState.phase, activeApiUrl, nodeState, dramaSourceRevision, sourceCatalogRevision) {
+        com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository.sources().isNotEmpty()
+    }
     val searchVm: com.github.tvbox.osc.mobile.data.SearchViewModel = viewModel()
     val libraryVm: com.github.tvbox.osc.mobile.data.LibraryViewModel = viewModel()
     val vodLinkVm: com.github.tvbox.osc.mobile.data.VodLinkCategoryViewModel = viewModel()
     val vodLinkState by vodLinkVm.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(shortDramaAvailable) {
+        if (!shortDramaAvailable && tab == Tab.ShortDrama) tab = Tab.Home
+    }
 
     LaunchedEffect(Unit) {
         if (activity != null) homeVm.load(activity)
@@ -261,6 +273,7 @@ fun MobileRoot() {
     LaunchedEffect(Unit) {
         com.github.tvbox.osc.mobile.node.NodeUiEvents.sitesMerged.collect {
             homeVm.onNodeSitesMerged()
+            sourceCatalogRevision++
         }
     }
 
@@ -574,7 +587,7 @@ fun MobileRoot() {
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.AdvancedConfig || page == Page.RecommendSetting ||
-                page == Page.WallpaperSetting ||
+                page == Page.WallpaperSetting || page == Page.ShortDramaSources ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
@@ -688,6 +701,12 @@ fun MobileRoot() {
                                 },
                             )
 
+                            Tab.ShortDrama -> com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaScreen(
+                                active = tab == Tab.ShortDrama && page == Page.Tabs && !showApiPicker && tmdbStack.isEmpty(),
+                                onExit = { tab = Tab.Home },
+                                onOpenApi = { showApiPicker = true },
+                            )
+
                             Tab.Weekly -> com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuWeekScreen(
                                 onResume = resumeZhuiju,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 48.dp),
@@ -720,6 +739,10 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.WallpaperSetting
                                 },
+                                onShortDramaSources = {
+                                    navForward = true
+                                    page = Page.ShortDramaSources
+                                },
                             )
                         }
                         }
@@ -728,9 +751,10 @@ fun MobileRoot() {
                     // 玻璃胶囊后面才不会出现硬切线；频道页同样自己留白
                 }
 
-                if (!liveFullscreen) BottomNavBar(
+                if (!liveFullscreen && tab != Tab.ShortDrama) BottomNavBar(
                     hazeState = hazeState,
                     current = tab,
+                    shortDramaAvailable = shortDramaAvailable,
                     onSelect = { tab = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -851,6 +875,13 @@ fun MobileRoot() {
 
             Page.AdvancedConfig -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.settings.AdvancedConfigScreen(onBack = {
+                    navForward = false
+                    page = Page.Tabs
+                })
+            }
+
+            Page.ShortDramaSources -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaSourceAssignments(onBack = {
                     navForward = false
                     page = Page.Tabs
                 })
@@ -1759,6 +1790,7 @@ private fun AboutDialog(version: String, onDismiss: () -> Unit) {
 private fun BottomNavBar(
     hazeState: HazeState,
     current: Tab,
+    shortDramaAvailable: Boolean,
     onSelect: (Tab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1812,7 +1844,8 @@ private fun BottomNavBar(
                 // 推荐/周历 Tab 按设置与可用性显示（PeekPro _isRecommendEnabled/_isWeeklyEnabled 的展示条件）
                 val navEntries = Tab.entries.filter {
                     (it != Tab.Weekly || com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.zhuijuAvailable) &&
-                        (it != Tab.Recommend || com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled)
+                        (it != Tab.Recommend || com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) &&
+                        (it != Tab.ShortDrama || shortDramaAvailable)
                 }
                 navEntries.forEach { entry ->
                     val selected = entry == current

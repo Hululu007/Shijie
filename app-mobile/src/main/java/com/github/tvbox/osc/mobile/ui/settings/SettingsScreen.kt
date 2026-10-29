@@ -74,6 +74,7 @@ fun SettingsScreen(
     onAdvancedConfig: () -> Unit = {},
     onRecommendSetting: () -> Unit = {},
     onWallpaperSetting: () -> Unit = {},
+    onShortDramaSources: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -129,6 +130,13 @@ fun SettingsScreen(
             title = "追剧推荐设置",
             subtitle = if (com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) "已启用，底部导航显示推荐页" else "启用剧集推荐与展示设置",
             onClick = onRecommendSetting,
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.Theaters,
+            title = "短剧源归类",
+            subtitle = "自动识别短剧源，也可手动加入当前接口的站源",
+            onClick = onShortDramaSources,
         )
         Spacer(Modifier.height(12.dp))
         SettingCard(

@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.base.App
+import com.github.tvbox.osc.mobile.data.network.awaitTextResponse
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -744,15 +745,16 @@ object NodeJsSpiderService {
         val sourceId = apiPath
         instance.sourceInitLocks.getOrPut(sourceId) { Mutex() }.withLock {
             if (!instance.initializedSources.contains(sourceId)) {
-                runCatching { postJson("$base$apiPath/init", "{}", initClient) }
-                    .onSuccess { instance.initializedSources.add(sourceId) }
-                    .onFailure {
-                        // PeekPro treats a missing/failed init endpoint as a
-                        // completed init. Many sources simply do not expose it;
-                        // retrying it on every search wastes one local request.
-                        instance.initializedSources.add(sourceId)
-                        Log.i(TAG, "init $sourceId skipped: ${it.message}")
-                    }
+                try {
+                    postJson("$base$apiPath/init", "{}", initClient)
+                    instance.initializedSources.add(sourceId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // A missing init endpoint is allowed; cancellation is not a completed init.
+                    instance.initializedSources.add(sourceId)
+                    Log.i(TAG, "init $sourceId skipped: ${error.message}")
+                }
             }
         }
         if (generation != sessionGeneration) throw NodeSpiderException("请求所属接口已切换")
@@ -770,18 +772,16 @@ object NodeJsSpiderService {
         }
     }
 
-    private fun postJson(url: String, body: String, client: OkHttpClient): String {
+    private suspend fun postJson(url: String, body: String, client: OkHttpClient): String {
         val request = Request.Builder()
             .url(url)
             .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"), body))
             .build()
-        client.newCall(request).execute().use { response ->
-            val text = response.body()?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw NodeSpiderException("HTTP ${response.code()} $url\n${text.take(200)}")
-            }
-            return text
+        val response = client.newCall(request).awaitTextResponse()
+        if (!response.isSuccessful) {
+            throw NodeSpiderException("HTTP ${response.code} $url\n${response.body.take(200)}")
         }
+        return response.body
     }
 
     private fun alive(port: Int): Boolean {

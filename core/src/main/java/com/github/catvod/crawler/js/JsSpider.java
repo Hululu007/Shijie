@@ -277,6 +277,23 @@ public class JsSpider extends Spider {
     }
 
     @Override
+    public String callExtension(String method, Map<String, Object> args) throws Exception {
+        Object result;
+        if ("commentContent".equals(method) || "comment".equals(method)) {
+            Object ids = submit(() -> ctx.parse(new org.json.JSONArray((List<?>) args.get("ids")).toString())).get();
+            result = call(method, ids, String.valueOf(args.get("pg")));
+        } else {
+            Object object = submit(() -> ctx.parse(new JSONObject(args).toString())).get();
+            result = call(method, object);
+        }
+        if (result instanceof JSObject) {
+            JSObject object = (JSObject) result;
+            return submit(object::stringify).get();
+        }
+        return result == null ? null : result.toString();
+    }
+
+    @Override
     public void destroy() {
         if (!destroyed.compareAndSet(false, true)) return;
         try {
