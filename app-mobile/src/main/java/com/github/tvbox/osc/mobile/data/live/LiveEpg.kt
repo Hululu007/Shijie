@@ -25,6 +25,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 object LiveEpg {
     const val DEFAULT_EPG_ADDRESS = "http://epg.51zmt.top:8000/api/diyp/?ch={name}&date={date}"
     private const val REPLAY_DAYS = 7
+    /** 一天少于这么多条就算这个源没给全，换下一个源 */
+    private const val MIN_DAY_PROGRAMS = 3
 
     private val GMT8: TimeZone = TimeZone.getTimeZone("GMT+8:00")
     private val cache = HashMap<String, List<LiveEpgProgram>>()
@@ -61,8 +63,8 @@ object LiveEpg {
         cache[cacheKey(channel)]?.let { return it }
         val address = address(configEpg)
         val names = queryNames(channel.name, tagName)
-        val template = address.contains("{name}") || address.contains("{date}")
-        val tries = if (template) names else names.take(1)
+        // 自定义 EPG 只给了最近一段时（如 m3u 的 x-tvg-url 回看单）靠内置源补齐
+        val sources = if (address == DEFAULT_EPG_ADDRESS) listOf(address) else listOf(address, DEFAULT_EPG_ADDRESS)
         val all = ArrayList<LiveEpgProgram>()
         val seen = HashSet<String>()
         val today = Date()
@@ -71,14 +73,7 @@ object LiveEpg {
                 time = today
                 add(Calendar.DAY_OF_YEAR, -offset)
             }.time
-            var day = emptyList<LiveEpgProgram>()
-            for (name in tries) {
-                day = request(buildUrl(address, name, date), tagName, date).orEmpty()
-                if (day.isNotEmpty()) break
-            }
-            if (day.isEmpty() && address != DEFAULT_EPG_ADDRESS) {
-                day = request(buildUrl(DEFAULT_EPG_ADDRESS, names.first(), date), tagName, date).orEmpty()
-            }
+            val day = bestDay(sources, names, tagName, date)
             for (program in day) {
                 val key = "${program.start.time}|${program.stop.time}|${program.title}"
                 if (seen.add(key)) all.add(program)
@@ -88,6 +83,28 @@ object LiveEpg {
         cache[cacheKey(channel)] = result
         return result
     }
+
+    /** 一天里取条数最多的那份节目单，够 [MIN_DAY_PROGRAMS] 条就不再问下一个源 */
+    private fun bestDay(
+        sources: List<String>,
+        names: List<String>,
+        tagName: String,
+        date: Date,
+    ): List<LiveEpgProgram> {
+        var best = emptyList<LiveEpgProgram>()
+        for (source in sources) {
+            val queryNames = if (isTemplate(source)) names else names.take(1)
+            for (name in queryNames) {
+                val list = request(buildUrl(source, name, date), tagName, date).orEmpty()
+                if (list.size > best.size) best = list
+                if (best.size >= MIN_DAY_PROGRAMS) return best
+            }
+        }
+        return best
+    }
+
+    private fun isTemplate(address: String): Boolean =
+        address.contains("{name}") || address.contains("{date}")
 
     private fun cacheKey(channel: LiveChannel): String =
         channel.name + "_" + SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date())

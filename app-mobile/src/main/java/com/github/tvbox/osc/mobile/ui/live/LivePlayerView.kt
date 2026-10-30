@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.github.tvbox.osc.mobile.data.live.LiveEpgProgram
+import com.github.tvbox.osc.mobile.data.live.LiveNotice
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
 import kotlinx.coroutines.delay
 import xyz.doikki.videoplayer.player.VideoView
@@ -111,8 +112,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-
-const val FATAL_NOTICE = "当前频道所有线路都无法播放"
 
 /** 页面层能力，播放器和各面板都通过它回调 */
 class LiveActions(
@@ -126,6 +125,7 @@ class LiveActions(
     val canNext: () -> Boolean,
     val replay: (LiveEpgProgram) -> Unit,
     val replayReason: (LiveEpgProgram) -> String,
+    val selectEpgDay: (String) -> Unit,
     val resumeLive: () -> Unit,
     val retry: () -> Unit,
     val toggleDarkLogo: () -> Unit,
@@ -182,7 +182,7 @@ fun LivePlayerView(
         if (panel != FullPanel.None) panel = FullPanel.None else locked = false
     }
 
-    val connecting = state.playback != null && state.notice != FATAL_NOTICE && (
+    val connecting = state.playback != null && state.notice != LiveNotice.FATAL && (
         player.playState == VideoView.STATE_PREPARING ||
             player.playState == VideoView.STATE_BUFFERING ||
             player.playState == VideoView.STATE_IDLE
@@ -225,7 +225,7 @@ fun LivePlayerView(
         )
 
         if (connecting && !pip) ConnectingHint(state, player, Modifier.align(Alignment.Center))
-        if (state.notice == FATAL_NOTICE && !pip) {
+        if (state.notice == LiveNotice.FATAL && !pip) {
             FatalHint(
                 onRetry = actions.retry,
                 onLines = if (state.lineCount > 1) ({ if (fullscreen) panel = FullPanel.Lines else actions.openLines() }) else null,
@@ -629,18 +629,19 @@ private fun FullscreenDrawers(
                             onPanel(FullPanel.None)
                         }, Modifier.fillMaxSize())
                         FullPanel.Programs -> ProgramList(
-                            state,
-                            DarkPalette,
-                            actions.replayReason,
-                            {
+                            state = state,
+                            palette = DarkPalette,
+                            replayReason = actions.replayReason,
+                            onReplay = {
                                 actions.replay(it)
                                 onPanel(FullPanel.None)
                             },
-                            {
+                            onResumeLive = {
                                 actions.resumeLive()
                                 onPanel(FullPanel.None)
                             },
-                            Modifier.fillMaxSize(),
+                            onSelectDay = actions.selectEpgDay,
+                            modifier = Modifier.fillMaxSize(),
                         )
                         else -> ChannelBrowser(
                             state = state,
@@ -856,7 +857,7 @@ private fun ConnectingHint(state: LiveUiState, player: LivePlayer, modifier: Mod
 @Composable
 private fun FatalHint(onRetry: () -> Unit, onLines: (() -> Unit)?, modifier: Modifier) {
     Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(FATAL_NOTICE, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(LiveNotice.FATAL, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text("可能是源已失效或网络受限", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
         Spacer(Modifier.height(14.dp))
@@ -888,7 +889,7 @@ private fun HintButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 private fun NoticePill(notice: String, fullscreen: Boolean, modifier: Modifier) {
     var shown by remember { mutableStateOf("") }
     LaunchedEffect(notice) {
-        if (notice.isBlank() || notice == FATAL_NOTICE) {
+        if (notice.isBlank() || notice == LiveNotice.FATAL) {
             shown = ""
             return@LaunchedEffect
         }

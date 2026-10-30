@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +49,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.data.live.LiveEpgDay
+import com.github.tvbox.osc.mobile.data.live.LiveEpgDays
 import com.github.tvbox.osc.mobile.data.live.LiveEpgProgram
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
@@ -415,7 +419,8 @@ private fun lineHost(url: String): String {
 // ---------------------------------------------------------------- 节目单
 
 /**
- * 时间轴节目单：左侧状态色条 + 时间列 + 标题，当前节目带进度；
+ * 时间轴节目单：顶部按天切换（今天 / 昨天 / 具体日期），
+ * 左侧状态色条 + 时间列 + 标题，当前节目带进度；
  * 支持回看时已结束节目可点（PeekPro _ProgramTimelineTile）。
  */
 @Composable
@@ -425,37 +430,92 @@ fun ProgramList(
     replayReason: (LiveEpgProgram) -> String,
     onReplay: (LiveEpgProgram) -> Unit,
     onResumeLive: () -> Unit,
+    onSelectDay: (String) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 8.dp,
 ) {
     val programs = state.programs
-    when {
-        programs.isEmpty() && state.epgLoading -> Box(modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(26.dp), color = palette.accent, strokeWidth = 2.4.dp)
-        }
-        programs.isEmpty() -> Box(modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-            Text("当前线路暂无可展示的节目单", color = palette.textHint, fontSize = 13.sp)
-        }
-        else -> {
-            val now = remember(programs) { Date() }
-            val listState = rememberLazyListState()
-            val target = remember(programs, state.replay) {
-                state.replay?.let { r -> programs.indexOfFirst { it == r } }?.takeIf { it >= 0 }
-                    ?: programs.indexOfFirst { it.isCurrent(now) }.takeIf { it >= 0 }
-                    ?: programs.indexOfFirst { it.isUpcoming(now) }.takeIf { it >= 0 }
-                    ?: programs.lastIndex
+    if (programs.isEmpty()) {
+        Box(modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+            if (state.epgLoading) {
+                CircularProgressIndicator(Modifier.size(26.dp), color = palette.accent, strokeWidth = 2.4.dp)
+            } else {
+                Text("当前线路暂无可展示的节目单", color = palette.textHint, fontSize = 13.sp)
             }
-            LaunchedEffect(target) { listState.scrollToItem((target - 2).coerceAtLeast(0)) }
-            LazyColumn(
-                modifier,
-                state = listState,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                itemsIndexed(programs) { _, program ->
-                    ProgramRow(state, program, now, palette, replayReason, onReplay, onResumeLive)
-                }
-            }
+        }
+        return
+    }
+    val today = remember(programs) { Date() }
+    val days = remember(programs) { LiveEpgDays.groups(programs) }
+    // 没选过、或选中的那天这个频道没节目，就先看最新的一天
+    val selected = state.epgDay.takeIf { key -> days.any { it.key == key } }
+        ?: days.firstOrNull()?.key
+        ?: LiveEpgDays.key(today)
+
+    Column(modifier.fillMaxSize()) {
+        DayBar(days, selected, today, palette, onSelect = onSelectDay)
+        ProgramTimeline(
+            day = days.first { it.key == selected },
+            today = today,
+            state = state,
+            palette = palette,
+            replayReason = replayReason,
+            onReplay = onReplay,
+            onResumeLive = onResumeLive,
+            bottomPadding = bottomPadding,
+        )
+    }
+}
+
+@Composable
+private fun DayBar(
+    days: List<LiveEpgDay>,
+    selected: String,
+    today: Date,
+    palette: LivePalette,
+    onSelect: (String) -> Unit,
+) {
+    LazyRow(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(days, key = { it.key }) { day ->
+            OptionChip(LiveEpgDays.label(day.key, today), day.key == selected, palette) { onSelect(day.key) }
+        }
+    }
+}
+
+@Composable
+private fun ProgramTimeline(
+    day: LiveEpgDay,
+    today: Date,
+    state: LiveUiState,
+    palette: LivePalette,
+    replayReason: (LiveEpgProgram) -> String,
+    onReplay: (LiveEpgProgram) -> Unit,
+    onResumeLive: () -> Unit,
+    bottomPadding: Dp,
+) {
+    val programs = day.programs
+    val listState = rememberLazyListState()
+    val target = remember(day.key, programs, state.replay) {
+        when {
+            day.key != LiveEpgDays.key(today) -> 0
+            state.replay != null -> programs.indexOfFirst { it == state.replay }.coerceAtLeast(0)
+            else -> programs.indexOfFirst { it.isCurrent(today) }.takeIf { it >= 0 }
+                ?: programs.indexOfFirst { it.isUpcoming(today) }.takeIf { it >= 0 }
+                ?: programs.lastIndex.coerceAtLeast(0)
+        }
+    }
+    LaunchedEffect(day.key, target) { listState.scrollToItem((target - 2).coerceAtLeast(0)) }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        itemsIndexed(programs) { _, program ->
+            ProgramRow(state, program, today, palette, replayReason, onReplay, onResumeLive)
         }
     }
 }
@@ -506,7 +566,7 @@ private fun ProgramRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.width(78.dp)) {
             Text(
-                LiveEpgProgram.clock(program.start),
+                LiveEpgProgram.hourMinute(program.start),
                 color = if (current || replaying) palette.accent else if (upcoming) palette.text else palette.textSub,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,

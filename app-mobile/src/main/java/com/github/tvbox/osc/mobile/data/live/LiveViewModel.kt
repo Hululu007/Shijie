@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.data.live
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.util.HawkConfig
@@ -31,6 +32,8 @@ data class LiveUiState(
     val logo: String = "",
     val epgLoading: Boolean = false,
     val programs: List<LiveEpgProgram> = emptyList(),
+    /** 节目单看的是哪一天，"yyyy-MM-dd"，空 = 今天 */
+    val epgDay: String = "",
     val replay: LiveEpgProgram? = null,
     val notice: String = "",
     val playback: LivePlayback? = null,
@@ -74,6 +77,10 @@ data class LiveUiState(
 
 private const val KEY_DARK_LOGO = "mobile_live_dark_logo"
 private const val KEY_LINE_PREFIX = "mobile_live_line_"
+/** 线路全轮一遍算一轮，最多扛几轮才报「都无法播放」 */
+private const val MAX_STALL_ROUNDS = 1
+/** 出画面撑过这么久才算这一轮稳了，自愈阶梯重新计 */
+private const val STABLE_PLAY_MS = 60_000L
 
 /**
  * 频道页状态机，语义照 PeekPro T4IptvController：
@@ -88,6 +95,11 @@ class LiveViewModel : ViewModel() {
     private var logoTemplate: String? = null
     private val failedLines = HashSet<Int>()
     private var decoderSwitchedForLine = false
+    private var reconnectedForLine = false
+    /** 线路全轮一遍算一轮，撑过一轮才算全挂 */
+    private var stallRounds = 0
+    /** 本次尝试出画面的时刻，0 = 还没出过画面 */
+    private var startedAt = 0L
     private var token = 0
     private var loadJob: Job? = null
     private var epgJob: Job? = null
@@ -243,6 +255,7 @@ class LiveViewModel : ViewModel() {
         val st = _state.value
         if (index !in 0 until st.lineCount) return
         failedLines.clear()
+        stallRounds = 0
         _state.update { it.copy(notice = "") }
         playLine(index)
     }
@@ -265,7 +278,9 @@ class LiveViewModel : ViewModel() {
     private fun playChannel(groupIndex: Int, channelIndex: Int, line: Int) {
         val channel = _state.value.groups.getOrNull(groupIndex)?.channels?.getOrNull(channelIndex) ?: return
         failedLines.clear()
+        stallRounds = 0
         decoderSwitchedForLine = false
+        reconnectedForLine = false
         Hawk.put(HawkConfig.LIVE_CHANNEL, channel.name)
         val resolved = LiveEpg.resolve(channel, logoTemplate)
         _state.update {
@@ -274,6 +289,7 @@ class LiveViewModel : ViewModel() {
                 playChannel = channelIndex,
                 browseGroup = groupIndex,
                 replay = null,
+                epgDay = "",
                 notice = "",
                 logo = resolved.logo,
                 programs = LiveEpg.cached(channel).orEmpty(),
@@ -292,6 +308,8 @@ class LiveViewModel : ViewModel() {
             return
         }
         decoderSwitchedForLine = false
+        reconnectedForLine = false
+        startedAt = 0L
         _state.update {
             it.copy(
                 playLine = line,
@@ -312,38 +330,68 @@ class LiveViewModel : ViewModel() {
     fun onPlaybackStarted() {
         val st = _state.value
         if (st.replay != null) return
-        failedLines.clear()
+        if (startedAt == 0L) startedAt = SystemClock.elapsedRealtime()
         st.channel?.let { Hawk.put(KEY_LINE_PREFIX + it.name, st.playLine) }
-        if (st.notice.startsWith("画面卡住")) _state.update { it.copy(notice = "") }
+        // 真的出画面了，卡顿/全挂这类提示都过期（换线提示留给它自己收）
+        if (st.notice == LiveNotice.FATAL || st.notice == LiveNotice.STALL || st.notice == LiveNotice.SWITCH_DECODER) {
+            _state.update { it.copy(notice = "") }
+        }
     }
 
     /**
-     * 卡住/出错：TV 端先换一次解码内核重试同一地址，
-     * 仍不行再按 PeekPro 依次切到下一条没试过的线路。
+     * 卡住/出错后的自愈阶梯：播放中卡住先用同一解码重连一次，
+     * 再换一次解码内核，还不行才依次切到下一条没试过的线路；
+     * 线路轮完从头再来一轮，撑过一轮才算全挂。
      */
-    fun onPlaybackStalled(): Boolean {
+    fun onPlaybackStalled(wasPlaying: Boolean = false): Boolean {
         val st = _state.value
         if (st.replay != null) return false
+        // 上次出画面撑够一分钟，之前攒的失败都作废
+        val stable = startedAt > 0 && SystemClock.elapsedRealtime() - startedAt >= STABLE_PLAY_MS
+        if (stable) {
+            failedLines.clear()
+            stallRounds = 0
+            decoderSwitchedForLine = false
+            reconnectedForLine = false
+        }
+        if (wasPlaying && !reconnectedForLine) {
+            reconnectedForLine = true
+            startedAt = 0L
+            _state.update { it.copy(notice = LiveNotice.STALL, playback = it.playback?.copy(token = ++token)) }
+            return true
+        }
         if (!decoderSwitchedForLine) {
             decoderSwitchedForLine = true
-            _state.update { it.copy(notice = "画面卡住，正在换解码重连…", playback = it.playback?.copy(token = ++token, switchDecoder = true)) }
+            startedAt = 0L
+            _state.update {
+                it.copy(notice = LiveNotice.SWITCH_DECODER, playback = it.playback?.copy(token = ++token, switchDecoder = true))
+            }
             return true
         }
         val channel = st.channel ?: return false
         failedLines.add(st.playLine)
         val next = channel.urls.indices.firstOrNull { it != st.playLine && it !in failedLines && channel.urls[it].isNotBlank() }
-        if (next == null) {
-            _state.update { it.copy(notice = "当前频道所有线路都无法播放") }
+        if (next != null) {
+            val from = st.playLine + 1
+            playLine(next)
+            _state.update { it.copy(notice = "线路 $from 无法播放，已切到线路 ${next + 1}") }
+            return true
+        }
+        stallRounds++
+        if (stallRounds > MAX_STALL_ROUNDS) {
+            _state.update { it.copy(notice = LiveNotice.FATAL) }
             return false
         }
-        val from = st.playLine + 1
-        playLine(next)
-        _state.update { it.copy(notice = "线路 $from 无法播放，已切到线路 ${next + 1}") }
+        failedLines.clear()
+        playLine(st.playLine)
+        _state.update { it.copy(notice = LiveNotice.STALL) }
         return true
     }
 
     fun retry() {
         failedLines.clear()
+        stallRounds = 0
+        decoderSwitchedForLine = false
         _state.update { it.copy(notice = "") }
         val replay = _state.value.replay
         if (replay != null) playReplay(replay) else playLine(_state.value.playLine)
@@ -395,10 +443,17 @@ class LiveViewModel : ViewModel() {
 
     fun resumeLive() {
         if (_state.value.replay == null) return
+        failedLines.clear()
+        stallRounds = 0
         playLine(_state.value.playLine)
     }
 
     // ---------------- 节目单 ----------------
+
+    fun selectEpgDay(key: String) {
+        if (key == _state.value.epgDay) return
+        _state.update { it.copy(epgDay = key) }
+    }
 
     private fun loadEpg(channel: LiveChannel, tagName: String) {
         epgJob?.cancel()

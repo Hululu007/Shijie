@@ -139,15 +139,20 @@ fun LiveScreen(
 
     DisposableEffect(player) {
         Hawk.put(HawkConfig.PLAYER_IS_LIVE, true)
-        player.onStall = { vm.onPlaybackStalled() }
+        player.onStall = { wasPlaying -> vm.onPlaybackStalled(wasPlaying) }
         player.onStarted = { vm.onPlaybackStarted() }
         onDispose {
             Hawk.put(HawkConfig.PLAYER_IS_LIVE, false)
             player.release()
         }
     }
-    // 每次重新加载配置后 playerType / 比例可能变了，先套内核再起播
-    LaunchedEffect(state.groups) { if (state.groups.isNotEmpty()) player.applyConfig() }
+    // 每次重新加载配置后 playerType / 比例可能变了，先套内核，套完把正在播的地址接回去
+    LaunchedEffect(state.groups) {
+        if (state.groups.isEmpty()) return@LaunchedEffect
+        val pb = state.playback
+        player.applyConfig()
+        if (pb != null && player.hasSource && !pb.switchDecoder) player.play(pb.url, pb.headers)
+    }
     LaunchedEffect(state.playback?.token) {
         val pb = state.playback
         if (pb == null) {
@@ -258,6 +263,7 @@ fun LiveScreen(
                 ?: Toast.makeText(context, "开始回看：${program.title}", Toast.LENGTH_SHORT).show()
         },
         replayReason = vm::replayUnsupportedReason,
+        selectEpgDay = vm::selectEpgDay,
         resumeLive = {
             vm.resumeLive()
             Toast.makeText(context, "已返回直播", Toast.LENGTH_SHORT).show()
@@ -567,6 +573,7 @@ private fun BrowserPanel(
                     replayReason = actions.replayReason,
                     onReplay = actions.replay,
                     onResumeLive = actions.resumeLive,
+                    onSelectDay = actions.selectEpgDay,
                     modifier = Modifier.fillMaxSize(),
                     bottomPadding = NAV_CLEARANCE,
                 )

@@ -56,16 +56,20 @@ class LivePlayer(context: Context) {
     var speed by mutableFloatStateOf(1f)
         private set
 
-    /** 卡在准备/缓冲超时，或出错后 3.5s：交给页面换线 */
-    var onStall: (() -> Unit)? = null
+    /** 卡在准备/缓冲超时，或出错后 3.5s：交给页面自愈。参数为「卡之前已经在播」 */
+    var onStall: ((Boolean) -> Unit)? = null
     /** 真正出画面了 */
     var onStarted: (() -> Unit)? = null
 
     private var url = ""
     private var headers: Map<String, String> = emptyMap()
     private var released = false
+    /** 当前地址已经出过画面 */
+    private var started = false
 
-    private val stall = Runnable { onStall?.invoke() }
+    val hasSource: Boolean get() = url.isNotBlank()
+
+    private val stall = Runnable { onStall?.invoke(started) }
     private val ticker = object : Runnable {
         override fun run() {
             position = videoView.currentPosition.coerceAtLeast(0L)
@@ -93,14 +97,18 @@ class LivePlayer(context: Context) {
                     (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
                 main.removeCallbacks(stall)
                 when (state) {
-                    VideoView.STATE_PREPARED, VideoView.STATE_BUFFERED, VideoView.STATE_PLAYING -> {
+                    VideoView.STATE_PREPARED -> syncSize()
+                    VideoView.STATE_BUFFERED, VideoView.STATE_PLAYING -> {
                         syncSize()
-                        if (state != VideoView.STATE_PREPARED) onStarted?.invoke()
+                        started = true
+                        onStarted?.invoke()
                     }
                     VideoView.STATE_ERROR, VideoView.STATE_PLAYBACK_COMPLETED ->
                         main.postDelayed(stall, 3500)
-                    VideoView.STATE_PREPARING, VideoView.STATE_BUFFERING ->
-                        main.postDelayed(stall, (Hawk.get(HawkConfig.LIVE_CONNECT_TIMEOUT, 1) + 1) * 5000L)
+                    VideoView.STATE_PREPARING ->
+                        main.postDelayed(stall, connectTimeout())
+                    VideoView.STATE_BUFFERING ->
+                        main.postDelayed(stall, if (started) stallGrace() else connectTimeout())
                 }
             }
         })
@@ -112,6 +120,7 @@ class LivePlayer(context: Context) {
         if (released) return
         this.url = url
         this.headers = headers
+        started = false
         videoSize = ""
         videoAspect = 0f
         main.removeCallbacks(stall)
@@ -129,6 +138,7 @@ class LivePlayer(context: Context) {
     /** TV 端 switchLivePlayerAndReplay：ijk/exo 互换后重播同一地址 */
     fun switchDecoderAndReplay(): Boolean {
         if (url.isBlank()) return false
+        started = false
         videoView.release()
         if (!manager.switchLivePlayer(videoView)) return false
         decoder = manager.livePlayerType
@@ -139,6 +149,7 @@ class LivePlayer(context: Context) {
 
     fun changeDecoder(index: Int) {
         if (index == decoder) return
+        started = false
         videoView.release()
         manager.changeLivePlayerType(videoView, index)
         decoder = manager.livePlayerType
@@ -175,6 +186,7 @@ class LivePlayer(context: Context) {
         main.removeCallbacks(stall)
         url = ""
         headers = emptyMap()
+        started = false
         videoSize = ""
         videoAspect = 0f
         if (videoView.currentPlayState != VideoView.STATE_IDLE) videoView.release()
@@ -189,12 +201,20 @@ class LivePlayer(context: Context) {
     /** 直播配置里的 playerType 在每次加载后才确定，加载完重新套一次内核配置 */
     fun applyConfig() {
         if (released) return
+        started = false
+        main.removeCallbacks(stall)
         videoView.release()
         normalizePlayType()
         manager.init(videoView)
         decoder = manager.livePlayerType
         scale = manager.livePlayerScale
     }
+
+    /** 起播超时，设置里的「超时换源」 */
+    private fun connectTimeout(): Long = (Hawk.get(HawkConfig.LIVE_CONNECT_TIMEOUT, 1) + 1) * 5000L
+
+    /** 播放中卡顿的余量：比起播多给 10s，闪一下不至于直接换解码 */
+    private fun stallGrace(): Long = connectTimeout() + 10_000L
 
     /** 配置里的 playerType 会被 core 以字符串写入，LivePlayerManager 按 Integer 读 */
     private fun normalizePlayType() {
