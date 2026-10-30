@@ -14,6 +14,8 @@ import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import com.github.tvbox.osc.mobile.node.NodeSpiderRegistry
 import com.github.tvbox.osc.mobile.node.NodeUiEvents
 import com.github.tvbox.osc.server.ControlManager
+import com.github.tvbox.osc.util.HawkConfig
+import com.orhanobut.hawk.Hawk
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +48,8 @@ class MobileApp : App() {
     }
 
     override fun onPreferencesReady() {
+        // 点播/直播固定 SurfaceView 渲染（短剧自己指定 TextureView，不受影响）
+        Hawk.put(HawkConfig.PLAY_RENDER, 1)
         // Overlap Node preparation with the rest of Application initialization.
         setupNodeSpiderBridge()
     }

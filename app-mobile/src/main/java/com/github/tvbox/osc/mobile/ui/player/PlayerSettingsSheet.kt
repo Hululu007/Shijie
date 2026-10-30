@@ -92,7 +92,7 @@ internal fun PlayerSettingsPanel(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PanelChip("左右翻转", session.mirrored) { session.toggleMirror() }
+                if (session.canMirror) PanelChip("左右翻转", session.mirrored) { session.toggleMirror() }
                 PanelChip("上下翻转", session.flipY) { session.toggleFlipY() }
                 PanelChip("听视频", session.audioOnly) { session.toggleAudioOnly() }
                 PanelChip("后台播放", session.backgroundPlayback) { session.toggleBackgroundPlayback() }

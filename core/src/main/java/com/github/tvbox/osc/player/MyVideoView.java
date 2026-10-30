@@ -78,6 +78,18 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
         return mRenderView == null ? null : mRenderView.doScreenShot();
     }
 
+    /** SurfaceView 渲染层，供 PixelCopy 抓帧 */
+    public android.view.SurfaceView getSurfaceView() {
+        return mRenderView instanceof android.view.SurfaceView ? (android.view.SurfaceView) mRenderView : null;
+    }
+
+    /** 收起/恢复画面层，SurfaceView 不吃 alpha */
+    public void setRenderViewVisible(boolean visible) {
+        if (mRenderView != null) {
+            mRenderView.getView().setVisibility(visible ? VISIBLE : GONE);
+        }
+    }
+
     public long getPlaybackPosition() {
         return mCurrentPosition;
     }

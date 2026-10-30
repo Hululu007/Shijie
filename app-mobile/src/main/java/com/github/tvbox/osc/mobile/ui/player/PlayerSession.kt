@@ -5,6 +5,7 @@ import android.os.Handler
 import android.widget.Toast
 import android.os.Looper
 import android.view.Gravity
+import android.view.PixelCopy
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.runtime.getValue
@@ -313,7 +314,7 @@ class PlayerSession(context: Context) {
         currentLyric = ""
         nextLyric = lyricLines.firstOrNull()?.text.orEmpty()
         audioOnly = request.audioOnly || isAudioUrl(request.url)
-        videoView.alpha = if (audioOnly) 0f else 1f
+        applyAudioOnlyView()
         message = ""
         // 切画质（PeekPro _playWithNewQuality）：同集只换地址，起播前记住进度，
         // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段
@@ -352,6 +353,8 @@ class PlayerSession(context: Context) {
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         videoView.setUrl(request.url, request.headers)
         videoView.start()
+        // release 之后画面层是新建的，纯音频状态要再套一次
+        applyAudioOnlyView()
         // 只预置画面：静音起播再暂停，避免抓首帧时出声
         if (pauseOnPrepared) videoView.setMute(true)
         // 只预置画面：缓冲期 pause 会被忽略，按拍轮询到真压住为止（最多约 5 秒）
@@ -1043,11 +1046,34 @@ class PlayerSession(context: Context) {
 
     /** 截当前画面存相册 */
     fun screenshot() {
-        val bitmap = runCatching { videoView.doScreenShot() }.getOrNull()
-        if (bitmap == null) {
-            message = "当前渲染方式不支持截图"
+        val surface = videoView.surfaceView
+        if (surface == null) {
+            val bitmap = runCatching { videoView.doScreenShot() }.getOrNull()
+            if (bitmap == null) {
+                message = "当前渲染方式不支持截图"
+                return
+            }
+            saveScreenshot(bitmap)
             return
         }
+        if (surface.width <= 0 || surface.height <= 0) {
+            message = "画面还没准备好"
+            return
+        }
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            surface.width, surface.height, android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        PixelCopy.request(surface, bitmap, { result ->
+            if (result == PixelCopy.SUCCESS) {
+                saveScreenshot(bitmap)
+            } else {
+                bitmap.recycle()
+                message = "截图失败"
+            }
+        }, main)
+    }
+
+    private fun saveScreenshot(bitmap: android.graphics.Bitmap) {
         main.post {
             val ok = runCatching { saveToGallery(bitmap) }.getOrDefault(false)
             bitmap.recycle()
@@ -1089,6 +1115,9 @@ class PlayerSession(context: Context) {
         applyFlip()
     }
 
+    /** 左右翻转靠 scaleX(-1)，SurfaceView 渲染时不生效 */
+    val canMirror: Boolean get() = Hawk.get<Int>(HawkConfig.PLAY_RENDER, 0) == 0
+
     private fun applyFlip() {
         videoView.setRotation(if (flipY) 180f else 0f)
         videoView.setMirrorRotation(mirrored != flipY)
@@ -1097,7 +1126,13 @@ class PlayerSession(context: Context) {
     /** 纯音频模式 */
     fun toggleAudioOnly() {
         audioOnly = !audioOnly
+        applyAudioOnlyView()
+    }
+
+    /** 纯音频时连画面层一起收起：SurfaceView 不受 alpha 影响 */
+    private fun applyAudioOnlyView() {
         videoView.alpha = if (audioOnly) 0f else 1f
+        videoView.setRenderViewVisible(!audioOnly)
     }
 
     private fun isAudioUrl(raw: String): Boolean {
