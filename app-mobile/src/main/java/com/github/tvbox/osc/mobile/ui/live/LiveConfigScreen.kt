@@ -3,12 +3,7 @@ package com.github.tvbox.osc.mobile.ui.live
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.net.Uri
-import android.os.Environment
-import android.provider.OpenableColumns
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,9 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -77,7 +69,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.data.live.LiveConfigEntry
 import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
-import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
+import com.github.tvbox.osc.mobile.ui.settings.SettingsBadge
+import com.github.tvbox.osc.mobile.ui.settings.SettingsDivider
+import com.github.tvbox.osc.mobile.ui.settings.SettingsEmpty
+import com.github.tvbox.osc.mobile.ui.settings.SettingsIntro
+import com.github.tvbox.osc.mobile.ui.settings.SettingsSurface
+import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
+import com.github.tvbox.osc.mobile.ui.settings.SettingsTopBar
+import com.github.tvbox.osc.mobile.ui.settings.SettingsTopIcon
+import com.github.tvbox.osc.mobile.ui.settings.settingsAccent
+import com.github.tvbox.osc.mobile.ui.settings.settingsIdleFill
+import androidx.compose.ui.graphics.Color
 import com.github.tvbox.osc.util.OkGoHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -99,51 +101,25 @@ fun LiveConfigScreen(onBack: () -> Unit, onSaved: () -> Unit) {
     val expanded = remember { mutableStateOf(setOf<String>()) }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = scheme.onSurface, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(4.dp))
-            Text("直播配置", fontSize = 20.sp, color = scheme.onSurface)
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = {
+        SettingsTopBar(title = "直播配置", onBack = onBack) {
+            SettingsTopIcon(Icons.Rounded.Add, "添加直播源") {
                 editing = null
                 showEditor = true
-            }) {
-                Icon(Icons.Rounded.Add, "添加直播源", tint = scheme.onSurface)
             }
         }
 
         if (configs.isEmpty()) {
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 32.dp).padding(bottom = 60.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(Icons.Rounded.LiveTv, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(64.dp))
-                Spacer(Modifier.height(16.dp))
-                Text("暂无直播配置", style = MaterialTheme.typography.titleLarge, color = scheme.onSurface)
-                Spacer(Modifier.height(8.dp))
-                Text("支持在线链接或本地文件导入", fontSize = 14.sp, color = scheme.onSurfaceVariant)
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    "添加直播源",
-                    color = scheme.onPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.primary)
-                        .clickable {
-                            editing = null
-                            showEditor = true
-                        }
-                        .padding(horizontal = 28.dp, vertical = 11.dp),
-                )
-            }
+            SettingsEmpty(
+                icon = Icons.Rounded.LiveTv,
+                title = "暂无直播配置",
+                detail = "支持 TVBox 直播 JSON、m3u / txt 订阅和本地文件",
+                action = "添加直播源",
+                onAction = {
+                    editing = null
+                    showEditor = true
+                },
+                modifier = Modifier.padding(top = 60.dp),
+            )
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(
@@ -155,13 +131,7 @@ fun LiveConfigScreen(onBack: () -> Unit, onSaved: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item {
-                    Text(
-                        "点一下即可切换为当前直播源。支持 TVBox 直播 JSON（含 lives 子配置）、m3u / txt 订阅和本地文件。",
-                        color = scheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
+                    SettingsIntro("点一下即可切换为当前直播源。支持 TVBox 直播 JSON（含 lives 子配置）、m3u / txt 订阅和本地文件。")
                 }
                 items(configs, key = { it.id }) { entry ->
                     val isCurrent = entry.id == currentId
@@ -251,15 +221,9 @@ private fun ConfigCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(16.dp)
     val hasVariants = entry.variants.size > 1
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainer)
-            .border(if (current) 1.5.dp else 1.dp, if (current) scheme.primary else wallpaperCardBorder(), shape),
-    ) {
+    val accent = settingsAccent()
+    SettingsSurface(selected = current) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 14.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -268,13 +232,13 @@ private fun ConfigCard(
                 Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (current) scheme.primary else scheme.surfaceVariant),
+                    .background(if (entry.isLocal) SettingsTint.Amber else SettingsTint.Red),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     if (entry.isLocal) Icons.Rounded.Folder else Icons.Rounded.Language,
                     null,
-                    tint = if (current) scheme.onPrimary else scheme.onSurfaceVariant,
+                    tint = Color.White,
                     modifier = Modifier.size(21.dp),
                 )
             }
@@ -284,24 +248,15 @@ private fun ConfigCard(
                     Text(
                         entry.name,
                         color = scheme.onSurface,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (current) {
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            "使用中",
-                            color = scheme.onPrimary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(scheme.primary)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
+                        SettingsBadge("使用中")
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -352,7 +307,7 @@ private fun ConfigCard(
         }
         AnimatedVisibility(visible = expanded && hasVariants) {
             Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(scheme.outlineVariant))
+                SettingsDivider(start = 14.dp)
                 Text(
                     "子配置",
                     color = scheme.onSurfaceVariant,
@@ -370,8 +325,8 @@ private fun ConfigCard(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (on) scheme.primary.copy(alpha = 0.12f) else scheme.surfaceVariant.copy(alpha = 0.6f))
-                                .then(if (on) Modifier.border(1.dp, scheme.primary.copy(alpha = 0.6f), RoundedCornerShape(12.dp)) else Modifier)
+                                .background(if (on) accent.copy(alpha = 0.14f) else settingsIdleFill())
+                                .then(if (on) Modifier.border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(12.dp)) else Modifier)
                                 .clickable { onVariant(i) }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -379,13 +334,13 @@ private fun ConfigCard(
                             Icon(
                                 if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                 null,
-                                tint = if (on) scheme.primary else scheme.onSurfaceVariant,
+                                tint = if (on) accent else scheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 name,
-                                color = if (on) scheme.primary else scheme.onSurface,
+                                color = if (on) accent else scheme.onSurface,
                                 fontSize = 14.sp,
                                 fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
@@ -440,7 +395,7 @@ private fun LiveConfigEditor(
                         enabled = !saving,
                         label = { Text("名称") },
                         placeholder = { Text("例如：家庭 IPTV") },
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(12.dp),
                     )
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.Top) {
@@ -453,7 +408,7 @@ private fun LiveConfigEditor(
                             enabled = !saving,
                             label = { Text("链接或本地文件") },
                             placeholder = { Text("http(s) / .json / .m3u / .txt") },
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(12.dp),
                         )
                         Spacer(Modifier.width(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -478,11 +433,11 @@ private fun LiveConfigEditor(
                     AnimatedVisibility(visible = advanced) {
                         Column {
                             Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(ua, { ua = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !saving, label = { Text("UA（可选）") }, placeholder = { Text("例如：okhttp/3.15") }, shape = RoundedCornerShape(4.dp))
+                            OutlinedTextField(ua, { ua = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !saving, label = { Text("UA（可选）") }, placeholder = { Text("例如：okhttp/3.15") }, shape = RoundedCornerShape(12.dp))
                             Spacer(Modifier.height(12.dp))
-                            OutlinedTextField(epg, { epg = it }, Modifier.fillMaxWidth(), maxLines = 2, enabled = !saving, label = { Text("EPG（可选）") }, placeholder = { Text("http://…/?ch={name}&date={date}") }, shape = RoundedCornerShape(4.dp))
+                            OutlinedTextField(epg, { epg = it }, Modifier.fillMaxWidth(), maxLines = 2, enabled = !saving, label = { Text("EPG（可选）") }, placeholder = { Text("http://…/?ch={name}&date={date}") }, shape = RoundedCornerShape(12.dp))
                             Spacer(Modifier.height(12.dp))
-                            OutlinedTextField(logo, { logo = it }, Modifier.fillMaxWidth(), maxLines = 2, enabled = !saving, label = { Text("台标（可选）") }, placeholder = { Text("https://…/{name}.png") }, shape = RoundedCornerShape(4.dp))
+                            OutlinedTextField(logo, { logo = it }, Modifier.fillMaxWidth(), maxLines = 2, enabled = !saving, label = { Text("台标（可选）") }, placeholder = { Text("https://…/{name}.png") }, shape = RoundedCornerShape(12.dp))
                         }
                     }
                 }

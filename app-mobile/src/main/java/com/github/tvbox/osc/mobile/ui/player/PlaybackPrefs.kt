@@ -1,0 +1,136 @@
+package com.github.tvbox.osc.mobile.ui.player
+
+import com.github.tvbox.osc.util.HawkConfig
+import com.orhanobut.hawk.Hawk
+
+/**
+ * 设置 → 播放设置 的全部开关。渲染方式、内核、比例沿用 core 的 HawkConfig 键（直播/点播共用），
+ * 其余是移动端自己的键。播放器每次起播读取，改完下次起播生效。
+ */
+object PlaybackPrefs {
+
+    private const val KEY_AUTO_PIP = "mobile_auto_pip"
+    private const val KEY_PIP_ACTIONS = "mobile_pip_actions"
+    private const val KEY_PIP_HIDE_DANMAKU = "mobile_pip_hide_danmaku"
+    private const val KEY_BG_PLAY = "mobile_bg_play"
+    private const val KEY_AUDIO_FOCUS = "mobile_audio_focus"
+    private const val KEY_NOISY_PAUSE = "mobile_noisy_pause"
+    private const val KEY_AUTO_NEXT = "mobile_auto_next"
+    private const val KEY_RESUME_PROGRESS = "mobile_resume_progress"
+    private const val KEY_REMEMBER_SPEED = "mobile_remember_speed"
+    private const val KEY_AUTO_FULLSCREEN = "mobile_auto_fullscreen"
+    private const val KEY_CELLULAR_HINT = "mobile_cellular_hint"
+    private const val KEY_DOUBLE_TAP = "mobile_double_tap"
+    private const val KEY_SEEK_STEP = "mobile_seek_step"
+    private const val KEY_LONG_PRESS_SPEED = "mobile_long_press_speed"
+    private const val KEY_GESTURE_SEEK = "mobile_gesture_seek"
+    private const val KEY_GESTURE_LEVEL = "mobile_gesture_level"
+
+    /** 0 TextureView，1 SurfaceView（默认） */
+    var render: Int
+        get() = Hawk.get(HawkConfig.PLAY_RENDER, 1)
+        set(value) { Hawk.put(HawkConfig.PLAY_RENDER, value) }
+
+    /** 1 IJK，2 EXO */
+    var engine: Int
+        get() = Hawk.get(HawkConfig.PLAY_TYPE, 2)
+        set(value) { Hawk.put(HawkConfig.PLAY_TYPE, value) }
+
+    var ijkCodec: String
+        get() = Hawk.get(HawkConfig.IJK_CODEC, "硬解码")
+        set(value) { Hawk.put(HawkConfig.IJK_CODEC, value) }
+
+    /** VideoView.SCREEN_SCALE_* */
+    var scale: Int
+        get() = Hawk.get(HawkConfig.PLAY_SCALE, 0)
+        set(value) { Hawk.put(HawkConfig.PLAY_SCALE, value) }
+
+    var ffmpegAudio: Boolean
+        get() = Hawk.get(HawkConfig.EXO_FFMPEG_AUDIO, false)
+        set(value) { Hawk.put(HawkConfig.EXO_FFMPEG_AUDIO, value) }
+
+    /** 0 标准，1 快速起播，2 流畅优先 */
+    var bufferMode: Int
+        get() = Hawk.get(HawkConfig.EXO_BUFFER_MODE, 0)
+        set(value) { Hawk.put(HawkConfig.EXO_BUFFER_MODE, value) }
+
+    var autoPip: Boolean
+        get() = Hawk.get(KEY_AUTO_PIP, false)
+        set(value) { Hawk.put(KEY_AUTO_PIP, value) }
+
+    var pipActions: Boolean
+        get() = Hawk.get(KEY_PIP_ACTIONS, true)
+        set(value) { Hawk.put(KEY_PIP_ACTIONS, value) }
+
+    var pipHideDanmaku: Boolean
+        get() = Hawk.get(KEY_PIP_HIDE_DANMAKU, true)
+        set(value) { Hawk.put(KEY_PIP_HIDE_DANMAKU, value) }
+
+    /** 与播放器「更多设置 → 后台播放」是同一个开关 */
+    var backgroundPlay: Boolean
+        get() = Hawk.get(KEY_BG_PLAY, false)
+        set(value) { Hawk.put(KEY_BG_PLAY, value) }
+
+    var audioFocus: Boolean
+        get() = Hawk.get(KEY_AUDIO_FOCUS, true)
+        set(value) { Hawk.put(KEY_AUDIO_FOCUS, value) }
+
+    var noisyPause: Boolean
+        get() = Hawk.get(KEY_NOISY_PAUSE, true)
+        set(value) { Hawk.put(KEY_NOISY_PAUSE, value) }
+
+    var autoNext: Boolean
+        get() = Hawk.get(KEY_AUTO_NEXT, true)
+        set(value) { Hawk.put(KEY_AUTO_NEXT, value) }
+
+    var resumeProgress: Boolean
+        get() = Hawk.get(KEY_RESUME_PROGRESS, true)
+        set(value) { Hawk.put(KEY_RESUME_PROGRESS, value) }
+
+    var rememberSpeed: Boolean
+        get() = Hawk.get(KEY_REMEMBER_SPEED, true)
+        set(value) { Hawk.put(KEY_REMEMBER_SPEED, value) }
+
+    var autoFullscreen: Boolean
+        get() = Hawk.get(KEY_AUTO_FULLSCREEN, false)
+        set(value) { Hawk.put(KEY_AUTO_FULLSCREEN, value) }
+
+    var cellularHint: Boolean
+        get() = Hawk.get(KEY_CELLULAR_HINT, true)
+        set(value) { Hawk.put(KEY_CELLULAR_HINT, value) }
+
+    /** 0 播放/暂停，1 左右两侧快退快进、中间播放/暂停 */
+    var doubleTap: Int
+        get() = Hawk.get(KEY_DOUBLE_TAP, 0)
+        set(value) { Hawk.put(KEY_DOUBLE_TAP, value) }
+
+    /** 快进快退步长，秒 */
+    var seekStep: Int
+        get() = Hawk.get(KEY_SEEK_STEP, 10)
+        set(value) { Hawk.put(KEY_SEEK_STEP, value) }
+
+    var longPressSpeed: Float
+        get() = Hawk.get(KEY_LONG_PRESS_SPEED, 3f)
+        set(value) { Hawk.put(KEY_LONG_PRESS_SPEED, value) }
+
+    var gestureSeek: Boolean
+        get() = Hawk.get(KEY_GESTURE_SEEK, true)
+        set(value) { Hawk.put(KEY_GESTURE_SEEK, value) }
+
+    var gestureLevel: Boolean
+        get() = Hawk.get(KEY_GESTURE_LEVEL, true)
+        set(value) { Hawk.put(KEY_GESTURE_LEVEL, value) }
+
+    fun reset() {
+        listOf(
+            HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
+            KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,
+            KEY_NOISY_PAUSE, KEY_AUTO_NEXT, KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
+            KEY_AUTO_FULLSCREEN, KEY_CELLULAR_HINT, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
+            KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
+        ).forEach { Hawk.delete(it) }
+        render = 1
+        engine = 2
+        ijkCodec = "硬解码"
+    }
+}

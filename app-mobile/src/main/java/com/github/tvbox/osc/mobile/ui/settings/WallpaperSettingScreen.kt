@@ -3,7 +3,6 @@ package com.github.tvbox.osc.mobile.ui.settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,17 +16,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -36,16 +31,13 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.ImageNotSupported
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,7 +71,7 @@ import kotlinx.coroutines.launch
 /**
  * 壁纸设置页（一比一移植 PeekPro WallpaperSettingView）：
  * 启用开关 / 壁纸库入口 / 历史壁纸 / 类型选择（本地·网络·渐变）/ 效果调整 / 文字颜色模式。
- * 本页无壁纸背景，固定主题色（PeekPro 同款约束）。
+ * 本页无壁纸背景，固定主题色（PeekPro 同款约束）；组件来自 SettingsKit。
  */
 @Composable
 fun WallpaperSettingScreen(
@@ -104,471 +96,268 @@ fun WallpaperSettingScreen(
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(scheme.background)
-            .statusBarsPadding(),
-    ) {
-        // 顶栏：返回 + 标题 + 重置
-        Row(
-            Modifier.fillMaxWidth().height(56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = scheme.onSurface)
-            }
-            Spacer(Modifier.width(4.dp))
-            Text("壁纸设置", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
+    SettingsPage(
+        title = "壁纸背景",
+        onBack = onBack,
+        actions = {
+            SettingsTopAction("重置", onClick = {
                 WallpaperStore.resetToDefault()
                 Toast.makeText(context, "已重置为默认设置", Toast.LENGTH_SHORT).show()
-            }) { Text("重置", color = scheme.primary) }
-            Spacer(Modifier.width(8.dp))
+            })
+        },
+    ) {
+        SettingsGroup(footer = "开启后首页、设置和各配置页铺上壁纸；本页固定使用主题底色，方便调整。") {
+            SettingsSwitchRow(
+                title = "启用壁纸背景",
+                icon = Icons.Rounded.Wallpaper,
+                iconColor = SettingsTint.Indigo,
+                checked = state.enabled,
+                onCheckedChange = { WallpaperStore.setEnabled(it) },
+            )
+            SettingsRow(
+                title = "壁纸库",
+                icon = Icons.Rounded.PhotoLibrary,
+                iconColor = SettingsTint.Pink,
+                subtitle = "精选、AI 绘画、电脑壁纸等在线壁纸，点一下设为背景",
+                onClick = onOpenLibrary,
+                divider = false,
+            )
         }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp)
-                .navigationBarsPadding(),
-        ) {
-            // 启用开关
-            SettingSectionCard {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(scheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Wallpaper, null, tint = scheme.primary, modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("启用壁纸背景", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                        Spacer(Modifier.height(2.dp))
-                        Text("为主要页面添加壁纸背景", fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                    }
-                    Switch(checked = state.enabled, onCheckedChange = { WallpaperStore.setEnabled(it) })
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-
-            // 壁纸库入口
-            SettingSectionCard {
+        if (state.history.isNotEmpty()) {
+            SettingsGroup(
+                "历史壁纸",
+                action = "清空",
+                onAction = { showClearHistory = true },
+                footer = "点击切换，长按删除",
+            ) {
                 Row(
                     Modifier
-                        .clickable(onClick = onOpenLibrary)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(scheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Wallpaper, null, tint = scheme.primary, modifier = Modifier.size(24.dp))
-                    }
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("壁纸库", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "精选、AI 绘画、电脑壁纸等在线壁纸，点击即可设为背景",
-                            fontSize = 12.sp,
-                            color = scheme.onSurfaceVariant,
+                    state.history.forEach { item ->
+                        HistoryThumb(
+                            item = item,
+                            isCurrent = isCurrentWallpaper(state, item),
+                            onTap = {
+                                WallpaperStore.switchToHistoryItem(item)
+                                Toast.makeText(context, "已切换壁纸", Toast.LENGTH_SHORT).show()
+                            },
+                            onLongPress = { deleteTarget = item },
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+        }
 
-            // 历史壁纸
-            if (state.history.isNotEmpty()) {
-                SettingSectionCard {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("历史壁纸", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { showClearHistory = true }) { Text("清空") }
+        if (state.enabled) {
+            SettingsGroup("壁纸来源") {
+                SettingsBlock(divider = false) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WallpaperType.entries.forEach { type ->
+                            TypeChip(
+                                type = type,
+                                selected = state.type == type,
+                                modifier = Modifier.weight(1f),
+                                onClick = { WallpaperStore.setType(type) },
+                            )
                         }
-                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+            }
+
+            when (state.type) {
+                WallpaperType.LOCAL -> SettingsGroup("本地图片") {
+                    if (state.localPath.isNotEmpty()) {
+                        CurrentImageRow(
+                            model = File(state.localPath).takeIf { it.exists() },
+                            title = state.localPath.substringAfterLast('/'),
+                            subtitle = "本地文件",
+                            onClear = { WallpaperStore.resetLocalPath() },
+                        )
+                    }
+                    SettingsBlock(divider = false) {
+                        SettingsSecondaryButton(
+                            text = if (state.localPath.isEmpty()) "选择图片" else "更换图片",
+                            icon = Icons.Rounded.AddPhotoAlternate,
+                            onClick = { pickImage.launch("image/*") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                WallpaperType.NETWORK -> SettingsGroup("网络图片") {
+                    if (state.cachedNetworkPath.isNotEmpty() && File(state.cachedNetworkPath).exists()) {
+                        CurrentImageRow(
+                            model = File(state.cachedNetworkPath),
+                            title = "已缓存",
+                            subtitle = state.networkUrl,
+                            onClear = {
+                                urlInput = ""
+                                WallpaperStore.resetNetworkUrl()
+                            },
+                        )
+                    }
+                    SettingsBlock(title = "图片地址") {
+                        SettingsTextField(
+                            value = urlInput,
+                            onValueChange = { urlInput = it },
+                            placeholder = "输入图片 URL",
+                            leadingIcon = { Icon(Icons.Rounded.Link, null, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = {
+                                if (state.isDownloading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    IconButton(onClick = {
+                                        val url = urlInput.trim()
+                                        if (url.isNotEmpty()) {
+                                            scope.launch {
+                                                WallpaperStore.setNetworkUrl(context, url)
+                                                Toast.makeText(context, "已设置壁纸", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.Check, "应用", modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    SettingsBlock(title = "预设壁纸", divider = false) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            state.history.forEach { item ->
-                                HistoryThumb(
-                                    item = item,
-                                    isCurrent = isCurrentWallpaper(state, item),
-                                    onTap = {
-                                        WallpaperStore.switchToHistoryItem(item)
-                                        Toast.makeText(context, "已切换壁纸", Toast.LENGTH_SHORT).show()
+                            WallpaperPresets.networkWallpapers.forEach { preset ->
+                                SettingsChip(
+                                    label = preset.name,
+                                    selected = state.networkUrl == preset.url,
+                                    onClick = {
+                                        scope.launch {
+                                            WallpaperStore.setNetworkUrl(context, preset.url, preset.name)
+                                            urlInput = preset.url
+                                            Toast.makeText(context, "已选择: ${preset.name}", Toast.LENGTH_SHORT).show()
+                                        }
                                     },
-                                    onLongPress = { deleteTarget = item },
                                 )
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+
+                WallpaperType.GRADIENT -> SettingsGroup("渐变色") {
+                    SettingsBlock(title = "渐变方向") {
+                        SettingsChoices(
+                            options = GradientDirection.entries.map { it to it.label },
+                            selected = state.gradientDirection,
+                            onSelect = { WallpaperStore.setGradientDirection(it) },
+                            columns = 2,
+                        )
+                    }
+                    SettingsBlock(title = "预设渐变", divider = false) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WallpaperPresets.gradients.forEach { preset ->
+                                val selected = state.gradientColors == preset.colors
+                                Box(
+                                    Modifier
+                                        .width(80.dp)
+                                        .height(60.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                0f to preset.colors[0],
+                                                0.5f to preset.colors[1],
+                                                1f to preset.colors[2],
+                                            ),
+                                        )
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .clickable {
+                                            WallpaperStore.setGradientColors(preset.colors)
+                                            Toast.makeText(context, "已选择: ${preset.name}", Toast.LENGTH_SHORT).show()
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        preset.name,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            if (state.enabled) {
-                // 壁纸类型
-                SettingSectionCard {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("壁纸类型", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                        Spacer(Modifier.height(12.dp))
-                        Row {
-                            WallpaperType.entries.forEachIndexed { index, type ->
-                                if (index > 0) Spacer(Modifier.width(8.dp))
-                                TypeChip(
-                                    type = type,
-                                    selected = state.type == type,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { WallpaperStore.setType(type) },
-                                )
-                            }
-                        }
-                    }
+            SettingsGroup("效果") {
+                SettingsBlock {
+                    SettingsSlider(
+                        title = "壁纸不透明度",
+                        valueLabel = "${(state.opacity * 100).toInt()}%",
+                        value = state.opacity,
+                        range = 0.1f..1.0f,
+                        steps = 8,
+                        onValueChange = { WallpaperStore.setOpacity(it) },
+                    )
+                    SettingsSlider(
+                        title = "模糊程度",
+                        valueLabel = state.blur.toInt().toString(),
+                        value = state.blur,
+                        range = 0f..30f,
+                        steps = 29,
+                        onValueChange = { WallpaperStore.setBlur(it) },
+                    )
+                    SettingsSlider(
+                        title = "深色遮罩",
+                        valueLabel = "${(state.darkOverlay * 100).toInt()}%",
+                        value = state.darkOverlay,
+                        range = 0f..0.8f,
+                        steps = 7,
+                        onValueChange = { WallpaperStore.setDarkOverlay(it) },
+                    )
                 }
-                Spacer(Modifier.height(16.dp))
-
-                when (state.type) {
-                    WallpaperType.LOCAL -> {
-                        SettingSectionCard {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("本地图片", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                                Spacer(Modifier.height(12.dp))
-                                if (state.localPath.isNotEmpty()) {
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(scheme.surfaceContainerHighest)
-                                            .padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Box(
-                                            Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(4.dp)),
-                                        ) {
-                                            if (File(state.localPath).exists()) {
-                                                AsyncImage(
-                                                    model = File(state.localPath),
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
-                                            } else {
-                                                Icon(
-                                                    Icons.Rounded.ImageNotSupported, null,
-                                                    tint = scheme.onSurfaceVariant,
-                                                    modifier = Modifier.align(Alignment.Center),
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            state.localPath.substringAfterLast('/'),
-                                            fontSize = 12.sp,
-                                            color = scheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(onClick = { WallpaperStore.resetLocalPath() }) {
-                                            Icon(Icons.Rounded.Close, "清除", modifier = Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    Spacer(Modifier.height(12.dp))
-                                }
-                                OutlinedButton(
-                                    onClick = { pickImage.launch("image/*") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(Icons.Rounded.AddPhotoAlternate, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (state.localPath.isEmpty()) "选择图片" else "更换图片")
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                    }
-
-                    WallpaperType.NETWORK -> {
-                        SettingSectionCard {
-                            Column(Modifier.padding(16.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("网络图片", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                                    Spacer(Modifier.weight(1f))
-                                    if (state.isDownloading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = scheme.primary,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                if (state.cachedNetworkPath.isNotEmpty() && File(state.cachedNetworkPath).exists()) {
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(scheme.surfaceContainerHighest)
-                                            .padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        AsyncImage(
-                                            model = File(state.cachedNetworkPath),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(4.dp)),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text("已缓存", fontSize = 12.sp, color = scheme.onSurface)
-                                            Text(
-                                                state.networkUrl,
-                                                fontSize = 12.sp,
-                                                color = scheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        IconButton(onClick = { urlInput = ""; WallpaperStore.resetNetworkUrl() }) {
-                                            Icon(Icons.Rounded.Close, "清除", modifier = Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    Spacer(Modifier.height(12.dp))
-                                }
-                                OutlinedTextField(
-                                    value = urlInput,
-                                    onValueChange = { urlInput = it },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    placeholder = { Text("输入图片URL", fontSize = 13.sp) },
-                                    prefix = { Icon(Icons.Rounded.Link, null, modifier = Modifier.size(18.dp)) },
-                                    suffix = {
-                                        IconButton(onClick = {
-                                            val url = urlInput.trim()
-                                            if (url.isNotEmpty()) {
-                                                scope.launch {
-                                                    WallpaperStore.setNetworkUrl(context, url)
-                                                    Toast.makeText(context, "已设置壁纸", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }) {
-                                            Icon(Icons.Rounded.Check, null, modifier = Modifier.size(20.dp))
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(color = scheme.onSurface),
-                                )
-                                Spacer(Modifier.height(16.dp))
-                                Text("预设壁纸", fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                                Spacer(Modifier.height(8.dp))
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    WallpaperPresets.networkWallpapers.forEach { preset ->
-                                        val selected = state.networkUrl == preset.url
-                                        Row(
-                                            Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    if (selected) scheme.primaryContainer
-                                                    else scheme.surfaceContainerHighest,
-                                                )
-                                                .clickable {
-                                                    scope.launch {
-                                                        WallpaperStore.setNetworkUrl(context, preset.url, preset.name)
-                                                        urlInput = preset.url
-                                                        Toast.makeText(context, "已选择: ${preset.name}", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            if (selected) {
-                                                Icon(
-                                                    Icons.Rounded.Check, null,
-                                                    tint = scheme.primary,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                            }
-                                            Text(preset.name, fontSize = 13.sp, color = scheme.onSurface)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                    }
-
-                    WallpaperType.GRADIENT -> {
-                        SettingSectionCard {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("渐变色", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                                Spacer(Modifier.height(12.dp))
-                                Text("渐变方向", fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                                Spacer(Modifier.height(8.dp))
-                                Row(
-                                    Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    GradientDirection.entries.forEach { direction ->
-                                        val selected = state.gradientDirection == direction
-                                        Row(
-                                            Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    if (selected) scheme.secondaryContainer
-                                                    else scheme.surfaceContainerHighest,
-                                                )
-                                                .clickable { WallpaperStore.setGradientDirection(direction) }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        ) {
-                                            Text(
-                                                direction.label,
-                                                fontSize = 13.sp,
-                                                color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(16.dp))
-                                Text("预设渐变", fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                                Spacer(Modifier.height(8.dp))
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    WallpaperPresets.gradients.forEach { preset ->
-                                        val selected = state.gradientColors == preset.colors
-                                        Box(
-                                            Modifier
-                                                .width(80.dp)
-                                                .height(60.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(
-                                                    Brush.linearGradient(
-                                                        0f to preset.colors[0],
-                                                        0.5f to preset.colors[1],
-                                                        1f to preset.colors[2],
-                                                    ),
-                                                )
-                                                .then(
-                                                    if (selected) {
-                                                        Modifier.border(3.dp, Color.White, RoundedCornerShape(12.dp))
-                                                    } else Modifier,
-                                                )
-                                                .clickable {
-                                                    WallpaperStore.setGradientColors(preset.colors)
-                                                    Toast.makeText(context, "已选择: ${preset.name}", Toast.LENGTH_SHORT).show()
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                preset.name,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color.White,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                    }
-                }
-
-                // 效果调整
-                SettingSectionCard {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("效果调整", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-                        Spacer(Modifier.height(16.dp))
-                        SliderRow(
-                            title = "壁纸不透明度",
-                            value = state.opacity,
-                            range = 0.1f..1.0f,
-                            steps = 8,
-                            label = "${(state.opacity * 100).toInt()}%",
-                            onChange = { WallpaperStore.setOpacity(it) },
+                SettingsBlock(
+                    title = "文字颜色",
+                    hint = if (state.textMode == 0) "适合深色壁纸，文字和图标显示为白色" else "适合浅色壁纸，文字和图标显示为黑色",
+                    divider = false,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextModeChip(
+                            label = "浅色文字",
+                            avatarBg = Color.Black.copy(alpha = 0.87f),
+                            avatarFg = Color.White,
+                            selected = state.textMode == 0,
+                            onClick = { WallpaperStore.setTextMode(0) },
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.height(16.dp))
-                        SliderRow(
-                            title = "模糊程度",
-                            value = state.blur,
-                            range = 0f..30f,
-                            steps = 29,
-                            label = state.blur.toInt().toString(),
-                            onChange = { WallpaperStore.setBlur(it) },
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        SliderRow(
-                            title = "深色遮罩",
-                            value = state.darkOverlay,
-                            range = 0f..0.8f,
-                            steps = 7,
-                            label = "${(state.darkOverlay * 100).toInt()}%",
-                            onChange = { WallpaperStore.setDarkOverlay(it) },
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        androidx.compose.material3.HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
-                        Spacer(Modifier.height(12.dp))
-                        Text("文字颜色模式", fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextModeChip(
-                                label = "浅色文字",
-                                avatarBg = Color.Black.copy(alpha = 0.87f),
-                                avatarFg = Color.White,
-                                selected = state.textMode == 0,
-                                onClick = { WallpaperStore.setTextMode(0) },
-                            )
-                            TextModeChip(
-                                label = "深色文字",
-                                avatarBg = Color(0xFFE0E0E0),
-                                avatarFg = Color.Black.copy(alpha = 0.87f),
-                                selected = state.textMode == 1,
-                                onClick = { WallpaperStore.setTextMode(1) },
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            if (state.textMode == 0) "适合深色壁纸，文字和图标显示为白色"
-                            else "适合浅色壁纸，文字和图标显示为黑色",
-                            fontSize = 12.sp,
-                            color = scheme.onSurfaceVariant,
+                        TextModeChip(
+                            label = "深色文字",
+                            avatarBg = Color(0xFFE0E0E0),
+                            avatarFg = Color.Black.copy(alpha = 0.87f),
+                            selected = state.textMode == 1,
+                            onClick = { WallpaperStore.setTextMode(1) },
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -712,7 +501,47 @@ private fun HistoryThumb(
     }
 }
 
-/** 长按+点按手势 */
+/** 当前图片：缩略图 + 名称 + 清除 */
+@Composable
+private fun CurrentImageRow(model: File?, title: String, subtitle: String, onClear: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(scheme.onSurface.copy(alpha = 0.06f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (model != null) {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Rounded.ImageNotSupported, null, tint = scheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 12.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onClear) {
+                Icon(Icons.Rounded.Close, "清除", modifier = Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+            }
+        }
+        SettingsDivider()
+    }
+}
 
 @Composable
 private fun TypeChip(
@@ -722,68 +551,29 @@ private fun TypeChip(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val accent = settingsAccent()
     val icon = when (type) {
         WallpaperType.LOCAL -> Icons.Rounded.Folder
         WallpaperType.NETWORK -> Icons.Rounded.Cloud
         WallpaperType.GRADIENT -> Icons.Rounded.Gradient
     }
+    val shape = RoundedCornerShape(12.dp)
     Column(
         modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest)
-            .then(
-                if (selected) Modifier.border(2.dp, scheme.primary, RoundedCornerShape(12.dp))
-                else Modifier,
-            )
+            .clip(shape)
+            .background(if (selected) accent.copy(alpha = 0.14f) else settingsIdleFill())
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else settingsBorder(), shape)
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            icon,
-            null,
-            tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
+        Icon(icon, null, tint = if (selected) accent else scheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(4.dp))
         Text(
             type.label,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun SliderRow(
-    title: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    label: String,
-    onChange: (Float) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 14.sp, color = scheme.onSurface, modifier = Modifier.weight(1f))
-            Text(
-                label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(scheme.primaryContainer.copy(alpha = 0.7f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            steps = steps,
+            color = if (selected) accent else scheme.onSurfaceVariant,
         )
     }
 }
@@ -795,43 +585,22 @@ private fun TextModeChip(
     avatarFg: Color,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainerHighest)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(16.dp)
-                .background(avatarBg, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("A", color = avatarFg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.width(6.dp))
-        Text(
-            label,
-            fontSize = 13.sp,
-            color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
-    }
-}
-
-/** 区块卡片（surfaceContainer 圆角 12，PeekPro Card elevation 0） */
-@Composable
-private fun SettingSectionCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(scheme.surfaceContainer),
-        content = content,
+    SettingsChip(
+        label = label,
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        leading = {
+            Box(
+                Modifier
+                    .size(16.dp)
+                    .background(avatarBg, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("A", color = avatarFg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        },
     )
 }

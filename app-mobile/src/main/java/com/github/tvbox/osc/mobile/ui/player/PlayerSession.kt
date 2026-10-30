@@ -1,6 +1,11 @@
 package com.github.tvbox.osc.mobile.ui.player
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.net.ConnectivityManager
 import android.os.Handler
 import android.widget.Toast
 import android.os.Looper
@@ -14,6 +19,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import com.github.tvbox.osc.api.DanmakuApi
 import com.github.tvbox.osc.bean.DanmuSearchResult
 import com.github.tvbox.osc.cache.CacheManager
@@ -104,7 +110,7 @@ class PlayerSession(context: Context) {
         private set
     var playState by mutableIntStateOf(VideoView.STATE_IDLE)
         private set
-    var speed by mutableFloatStateOf(Hawk.get<Float>(HawkConfig.PLAY_SPEED, 1f))
+    var speed by mutableFloatStateOf(if (PlaybackPrefs.rememberSpeed) Hawk.get<Float>(HawkConfig.PLAY_SPEED, 1f) else 1f)
         private set
     var scale by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_SCALE, 0))
         private set
@@ -173,7 +179,7 @@ class PlayerSession(context: Context) {
         private set
     var repeat by mutableStateOf(RepeatMode.Order)
         private set
-    var longPressSpeed by mutableFloatStateOf(Hawk.get<Float>("mobile_long_press_speed", 3f))
+    var longPressSpeed by mutableFloatStateOf(PlaybackPrefs.longPressSpeed)
         private set
     var boostActive by mutableStateOf(false)
         private set
@@ -229,6 +235,8 @@ class PlayerSession(context: Context) {
         }
 
         override fun getSavedProgress(url: String): Long {
+            // 设置里关掉「记忆播放进度」：每次从头播，进度照常保存
+            if (!PlaybackPrefs.resumeProgress) return 0L
             val cache = CacheManager.getCache(MD5.string2MD5(url))
             return when (cache) {
                 is Long -> cache
@@ -237,6 +245,22 @@ class PlayerSession(context: Context) {
             }
         }
     }
+
+    /** 耳机拔出 / 蓝牙断开：外放之前先停住 */
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (PlaybackPrefs.noisyPause && videoView.isPlaying) {
+                pause()
+                message = "耳机已断开，已暂停"
+            }
+        }
+    }
+
+    /** 本次起播使用的渲染方式：设置页改了，下次起播才换 */
+    private var activeRender = PlaybackPrefs.render
+
+    /** 当前流量是否计费（移动数据），同一会话只提示一次 */
+    private var meteredHinted = false
 
     init {
         EventBus.getDefault().register(this)
@@ -283,8 +307,11 @@ class PlayerSession(context: Context) {
                         }
                     }
                     VideoView.STATE_ERROR -> message = "播放出错，换条线路或换播放内核试试"
-                    VideoView.STATE_PLAYBACK_COMPLETED ->
-                        if (repeat == RepeatMode.One) videoView.replay(true) else onCompleted?.invoke()
+                    VideoView.STATE_PLAYBACK_COMPLETED -> when {
+                        repeat == RepeatMode.One -> videoView.replay(true)
+                        PlaybackPrefs.autoNext -> onCompleted?.invoke()
+                        else -> message = "播放完毕"
+                    }
                 }
                 // 预置画面：doikki 的 pause 只有真在播时才吃，没吃住就等下一次
                 if (pauseOnPrepared && videoView.isPlaying) finishPrime()
@@ -300,12 +327,30 @@ class PlayerSession(context: Context) {
                 if (alive) main.post(ticker)
             }
         })
+        ContextCompat.registerReceiver(
+            appContext,
+            noisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
+
+    /** 快进快退步长，毫秒（设置 → 播放设置） */
+    val seekStepMs: Long get() = PlaybackPrefs.seekStep * 1000L
+
+    fun skipBack() = skip(-seekStepMs)
+
+    fun skipForward() = skip(seekStepMs)
+
+    /** 换集/换片时 +1（重载、切画质、换内核不算），起播自动全屏按它判断「新的一次起播」 */
+    var playToken by mutableIntStateOf(0)
+        private set
 
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
         val previous = this.request
         this.request = request
+        if (request.autoplay && previous?.title != request.title) playToken++
         pauseOnPrepared = !request.autoplay
         title = request.title
         mediaPoster = request.poster.trim()
@@ -324,6 +369,14 @@ class PlayerSession(context: Context) {
             resumePosition = videoView.currentPosition
         }
         PlayerHelper.updateCfg(videoView)
+        activeRender = PlaybackPrefs.render
+        // 换成 SurfaceView 后左右翻转失效，状态也一起清掉
+        if (!canMirror && mirrored) {
+            mirrored = false
+            applyFlip()
+        }
+        videoView.setEnableAudioFocus(PlaybackPrefs.audioFocus)
+        hintMeteredNetwork(request.url)
         // 本地代理和 spider 的弹幕自动匹配（wexautodanmu → /media）都从
         // App.getVodInfo() 读当前片名/集数，必须在起播前注入（TV 端 DetailActivity 同款）
         runCatching {
@@ -430,6 +483,23 @@ class PlayerSession(context: Context) {
         controller.check(shifted, title, episode, callback)
     }
 
+    /** 移动数据起播提醒：每个播放会话只提示一次，本地/局域网地址不算 */
+    private fun hintMeteredNetwork(url: String) {
+        if (meteredHinted || !PlaybackPrefs.cellularHint) return
+        val lower = url.lowercase()
+        if (!lower.startsWith("http") || lower.contains("://127.0.0.1") || lower.contains("://localhost")) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        if (!cm.isActiveNetworkMetered) return
+        meteredHinted = true
+        Toast.makeText(appContext, "正在使用移动数据播放，注意流量消耗", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 小窗里弹幕挤成一团，按设置收起；字幕保留。显隐归弹幕开关管，这里只动透明度 */
+    fun onPipModeChanged(inPip: Boolean) {
+        val hide = inPip && PlaybackPrefs.pipHideDanmaku
+        danmakuView.alpha = if (hide) 0f else 1f
+    }
+
     /** 预置画面：播起来再压住，停在首帧；seek 一拍确保解码器出过一帧 */
     private fun finishPrime() {
         videoView.pause()
@@ -482,6 +552,21 @@ class PlayerSession(context: Context) {
     fun pause() {
         pauseOnPrepared = false
         if (videoView.isPlaying) videoView.pause()
+    }
+
+    /** 切到后台（且没开后台播放、没进小窗）时暂停，回前台接着播 */
+    private var pausedByBackground = false
+
+    fun onBackground() {
+        if (backgroundPlayback || !videoView.isPlaying) return
+        pausedByBackground = true
+        pause()
+    }
+
+    fun onForeground() {
+        if (!pausedByBackground) return
+        pausedByBackground = false
+        play()
     }
 
     fun toggleBackgroundPlayback() {
@@ -989,6 +1074,7 @@ class PlayerSession(context: Context) {
     fun release() {
         backgroundPlayback = false
         BackgroundPlaybackService.disable(appContext, this)
+        runCatching { appContext.unregisterReceiver(noisyReceiver) }
         ioScope.cancel()
         wsDanmaku?.close()
         wsDanmaku = null
@@ -1116,7 +1202,7 @@ class PlayerSession(context: Context) {
     }
 
     /** 左右翻转靠 scaleX(-1)，SurfaceView 渲染时不生效 */
-    val canMirror: Boolean get() = Hawk.get<Int>(HawkConfig.PLAY_RENDER, 0) == 0
+    val canMirror: Boolean get() = activeRender == 0
 
     private fun applyFlip() {
         videoView.setRotation(if (flipY) 180f else 0f)
@@ -1214,7 +1300,7 @@ class PlayerSession(context: Context) {
 
     fun updateLongPressSpeed(value: Float) {
         longPressSpeed = value
-        Hawk.put("mobile_long_press_speed", value)
+        PlaybackPrefs.longPressSpeed = value
     }
 
     /** 长按临时倍速，松手恢复 */
@@ -1282,7 +1368,7 @@ class PlayerSession(context: Context) {
             outroStopped = true
             videoView.pause()
             message = "已到片尾"
-            onCompleted?.invoke()
+            if (PlaybackPrefs.autoNext) onCompleted?.invoke()
         }
         buffered = videoView.bufferedPercentage
         playing = videoView.isPlaying

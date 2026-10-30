@@ -20,17 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Api
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragIndicator
@@ -80,6 +76,8 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Hub
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.ApiLine
 import com.github.tvbox.osc.mobile.data.ApiStatus
@@ -89,8 +87,6 @@ import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
 import com.github.tvbox.osc.mobile.ui.local.rememberLocalScriptMultiPicker
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
@@ -151,92 +147,37 @@ fun ApiConfigScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(56.dp)
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = scheme.onSurface,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = "接口配置",
-                fontSize = 20.sp,
-                color = scheme.onSurface,
-            )
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { showCustomSourceDialog = true }) {
-                Icon(Icons.Rounded.Link, contentDescription = "添加自定义站源", tint = scheme.onSurface)
-            }
-            IconButton(onClick = pickLocalScripts) {
-                Icon(
-                    Icons.Rounded.FolderOpen,
-                    contentDescription = "批量导入 py/js 站源",
-                    tint = scheme.onSurface,
-                )
-            }
-            IconButton(
-                onClick = {
-                    editing = null
-                    showEdit = true
-                },
-            ) {
-                Icon(
-                    Icons.Rounded.Add,
-                    contentDescription = "新增接口",
-                    tint = scheme.onSurface,
-                )
+        SettingsTopBar(title = "接口配置", onBack = onBack) {
+            SettingsTopIcon(Icons.Rounded.Link, "添加自定义站源") { showCustomSourceDialog = true }
+            SettingsTopIcon(Icons.Rounded.FolderOpen, "批量导入 py/js 站源", pickLocalScripts)
+            SettingsTopIcon(Icons.Rounded.Add, "新增接口") {
+                editing = null
+                showEdit = true
             }
         }
 
         if (lines.isEmpty()) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 60.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    Icons.Outlined.Api,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(64.dp),
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "暂无接口配置",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = scheme.onSurface,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "点击右上角 + 号添加接口",
-                    fontSize = 14.sp,
-                    color = scheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "支持 T4 接口链接",
-                    fontSize = 12.sp,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
+            SettingsEmpty(
+                icon = Icons.Outlined.Api,
+                title = "暂无接口配置",
+                detail = "支持 T4 接口链接、Node.js 接口和本地 py/js 站源",
+                action = "添加接口",
+                onAction = {
+                    editing = null
+                    showEdit = true
+                },
+                modifier = Modifier.padding(top = 60.dp),
+            )
         } else {
             Column(
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
+                SettingsIntro("点一下切换为当前接口，按住右侧手柄拖动排序，更多操作在 ⋮ 菜单里。")
+                Spacer(Modifier.height(12.dp))
                 lines.forEachIndexed { index, line ->
                     val current = line.url == activeUrl
                     ApiConfigCard(
@@ -282,9 +223,9 @@ fun ApiConfigScreen(
                             Icon(
                                 Icons.Rounded.DragIndicator,
                                 contentDescription = "拖动排序",
-                                tint = scheme.outline,
+                                tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(22.dp)
                                     .pointerInput(line.raw) {
                                         detectDragGestures(
                                             onDragStart = {
@@ -410,6 +351,8 @@ fun ApiConfigScreen(
                 1440 to "1 天",
             )
         }
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         val sheetColor = if (scheme.background.luminance() < 0.5f) scheme.surface else Color.White
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val maxSheetHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.5f) - 64.dp
@@ -440,41 +383,13 @@ fun ApiConfigScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp),
                 ) {
-                    options.chunked(4).forEach { row ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            row.forEach { (minutes, label) ->
-                                val active = pending == minutes
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) scheme.primary else Color.Transparent)
-                                        .border(
-                                            1.dp,
-                                            if (active) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f),
-                                            RoundedCornerShape(10.dp),
-                                        )
-                                        .clickable { pending = minutes },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        label,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                                        color = if (active) scheme.onPrimary else scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
+                    SettingsChoices(
+                        options = options,
+                        selected = pending,
+                        onSelect = { pending = it },
+                        columns = 4,
+                    )
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         nodeCacheHint(pending),
                         fontSize = 12.sp,
@@ -499,21 +414,23 @@ fun ApiConfigScreen(
                         Text("清空缓存", fontSize = 13.sp, color = scheme.error)
                     }
                     Spacer(Modifier.weight(1f))
-                    Button(
+                    SettingsPrimaryButton(
+                        text = "完成",
                         onClick = {
                             NodeJsApiStore.setCacheDurationMinutes(line.url, pending)
                             cacheSettings = null
                             Toast.makeText(context, "Node.js 缓存设置已保存", Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.height(42.dp).width(104.dp),
-                    ) {
-                        Text("完成", fontSize = 14.sp)
-                    }
+                        modifier = Modifier.width(120.dp),
+                    )
                 }
             }
         }
+        }
     }
     clearingCache?.let { line ->
+        BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { clearingCache = null },
             title = { Text("清空 Node.js 缓存？") },
@@ -528,6 +445,7 @@ fun ApiConfigScreen(
             }) { Text("清空", color = scheme.error) } },
             dismissButton = { TextButton(onClick = { clearingCache = null }) { Text("取消") } },
         )
+        }
     }
     if (status is ApiStatus.Loading) {
         val loading = status as ApiStatus.Loading
@@ -600,122 +518,94 @@ private fun ApiConfigCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
-        color = scheme.surfaceContainer,
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = 1.dp,
+    val aggregate = LocalScriptSourceStore.isAggregate(line.url)
+    SettingsSurface(
+        selected = current,
+        onClick = onSelect,
+        modifier = modifier.padding(bottom = 10.dp),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onSelect)
-                .padding(16.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(if (current) scheme.primary else scheme.surfaceVariant)
-                    .border(
-                        width = 2.dp,
-                        color = if (current) scheme.primary else scheme.outline,
-                        shape = CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (current) {
-                    Icon(
-                        Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = scheme.onPrimary,
-                        modifier = Modifier.size(16.dp),
+            SettingsIconTile(
+                icon = when {
+                    aggregate -> Icons.Rounded.Code
+                    line.isNode -> Icons.Rounded.Hub
+                    else -> Icons.Rounded.Link
+                },
+                color = when {
+                    aggregate -> SettingsTint.Purple
+                    line.isNode -> SettingsTint.Green
+                    else -> SettingsTint.Blue
+                },
+                size = 38.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = line.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.padding(4.dp)) { dragHandle() }
-            Spacer(Modifier.width(16.dp))
-            Row(
-                Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = line.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (current) scheme.primary else scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (current) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(scheme.primaryContainer)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "当前使用",
-                            fontSize = 12.sp,
-                            color = scheme.onPrimaryContainer,
-                        )
+                    if (current) {
+                        Spacer(Modifier.width(8.dp))
+                        SettingsBadge("当前使用")
                     }
                 }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = when {
+                        aggregate -> "本地 py/js 与自定义站源"
+                        line.isNode -> "Node.js 接口 · " + line.url
+                        else -> line.url
+                    },
+                    fontSize = 12.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
             }
+            Box(Modifier.padding(horizontal = 4.dp)) { dragHandle() }
             Box {
                 IconButton(onClick = { menu = true }) {
-                    Icon(
-                        Icons.Rounded.MoreVert,
-                        contentDescription = "更多操作",
-                        tint = scheme.onSurfaceVariant,
-                    )
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = scheme.onSurfaceVariant)
                 }
-                DropdownMenu(
-                    expanded = menu,
-                    onDismissRequest = { menu = false },
-                    containerColor = scheme.surfaceContainerHigh,
-                ) {
-                    if (line.isNode) DropdownMenuItem(
-                        text = { Text("Node.js 缓存设置", color = scheme.onSurface) },
-                        leadingIcon = { Icon(Icons.Rounded.Cached, null, tint = scheme.onSurfaceVariant) },
-                        onClick = { menu = false; onNodeCacheSettings() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("编辑", color = scheme.onSurface) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = scheme.onSurfaceVariant)
-                        },
-                        onClick = {
-                            menu = false
-                            onEdit()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("复制链接", color = scheme.onSurface) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = scheme.onSurfaceVariant)
-                        },
-                        onClick = {
-                            menu = false
-                            onCopy()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("删除", color = Color(0xFFE5534B)) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = Color(0xFFE5534B))
-                        },
-                        onClick = {
-                            menu = false
-                            onDelete()
-                        },
-                    )
+                BaseThemeOverlay {
+                    val scheme = MaterialTheme.colorScheme
+                    DropdownMenu(
+                        expanded = menu,
+                        onDismissRequest = { menu = false },
+                        containerColor = scheme.surfaceContainerHigh,
+                    ) {
+                        if (line.isNode) DropdownMenuItem(
+                            text = { Text("Node.js 缓存设置", color = scheme.onSurface) },
+                            leadingIcon = { Icon(Icons.Rounded.Cached, null, tint = scheme.onSurfaceVariant) },
+                            onClick = { menu = false; onNodeCacheSettings() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("编辑", color = scheme.onSurface) },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = scheme.onSurfaceVariant) },
+                            onClick = { menu = false; onEdit() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("复制链接", color = scheme.onSurface) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = scheme.onSurfaceVariant) },
+                            onClick = { menu = false; onCopy() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除", color = scheme.error) },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = scheme.error) },
+                            onClick = { menu = false; onDelete() },
+                        )
+                    }
                 }
             }
         }
@@ -902,17 +792,18 @@ private fun CustomSourceRow(
         ) {
             Box(
                 Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.primary.copy(alpha = 0.12f)),
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        when (badge) {
+                            "PY" -> SettingsTint.Blue
+                            "JS" -> SettingsTint.Amber
+                            else -> SettingsTint.Teal
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    badge,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.primary,
-                )
+                Text(badge, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -1269,7 +1160,7 @@ private fun SourceTypeSelector(selected: Int, onSelect: (Int) -> Unit) {
                     Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) scheme.primary else scheme.surfaceVariant.copy(alpha = 0.4f))
+                        .background(if (active) scheme.primary else scheme.onSurface.copy(alpha = 0.05f))
                         .border(
                             1.dp,
                             if (active) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f),

@@ -1,0 +1,400 @@
+package com.github.tvbox.osc.mobile.ui.settings
+
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.github.tvbox.osc.mobile.ui.player.PipController
+import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
+import com.github.tvbox.osc.util.PlayerHelper
+
+/** 设置页入口副标题：渲染 · 内核 · 自动画中画 */
+fun playbackSubtitle(): String = buildList {
+    add(PlayerHelper.getRenderName(PlaybackPrefs.render))
+    add(if (PlaybackPrefs.engine == 1) "IJK" else "EXO")
+    if (PlaybackPrefs.autoPip) add("自动画中画")
+    if (PlaybackPrefs.backgroundPlay) add("后台播放")
+}.joinToString(" · ")
+
+/** 持久化开关：写 Hawk 的同时驱动界面重组 */
+private class Pref<T>(initial: T, private val write: (T) -> Unit) {
+    var value by mutableStateOf(initial)
+        private set
+
+    fun set(next: T) {
+        value = next
+        write(next)
+    }
+}
+
+private data class Choice<T>(val value: T, val label: String)
+
+private val BufferChoices = listOf(
+    Choice(0, "标准"),
+    Choice(1, "快速起播"),
+    Choice(2, "流畅优先"),
+)
+private val BufferHints = listOf(
+    "Exo 默认参数，适合大多数线路",
+    "攒够 1 秒就开播，切集更快；网络差时更容易卡",
+    "预读最多 3 分钟，起播稍慢，弱网和高码率更稳",
+)
+private val ScaleChoices = (0..5).map { Choice(it, PlayerHelper.getScaleName(it)) }
+private val SeekChoices = listOf(5, 10, 15, 30).map { Choice(it, "${it}秒") }
+private val LongPressChoices = listOf(2f, 3f, 4f).map { Choice(it, "${it.toInt()}.0x") }
+
+/**
+ * 设置 → 播放设置：渲染与解码 / 画中画 / 后台与音频 / 播放行为 / 手势。
+ * 点播、直播共用；改动在下次起播时生效（手势、画中画开关即时生效）。
+ */
+@Composable
+fun PlaybackSettingScreen(onBack: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var resetKey by remember { mutableIntStateOf(0) }
+    var showReset by remember { mutableStateOf(false) }
+
+    val render = remember(resetKey) { Pref(PlaybackPrefs.render) { PlaybackPrefs.render = it } }
+    val engine = remember(resetKey) { Pref(PlaybackPrefs.engine) { PlaybackPrefs.engine = it } }
+    val ijkCodec = remember(resetKey) { Pref(PlaybackPrefs.ijkCodec) { PlaybackPrefs.ijkCodec = it } }
+    val ffmpeg = remember(resetKey) { Pref(PlaybackPrefs.ffmpegAudio) { PlaybackPrefs.ffmpegAudio = it } }
+    val buffer = remember(resetKey) { Pref(PlaybackPrefs.bufferMode) { PlaybackPrefs.bufferMode = it } }
+    val scale = remember(resetKey) { Pref(PlaybackPrefs.scale) { PlaybackPrefs.scale = it } }
+    val autoPip = remember(resetKey) {
+        Pref(PlaybackPrefs.autoPip) {
+            PlaybackPrefs.autoPip = it
+            PipController.refresh()
+        }
+    }
+    val pipActions = remember(resetKey) {
+        Pref(PlaybackPrefs.pipActions) {
+            PlaybackPrefs.pipActions = it
+            PipController.refresh()
+        }
+    }
+    val pipHideDanmaku = remember(resetKey) { Pref(PlaybackPrefs.pipHideDanmaku) { PlaybackPrefs.pipHideDanmaku = it } }
+    val bgPlay = remember(resetKey) { Pref(PlaybackPrefs.backgroundPlay) { PlaybackPrefs.backgroundPlay = it } }
+    val audioFocus = remember(resetKey) { Pref(PlaybackPrefs.audioFocus) { PlaybackPrefs.audioFocus = it } }
+    val noisyPause = remember(resetKey) { Pref(PlaybackPrefs.noisyPause) { PlaybackPrefs.noisyPause = it } }
+    val autoNext = remember(resetKey) { Pref(PlaybackPrefs.autoNext) { PlaybackPrefs.autoNext = it } }
+    val resume = remember(resetKey) { Pref(PlaybackPrefs.resumeProgress) { PlaybackPrefs.resumeProgress = it } }
+    val rememberSpeed = remember(resetKey) { Pref(PlaybackPrefs.rememberSpeed) { PlaybackPrefs.rememberSpeed = it } }
+    val autoFullscreen = remember(resetKey) { Pref(PlaybackPrefs.autoFullscreen) { PlaybackPrefs.autoFullscreen = it } }
+    val cellularHint = remember(resetKey) { Pref(PlaybackPrefs.cellularHint) { PlaybackPrefs.cellularHint = it } }
+    val doubleTap = remember(resetKey) { Pref(PlaybackPrefs.doubleTap) { PlaybackPrefs.doubleTap = it } }
+    val seekStep = remember(resetKey) { Pref(PlaybackPrefs.seekStep) { PlaybackPrefs.seekStep = it } }
+    val longPress = remember(resetKey) { Pref(PlaybackPrefs.longPressSpeed) { PlaybackPrefs.longPressSpeed = it } }
+    val gestureSeek = remember(resetKey) { Pref(PlaybackPrefs.gestureSeek) { PlaybackPrefs.gestureSeek = it } }
+    val gestureLevel = remember(resetKey) { Pref(PlaybackPrefs.gestureLevel) { PlaybackPrefs.gestureLevel = it } }
+
+    val ijkCodecs = remember {
+        runCatching { com.github.tvbox.osc.api.ApiConfig.get().ijkCodes?.map { it.name } }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf("硬解码", "软解码")
+    }
+
+    // 画中画能力：设备不支持 / 被用户在系统里关掉；从系统设置回来时重新检查
+    val pipSupported = remember { PipController.isSupported(context) }
+    var pipAllowed by remember { mutableStateOf(PipController.isAllowedBySystem(context)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) pipAllowed = PipController.isAllowedBySystem(context)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    SettingsPage(
+        title = "播放设置",
+        onBack = onBack,
+        actions = { SettingsTopAction("恢复默认", onClick = { showReset = true }) },
+    ) {
+        SettingsGroup("渲染与解码", footer = "渲染、内核和缓冲在下次起播时生效，点播和直播通用。") {
+            SettingsBlock(title = "Exo 渲染方式") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RenderCard(
+                        title = "SurfaceView",
+                        tag = "推荐",
+                        points = listOf("独立图层，功耗更低", "HDR、高帧率更稳", "小窗缩放更顺滑"),
+                        selected = render.value == 1,
+                        onClick = { render.set(1) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    RenderCard(
+                        title = "TextureView",
+                        tag = "兼容",
+                        points = listOf("支持左右翻转", "和界面一起做动画", "个别机型黑屏时用"),
+                        selected = render.value == 0,
+                        onClick = { render.set(0) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            SettingsBlock(title = "点播默认内核", hint = "播放器里临时切换的内核也会记在这里") {
+                SettingsChoices(listOf(2 to "EXO", 1 to "IJK"), engine.value, { engine.set(it) })
+            }
+            if (engine.value == 1) {
+                SettingsBlock(title = "IJK 解码方式", hint = "软解兼容性最好，硬解更省电") {
+                    SettingsChoices(ijkCodecs.map { it to it }, ijkCodec.value, { ijkCodec.set(it) })
+                }
+            } else {
+                SettingsSwitchRow(
+                    title = "FFmpeg 音频解码优先",
+                    subtitle = "AC3 / EAC3 / DTS 等音轨没声音时打开",
+                    checked = ffmpeg.value,
+                    onCheckedChange = ffmpeg::set,
+                )
+                SettingsBlock(title = "缓冲策略", hint = BufferHints.getOrElse(buffer.value) { BufferHints[0] }) {
+                    SettingsChoices(BufferChoices.map { it.value to it.label }, buffer.value, { buffer.set(it) })
+                }
+            }
+            SettingsBlock(title = "默认画面比例", divider = false) {
+                SettingsChoices(ScaleChoices.map { it.value to it.label }, scale.value, { scale.set(it) }, columns = 3)
+            }
+        }
+
+        SettingsGroup("画中画") {
+            if (!pipSupported || !pipAllowed) {
+                SettingsBlock {
+                    if (!pipSupported) {
+                        SettingsNotice("当前设备不支持画中画")
+                    } else {
+                        SettingsNotice("画中画权限已在系统中关闭", action = "去开启") { PipController.openSystemSettings(context) }
+                    }
+                }
+            }
+            SettingsSwitchRow(
+                title = "自动画中画",
+                icon = Icons.Rounded.PictureInPictureAlt,
+                iconColor = SettingsTint.Indigo,
+                subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    "播放中回到桌面或切走应用，自动缩成小窗继续播"
+                } else {
+                    "播放中按 Home 键或切走应用，自动缩成小窗继续播"
+                },
+                checked = autoPip.value,
+                enabled = pipSupported,
+                onCheckedChange = autoPip::set,
+            )
+            SettingsSwitchRow(
+                title = "小窗控制按钮",
+                subtitle = "上一集 / 播放暂停 / 下一集，没有上下集时换成快退快进",
+                checked = pipActions.value,
+                enabled = pipSupported,
+                onCheckedChange = pipActions::set,
+            )
+            SettingsSwitchRow(
+                title = "小窗隐藏弹幕",
+                subtitle = "小窗里弹幕会挡住大半画面",
+                checked = pipHideDanmaku.value,
+                enabled = pipSupported,
+                onCheckedChange = pipHideDanmaku::set,
+                divider = false,
+            )
+        }
+
+        SettingsGroup("后台与音频") {
+            SettingsSwitchRow(
+                title = "后台播放",
+                icon = Icons.Rounded.Headphones,
+                iconColor = SettingsTint.Pink,
+                subtitle = "锁屏或退到后台继续出声，通知栏可控制；关闭则退后台暂停",
+                checked = bgPlay.value,
+                onCheckedChange = bgPlay::set,
+            )
+            SettingsSwitchRow(
+                title = "与其他应用互斥",
+                subtitle = "其他应用开始放声音、来电时自动暂停",
+                checked = audioFocus.value,
+                onCheckedChange = audioFocus::set,
+            )
+            SettingsSwitchRow(
+                title = "耳机断开时暂停",
+                subtitle = "拔出耳机或蓝牙断开，避免突然外放",
+                checked = noisyPause.value,
+                onCheckedChange = noisyPause::set,
+                divider = false,
+            )
+        }
+
+        SettingsGroup("播放行为") {
+            SettingsSwitchRow(
+                title = "自动播放下一集",
+                icon = Icons.Rounded.PlayCircle,
+                iconColor = SettingsTint.Green,
+                subtitle = "本集播完接着播下一集；单集循环不受影响",
+                checked = autoNext.value,
+                onCheckedChange = autoNext::set,
+            )
+            SettingsSwitchRow(
+                title = "记忆播放进度",
+                subtitle = "再次打开同一集从上次的位置继续",
+                checked = resume.value,
+                onCheckedChange = resume::set,
+            )
+            SettingsSwitchRow(
+                title = "记忆播放倍速",
+                subtitle = "关闭后每次打开播放器都从 1.0x 开始",
+                checked = rememberSpeed.value,
+                onCheckedChange = rememberSpeed::set,
+            )
+            SettingsSwitchRow(
+                title = "起播自动全屏",
+                subtitle = "点开新的一集，出画面后直接进入全屏",
+                checked = autoFullscreen.value,
+                onCheckedChange = autoFullscreen::set,
+            )
+            SettingsSwitchRow(
+                title = "移动网络提醒",
+                subtitle = "用流量起播时提示一次",
+                checked = cellularHint.value,
+                onCheckedChange = cellularHint::set,
+                divider = false,
+            )
+        }
+
+        SettingsGroup("手势与操作") {
+            SettingsBlock(title = "双击画面") {
+                SettingsChoices(listOf(0 to "播放 / 暂停", 1 to "两侧快退快进"), doubleTap.value, { doubleTap.set(it) })
+            }
+            SettingsBlock(title = "快进快退步长", hint = "播放按钮两侧和双击两侧共用") {
+                SettingsChoices(SeekChoices.map { it.value to it.label }, seekStep.value, { seekStep.set(it) })
+            }
+            SettingsBlock(title = "长按倍速", hint = "按住画面临时加速，松手恢复") {
+                SettingsChoices(LongPressChoices.map { it.value to it.label }, longPress.value, { longPress.set(it) })
+            }
+            SettingsSwitchRow(
+                title = "左右滑动调节进度",
+                icon = Icons.Rounded.Gesture,
+                iconColor = SettingsTint.Orange,
+                subtitle = "关闭后只能拖进度条",
+                checked = gestureSeek.value,
+                onCheckedChange = gestureSeek::set,
+            )
+            SettingsSwitchRow(
+                title = "上下滑动调节亮度和音量",
+                subtitle = "左侧亮度，右侧音量；中间上下滑切全屏不受影响",
+                checked = gestureLevel.value,
+                onCheckedChange = gestureLevel::set,
+                divider = false,
+            )
+        }
+    }
+
+    if (showReset) {
+        com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
+            AlertDialog(
+                onDismissRequest = { showReset = false },
+                containerColor = scheme.surface,
+                title = { Text("恢复默认播放设置", color = scheme.onSurface) },
+                text = { Text("渲染方式、内核、画中画、手势等选项都会恢复默认。", color = scheme.onSurfaceVariant) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showReset = false
+                        PlaybackPrefs.reset()
+                        PipController.refresh()
+                        resetKey++
+                        Toast.makeText(context, "已恢复默认", Toast.LENGTH_SHORT).show()
+                    }) { Text("恢复", color = scheme.primary) }
+                },
+                dismissButton = { TextButton(onClick = { showReset = false }) { Text("取消") } },
+            )
+        }
+    }
+}
+
+/** 渲染方式二选一：卡片里直接列出各自的长处，选的时候不用查资料 */
+@Composable
+private fun RenderCard(
+    title: String,
+    tag: String,
+    points: List<String>,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val accent = settingsAccent()
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (selected) accent.copy(alpha = 0.14f) else settingsIdleFill())
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else settingsBorder(), shape)
+            .clickable {
+                if (!selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) accent else scheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            if (selected) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = accent, modifier = Modifier.size(16.dp))
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        SettingsBadge(tag, color = if (selected) accent else scheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        points.forEach { point ->
+            Text(
+                "· $point",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+

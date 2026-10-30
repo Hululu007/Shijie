@@ -48,8 +48,9 @@ class MobileApp : App() {
     }
 
     override fun onPreferencesReady() {
-        // 点播/直播固定 SurfaceView 渲染（短剧自己指定 TextureView，不受影响）
-        Hawk.put(HawkConfig.PLAY_RENDER, 1)
+        // 点播/直播默认 SurfaceView 渲染，可在「设置 → 播放设置」改成 TextureView
+        // （短剧自己指定 TextureView，不受影响）
+        if (!Hawk.contains(HawkConfig.PLAY_RENDER)) Hawk.put(HawkConfig.PLAY_RENDER, 1)
         // Overlap Node preparation with the rest of Application initialization.
         setupNodeSpiderBridge()
     }

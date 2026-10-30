@@ -10,28 +10,22 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
@@ -42,12 +36,9 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,7 +62,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,60 +110,41 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
     var showImport by remember { mutableStateOf(false) }
     var showReset by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(scheme.background)
-            .statusBarsPadding(),
+    SettingsPage(
+        title = "主题与外观",
+        onBack = onBack,
+        actions = { SettingsTopAction("恢复默认", onClick = { showReset = true }) },
     ) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = scheme.onSurface)
+        Spacer(Modifier.height(8.dp))
+        ThemePreviewCard()
+
+        SettingsGroup("外观模式") {
+            SettingsBlock(divider = config.mode != ThemeMode.LIGHT) {
+                SettingsChoices(ThemeMode.entries.map { it to it.label }, config.mode, { mode ->
+                    ThemeState.update { it.copy(mode = mode) }
+                })
             }
-            Spacer(Modifier.width(4.dp))
-            Text("主题与外观", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { showReset = true }) { Text("恢复默认", color = scheme.primary) }
-            Spacer(Modifier.width(8.dp))
+            if (config.mode != ThemeMode.LIGHT) {
+                SettingsBlock(title = "深色底色", hint = "纯黑更省电，适合 OLED 屏幕", divider = false) {
+                    SettingsChoices(DarkStyle.entries.map { it to it.label }, config.darkStyle, { style ->
+                        ThemeState.update { it.copy(darkStyle = style) }
+                    })
+                }
+            }
         }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
-                .navigationBarsPadding(),
-        ) {
-            ThemePreviewCard()
-            Spacer(Modifier.height(16.dp))
-
-            ThemeSection("外观模式") {
-                OptionRow(ThemeMode.entries, config.mode, { it.label }) { mode ->
-                    ThemeState.update { it.copy(mode = mode) }
-                }
-                if (config.mode != ThemeMode.LIGHT) {
-                    Spacer(Modifier.height(14.dp))
-                    FieldLabel("深色底色", "纯黑更省电，适合 OLED 屏幕")
-                    OptionRow(DarkStyle.entries, config.darkStyle, { it.label }) { style ->
-                        ThemeState.update { it.copy(darkStyle = style) }
-                    }
-                }
+        SettingsGroup("强调色") {
+            if (dynamicSupported) {
+                SettingsSwitchRow(
+                    title = "跟随系统壁纸取色",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconColor = SettingsTint.Purple,
+                    subtitle = "根据桌面壁纸自动生成强调色",
+                    checked = config.dynamicColor,
+                    onCheckedChange = { on -> ThemeState.update { it.copy(dynamicColor = on) } },
+                )
             }
-            Spacer(Modifier.height(16.dp))
-
-            ThemeSection("强调色") {
-                if (dynamicSupported) {
-                    ToggleRow(
-                        title = "跟随系统壁纸取色",
-                        subtitle = "根据桌面壁纸自动生成强调色",
-                        checked = config.dynamicColor,
-                        onChange = { on -> ThemeState.update { it.copy(dynamicColor = on) } },
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
+            SettingsBlock(divider = config.customColors.isNotEmpty()) {
                 FlowRow(
                     Modifier.fillMaxWidth().alpha(if (dynamicOn) 0.45f else 1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -192,9 +163,9 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
                     }
                     PickerSwatch(onClick = { pickerInitial = config.accent })
                 }
-                if (config.customColors.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                    FieldLabel("最近自定义", "长按可移除")
+            }
+            if (config.customColors.isNotEmpty()) {
+                SettingsBlock(title = "最近自定义", hint = "长按可移除", divider = false) {
                     FlowRow(
                         Modifier.fillMaxWidth().alpha(if (dynamicOn) 0.45f else 1f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -218,84 +189,81 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+        }
 
-            ThemeSection("背景染色") {
-                FieldLabel("让页面底色和卡片带上一点强调色", null)
-                SliderWithValue(
+        SettingsGroup("背景染色", footer = "让页面底色和卡片带上一点强调色") {
+            SettingsBlock(divider = false) {
+                SettingsSlider(
+                    title = "染色强度",
+                    valueLabel = if (config.tint <= 0f) "关闭" else "${(config.tint * 100).toInt()}%",
                     value = config.tint,
-                    label = if (config.tint <= 0f) "关闭" else "${(config.tint * 100).toInt()}%",
-                    onChange = { v -> ThemeState.update { it.copy(tint = v) } },
+                    onValueChange = { v -> ThemeState.update { it.copy(tint = v) } },
                 )
             }
-            Spacer(Modifier.height(16.dp))
+        }
 
-            ThemeSection("界面") {
-                FieldLabel("字体大小", "叠加在系统字体大小之上；弹窗内的字号重启后同步")
-                OptionRow(FontScale.entries, config.fontScale, { it.label }) { scale ->
+        SettingsGroup("界面") {
+            SettingsBlock(title = "字体大小", hint = "叠加在系统字体大小之上；弹窗内的字号重启后同步") {
+                SettingsChoices(FontScale.entries.map { it to it.label }, config.fontScale, { scale ->
                     ThemeState.update { it.copy(fontScale = scale) }
-                }
-                Spacer(Modifier.height(14.dp))
-                FieldLabel("卡片圆角", "海报、列表卡片和底部导航栏")
-                OptionRow(CornerStyle.entries, config.corner, { it.label }) { corner ->
+                })
+            }
+            SettingsBlock(title = "卡片圆角", hint = "海报、列表卡片和底部导航栏") {
+                SettingsChoices(CornerStyle.entries.map { it to it.label }, config.corner, { corner ->
                     ThemeState.update { it.copy(corner = corner) }
-                }
-                Spacer(Modifier.height(10.dp))
-                ToggleRow(
-                    title = "底部导航显示文字",
-                    subtitle = "关闭后只显示图标",
-                    checked = config.navLabels,
-                    onChange = { on -> ThemeState.update { it.copy(navLabels = on) } },
-                )
+                })
             }
-            Spacer(Modifier.height(16.dp))
+            SettingsSwitchRow(
+                title = "底部导航显示文字",
+                subtitle = "关闭后只显示图标",
+                checked = config.navLabels,
+                onCheckedChange = { on -> ThemeState.update { it.copy(navLabels = on) } },
+                divider = false,
+            )
+        }
 
-            ThemeSection("动效与反馈") {
-                FieldLabel("界面切换动画", "页面、面板和标签页的切换速度")
-                OptionRow(MotionSpeed.entries, config.motion, { it.label }) { speed ->
+        SettingsGroup("动效与反馈") {
+            SettingsBlock(title = "界面切换动画", hint = "页面、面板和标签页的切换速度") {
+                SettingsChoices(MotionSpeed.entries.map { it to it.label }, config.motion, { speed ->
                     ThemeState.update { it.copy(motion = speed) }
-                }
-                Spacer(Modifier.height(10.dp))
-                ToggleRow(
-                    title = "触感反馈",
-                    subtitle = "长按、切换分类等操作时轻微振动",
-                    checked = config.haptics,
-                    onChange = { on -> ThemeState.update { it.copy(haptics = on) } },
-                )
+                })
             }
-            Spacer(Modifier.height(16.dp))
+            SettingsSwitchRow(
+                title = "触感反馈",
+                subtitle = "长按、切换分类等操作时轻微振动",
+                checked = config.haptics,
+                onCheckedChange = { on -> ThemeState.update { it.copy(haptics = on) } },
+                divider = false,
+            )
+        }
 
-            ThemeSection("模块配色") {
-                ToggleRow(
-                    title = "保留模块品牌色",
-                    subtitle = "短剧使用红橙色、直播全屏面板使用蓝色；关闭后统一使用强调色",
-                    checked = config.brandColors,
-                    onChange = { on -> ThemeState.update { it.copy(brandColors = on) } },
-                )
-            }
-            Spacer(Modifier.height(16.dp))
+        SettingsGroup("模块配色") {
+            SettingsSwitchRow(
+                title = "保留模块品牌色",
+                subtitle = "短剧红橙、直播蓝和设置页彩色图标；关闭后统一使用强调色",
+                checked = config.brandColors,
+                onCheckedChange = { on -> ThemeState.update { it.copy(brandColors = on) } },
+                divider = false,
+            )
+        }
 
-            ThemeSection("分享主题") {
-                FieldLabel("把当前配置复制成主题代码发给别人，或导入别人的主题", null)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(ThemeState.exportCode()))
-                            Toast.makeText(context, "主题代码已复制", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("导出")
-                    }
-                    OutlinedButton(onClick = { showImport = true }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Download, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("导入")
-                    }
-                }
-            }
+        SettingsGroup("分享主题", footer = "把当前配置复制成主题代码发给别人，或导入别人的主题。") {
+            SettingsRow(
+                title = "导出主题代码",
+                icon = Icons.Rounded.ContentCopy,
+                iconColor = SettingsTint.Blue,
+                onClick = {
+                    clipboard.setText(AnnotatedString(ThemeState.exportCode()))
+                    Toast.makeText(context, "主题代码已复制", Toast.LENGTH_SHORT).show()
+                },
+            )
+            SettingsRow(
+                title = "导入主题代码",
+                icon = Icons.Rounded.Download,
+                iconColor = SettingsTint.Green,
+                onClick = { showImport = true },
+                divider = false,
+            )
         }
     }
 
@@ -328,19 +296,22 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
     }
 
     if (showReset) {
-        AlertDialog(
-            onDismissRequest = { showReset = false },
-            containerColor = scheme.surface,
-            title = { Text("恢复默认外观", color = scheme.onSurface) },
-            text = { Text("强调色、深浅模式和界面选项都会恢复默认，最近自定义的颜色会保留。", color = scheme.onSurfaceVariant) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showReset = false
-                    ThemeState.reset()
-                }) { Text("恢复", color = scheme.primary) }
-            },
-            dismissButton = { TextButton(onClick = { showReset = false }) { Text("取消") } },
-        )
+        com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
+            AlertDialog(
+                onDismissRequest = { showReset = false },
+                containerColor = scheme.surface,
+                title = { Text("恢复默认外观", color = scheme.onSurface) },
+                text = { Text("强调色、深浅模式和界面选项都会恢复默认，最近自定义的颜色会保留。", color = scheme.onSurfaceVariant) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showReset = false
+                        ThemeState.reset()
+                    }) { Text("恢复", color = scheme.primary) }
+                },
+                dismissButton = { TextButton(onClick = { showReset = false }) { Text("取消") } },
+            )
+        }
     }
 }
 
@@ -354,7 +325,7 @@ private fun ThemePreviewCard() {
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(scheme.surfaceContainer)
-            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(16.dp))
+            .border(1.dp, settingsBorder(), RoundedCornerShape(16.dp))
             .padding(16.dp),
     ) {
         Text("预览", fontSize = 12.sp, color = scheme.onSurfaceVariant)
@@ -449,106 +420,6 @@ private fun PreviewChip(text: String, selected: Boolean) {
             .background(if (selected) scheme.primary else scheme.surfaceVariant)
             .padding(horizontal = 12.dp, vertical = 5.dp),
     )
-}
-
-@Composable
-private fun ThemeSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(scheme.surfaceContainer)
-            .padding(16.dp),
-    ) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-        Spacer(Modifier.height(12.dp))
-        content()
-    }
-}
-
-@Composable
-private fun FieldLabel(title: String, hint: String?) {
-    val scheme = MaterialTheme.colorScheme
-    Text(title, fontSize = 12.sp, color = scheme.onSurfaceVariant)
-    if (hint != null) {
-        Text(hint, fontSize = 11.sp, color = scheme.outline)
-    }
-    Spacer(Modifier.height(8.dp))
-}
-
-@Composable
-private fun <T> OptionRow(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            val shape = RoundedCornerShape(10.dp)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(shape)
-                    .background(if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHighest)
-                    .then(if (isSelected) Modifier.border(1.5.dp, scheme.primary, shape) else Modifier)
-                    .clickable {
-                        if (!isSelected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelect(option)
-                    }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label(option),
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { onChange(!checked) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, color = scheme.onSurface)
-            Text(subtitle, fontSize = 11.sp, color = scheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun SliderWithValue(value: Float, label: String, onChange: (Float) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Slider(value = value, onValueChange = onChange, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = scheme.primary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .width(48.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(scheme.primaryContainer.copy(alpha = 0.7f))
-                .padding(vertical = 2.dp),
-        )
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -672,26 +543,29 @@ private fun ToneSample(label: String, canvas: Color, accent: Color, onAccent: Co
 private fun ImportThemeDialog(initial: String, onDismiss: () -> Unit, onImport: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     var code by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = scheme.surface,
-        title = { Text("导入主题", color = scheme.onSurface) },
-        text = {
-            Column {
-                Text("粘贴别人分享的主题代码", fontSize = 13.sp, color = scheme.onSurfaceVariant)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, color = scheme.onSurface),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onImport(code) }, enabled = code.isNotBlank()) { Text("应用", color = scheme.primary) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = scheme.surface,
+            title = { Text("导入主题", color = scheme.onSurface) },
+            text = {
+                Column {
+                    Text("粘贴别人分享的主题代码", fontSize = 13.sp, color = scheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, color = scheme.onSurface),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onImport(code) }, enabled = code.isNotBlank()) { Text("应用", color = scheme.primary) }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        )
+    }
 }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -25,7 +23,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
@@ -33,7 +30,6 @@ import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -181,22 +177,9 @@ fun WallpaperLibraryScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(scheme.background)
-            .statusBarsPadding(),
+            .background(scheme.background),
     ) {
-        // 顶栏：返回 + 居中标题
-        Box(Modifier.fillMaxWidth().height(56.dp)) {
-            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = scheme.onSurface)
-            }
-            Text(
-                "壁纸库",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface,
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
+        com.github.tvbox.osc.mobile.ui.settings.SettingsTopBar(title = "壁纸库", onBack = onBack)
         // 分类 Tab
         Column(
             Modifier
@@ -210,23 +193,13 @@ fun WallpaperLibraryScreen(
             ) {
                 items(categories.size) { index ->
                     val cat = categories[index]
-                    val selected = index == selectedCategoryIndex
-                    Text(
-                        cat.name,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                if (selected) scheme.primaryContainer
-                                else scheme.surfaceContainerHighest,
-                            )
-                            .clickable {
-                                selectedCategoryIndex = index
-                                loadFirstPage()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    com.github.tvbox.osc.mobile.ui.settings.SettingsChip(
+                        label = cat.name,
+                        selected = index == selectedCategoryIndex,
+                        onClick = {
+                            selectedCategoryIndex = index
+                            loadFirstPage()
+                        },
                     )
                 }
             }

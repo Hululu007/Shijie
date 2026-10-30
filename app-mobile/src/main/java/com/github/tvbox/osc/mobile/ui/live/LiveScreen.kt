@@ -179,12 +179,33 @@ fun LiveScreen(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(activity) {
+    LaunchedEffect(activity, com.github.tvbox.osc.mobile.ui.player.PipController.inPip) {
         while (true) {
-            val inPip = activity?.isInPictureInPictureMode == true
+            val inPip = com.github.tvbox.osc.mobile.ui.player.PipController.inPip ||
+                activity?.isInPictureInPictureMode == true
             if (inPip != pip) pip = inPip
             delay(300)
         }
+    }
+    // 小窗按钮：上一台 / 播放暂停 / 下一台；自动画中画同样生效
+    val pipTarget = remember(player) {
+        com.github.tvbox.osc.mobile.ui.player.PipController.Target(
+            aspect = { player.videoAspect },
+            playing = { player.playing },
+            hasPrev = { vm.canPrevious },
+            hasNext = { vm.canNext },
+            onToggle = { player.togglePlay() },
+            onPrev = { vm.previousChannel() },
+            onNext = { vm.nextChannel() },
+            sourceView = { player.host },
+        )
+    }
+    DisposableEffect(pipTarget) {
+        com.github.tvbox.osc.mobile.ui.player.PipController.register(pipTarget)
+        onDispose { com.github.tvbox.osc.mobile.ui.player.PipController.unregister(pipTarget) }
+    }
+    LaunchedEffect(pipTarget, player.playing, player.videoAspect, state.playback?.token) {
+        com.github.tvbox.osc.mobile.ui.player.PipController.refresh()
     }
 
     val immersive = fullscreen || pip

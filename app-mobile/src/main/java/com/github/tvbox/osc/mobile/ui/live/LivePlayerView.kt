@@ -1,14 +1,11 @@
 package com.github.tvbox.osc.mobile.ui.live
 
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
-import android.util.Rational
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -257,7 +254,7 @@ fun LivePlayerView(
                         locked = true
                         controls = true
                     },
-                    onPip = { enterPip(context, player) },
+                    onPip = { com.github.tvbox.osc.mobile.ui.player.PipController.enter(context) },
                 )
                 AnimatedVisibility(
                     visible = locked && controls,
@@ -1004,13 +1001,3 @@ private fun rememberBattery(): Pair<Int, Boolean> {
     return value
 }
 
-private fun enterPip(context: Context, player: LivePlayer) {
-    val activity = context.liveActivity() ?: return
-    val ok = runCatching {
-        val aspect = if (player.videoAspect > 0f) player.videoAspect.coerceIn(0.42f, 2.39f) else 16f / 9f
-        activity.enterPictureInPictureMode(
-            PictureInPictureParams.Builder().setAspectRatio(Rational((aspect * 1000).toInt(), 1000)).build(),
-        )
-    }.isSuccess
-    if (!ok) Toast.makeText(context, "当前设备不支持小窗播放", Toast.LENGTH_SHORT).show()
-}

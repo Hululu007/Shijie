@@ -26,6 +26,8 @@ public class HawkConfig {
     public static final String PLAY_SPEED = "play_speed";
     public static final String LIVE_PLAY_SCALE = "live_play_scale";
     public static final String PLAY_TIME_STEP = "play_time_step"; //0 texture 2
+    public static final String EXO_FFMPEG_AUDIO = "exo_ffmpeg_audio"; // true 优先 FFmpeg 音频解码
+    public static final String EXO_BUFFER_MODE = "exo_buffer_mode"; // 0 标准 1 快速起播 2 流畅优先
     public static final String DOH_URL = "doh_url";
     public static final int DEFAULT_HOME_REC = 1;
     public static final String HOME_REC = "home_rec"; // 0 豆瓣热播 1 数据源推荐 2 历史

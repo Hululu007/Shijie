@@ -5,6 +5,7 @@ import android.os.Looper;
 import android.util.Pair;
 
 import com.github.tvbox.osc.util.AudioTrackMemory;
+import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultLoadControl;
@@ -22,6 +23,7 @@ import com.google.android.exoplayer2.text.TextOutput;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.trackselection.MappingTrackSelector;
 import com.google.android.exoplayer2.util.MimeTypes;
+import com.orhanobut.hawk.Hawk;
 
 import java.util.ArrayList;
 import java.lang.reflect.InvocationHandler;
@@ -56,13 +58,7 @@ public class ExoPlayer extends ExoMediaPlayer {
     private ExoPlayer(Context context, ShortDramaLoadControl shortDramaLoadControl) {
         super(context);
         this.shortDramaLoadControl = shortDramaLoadControl;
-        setLoadControl(shortDramaLoadControl != null ? shortDramaLoadControl : new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                        DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
-                .build());
+        setLoadControl(shortDramaLoadControl != null ? shortDramaLoadControl : buildLoadControl());
         if (shortDramaLoadControl != null) setPlayWhenPrepared(false);
         setRenderersFactory(buildRenderersFactory(context));
         LOG.i(shortDramaLoadControl != null ? "echo-exo-short-drama-load-control" : "echo-exo-default-load-control");
@@ -108,7 +104,28 @@ public class ExoPlayer extends ExoMediaPlayer {
         super.setDataSource(path, headers);
     }
 
+    /** 缓冲策略（EXO_BUFFER_MODE）：0 标准（Exo 默认值），1 快速起播，2 流畅优先 */
+    private static DefaultLoadControl buildLoadControl() {
+        int mode = Hawk.get(HawkConfig.EXO_BUFFER_MODE, 0);
+        DefaultLoadControl.Builder builder = new DefaultLoadControl.Builder();
+        if (mode == 1) {
+            builder.setBufferDurationsMs(15_000, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_000, 2_000);
+        } else if (mode == 2) {
+            builder.setBufferDurationsMs(60_000, 180_000, 3_000, 6_000)
+                    .setTargetBufferBytes(64 * 1024 * 1024);
+        } else {
+            builder.setBufferDurationsMs(
+                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                    DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+                    DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS);
+        }
+        return builder.build();
+    }
+
     private RenderersFactory buildRenderersFactory(Context context) {
+        // FFmpeg 音频默认只做兜底；打开 EXO_FFMPEG_AUDIO 后优先走 FFmpeg（AC3/EAC3/DTS 无声时用）
+        boolean preferFfmpegAudio = Hawk.get(HawkConfig.EXO_FFMPEG_AUDIO, false);
         DefaultRenderersFactory factory = new SubtitleOffsetRenderersFactory(context, new SubtitleDelayProvider() {
             @Override
             public long getDelayUs() {
@@ -116,7 +133,9 @@ public class ExoPlayer extends ExoMediaPlayer {
             }
         })
                 .setEnableDecoderFallback(true)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+                .setExtensionRendererMode(preferFfmpegAudio
+                        ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                        : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
         try {
             Method method = DefaultRenderersFactory.class.getMethod("forceDisableMediaCodecAsynchronousQueueing");
             method.invoke(factory);

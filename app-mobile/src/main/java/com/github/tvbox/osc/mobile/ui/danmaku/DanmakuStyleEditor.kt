@@ -204,12 +204,13 @@ fun DanmakuColorModeRow(state: DanmakuStyleState, modifier: Modifier = Modifier)
 @Composable
 private fun ModeCell(label: String, selected: Boolean, swatch: Brush, modifier: Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val accent = com.github.tvbox.osc.mobile.ui.settings.settingsAccent()
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier
             .clip(shape)
-            .background(if (selected) scheme.primary.copy(alpha = 0.12f) else scheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(1.dp, if (selected) scheme.primary.copy(alpha = 0.6f) else scheme.outlineVariant.copy(alpha = 0.6f), shape)
+            .background(if (selected) accent.copy(alpha = 0.12f) else com.github.tvbox.osc.mobile.ui.settings.settingsIdleFill())
+            .border(1.dp, if (selected) accent.copy(alpha = 0.6f) else scheme.outlineVariant.copy(alpha = 0.6f), shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -227,7 +228,7 @@ private fun ModeCell(label: String, selected: Boolean, swatch: Brush, modifier: 
             label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+            color = if (selected) accent else scheme.onSurfaceVariant,
             maxLines = 1,
         )
     }
@@ -331,8 +332,9 @@ private fun IntArray.mixColor(): Int {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier) {
+fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, showReset: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
+    val accent = com.github.tvbox.osc.mobile.ui.settings.settingsAccent()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val importedFonts by DanmakuFontStore.imported.collectAsStateWithLifecycle()
@@ -443,7 +445,7 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier) 
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { state.updateGradients(emptyList()) }) {
-                Text("恢复默认", fontSize = 12.sp, color = scheme.primary)
+                Text("恢复默认", fontSize = 12.sp, color = accent)
             }
         }
 
@@ -478,8 +480,11 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier) 
             modifier = Modifier.padding(top = 6.dp),
         )
         Spacer(Modifier.height(12.dp))
-        TextButton(onClick = { state.reset() }, modifier = Modifier.align(Alignment.End)) {
-            Text("恢复默认外观", color = scheme.primary)
+        // 设置页把「恢复默认」放在顶栏，这里只在播放器面板里显示
+        if (showReset) {
+            TextButton(onClick = { state.reset() }, modifier = Modifier.align(Alignment.End)) {
+                Text("恢复默认外观", color = scheme.primary)
+            }
         }
     }
 
@@ -519,6 +524,8 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier) 
     }
 
     deleteFont?.let { font ->
+        com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+        val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { deleteFont = null },
             containerColor = scheme.surface,
@@ -533,6 +540,7 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier) 
             },
             dismissButton = { TextButton(onClick = { deleteFont = null }) { Text("取消") } },
         )
+        }
     }
 }
 
@@ -574,86 +582,89 @@ private fun GradientEditorDialog(
     var stops by remember { mutableStateOf(initial.take(MAX_STOPS).ifEmpty { listOf(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt()) }) }
     var editing by remember { mutableStateOf<Int?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = scheme.surface,
-        title = { Text(if (isNew) "添加渐变" else "编辑渐变", color = scheme.onSurface) },
-        text = {
-            Column {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1F2430)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "渐变弹幕预览",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = androidx.compose.ui.text.TextStyle(brush = Brush.horizontalGradient(stops.map { Color(it) })),
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Text("颜色（点击修改）", fontSize = 12.sp, color = scheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    stops.forEachIndexed { index, argb ->
-                        Box {
+    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+    val scheme = MaterialTheme.colorScheme
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = scheme.surface,
+            title = { Text(if (isNew) "添加渐变" else "编辑渐变", color = scheme.onSurface) },
+            text = {
+                Column {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF1F2430)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "渐变弹幕预览",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = androidx.compose.ui.text.TextStyle(brush = Brush.horizontalGradient(stops.map { Color(it) })),
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text("颜色（点击修改）", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        stops.forEachIndexed { index, argb ->
+                            Box {
+                                Box(
+                                    Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb))
+                                        .border(1.dp, scheme.outlineVariant, CircleShape)
+                                        .clickable { editing = index },
+                                )
+                                if (stops.size > 2) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(scheme.surface)
+                                            .border(1.dp, scheme.outlineVariant, CircleShape)
+                                            .clickable { stops = stops.filterIndexed { i, _ -> i != index } },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Close, "移除", tint = scheme.onSurfaceVariant, modifier = Modifier.size(10.dp))
+                                    }
+                                }
+                            }
+                        }
+                        if (stops.size < MAX_STOPS) {
                             Box(
                                 Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(Color(argb))
                                     .border(1.dp, scheme.outlineVariant, CircleShape)
-                                    .clickable { editing = index },
-                            )
-                            if (stops.size > 2) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(scheme.surface)
-                                        .border(1.dp, scheme.outlineVariant, CircleShape)
-                                        .clickable { stops = stops.filterIndexed { i, _ -> i != index } },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Close, "移除", tint = scheme.onSurfaceVariant, modifier = Modifier.size(10.dp))
-                                }
+                                    .clickable { stops = stops + stops.last() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Add, "添加颜色", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
-                    if (stops.size < MAX_STOPS) {
-                        Box(
-                            Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, scheme.outlineVariant, CircleShape)
-                                .clickable { stops = stops + stops.last() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Add, "添加颜色", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { stops = stops.reversed() }) {
+                        Text("反转顺序", fontSize = 12.sp, color = scheme.primary)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                TextButton(onClick = { stops = stops.reversed() }) {
-                    Text("反转顺序", fontSize = 12.sp, color = scheme.primary)
+            },
+            confirmButton = {
+                TextButton(onClick = { onSave(stops) }) { Text("保存", color = scheme.primary) }
+            },
+            dismissButton = {
+                Row {
+                    if (onDelete != null) TextButton(onClick = onDelete) { Text("删除", color = scheme.error) }
+                    TextButton(onClick = onDismiss) { Text("取消") }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(stops) }) { Text("保存", color = scheme.primary) }
-        },
-        dismissButton = {
-            Row {
-                if (onDelete != null) TextButton(onClick = onDelete) { Text("删除", color = scheme.error) }
-                TextButton(onClick = onDismiss) { Text("取消") }
-            }
-        },
-    )
+            },
+        )
+    }
 
     editing?.let { index ->
         ColorPickerDialog(
@@ -700,24 +711,30 @@ private fun SwitchLine(
             Text(subtitle, fontSize = 11.sp, color = scheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f))
         }
         Spacer(Modifier.width(10.dp))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            enabled = enabled,
+            colors = com.github.tvbox.osc.mobile.ui.settings.settingsSwitchColors(),
+        )
     }
 }
 
 @Composable
 private fun SmallChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val accent = com.github.tvbox.osc.mobile.ui.settings.settingsAccent()
     Text(
         label,
         fontSize = 12.sp,
         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-        color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+        color = if (selected) accent else scheme.onSurfaceVariant,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .background(if (selected) accent.copy(alpha = 0.12f) else Color.Transparent)
             .border(
                 1.dp,
-                if (selected) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.6f),
+                if (selected) accent.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.6f),
                 RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
@@ -770,6 +787,7 @@ private fun GradientChip(stops: List<Int>, onClick: () -> Unit, onLongClick: () 
 @Composable
 private fun FontRow(font: DanmakuFont, selected: Boolean, onClick: () -> Unit, onDelete: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
+    val accent = com.github.tvbox.osc.mobile.ui.settings.settingsAccent()
     val family = remember(font.key) {
         DanmakuFontStore.preview(font)?.let { FontFamily(it) } ?: FontFamily.Default
     }
@@ -777,7 +795,7 @@ private fun FontRow(font: DanmakuFont, selected: Boolean, onClick: () -> Unit, o
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .background(if (selected) accent.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -786,7 +804,7 @@ private fun FontRow(font: DanmakuFont, selected: Boolean, onClick: () -> Unit, o
             Text(
                 font.name,
                 fontSize = 12.sp,
-                color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                color = if (selected) accent else scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -800,7 +818,7 @@ private fun FontRow(font: DanmakuFont, selected: Boolean, onClick: () -> Unit, o
             )
         }
         if (selected) {
-            Icon(Icons.Rounded.Check, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Check, null, tint = accent, modifier = Modifier.size(18.dp))
         }
         if (onDelete != null) {
             IconButton(onClick = onDelete) {

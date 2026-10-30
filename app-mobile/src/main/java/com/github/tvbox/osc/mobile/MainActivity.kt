@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
         })
         // /media 等本地代理回调靠 AppManager.currentActivity() 找到宿主 Activity
         AppManager.getInstance().addActivity(this)
+        com.github.tvbox.osc.mobile.ui.player.PipController.attach(this)
         setContent {
             KoreplayApp(onDecline = { finishFromUserBack() })
         }
@@ -102,8 +103,20 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
         return path.endsWith(".py") || path.endsWith(".js")
     }
 
+    /** 自动画中画（Android 12 以下）：回桌面、切应用时进入小窗 */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        com.github.tvbox.osc.mobile.ui.player.PipController.onUserLeaveHint(this)
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        com.github.tvbox.osc.mobile.ui.player.PipController.onModeChanged(isInPictureInPictureMode)
+    }
+
     override fun onDestroy() {
         onSpiderFinish = null
+        com.github.tvbox.osc.mobile.ui.player.PipController.detach(this)
         AppManager.getInstance().finishActivity(this)
         super.onDestroy()
     }

@@ -1,7 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.player
 
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -9,8 +8,6 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.SystemClock
-import android.util.Rational
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -56,6 +53,10 @@ import androidx.compose.material.icons.rounded.AvTimer
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.Forward5
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Info
@@ -73,6 +74,8 @@ import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay30
+import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -231,13 +234,16 @@ fun PlayerHost(
         if (session.backgroundPlayback) BackgroundPlaybackService.update(session)
     }
     // 画中画进出：系统栏由系统接管，界面只留视频。
-    // 用轮询而不是 OnPictureInPictureModeChangedProvider，避免对 androidx.core 版本的依赖
-    LaunchedEffect(activity) {
+    // PipController.inPip 由 Activity 回调即时更新（变化时重启这里，控件立刻收起）；
+    // 轮询兜底多窗口等不回调的场景
+    val pipNow = PipController.inPip
+    LaunchedEffect(activity, pipNow) {
         while (true) {
-            val inPip = activity?.isInPictureInPictureMode == true
+            val inPip = pipNow || activity?.isInPictureInPictureMode == true
             if (inPip != pip) {
                 pip = inPip
                 onPipChanged(inPip)
+                session.onPipModeChanged(inPip)
                 if (inPip) {
                     controls = false
                     locked = false
@@ -247,19 +253,54 @@ fun PlayerHost(
         }
     }
 
-    val enterPip: () -> Unit = {
-        val act = activity
-        if (act != null) {
-            val entered = runCatching {
-                val aspect = if (session.videoAspect > 0f) session.videoAspect.coerceIn(0.42f, 2.39f) else 16f / 9f
-                act.enterPictureInPictureMode(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational((aspect * 1000).toInt(), 1000))
-                        .build(),
-                )
-            }.isSuccess
-            if (!entered) Toast.makeText(context, "当前设备不支持画中画", Toast.LENGTH_SHORT).show()
+    // 登记为当前画中画目标：小窗按钮、自动画中画都靠它
+    val currentHasPrev by rememberUpdatedState(hasPrev)
+    val currentHasNext by rememberUpdatedState(hasNext)
+    val pipTarget = remember(session) {
+        PipController.Target(
+            aspect = { session.videoAspect },
+            playing = { session.playing },
+            hasPrev = { currentHasPrev },
+            hasNext = { currentHasNext },
+            onToggle = { session.togglePlay() },
+            onPrev = { currentOnPrev() },
+            onNext = { currentOnNext() },
+            onSeekBack = { session.skipBack() },
+            onSeekForward = { session.skipForward() },
+            sourceView = { session.host },
+        )
+    }
+    DisposableEffect(pipTarget) {
+        PipController.register(pipTarget)
+        onDispose { PipController.unregister(pipTarget) }
+    }
+    LaunchedEffect(pipTarget, session.playing, session.videoAspect, hasPrev, hasNext, started) {
+        PipController.refresh()
+    }
+
+    val enterPip: () -> Unit = { PipController.enter(context) }
+
+    // 退到后台：没开后台播放就暂停（小窗里 Activity 不会 STOP，照常播）
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, session) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> session.onBackground()
+                androidx.lifecycle.Lifecycle.Event.ON_START -> session.onForeground()
+                else -> Unit
+            }
         }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    // 起播自动全屏：每次新起播出画面后进一次；用户退出全屏后同一集不再拉回去
+    val currentFullscreen by rememberUpdatedState(fullscreen)
+    var autoFullscreenToken by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(session.playToken, session.playState) {
+        if (session.playState != VideoView.STATE_PLAYING || autoFullscreenToken == session.playToken) return@LaunchedEffect
+        autoFullscreenToken = session.playToken
+        if (PlaybackPrefs.autoFullscreen && !currentFullscreen && !pip) onToggleFullscreen()
     }
 
     LaunchedEffect(session.playing, controls, dragging, fullscreen, locked, pip) {
@@ -795,13 +836,13 @@ private fun InlineTransport(
         horizontalArrangement = Arrangement.Center,
     ) {
         FloatCircle(
-            icon = if (hasPrev) Icons.Rounded.SkipPrevious else Icons.Rounded.Replay10,
-            label = if (hasPrev) "上一集" else "后退 10 秒",
+            icon = if (hasPrev) Icons.Rounded.SkipPrevious else seekBackIcon(),
+            label = if (hasPrev) "上一集" else "后退 ${PlaybackPrefs.seekStep} 秒",
             enabled = hasPrev || session.duration > 0,
             size = 44.dp,
             iconSize = 22.dp,
         ) {
-            if (hasPrev) onPrev() else session.skip(-10_000L)
+            if (hasPrev) onPrev() else session.skipBack()
         }
         Spacer(Modifier.width(12.dp))
         Box(
@@ -830,13 +871,13 @@ private fun InlineTransport(
         }
         Spacer(Modifier.width(12.dp))
         FloatCircle(
-            icon = if (hasNext) Icons.Rounded.SkipNext else Icons.Rounded.Forward10,
-            label = if (hasNext) "下一集" else "前进 10 秒",
+            icon = if (hasNext) Icons.Rounded.SkipNext else seekForwardIcon(),
+            label = if (hasNext) "下一集" else "前进 ${PlaybackPrefs.seekStep} 秒",
             enabled = hasNext || session.duration > 0,
             size = 44.dp,
             iconSize = 22.dp,
         ) {
-            if (hasNext) onNext() else session.skip(10_000L)
+            if (hasNext) onNext() else session.skipForward()
         }
     }
 }
@@ -1122,13 +1163,13 @@ private fun FullscreenTransport(
                 .clip(CircleShape)
                 .background(ScrimBlack)
                 .clickableNoRipple(enabled = hasPrev || session.duration > 0) {
-                    if (hasPrev) onPrev() else session.skip(-10_000L)
+                    if (hasPrev) onPrev() else session.skipBack()
                 },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = if (hasPrev) Icons.Rounded.SkipPrevious else Icons.Rounded.Replay10,
-                contentDescription = if (hasPrev) "上一集" else "后退 10 秒",
+                imageVector = if (hasPrev) Icons.Rounded.SkipPrevious else seekBackIcon(),
+                contentDescription = if (hasPrev) "上一集" else "后退 ${PlaybackPrefs.seekStep} 秒",
                 tint = if (hasPrev || session.duration > 0) Color.White else Color(0x47FFFFFF),
                 modifier = Modifier.size(if (hasPrev) 23.dp else 24.dp),
             )
@@ -1165,13 +1206,13 @@ private fun FullscreenTransport(
                 .clip(CircleShape)
                 .background(ScrimBlack)
                 .clickableNoRipple(enabled = hasNext || session.duration > 0) {
-                    if (hasNext) onNext() else session.skip(10_000L)
+                    if (hasNext) onNext() else session.skipForward()
                 },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = if (hasNext) Icons.Rounded.SkipNext else Icons.Rounded.Forward10,
-                contentDescription = if (hasNext) "下一集" else "前进 10 秒",
+                imageVector = if (hasNext) Icons.Rounded.SkipNext else seekForwardIcon(),
+                contentDescription = if (hasNext) "下一集" else "前进 ${PlaybackPrefs.seekStep} 秒",
                 tint = if (hasNext || session.duration > 0) Color.White else Color(0x47FFFFFF),
                 modifier = Modifier.size(if (hasNext) 23.dp else 24.dp),
             )
@@ -2099,7 +2140,21 @@ private fun GestureLayer(
                 if (!enabled) return@pointerInput
                 detectTapGestures(
                     onTap = { onToggleControls() },
-                    onDoubleTap = { session.togglePlay() },
+                    onDoubleTap = { offset ->
+                        // 双击模式 1：左三分之一快退、右三分之一快进，中间播放/暂停（B 站/YouTube 同款）
+                        val third = size.width / 3f
+                        when {
+                            PlaybackPrefs.doubleTap == 1 && offset.x < third -> {
+                                session.skipBack()
+                                onHud(GestureHud(seekBackIcon(), "后退 ${PlaybackPrefs.seekStep} 秒", -1f))
+                            }
+                            PlaybackPrefs.doubleTap == 1 && offset.x > size.width - third -> {
+                                session.skipForward()
+                                onHud(GestureHud(seekForwardIcon(), "前进 ${PlaybackPrefs.seekStep} 秒", -1f))
+                            }
+                            else -> session.togglePlay()
+                        }
+                    },
                 )
             }
             .pointerInput(enabled, fullscreen) {
@@ -2131,11 +2186,12 @@ private fun GestureLayer(
                             val dx = change.position.x - start.x
                             val dy = change.position.y - start.y
                             mode = when {
-                                abs(dx) > abs(dy) * 3 && abs(dx) > 12f -> 1
+                                abs(dx) > abs(dy) * 3 && abs(dx) > 12f ->
+                                    if (PlaybackPrefs.gestureSeek) 1 else 0
                                 abs(dy) > abs(dx) * 3 && abs(dy) > 12f ->
                                     when {
-                                        change.position.x < size.width / 3f -> 2
-                                        change.position.x > size.width * 2 / 3f -> 3
+                                        change.position.x < size.width / 3f -> if (PlaybackPrefs.gestureLevel) 2 else 0
+                                        change.position.x > size.width * 2 / 3f -> if (PlaybackPrefs.gestureLevel) 3 else 0
                                         else -> 4
                                     }
                                 else -> 0
@@ -2219,6 +2275,8 @@ private fun GestureHudView(hud: GestureHud) {
             Icon(hud.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(hud.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            // progress < 0：一次性提示（双击快进快退），不画进度条
+            if (hud.progress >= 0f) {
             Spacer(Modifier.width(10.dp))
             Canvas(Modifier.width(72.dp).height(4.dp)) {
                 drawLine(
@@ -2235,6 +2293,7 @@ private fun GestureHudView(hud: GestureHud) {
                     strokeWidth = size.height,
                     cap = StrokeCap.Round,
                 )
+            }
             }
         }
     }
@@ -2333,6 +2392,21 @@ private fun rememberBatteryLevel(): Int {
         }
     }
     return if (level < 0) 0 else level
+}
+
+/** 快退/快进图标跟随设置里的步长 */
+private fun seekBackIcon(): ImageVector = when (PlaybackPrefs.seekStep) {
+    5 -> Icons.Rounded.Replay5
+    30 -> Icons.Rounded.Replay30
+    10 -> Icons.Rounded.Replay10
+    else -> Icons.Rounded.FastRewind
+}
+
+private fun seekForwardIcon(): ImageVector = when (PlaybackPrefs.seekStep) {
+    5 -> Icons.Rounded.Forward5
+    30 -> Icons.Rounded.Forward30
+    10 -> Icons.Rounded.Forward10
+    else -> Icons.Rounded.FastForward
 }
 
 internal fun formatTime(ms: Long): String {
