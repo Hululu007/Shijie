@@ -41,6 +41,12 @@ class DetailViewModel : ViewModel() {
     /** 快搜/搜索页共用的多站源并发上限（TVBox 同款 10 并发） */
     private val searchSemaphore = kotlinx.coroutines.sync.Semaphore(10)
 
+    /** 快搜「搜索中」最多亮这么久，没回完的源在后台继续补结果 */
+    private val quickHintMillis = 8_000L
+
+    /** 单站源快搜等回包的时长 */
+    private val quickSourceTimeoutMillis = 15_000L
+
     // 选集布局记忆（PeekPro t4InlineEpisodeLayout）：切剧不重置
     private val episodeGridPref = com.orhanobut.hawk.Hawk.get("detailEpisodeGrid", true)
 
@@ -65,6 +71,7 @@ class DetailViewModel : ViewModel() {
         pendingTmdbMeta = null
         linkedDetailCache.clear()
         linkedDetailJob?.cancel()
+        endQuickSearch()
         _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError, resumeFlag, resumeIndex)
     }
@@ -90,6 +97,7 @@ class DetailViewModel : ViewModel() {
         )
         linkedDetailCache.clear()
         linkedDetailJob?.cancel()
+        endQuickSearch()
         _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
     }
@@ -205,14 +213,19 @@ class DetailViewModel : ViewModel() {
 
     fun close() {
         ++detailRequestId
-        ++quickSession
+        endQuickSearch()
         _openingItem.value = null
         detailJob?.cancel()
         recommendJob?.cancel()
         searchJob?.cancel()
-        quickJob?.cancel()
         playJob?.cancel()
         linkedDetailJob?.cancel()
+    }
+
+    /** 结束快搜会话：还在跑的源回包直接丢弃 */
+    private fun endQuickSearch() {
+        ++quickSession
+        quickJob?.cancel()
     }
 
     fun retry() {
@@ -431,42 +444,51 @@ class DetailViewModel : ViewModel() {
                 ApiConfig.get().sourceBeanList.orEmpty().filter { it.isSearchable() }
             }.getOrDefault(emptyList())
             val ordered = beans.sortedByDescending { it.key == info.sourceKey }
-            coroutineScope {
-                ordered.map { bean ->
-                    launch {
-                        searchSemaphore.withPermit {
-                            val items = try {
-                                val source = SourceViewModel()
-                                val xml = source.detailFallbackSearchResult.request {
-                                    withContext(Dispatchers.IO) {
-                                        source.getDetailFallbackSearch(bean.key, word, "q$mySession")
-                                    }
-                                }
-                                xml?.movie?.videoList.orEmpty()
-                                    .filter { !it.id.isNullOrBlank() && it.tag != "folder" }
-                                    .distinctBy { it.id }
-                                    .map { video -> video.toVodItem(bean.key) }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                emptyList()
-                            }
-                            // 搜索页同款：先返回的先回填（当前站源的分组始终排最前）
-                            if (items.isNotEmpty() && mySession == quickSession) {
-                                _state.update { st ->
-                                    val entry = QuickSourceResult(bean.key, bean.name, items)
-                                    val list = st.quickResults.toMutableList()
-                                    if (bean.key == info.sourceKey) list.add(0, entry) else list.add(entry)
-                                    st.copy(quickResults = list)
-                                }
-                            }
-                        }
+            val jobs = ordered.map { bean ->
+                launch {
+                    searchSemaphore.withPermit {
+                        quickSearchSource(bean.key, bean.name, word, info.sourceKey, mySession)
                     }
-                }.forEach { it.join() }
+                }
             }
+            // 慢源不拖指示器：到点先收起，晚到的分组照常补进来
+            withTimeoutOrNull(quickHintMillis) { jobs.forEach { it.join() } }
             if (mySession == quickSession) {
                 _state.update { it.copy(quickSearching = false) }
             }
+        }
+    }
+
+    /** 单站源快搜：先返回的先回填（当前站源的分组始终排最前） */
+    private suspend fun quickSearchSource(
+        sourceKey: String,
+        sourceName: String,
+        word: String,
+        currentKey: String,
+        mySession: Int,
+    ) {
+        val items = try {
+            val source = SourceViewModel()
+            val xml = source.detailFallbackSearchResult.request(quickSourceTimeoutMillis) {
+                withContext(Dispatchers.IO) {
+                    source.getDetailFallbackSearch(sourceKey, word, "q$mySession")
+                }
+            }
+            xml?.movie?.videoList.orEmpty()
+                .filter { !it.id.isNullOrBlank() && it.tag != "folder" }
+                .distinctBy { it.id }
+                .map { video -> video.toVodItem(sourceKey) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (items.isEmpty() || mySession != quickSession) return
+        _state.update { st ->
+            val entry = QuickSourceResult(sourceKey, sourceName, items)
+            val list = st.quickResults.toMutableList()
+            if (sourceKey == currentKey) list.add(0, entry) else list.add(entry)
+            st.copy(quickResults = list)
         }
     }
 
@@ -482,8 +504,8 @@ class DetailViewModel : ViewModel() {
     }
 
     /** 先注册观察者再发请求，避免同步结果/缓存回调丢失；每个请求实例隔离旧回包。 */
-    private suspend fun <T> LiveData<T>.request(start: suspend () -> Unit): T? =
-        withTimeoutOrNull(30_000L) {
+    private suspend fun <T> LiveData<T>.request(timeoutMillis: Long = 30_000L, start: suspend () -> Unit): T? =
+        withTimeoutOrNull(timeoutMillis) {
             coroutineScope {
                 val result = async(start = CoroutineStart.UNDISPATCHED) { awaitNext() }
                 start()

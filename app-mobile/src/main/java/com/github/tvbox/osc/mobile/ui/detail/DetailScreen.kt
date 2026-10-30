@@ -123,6 +123,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
@@ -1003,8 +1005,18 @@ private fun QuickSearchTab(
     onOpenItem: (VodItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var keyword by remember(state.info?.id) {
         mutableStateOf(state.quickKeyword.ifBlank { state.info?.name.orEmpty() })
+    }
+    // 回车和搜索按钮同一套：收键盘放焦点再发请求，结果不被输入法挡
+    fun submit() {
+        val word = keyword.trim()
+        if (word.isEmpty()) return
+        keyboard?.hide()
+        focusManager.clearFocus()
+        onSearch(word)
     }
     Column(Modifier.fillMaxSize()) {
         // 搜索栏
@@ -1040,9 +1052,7 @@ private fun QuickSearchTab(
                             color = scheme.onSurface,
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {
-                            if (keyword.isNotBlank()) onSearch(keyword.trim())
-                        }),
+                        keyboardActions = KeyboardActions(onSearch = { submit() }),
                         decorationBox = { inner ->
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                                 Box(Modifier.fillMaxWidth().padding(end = 24.dp)) {
@@ -1077,7 +1087,7 @@ private fun QuickSearchTab(
                     .size(40.dp)
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(scheme.primary)
-                    .clickable { if (keyword.isNotBlank()) onSearch(keyword.trim()) },
+                    .clickable { submit() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

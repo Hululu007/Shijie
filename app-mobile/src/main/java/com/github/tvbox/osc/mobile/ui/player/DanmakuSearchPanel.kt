@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -403,6 +404,7 @@ internal fun DanmakuSearchSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+    val keyboard = LocalSoftwareKeyboardController.current
 
     // 初次组合先绑定当前剧：下面各 remember 初始化必须读到绑定后的记忆态
     remember(showKey) { DanmakuSearchMemory.bind(showKey, session.title.substringBefore(" · ").trim()) }
@@ -519,6 +521,7 @@ internal fun DanmakuSearchSheet(
             Toast.makeText(context, "请输入搜索关键词", Toast.LENGTH_SHORT).show()
             return
         }
+        keyboard?.hide()
         if (shellTab) {
             shellSearching = true
             errorMessage = null

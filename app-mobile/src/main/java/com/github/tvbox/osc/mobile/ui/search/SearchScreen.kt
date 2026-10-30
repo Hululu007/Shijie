@@ -103,6 +103,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -145,9 +147,19 @@ fun SearchScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     LaunchedEffect(state.hasKeyword) {
         if (!state.hasKeyword) runCatching { focusRequester.requestFocus() }
+    }
+
+    // 搜索一发起就收键盘放焦点，结果直接可看可点；清空关键词才重新聚焦
+    LaunchedEffect(state.searching) {
+        if (state.searching) {
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
     }
 
     Box(Modifier.fillMaxSize().background(scheme.background)) {
