@@ -95,13 +95,24 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
     @Override
     public void resume() {
         super.resume();
-        if (haveDanmu()) danmuView.resume();
+        syncDanmu();
     }
 
     @Override
     public void start() {
         super.start();
-        if (haveDanmu()) danmuView.resume();
+        syncDanmu();
+    }
+
+    /** 弹幕时钟按当前播放位置对齐：resume 恢复的旧时间轴会把弹幕拽回暂停那一刻 */
+    private void syncDanmu() {
+        if (danmuView == null || !danmuView.isPrepared()) return;
+        long position = getCurrentPosition();
+        if (position > 0) {
+            danmuView.seekTo(position);
+        } else {
+            danmuView.resume();
+        }
     }
 
     @Override
@@ -136,10 +147,8 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
     @Override
     public void prepared() {
         post(() -> {
-            if (danmuView == null) return;
-            if (isPlaying() && danmuView.isPrepared()) {
-                danmuView.start(getCurrentPosition());
-            }
+            if (!isPlaying()) return;
+            syncDanmu();
         });
     }
 

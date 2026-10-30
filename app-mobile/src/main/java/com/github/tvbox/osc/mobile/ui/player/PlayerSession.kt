@@ -1224,6 +1224,7 @@ class PlayerSession(context: Context) {
         tcpSpeed = videoView.tcpSpeed.coerceAtLeast(0L)
         duration = videoView.duration.coerceAtLeast(0L)
         position = videoView.currentPosition.coerceAtLeast(0L)
+        danmuController?.syncClock(position)
         updateCurrentLyric(position)
         // 片头：起播后跳过去；已经播过片头位置就不再回跳（中途才设置片头时不拉回）
         if (!introApplied && skipIntro > 0 && duration > 0) {

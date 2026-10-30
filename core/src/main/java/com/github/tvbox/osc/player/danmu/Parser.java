@@ -85,6 +85,7 @@ public class Parser extends BaseDanmakuParser {
     private int beforeCursor;
     private int afterCursor;
     private boolean initialComplete;
+    private boolean initialBatchDone;
     private int invalidCount;
 
     public Parser(String input) {
@@ -277,6 +278,7 @@ public class Parser extends BaseDanmakuParser {
         afterCursor = end;
         List<BaseDanmaku> items = createDanmakus(data, start, end);
         initialComplete = !isCancelled();
+        initialBatchDone = true;
         LOG.i("echo-danmu rendered initial count: " + items.size() + ", pending: " + (data.size() - (end - start))
                 + ", invalid: " + invalidCount);
         Danmakus result = new Danmakus(IDanmakus.ST_BY_TIME);
@@ -289,6 +291,8 @@ public class Parser extends BaseDanmakuParser {
     }
 
     public synchronized List<BaseDanmaku> parseNextBatch() {
+        // 首批还没画出去就补批会重复添加同一批弹幕
+        if (!initialBatchDone) return Collections.emptyList();
         List<Danmu.Data> data = danmu.getData();
         int from;
         int to;

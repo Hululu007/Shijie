@@ -38,6 +38,8 @@ public class DanmuLoadController {
     private final DanmakuView danmuView;
     private final DanmakuContext danmakuContext;
     private final AtomicInteger loadSeq = new AtomicInteger();
+    /** 引擎时钟与视频进度的容差，超过才对齐 */
+    private static final long CLOCK_TOLERANCE_MS = 800L;
     private ExecutorService executor;
     private String danmuText = "";
     private String danmuTitle = "";
@@ -425,11 +427,29 @@ public class DanmuLoadController {
             return;
         }
         long position = videoView.getCurrentPosition();
+        if (position <= 0) position = Math.max(0, videoView.getPlaybackPosition());
         danmuView.setVisibility(View.VISIBLE);
+        // 时钟只往前对：往回拽会把已经滚出屏幕的弹幕重新画到右边
+        long engineTime = danmuView.getCurrentTime();
+        if (engineTime > 0 && position - engineTime <= CLOCK_TOLERANCE_MS) {
+            startedSeq = seq;
+            return;
+        }
         danmuView.seekTo(position);
-        danmuView.start(position);
+        if (danmuView.isPaused()) danmuView.start(position);
         startedSeq = seq;
         LOG.i("echo-danmu start at: " + position);
+    }
+
+    /** 播放中按视频进度对齐弹幕时钟：只补落后的部分，不重放已经过去的弹幕 */
+    public void syncClock(long position) {
+        if (danmuView == null || videoView == null || liveMode || !DanmuHelper.isOpen()) return;
+        if (!danmuView.isPrepared() || danmuView.isPaused()) return;
+        if (videoView.getSpeed() != 1f) return;
+        long engineTime = danmuView.getCurrentTime();
+        if (engineTime <= 0 || position <= 0) return;
+        if (position - engineTime <= CLOCK_TOLERANCE_MS) return;
+        danmuView.seekTo(position);
     }
 
     private boolean isVideoReady() {
