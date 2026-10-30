@@ -670,6 +670,11 @@ class PlayerSession(context: Context) {
         danmuController?.applySettings(false)
     }
 
+    /** 配色/色池/字体/描边样式改动后调用：屏幕上的弹幕即时重画，不重载 */
+    fun refreshDanmakuStyle() {
+        danmuController?.applyStyleSettings()
+    }
+
     /**
      * 弹幕设置滑条拖动中的实时预览：参数直推引擎，不落盘、不重载。
      * margin 面板里没有滑条，保持当前值。

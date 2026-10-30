@@ -143,7 +143,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -587,7 +587,7 @@ fun MobileRoot() {
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.AdvancedConfig || page == Page.RecommendSetting ||
-                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting ||
+                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.DanmakuStyleSetting ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
@@ -747,6 +747,10 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.ThemeSetting
                                 },
+                                onDanmakuStyleSetting = {
+                                    navForward = true
+                                    page = Page.DanmakuStyleSetting
+                                },
                             )
                         }
                         }
@@ -898,6 +902,17 @@ fun MobileRoot() {
                     .background(MaterialTheme.colorScheme.background),
             ) {
                 com.github.tvbox.osc.mobile.ui.settings.ThemeSettingScreen(onBack = {
+                    navForward = false
+                    page = Page.Tabs
+                })
+            }
+
+            Page.DanmakuStyleSetting -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                com.github.tvbox.osc.mobile.ui.settings.DanmakuStyleSettingScreen(onBack = {
                     navForward = false
                     page = Page.Tabs
                 })

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.Recommend
 import androidx.compose.material.icons.rounded.Tune
@@ -75,10 +76,13 @@ fun SettingsScreen(
     onWallpaperSetting: () -> Unit = {},
     onShortDramaSources: () -> Unit = {},
     onThemeSetting: () -> Unit = {},
+    onDanmakuStyleSetting: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val themeConfig by ThemeState.config.collectAsStateWithLifecycle()
+    // 从弹幕外观页返回时设置页重新组合，读一次当前快照版本刷新副标题
+    val danmakuStyleVersion = com.github.tvbox.osc.player.danmu.DanmuStyle.current().version
     val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
         .collectAsStateWithLifecycle()
     var cacheSize by remember { mutableStateOf<String?>(null) }
@@ -158,6 +162,13 @@ fun SettingsScreen(
             title = "主题与外观",
             subtitle = themeSubtitle(themeConfig),
             onClick = onThemeSetting,
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingCard(
+            icon = Icons.Rounded.Subtitles,
+            title = "弹幕外观",
+            subtitle = remember(danmakuStyleVersion) { com.github.tvbox.osc.mobile.ui.danmaku.danmakuStyleSubtitle() },
+            onClick = onDanmakuStyleSetting,
         )
         Spacer(Modifier.height(12.dp))
         // 壁纸背景大入口（PeekPro 外观与个性化 → 壁纸背景）

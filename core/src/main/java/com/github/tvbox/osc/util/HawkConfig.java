@@ -68,6 +68,14 @@ public class HawkConfig {
     public static final String DANMU_RANDOM_COLOR = "danmu_random_color";
     public static final String DANMU_STROKE = "danmu_stroke";
     public static final String DANMU_MARGIN = "danmu_margin";
+    public static final String DANMU_GRADIENT_COLOR = "danmu_gradient_color";
+    public static final String DANMU_KEEP_CUSTOM_COLOR = "danmu_keep_custom_color";
+    public static final String DANMU_COLOR_POOL = "danmu_color_pool";
+    public static final String DANMU_GRADIENT_POOL = "danmu_gradient_pool";
+    public static final String DANMU_GRADIENT_DIRECTION = "danmu_gradient_direction";
+    public static final String DANMU_FONT = "danmu_font";
+    public static final String DANMU_BOLD = "danmu_bold";
+    public static final String DANMU_STROKE_STYLE = "danmu_stroke_style";
     public static final String DANMU_API = "danmu_api";
     public static boolean hotVodDelete;
 }

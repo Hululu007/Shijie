@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SurroundSound
@@ -74,6 +75,7 @@ enum class PlayerSheet {
     Cast,
     DanmakuSearch,
     DanmakuSettings,
+    DanmakuStyle,
     DanmakuDelay,
     Scale,
     Engine,
@@ -221,7 +223,19 @@ internal fun PlayerSheets(
             visible = visible,
             onDismiss = onDismiss,
         ) {
-            DanmakuSettingsContent(session = session)
+            DanmakuSettingsContent(session = session, onOpenStyle = { onOpenSheet(PlayerSheet.DanmakuStyle) })
+        }
+
+        PlayerSheet.DanmakuStyle -> PlayerPanel(
+            "弹幕外观",
+            subtitle = "配色、色池与字体，改动即时生效",
+            anchorTop = sheetAnchorTop,
+            visible = visible,
+            onBack = { onOpenSheet(PlayerSheet.DanmakuSettings) },
+            onDismiss = onDismiss,
+        ) {
+            val style = com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState { session.refreshDanmakuStyle() }
+            com.github.tvbox.osc.mobile.ui.danmaku.DanmakuStyleEditor(style, Modifier.padding(horizontal = 8.dp))
         }
 
         PlayerSheet.DanmakuDelay -> PlayerPanel(
@@ -409,9 +423,9 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
 
 /** 弹幕设置：开关 + 带重置的滑条（对应 PeekPro _showSetDanmaku），拖动实时预览、松手持久化 */
 @Composable
-private fun DanmakuSettingsContent(session: PlayerSession) {
+private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    var randomColor by remember { mutableStateOf(DanmuHelper.useRandomColor()) }
+    val style = com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState { session.refreshDanmakuStyle() }
     // 拖动期间的全部当前值：任何一根滑条变化都用整组值做引擎预览
     var lines by remember { mutableStateOf(DanmuHelper.getMaxLine()) }
     var scale by remember { mutableStateOf(DanmuHelper.getSizeScale()) }
@@ -429,14 +443,33 @@ private fun DanmakuSettingsContent(session: PlayerSession) {
             color = scheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
         )
+        com.github.tvbox.osc.mobile.ui.danmaku.DanmakuStylePreview(style, stroke = stroke.toFloat())
+        Spacer(Modifier.height(6.dp))
+        // 随机色与渐变色互斥：打开一个自动关掉另一个
         ProSwitchRow(
             title = "随机彩色",
-            checked = randomColor,
+            checked = style.colorMode == com.github.tvbox.osc.player.danmu.DanmuStyle.COLOR_RANDOM,
         ) { value ->
-            randomColor = value
-            DanmuHelper.setRandomColor(value)
-            session.refreshDanmakuSettings()
+            style.selectMode(
+                if (value) com.github.tvbox.osc.player.danmu.DanmuStyle.COLOR_RANDOM
+                else com.github.tvbox.osc.player.danmu.DanmuStyle.COLOR_ORIGINAL,
+            )
         }
+        ProSwitchRow(
+            title = "渐变彩色",
+            checked = style.colorMode == com.github.tvbox.osc.player.danmu.DanmuStyle.COLOR_GRADIENT,
+        ) { value ->
+            style.selectMode(
+                if (value) com.github.tvbox.osc.player.danmu.DanmuStyle.COLOR_GRADIENT
+                else com.github.tvbox.osc.player.danmu.DanmuStyle.COLOR_ORIGINAL,
+            )
+        }
+        PanelRow(
+            title = "外观、色池与字体",
+            detail = com.github.tvbox.osc.mobile.ui.danmaku.DanmakuFontStore.nameOf(style.font),
+            icon = androidx.compose.material.icons.Icons.Rounded.Palette,
+            onClick = onOpenStyle,
+        )
 
         ProSettingSlider(
             label = "显示行数",
@@ -523,12 +556,6 @@ private fun DanmakuSettingsContent(session: PlayerSession) {
             onCommit = { commit() },
         )
 
-        Text(
-            text = "引擎是 master.flame，行高/字重/渐变色这类原生参数暂不支持",
-            fontSize = 11.sp,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp, top = 8.dp),
-        )
     }
 }
 

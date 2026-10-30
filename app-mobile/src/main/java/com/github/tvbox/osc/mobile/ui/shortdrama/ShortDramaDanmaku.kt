@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import com.github.tvbox.osc.api.DanmakuApi
+import com.github.tvbox.osc.player.danmu.DanmuStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -85,13 +86,15 @@ internal fun ShortDramaDanmaku(
 
 /** The same 100 ms timeline, 600 ms catch-up window and 12-item cap as PeekPro. */
 private class ShortDramaDanmakuRenderer(context: Context) {
-    private data class Flying(val item: DramaDanmakuItem, var x: Float, val y: Float, val width: Float, val velocity: Float)
+    private data class Flying(val item: DramaDanmakuItem, var x: Float, val y: Float, val width: Float, val velocity: Float, val seed: Int)
     private var items: List<DramaDanmakuItem> = emptyList()
     private var options = DramaDanmakuOptions()
     private var position: () -> Long = { 0 }
     private var playing: () -> Boolean = { false }
     private val flying = mutableListOf<Flying>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD }
+    private var styleVersion = -1
+    private var serial = 0
     private var next = 0
     private var lastPosition = 0L
     private var lastFrame = 0L
@@ -133,30 +136,62 @@ private class ShortDramaDanmakuRenderer(context: Context) {
             lastPosition = time
             lastPoll = now
         }
+        val style = applyStyle()
         paint.textSize = 15f * metrics.scaledDensity * options.fontScale
+        val alpha = (255 * options.opacity).toInt()
         val iterator = flying.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (running) entry.x -= entry.velocity * elapsed
             if (entry.x + entry.width < 0) { iterator.remove(); continue }
-            paint.alpha = (255 * options.opacity).toInt()
+            // 配色与主播放器同一套规则（DanmuStyle），种子固定所以每条弹幕颜色不跳
+            val recolor = style.recolors(entry.item.color)
+            val gradient = if (recolor && style.colorMode == DanmuStyle.COLOR_GRADIENT) style.pickGradient(entry.seed) else null
+            val fill = when {
+                gradient != null -> gradient.mixColor()
+                recolor -> style.boxedColor(entry.seed)
+                else -> entry.item.color
+            }
             if (options.stroke > 0) {
-                paint.color = Color.BLACK
-                paint.alpha = (255 * options.opacity).toInt()
+                paint.shader = null
+                paint.color = if (DanmuStyle.isLight(fill)) Color.BLACK else Color.WHITE
+                paint.alpha = alpha
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = options.stroke * metrics.density
                 canvas.drawText(entry.item.text, entry.x, entry.y, paint)
             }
             paint.style = Paint.Style.FILL
-            paint.color = entry.item.color
-            paint.alpha = (255 * options.opacity).toInt()
+            paint.color = if (gradient != null) Color.WHITE else fill
+            paint.alpha = alpha
+            paint.shader = gradient?.let {
+                style.gradientShader(it, entry.x, entry.y + paint.ascent(), entry.x + entry.width, entry.y + paint.descent())
+            }
             canvas.drawText(entry.item.text, entry.x, entry.y, paint)
+            paint.shader = null
         }
+    }
+
+    /** 字体跟随弹幕外观设置；默认字体时保持短剧原来的粗体 */
+    private fun applyStyle(): DanmuStyle {
+        val style = DanmuStyle.current()
+        if (style.version != styleVersion) {
+            styleVersion = style.version
+            paint.typeface = style.typeface() ?: android.graphics.Typeface.DEFAULT_BOLD
+        }
+        return style
+    }
+
+    private fun IntArray.mixColor(): Int {
+        var r = 0; var g = 0; var b = 0
+        forEach { r += Color.red(it); g += Color.green(it); b += Color.blue(it) }
+        val n = size.coerceAtLeast(1)
+        return Color.rgb(r / n, g / n, b / n)
     }
 
     private fun emit(time: Long) {
         while (next < items.size && items[next].timeMs <= time - 600) next++
         var emitted = 0
+        applyStyle()
         paint.textSize = 15f * metrics.scaledDensity * options.fontScale
         val lineHeight = paint.textSize * 1.6f
         val tracks = max(1, (height * options.area / lineHeight).toInt())
@@ -172,7 +207,7 @@ private class ShortDramaDanmakuRenderer(context: Context) {
                     gap >= paint.textSize && (velocity <= old.velocity || gap / (velocity - old.velocity) > (old.x + old.width) / old.velocity)
                 }
             } ?: continue
-            flying.add(Flying(item, width.toFloat(), (lane + 1) * lineHeight, textWidth, velocity))
+            flying.add(Flying(item, width.toFloat(), (lane + 1) * lineHeight, textWidth, velocity, DanmuStyle.seedOf(serial++, item.text)))
         }
     }
 }

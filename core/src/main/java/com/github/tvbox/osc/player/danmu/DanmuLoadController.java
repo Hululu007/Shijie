@@ -62,6 +62,7 @@ public class DanmuLoadController {
         this.controller = controller;
         this.danmuView = danmuView;
         this.danmakuContext = DanmakuContext.create();
+        this.danmakuContext.setCacheStuffer(new StyledCacheStuffer(), null);
         if (this.videoView != null) {
             this.videoView.setDanmuView(this.danmuView);
             this.videoView.setDanmuSeekListener(this::onDanmuSeek);
@@ -86,8 +87,9 @@ public class DanmuLoadController {
                 .setScrollSpeedFactor(DanmuHelper.getSpeed())
                 .setDanmakuTransparency(DanmuHelper.getAlpha())
                 .setScaleTextSize(DanmuHelper.getSizeScale());
-        danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, com.github.tvbox.osc.util.DanmuHelper.getStroke())
-                .setDanmakuMargin(com.github.tvbox.osc.util.DanmuHelper.getMargin());
+        applyStroke(DanmuHelper.getStroke());
+        danmakuContext.setDanmakuMargin(DanmuHelper.getMargin());
+        applyStyle();
         // WS 实时弹幕没有数据体可重载，参数直接生效即可（PeekPro 设置实时作用于弹幕层）
         if (reload && !liveMode && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()) {
             prepare(danmuText);
@@ -109,8 +111,40 @@ public class DanmuLoadController {
                 .setScrollSpeedFactor(speed)
                 .setDanmakuTransparency(alpha)
                 .setScaleTextSize(scale);
-        danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, stroke)
-                .setDanmakuMargin(margin);
+        applyStroke(stroke);
+        danmakuContext.setDanmakuMargin(margin);
+    }
+
+    /** 描边宽度 + 描边/阴影样式；宽度为 0 时不描边 */
+    private void applyStroke(float width) {
+        if (width <= 0) {
+            danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_NONE);
+        } else if (DanmuHelper.getStrokeStyle() == DanmuStyle.STROKE_SHADOW) {
+            danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_SHADOW, width + 1.5f);
+        } else {
+            danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, width);
+        }
+    }
+
+    private int appliedStyleVersion = -1;
+
+    /**
+     * 配色/字体变化后让引擎重画：字体走 setTypeface（会重测宽度），配色没有对应的引擎参数，
+     * 借 DANMAKU_STYLE 的配置变更通知清空并重建全部缓存位图，屏幕上的弹幕随即换色。
+     */
+    private void applyStyle() {
+        DanmuStyle style = DanmuStyle.current();
+        if (style.version == appliedStyleVersion) return;
+        appliedStyleVersion = style.version;
+        danmakuContext.setTypeface(style.typeface());
+        danmakuContext.mGlobalFlagValues.updateMeasureFlag();
+        applyStroke(DanmuHelper.getStroke());
+    }
+
+    /** 外观设置（配色、色池、字体、描边样式）改动后调用，不重载弹幕 */
+    public void applyStyleSettings() {
+        if (danmuView == null || danmakuContext == null) return;
+        applyStyle();
     }
 
     public void check(String danmu) {
@@ -133,6 +167,8 @@ public class DanmuLoadController {
         liveMode = isWsDanmakuUrl(danmuText);
         liveDanmakuCount = 0;
         releaseView();
+        // 设置页里改过外观的话，新弹幕源加载时补上
+        if (danmakuContext != null) applyStyle();
         boolean hasDanmu = !TextUtils.isEmpty(danmuText);
         if (controller != null) controller.setHasDanmu(hasDanmu);
         if (!hasDanmu || !DanmuHelper.isOpen()) {
@@ -198,7 +234,7 @@ public class DanmuLoadController {
     /**
      * 推入一条 WS 实时弹幕（PeekPro _pushWsDanmakuItem 等价物）：
      * progress=0 表示立即显示，用弹幕引擎当前时间定时；mode 映射 b 站类型，
-     * 颜色/字号来自消息字段，随机彩弹开关走 DanmuHelper。
+     * 颜色/字号来自消息字段，随机/渐变配色由 StyledCacheStuffer 在绘制时套用。
      */
     public void addLiveDanmaku(String content, int mode, int color, float fontSize) {
         if (danmuView == null || danmakuContext == null || !liveMode) return;
@@ -218,9 +254,8 @@ public class DanmuLoadController {
             float density = danmuView.getResources().getDisplayMetrics().density;
             item.setTime(danmuView.getCurrentTime());
             item.textSize = (fontSize > 0 ? fontSize : 25f) * Math.max(1.0f, density - 0.6f);
-            item.textColor = DanmuHelper.useRandomColor()
-                    ? DanmuHelper.randomColor()
-                    : (int) ((0x00000000ff000000L | (long) (color == 0 ? 16777215 : color)) & 0x00000000ffffffffL);
+            // 原色入库，随机/渐变配色在绘制时套用（StyledCacheStuffer）
+            item.textColor = (int) ((0x00000000ff000000L | (long) (color == 0 ? 16777215 : color)) & 0x00000000ffffffffL);
             item.textShadowColor = item.textColor <= android.graphics.Color.BLACK
                     ? android.graphics.Color.WHITE : android.graphics.Color.BLACK;
             item.flags = danmakuContext.mGlobalFlagValues;

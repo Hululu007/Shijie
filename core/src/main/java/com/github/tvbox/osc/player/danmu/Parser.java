@@ -4,7 +4,6 @@ import android.graphics.Color;
 import android.text.TextUtils;
 
 import com.github.tvbox.osc.bean.Danmu;
-import com.github.tvbox.osc.util.DanmuHelper;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.OkGoHelper;
@@ -353,9 +352,8 @@ public class Parser extends BaseDanmakuParser {
             float parsedSize = Float.parseFloat(sizeValue);
             if (Float.isNaN(parsedSize) || Float.isInfinite(parsedSize) || parsedSize <= 0f) parsedSize = 25f;
             float size = parsedSize * Math.max(1.0f, mDispDensity - 0.6f);
-            int color = DanmuHelper.useRandomColor()
-                    ? DanmuHelper.randomColor()
-                    : parseColor(colorValue);
+            // 始终保存原色：随机/渐变配色在绘制时由 StyledCacheStuffer 套用
+            int color = parseColor(colorValue);
             item.setTime(time);
             item.setTimer(mTimer);
             item.textSize = size;
