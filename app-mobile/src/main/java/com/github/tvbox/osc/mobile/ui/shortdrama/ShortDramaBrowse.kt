@@ -324,18 +324,9 @@ private fun DramaPosterCard(item: DramaItem, palette: DramaPalette, ratio: Float
                 }
             }
             if (item.yearTag.isNotEmpty()) DramaHotTag(item.yearTag, Modifier.align(Alignment.TopStart).then(if (oval) Modifier else Modifier.padding(5.dp)))
-            when {
-                item.isFolder -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(5.dp))
-                    .background(Color.Black.copy(alpha = .5f)).padding(horizontal = 5.dp, vertical = 2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.FolderOpen, null, Modifier.size(11.dp), tint = Color.White)
-                        Spacer(Modifier.width(2.dp)); Text("合集", fontSize = 9.5.sp, lineHeight = 11.sp, color = Color.White)
-                    }
-                }
-                item.numericYear.isNotEmpty() && !oval -> Text(item.numericYear, Modifier.align(Alignment.TopEnd).padding(5.dp)
-                    .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = .5f)).padding(horizontal = 4.dp, vertical = 1.dp),
-                    color = Color.White, fontSize = 9.5.sp, lineHeight = 12.sp)
-            }
+            if (item.numericYear.isNotEmpty() && !oval) Text(item.numericYear, Modifier.align(Alignment.TopEnd).padding(5.dp)
+                .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = .5f)).padding(horizontal = 4.dp, vertical = 1.dp),
+                color = Color.White, fontSize = 9.5.sp, lineHeight = 12.sp)
         }
         Spacer(Modifier.height(7.dp))
         Text(stripDramaHtml(item.name), fontSize = when { width >= 1200 -> 15.sp; large -> 14.sp; else -> 13.5.sp },
@@ -384,11 +375,6 @@ internal fun DramaListTile(item: DramaItem, onClick: () -> Unit, search: Boolean
         Box(Modifier.height(coverHeight).width((coverHeight * ratio).coerceIn(56.dp, 164.dp))) {
             DramaPoster(item, Modifier.fillMaxSize().clip(if (oval) CircleShape else RoundedCornerShape(8.dp)), folderIcon = !search)
             if (item.yearTag.isNotEmpty()) DramaHotTag(item.yearTag, Modifier.align(Alignment.TopStart))
-            // With the cover shown, folders still need a marker so they read as a collection.
-            if (item.isFolder && item.pic.isNotBlank()) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(4.dp))
-                .background(Color.Black.copy(alpha = .55f)).padding(3.dp)) {
-                Icon(Icons.Rounded.FolderOpen, "合集", Modifier.size(12.dp), tint = Color.White)
-            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
