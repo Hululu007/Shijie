@@ -108,7 +108,7 @@ public class JarLoader {
         boolean protectedJar = false;
         try {
             Class<?> clz = loader.loadClass("com.github.catvod.spider.Init");
-            protectedJar = protectedInitJar.check(jar);
+            protectedJar = protectedInitJar.check(jar) && hasDexNative(loader);
             if (protectedJar) {
                 Log.i(TAG, "echo-load initProtectedJar file=" + jar);
                 return protectedInitJar.init(clz);
@@ -120,6 +120,16 @@ public class JarLoader {
             e.printStackTrace();
         }
         return !protectedJar;
+    }
+
+    // 没有 DexNative 的包里 killProcess 只是包名校验，不是加固壳
+    private boolean hasDexNative(DexClassLoader loader) {
+        try {
+            loader.loadClass("com.github.catvod.spider.DexNative");
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private void invokeProxy(String key, DexClassLoader loader) {
