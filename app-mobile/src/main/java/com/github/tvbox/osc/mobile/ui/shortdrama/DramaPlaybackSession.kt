@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import androidx.compose.runtime.*
 import com.github.tvbox.osc.mobile.data.shortdrama.DramaPlay
 import com.github.tvbox.osc.player.ExoPlayer
+import xyz.doikki.videoplayer.player.AbstractPlayer
 import xyz.doikki.videoplayer.player.PlayerFactory
 import xyz.doikki.videoplayer.player.VideoView
 import xyz.doikki.videoplayer.render.TextureRenderViewFactory
@@ -29,7 +30,31 @@ internal class DramaDecoder(
     context: Context, val play: DramaPlay, loop: Boolean, startAt: Long = 0,
     val resolutionId: String = "",
 ) {
-    val view = VideoView<ExoPlayer>(context)
+    /** Display size after container rotation; 0 until the first video format arrives. */
+    var videoWidth by mutableIntStateOf(0)
+        private set
+    var videoHeight by mutableIntStateOf(0)
+        private set
+    val landscape: Boolean get() = videoWidth > 0 && videoHeight > 0 && videoWidth > videoHeight * 1.1f
+    private var rawWidth = 0
+    private var rawHeight = 0
+    private var videoRotation = 0
+    val view: VideoView<ExoPlayer> = object : VideoView<ExoPlayer>(context) {
+        override fun onVideoSizeChanged(videoWidth: Int, videoHeight: Int) {
+            super.onVideoSizeChanged(videoWidth, videoHeight)
+            rawWidth = videoWidth
+            rawHeight = videoHeight
+            applyVideoSize()
+        }
+
+        override fun onInfo(what: Int, extra: Int) {
+            super.onInfo(what, extra)
+            if (what == AbstractPlayer.MEDIA_INFO_VIDEO_ROTATION_CHANGED) {
+                videoRotation = extra
+                applyVideoSize()
+            }
+        }
+    }
     private var engine: ExoPlayer? = null
     var state by mutableIntStateOf(VideoView.STATE_IDLE)
         private set
@@ -148,6 +173,13 @@ internal class DramaDecoder(
             playing = false
         }
         view.keepScreenOn = wanted
+    }
+
+    private fun applyVideoSize() {
+        if (released) return
+        val swap = videoRotation % 180 != 0
+        videoWidth = if (swap) rawHeight else rawWidth
+        videoHeight = if (swap) rawWidth else rawHeight
     }
 
     private fun readProgress() {

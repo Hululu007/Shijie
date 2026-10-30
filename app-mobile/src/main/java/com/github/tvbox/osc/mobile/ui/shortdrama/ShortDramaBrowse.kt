@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -31,11 +33,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -44,6 +50,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -114,7 +121,26 @@ internal fun DramaTheater(
                     }
                 }
                 key(state.sourceKey, state.selectedCategory, state.levels.size) {
-                    Box(Modifier.weight(1f).fillMaxWidth().pointerInput(state.categories, state.selectedCategory) {
+                    var filtersExpanded by remember { mutableStateOf(true) }
+                    // Quick-return header: scrolling the list up folds the filters into one line,
+                    // scrolling back down unfolds them.
+                    val filterScroll = remember {
+                        object : NestedScrollConnection {
+                            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                if (available.y < -6f) filtersExpanded = false
+                                else if (available.y > 12f) filtersExpanded = true
+                                return Offset.Zero
+                            }
+                        }
+                    }
+                    if (state.levels.isEmpty() && state.filters.isNotEmpty()) DramaFilterBar(
+                        filters = state.filters, selected = state.selectedFilters, expanded = filtersExpanded, palette = palette,
+                        horizontal = horizontal, onToggle = { filtersExpanded = !filtersExpanded },
+                        onSelect = { key, value ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelectFilter(key, value)
+                        },
+                    )
+                    Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(filterScroll).pointerInput(state.categories, state.selectedCategory) {
                         var tracker = VelocityTracker()
                         var distance = 0f
                         detectHorizontalDragGestures(
@@ -134,10 +160,64 @@ internal fun DramaTheater(
                                 items = state.items, folderMode = state.levels.isNotEmpty(), bottomInset = bottomInset,
                                 loadingMore = state.loadingMore, hasMore = state.hasMore,
                                 onRefresh = onRefresh, onMore = onLoadMore, onItem = onItem,
+                                // Same priority as the main home: source config, then the class, then the first styled item.
+                                style = state.sourceStyle ?: state.categories.firstOrNull { it.id == state.selectedCategory }?.style
+                                    ?: state.items.firstOrNull { it.style != null }?.style,
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Category filters. Expanded: one scrollable row per filter group. Collapsed: a single summary
+ * line of the current choices that unfolds on tap.
+ */
+@Composable
+private fun DramaFilterBar(
+    filters: List<DramaFilter>, selected: Map<String, String>, expanded: Boolean, palette: DramaPalette,
+    horizontal: Dp, onToggle: () -> Unit, onSelect: (String, String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(220)).padding(bottom = 4.dp)) {
+        if (expanded) {
+            filters.forEach { filter ->
+                val current = selected[filter.key] ?: filter.initial
+                val rows = rememberLazyListState()
+                LaunchedEffect(filter.key) {
+                    val index = filter.options.indexOfFirst { it.value == current }
+                    if (index > 2) rows.scrollToItem(index, -120)
+                }
+                LazyRow(state = rows, modifier = Modifier.fillMaxWidth().height(34.dp),
+                    contentPadding = PaddingValues(horizontal = horizontal - 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    itemsIndexed(filter.options, key = { index, option -> "${option.value}#$index" }) { _, option ->
+                        val active = option.value == current
+                        Text(option.name, Modifier.clip(CircleShape).background(if (active) palette.accentSoft else Color.Transparent)
+                            .clickable { if (!active) onSelect(filter.key, option.value) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                            fontSize = 13.sp, lineHeight = 16.sp, maxLines = 1,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) palette.accent else palette.secondary)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(top = 1.dp, bottom = 2.dp), horizontalArrangement = Arrangement.Center) {
+                Icon(Icons.Rounded.KeyboardArrowUp, "收起筛选", Modifier.size(18.dp), tint = palette.tertiary)
+            }
+        } else {
+            val summary = filters.mapNotNull { filter ->
+                val value = selected[filter.key] ?: filter.initial
+                filter.options.firstOrNull { it.value == value }?.name
+            }.joinToString(" · ")
+            Row(Modifier.fillMaxWidth().padding(horizontal = horizontal).height(34.dp).clip(RoundedCornerShape(8.dp))
+                .background(palette.fill).clickable(onClick = onToggle).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Tune, null, Modifier.size(15.dp), tint = palette.secondary)
+                Spacer(Modifier.width(6.dp))
+                Text(summary.ifEmpty { "筛选" }, Modifier.weight(1f), fontSize = 13.sp, color = palette.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("展开", fontSize = 12.sp, color = palette.tertiary)
+                Icon(Icons.Rounded.KeyboardArrowDown, "展开筛选", Modifier.size(18.dp), tint = palette.tertiary)
             }
         }
     }
@@ -148,6 +228,7 @@ internal fun DramaTheater(
 private fun DramaItemCollection(
     items: List<DramaItem>, folderMode: Boolean, bottomInset: Dp,
     loadingMore: Boolean, hasMore: Boolean, onRefresh: () -> Unit, onMore: () -> Unit, onItem: (DramaItem) -> Unit,
+    style: DramaStyle? = null,
 ) {
     val width = LocalConfiguration.current.screenWidthDp
     val large = width >= 600
@@ -156,36 +237,60 @@ private fun DramaItemCollection(
     val grid = rememberLazyGridState()
     val list = rememberLazyListState()
     val currentMore by rememberUpdatedState(onMore)
-    LaunchedEffect(items.size, loadingMore, hasMore, folderMode) {
+    val listMode = folderMode || style?.isList == true
+    LaunchedEffect(items.size, loadingMore, hasMore, listMode) {
         if (!hasMore || loadingMore) return@LaunchedEffect
         snapshotFlow {
-            val last = if (folderMode) list.layoutInfo.visibleItemsInfo.lastOrNull()?.index else grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+            val last = if (listMode) list.layoutInfo.visibleItemsInfo.lastOrNull()?.index else grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index
             last != null && last >= items.size - 5
         }.distinctUntilChanged().collect { if (it) currentMore() }
     }
     PullToRefreshBox(isRefreshing = false, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         when {
             items.isEmpty() -> DramaEmpty("暂无内容", subtitle = "下拉刷新试试")
-            folderMode -> LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+            listMode -> LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 6.dp, bottom = bottomInset + 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item -> DramaListTile(item, onClick = { onItem(item) }) }
+                itemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item ->
+                    DramaListTile(item, onClick = { onItem(item) }, ratio = dramaRatio(item.style ?: style))
+                }
                 if (loadingMore) item { DramaMoreLoading(palette) }
                 else if (!hasMore && items.size > 8) item { DramaEndFooter(palette) }
             }
             else -> {
-                val maximum = when { width >= 1200 -> 200; width >= 900 -> 180; width >= 600 -> 160; else -> 130 }
-                val columns = ceil((width - horizontal.value * 2) / maximum).toInt().coerceAtLeast(1)
+                val ratio = dramaRatio(style)
+                val oval = style?.isOval == true
+                // Wide posters need fewer, wider columns. Oval avatars use a fixed count: three per row on
+                // phones, since a ceil-based count gives four and the circles end up too small.
+                val maximum = when {
+                    ratio > 1.2f -> when { width >= 1200 -> 320; width >= 760 -> 280; else -> 200 }
+                    else -> when { width >= 1200 -> 200; width >= 900 -> 180; width >= 600 -> 160; else -> 130 }
+                }
+                val columns = if (oval) when { width >= 900 -> 6; width >= 600 -> 5; else -> 3 }
+                    else ceil((width - horizontal.value * 2) / maximum).toInt().coerceAtLeast(1)
                 LazyVerticalGrid(state = grid, columns = GridCells.Fixed(columns), modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 6.dp, bottom = bottomInset + 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(if (large) 14.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(if (large) 18.dp else 14.dp)) {
-                    gridItemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item -> DramaPosterCard(item, palette, onClick = { onItem(item) }) }
+                    gridItemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item ->
+                        // An item's own style refines the shape, but the column count stays per category.
+                        val itemStyle = item.style?.takeUnless { it.isList } ?: style
+                        DramaPosterCard(item, palette, ratio = dramaRatio(itemStyle), oval = itemStyle?.isOval == true, onClick = { onItem(item) })
+                    }
                     if (loadingMore) item(span = { GridItemSpan(maxLineSpan) }) { DramaMoreLoading(palette) }
                     else if (!hasMore && items.size > 9) item(span = { GridItemSpan(maxLineSpan) }) { DramaEndFooter(palette) }
                 }
             }
         }
     }
+}
+
+/** Short-drama posters default to a tall 0.72 cover; oval is always 1:1. */
+private const val DRAMA_POSTER_RATIO = .72f
+private fun dramaRatio(style: DramaStyle?): Float = when {
+    style == null -> DRAMA_POSTER_RATIO
+    style.isOval -> 1f
+    style.ratio > 0f -> style.ratio
+    else -> DRAMA_POSTER_RATIO
 }
 
 @Composable
@@ -198,63 +303,98 @@ private fun DramaEndFooter(palette: DramaPalette) {
 }
 
 @Composable
-private fun DramaPosterCard(item: DramaItem, palette: DramaPalette, onClick: () -> Unit) {
+private fun DramaPosterCard(item: DramaItem, palette: DramaPalette, ratio: Float, oval: Boolean, onClick: () -> Unit) {
     val width = LocalConfiguration.current.screenWidthDp
     val large = width >= 600
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(.72f).clip(RoundedCornerShape(8.dp)).background(palette.fill)) {
-            DramaPoster(item, Modifier.fillMaxSize())
-            val remarks = stripDramaHtml(item.remarks)
-            if (remarks.isNotEmpty()) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .66f))))
-                    .padding(start = 7.dp, end = 7.dp, top = 22.dp, bottom = 6.dp)) {
-                    Text(remarks, color = Color.White, fontSize = if (large) 11.sp else 10.5.sp, lineHeight = 13.sp,
-                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, style = DramaVideoText)
+    val remarks = stripDramaHtml(item.remarks)
+    val shape = if (oval) CircleShape else RoundedCornerShape(8.dp)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
+        horizontalAlignment = if (oval) Alignment.CenterHorizontally else Alignment.Start) {
+        Box(Modifier.fillMaxWidth().aspectRatio(ratio)) {
+            Box(Modifier.fillMaxSize().clip(shape).background(palette.fill)) {
+                DramaPoster(item, Modifier.fillMaxSize())
+                // A strip across a circle crops badly, so oval cards move the remark under the name.
+                if (remarks.isNotEmpty() && !oval) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .66f))))
+                        .padding(start = 7.dp, end = 7.dp, top = 22.dp, bottom = 6.dp)) {
+                        Text(remarks, color = Color.White, fontSize = if (large) 11.sp else 10.5.sp, lineHeight = 13.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, style = DramaVideoText)
+                    }
                 }
             }
-            if (item.isFolder) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(5.dp))
-                .background(Color.Black.copy(alpha = .5f)).padding(horizontal = 5.dp, vertical = 2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.FolderOpen, null, Modifier.size(11.dp), tint = Color.White)
-                    Spacer(Modifier.width(2.dp)); Text("合集", fontSize = 9.5.sp, lineHeight = 11.sp, color = Color.White)
+            if (item.yearTag.isNotEmpty()) DramaHotTag(item.yearTag, Modifier.align(Alignment.TopStart).then(if (oval) Modifier else Modifier.padding(5.dp)))
+            when {
+                item.isFolder -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(5.dp))
+                    .background(Color.Black.copy(alpha = .5f)).padding(horizontal = 5.dp, vertical = 2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.FolderOpen, null, Modifier.size(11.dp), tint = Color.White)
+                        Spacer(Modifier.width(2.dp)); Text("合集", fontSize = 9.5.sp, lineHeight = 11.sp, color = Color.White)
+                    }
                 }
+                item.numericYear.isNotEmpty() && !oval -> Text(item.numericYear, Modifier.align(Alignment.TopEnd).padding(5.dp)
+                    .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = .5f)).padding(horizontal = 4.dp, vertical = 1.dp),
+                    color = Color.White, fontSize = 9.5.sp, lineHeight = 12.sp)
             }
         }
         Spacer(Modifier.height(7.dp))
         Text(stripDramaHtml(item.name), fontSize = when { width >= 1200 -> 15.sp; large -> 14.sp; else -> 13.5.sp },
             lineHeight = if (large) 19.sp else 18.sp, fontWeight = FontWeight.Medium, color = palette.text,
-            maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 1.dp))
+            maxLines = if (oval) 1 else 2, minLines = if (oval) 1 else 2, overflow = TextOverflow.Ellipsis,
+            textAlign = if (oval) TextAlign.Center else TextAlign.Start, modifier = Modifier.padding(horizontal = 1.dp))
+        if (oval && remarks.isNotEmpty()) Text(remarks, fontSize = 11.5.sp, lineHeight = 14.sp, color = palette.tertiary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
+}
+
+/** Highlight tag for a non-numeric vod_year such as "爆剧" / "新剧", in the red short-drama gradient. */
+@Composable
+internal fun DramaHotTag(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.clip(RoundedCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp))
+        .background(Brush.horizontalGradient(DramaGradient)).padding(horizontal = 5.dp, vertical = 1.5.dp),
+        color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
 }
 
 @Composable
 internal fun DramaPoster(item: DramaItem, modifier: Modifier = Modifier, folderIcon: Boolean = false) {
     val palette = dramaPalette()
+    // The cover always wins; the folder icon is only the placeholder when a folder has no picture.
+    val folderPlaceholder = item.isFolder && folderIcon
     Box(modifier.background(palette.fill), contentAlignment = Alignment.Center) {
-        Icon(if (item.isFolder && folderIcon) Icons.Rounded.Folder else Icons.Outlined.MovieFilter, null,
-            Modifier.size(if (folderIcon) 28.dp else 30.dp), tint = if (item.isFolder && folderIcon) palette.accent else palette.tertiary.copy(alpha = .6f))
-        if (item.pic.isNotBlank() && !(item.isFolder && folderIcon)) AsyncImage(
+        Icon(if (folderPlaceholder) Icons.Rounded.Folder else Icons.Outlined.MovieFilter, null,
+            Modifier.size(if (folderIcon) 28.dp else 30.dp), tint = if (folderPlaceholder) palette.accent else palette.tertiary.copy(alpha = .6f))
+        if (item.pic.isNotBlank()) AsyncImage(
             model = rememberPicModel(item.pic), contentDescription = item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
         )
     }
 }
 
 @Composable
-internal fun DramaListTile(item: DramaItem, onClick: () -> Unit, search: Boolean = false) {
+internal fun DramaListTile(item: DramaItem, onClick: () -> Unit, search: Boolean = false, ratio: Float = DRAMA_POSTER_RATIO) {
     val palette = dramaPalette()
     val shape = RoundedCornerShape(12.dp)
+    val oval = item.style?.isOval == true
     Row(Modifier.fillMaxWidth().clip(shape)
         .then(if (search && palette.wallpaper) Modifier.background(palette.card) else Modifier)
         .clickable(onClick = onClick)
         .padding(horizontal = if (search && palette.wallpaper) 10.dp else 2.dp, vertical = if (search) 10.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        DramaPoster(item, Modifier.width(if (search) 78.dp else 66.dp).aspectRatio(.72f).clip(RoundedCornerShape(8.dp)), folderIcon = !search)
+        // Height stays fixed so wide or square covers in a list do not change the row rhythm.
+        val coverHeight = if (search) 108.dp else 92.dp
+        Box(Modifier.height(coverHeight).width((coverHeight * ratio).coerceIn(56.dp, 164.dp))) {
+            DramaPoster(item, Modifier.fillMaxSize().clip(if (oval) CircleShape else RoundedCornerShape(8.dp)), folderIcon = !search)
+            if (item.yearTag.isNotEmpty()) DramaHotTag(item.yearTag, Modifier.align(Alignment.TopStart))
+            // With the cover shown, folders still need a marker so they read as a collection.
+            if (item.isFolder && item.pic.isNotBlank()) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(4.dp))
+                .background(Color.Black.copy(alpha = .55f)).padding(3.dp)) {
+                Icon(Icons.Rounded.FolderOpen, "合集", Modifier.size(12.dp), tint = Color.White)
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(stripDramaHtml(item.name), fontSize = if (search) 16.sp else 15.sp, lineHeight = if (search) 21.sp else 20.sp,
                 fontWeight = FontWeight.SemiBold, color = palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val meta = listOf(stripDramaHtml(item.remarks), item.year.takeIf { search }.orEmpty(), item.type.takeIf { search }.orEmpty())
+            val meta = listOf(stripDramaHtml(item.remarks), item.numericYear, item.type.takeIf { search }.orEmpty())
                 .filter { it.isNotBlank() }.joinToString(" · ")
             if (meta.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))

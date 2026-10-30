@@ -84,7 +84,7 @@ object ShortDramaRepository {
         var items = items(json.optJSONArray("list"), sourceKey)
         if (items.isEmpty()) items = optional { items(call(sourceKey, "homeVod").optJSONArray("list"), sourceKey) }.orEmpty()
         val classes = json.optJSONArray("class").objects().map {
-            DramaCategory(it.text("type_id"), it.text("type_name"))
+            DramaCategory(it.text("type_id"), it.text("type_name"), parseStyle(it.opt("style")))
         }.toMutableList()
         if (items.isNotEmpty() && classes.none { it.id == "recommend" }) classes.add(0, DramaCategory("recommend", "推荐"))
         val declared = ApiConfig.get().getSource(sourceKey)?.categories.orEmpty()
@@ -119,7 +119,8 @@ object ShortDramaRepository {
         val incoming = item(data, fallback.sourceKey)
         val item = incoming.copy(id = incoming.id.ifEmpty { fallback.id }, name = incoming.name.ifEmpty { fallback.name },
             pic = incoming.pic.ifEmpty { fallback.pic }, remarks = incoming.remarks.ifEmpty { fallback.remarks },
-            content = incoming.content.ifEmpty { fallback.content })
+            content = incoming.content.ifEmpty { fallback.content }, year = incoming.year.ifEmpty { fallback.year },
+            style = incoming.style ?: fallback.style)
         val structured = data.optJSONArray("vod_play_sources").objects().mapIndexed { index, source ->
             val name = source.text("name").trim().ifBlank { source.text("show").trim() }
                 .ifBlank { source.text("flag").trim() }.ifBlank { "线路${index + 1}" }
@@ -391,9 +392,40 @@ object ShortDramaRepository {
     internal fun item(json: JSONObject, sourceKey: String) = DramaItem(
         id = json.text("vod_id").ifEmpty { json.text("id") }, name = json.text("vod_name").ifEmpty { json.text("name") },
         pic = json.text("vod_pic").ifEmpty { json.text("cover") }, remarks = json.text("vod_remarks"), content = json.text("vod_content"),
-        tag = json.text("vod_tag").ifEmpty { json.text("tag") }, sourceKey = sourceKey, year = json.text("vod_year"),
+        tag = json.text("vod_tag").ifEmpty { json.text("tag") }, sourceKey = sourceKey,
+        // Same aliases as AbsJson; the value may be a year or a label such as "爆剧".
+        year = json.text("vod_year").trim().ifEmpty { json.text("year").trim() }.ifEmpty { json.text("vodYear").trim() },
         type = json.text("type_name"), actor = json.text("vod_actor"), director = json.text("vod_director"), action = json.text("vod_action").ifEmpty { json.text("action") },
+        style = parseStyle(json.opt("style")),
     )
+
+    /** Style declared on the short-drama source itself in the interface config. */
+    fun sourceStyle(sourceKey: String): DramaStyle? = parseStyle(ApiConfig.get().getSource(sourceKey)?.style)
+
+    /**
+     * Same rules as the main home: either a bare "rect"/"oval"/"circle"/"list" or an object like
+     * {"type":"rect","ratio":1.33}; circle/land flags are accepted, and oval defaults to 1:1.
+     */
+    internal fun parseStyle(raw: Any?): DramaStyle? {
+        if (raw == null || raw == JSONObject.NULL) return null
+        val obj = raw as? JSONObject ?: raw.toString().trim().let { text ->
+            if (text.isEmpty()) return null
+            if (!text.startsWith("{")) {
+                val type = if (text.equals("circle", true)) "oval" else text.lowercase()
+                return DramaStyle(type, if (type == "oval") 1f else 0f)
+            }
+            optionalJson(text) ?: return null
+        }
+        var type = obj.text("type").trim().lowercase()
+        if (type == "circle" || (type.isEmpty() && obj.optInt("circle") == 1)) type = "oval"
+        if (type.isEmpty()) type = "rect"
+        val ratio = obj.optDouble("ratio", 0.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: when {
+            type == "oval" -> 1f
+            obj.optInt("land") == 1 -> 1.33f
+            else -> 0f
+        }
+        return DramaStyle(type, ratio)
+    }
     private fun items(array: JSONArray?, sourceKey: String) = array.objects().map { item(it, sourceKey) }.distinctBy { it.id.ifEmpty { it.name } }
     private fun page(json: JSONObject, sourceKey: String, requested: Int): DramaPage {
         val list = items(json.optJSONArray("list"), sourceKey)

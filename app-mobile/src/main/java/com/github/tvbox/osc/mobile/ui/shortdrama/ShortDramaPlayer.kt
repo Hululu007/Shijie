@@ -8,12 +8,17 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -128,6 +133,9 @@ fun ShortDramaPlayer(
     var favorite by remember(detail) { mutableStateOf(ShortDramaRepository.isFavorite(sourceKey, detail.item.id)) }
     var commentAvailable by remember(detail) { mutableStateOf(false) }
     var commentTotal by remember(detail) { mutableIntStateOf(0) }
+    // Detail player only: landscape videos can rotate into a full-screen layout.
+    var fullscreen by remember(detail) { mutableStateOf(false) }
+    var locked by remember(detail) { mutableStateOf(false) }
     var lifecycleResumed by remember { mutableStateOf(lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     val prepareNow = prepare && lifecycleResumed
     val preparationIntent by rememberUpdatedState(prepareNow)
@@ -206,19 +214,34 @@ fun ShortDramaPlayer(
                 activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView).show(WindowInsetsCompat.Type.systemBars()) }
             }
         }
-        LaunchedEffect(controls, active, panel) {
+        LaunchedEffect(fullscreen) {
+            activity?.requestedOrientation = if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (!fullscreen) locked = false
+        }
+        // A covered player (details page, another drama opening) always returns to portrait.
+        LaunchedEffect(active) { if (!active) fullscreen = false }
+        LaunchedEffect(controls, active, panel, fullscreen) {
             activity?.window?.let { window ->
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (!active) controller.show(WindowInsetsCompat.Type.systemBars())
+                else if (fullscreen) controller.hide(WindowInsetsCompat.Type.systemBars())
                 else if (controls || panel.isNotEmpty()) {
                     controller.show(WindowInsetsCompat.Type.statusBars())
                     controller.hide(WindowInsetsCompat.Type.navigationBars())
                 } else controller.hide(WindowInsetsCompat.Type.systemBars())
             }
         }
-        BackHandler(enabled = active) { if (panel.isNotEmpty()) panel = "" else onBack() }
+        BackHandler(enabled = active) {
+            when {
+                panel.isNotEmpty() -> panel = ""
+                locked -> controls = true
+                fullscreen -> fullscreen = false
+                else -> onBack()
+            }
+        }
         LaunchedEffect(detail) { delay(3000); controls = false }
+        LaunchedEffect(fullscreen, controls, panel) { if (fullscreen && controls && panel.isEmpty()) { delay(4000); controls = false } }
     }
     LaunchedEffect(active, lifecycleResumed, prepare, pager.isScrollInProgress, panel) {
         activeDecoder?.activate(activeNow && !pager.isScrollInProgress &&
@@ -360,17 +383,19 @@ fun ShortDramaPlayer(
     val decoder = activeDecoder?.takeUnless { it.released }
     val displayedError = error ?: decoder?.error
     val connecting = loading || decoder == null || !decoder.renderReady || decoder.state == VideoView.STATE_PREPARING || decoder.state == VideoView.STATE_BUFFERING
-    val gestures = Modifier.pointerInput(feedMode, decoder, normalSpeed, longPressSpeed) {
+    val gestures = Modifier.pointerInput(feedMode, decoder, normalSpeed, longPressSpeed, locked) {
         detectTapGestures(
             onTap = { if (feedMode) decoder?.toggle() else controls = !controls },
-            onDoubleTap = { if (feedMode) toggleFavorite() else decoder?.toggle() },
+            onDoubleTap = { if (locked) controls = !controls else if (feedMode) toggleFavorite() else decoder?.toggle() },
             onLongPress = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                boost = true
-                decoder?.changeSpeed(longPressSpeed)
+                if (!locked) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    boost = true
+                    decoder?.changeSpeed(longPressSpeed)
+                }
             },
             onPress = {
-                try { tryAwaitRelease() } finally { boost = false; decoder?.changeSpeed(normalSpeed) }
+                try { tryAwaitRelease() } finally { if (boost) { boost = false; decoder?.changeSpeed(normalSpeed) } }
             },
         )
     }
@@ -412,8 +437,20 @@ fun ShortDramaPlayer(
     }
     fun cycleSpeed() {
         val speeds = listOf(1f, 1.25f, 1.5f, 2f, .75f)
-        normalSpeed = speeds[(speeds.indexOf(normalSpeed) + 1) % speeds.size]
+        normalSpeed = speeds[(speeds.indexOf(normalSpeed) + 1).coerceAtLeast(0) % speeds.size]
         activeDecoder?.takeUnless { it.released }?.changeSpeed(normalSpeed)
+    }
+    fun nextEpisode() {
+        if (currentIndex + 1 < episodes.size) scope.launch { pager.animateScrollToPage(currentIndex + 1) }
+        else Toast.makeText(context, "已经是最后一集了", Toast.LENGTH_SHORT).show()
+    }
+    fun toggleDanmaku() {
+        options = options.copy(enabled = !options.enabled)
+        saveDramaDanmakuOptions(options)
+    }
+    // An episode that turns out portrait leaves full screen once its size is known.
+    LaunchedEffect(decoder?.videoWidth, decoder?.videoHeight) {
+        if (fullscreen && decoder != null && decoder.videoWidth > 0 && !decoder.landscape) fullscreen = false
     }
 
     val video = DramaVideoPalette
@@ -430,6 +467,8 @@ fun ShortDramaPlayer(
             state = pager,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
+            // Swiping changes episodes in both orientations; only the screen lock stops it.
+            userScrollEnabled = !locked,
             flingBehavior = PagerDefaults.flingBehavior(
                 state = pager,
                 snapAnimationSpec = androidx.compose.animation.core.spring(dampingRatio = 1.03f, stiffness = 375f),
@@ -443,14 +482,14 @@ fun ShortDramaPlayer(
             modifier = Modifier.fillMaxSize(),
         )
         // Top and bottom scrims keep overlay copy readable on bright frames.
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.42f)
+        if (!fullscreen) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.42f)
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .62f)))))
-        if (!feedMode) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        if (!feedMode && !fullscreen) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxWidth().height(140.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .55f), Color.Transparent))))
         }
         if (spinner) CircularProgressIndicator(Modifier.align(Alignment.Center).size(30.dp), color = Color.White.copy(.7f),
             strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = .12f))
-        if (!connecting && !decoder?.playing.orFalse() && displayedError == null && (controls || feedMode)) {
+        if (!connecting && !decoder?.playing.orFalse() && displayedError == null && (controls || feedMode) && !locked) {
             Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).clickable { decoder?.toggle() }, contentAlignment = Alignment.Center) {
                 DramaShadowIcon(Icons.Rounded.PlayArrow, "播放", 68.dp, Color.White.copy(alpha = .78f))
             }
@@ -463,7 +502,7 @@ fun ShortDramaPlayer(
                 DramaPillButton("重新加载", ::retryPlayback, icon = Icons.Rounded.Refresh)
             }
         }
-        if (!feedMode) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        if (!feedMode && !fullscreen) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { DramaShadowIcon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", 20.dp, Color.White) }
                 Column(Modifier.weight(1f)) {
@@ -480,7 +519,7 @@ fun ShortDramaPlayer(
                 IconButton(onClick = { panel = "settings" }) { DramaShadowIcon(Icons.Rounded.MoreHoriz, "播放设置", 24.dp, Color.White) }
             }
         }
-        AnimatedVisibility(controls || feedMode, Modifier.align(Alignment.BottomEnd)
+        if (!fullscreen) AnimatedVisibility(controls || feedMode, Modifier.align(Alignment.BottomEnd)
             .padding(end = 8.dp, bottom = if (feedMode) bottomInset + 112.dp else bottomInset + 176.dp), enter = fadeIn(), exit = fadeOut()) {
             Column(verticalArrangement = Arrangement.spacedBy(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (feedMode) DramaCoverAction(detail.item.pic, "详情") { onOpenPlayer(detail, 0) }
@@ -498,8 +537,12 @@ fun ShortDramaPlayer(
                 Text(detail.item.name, color = Color.White, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, style = DramaVideoText, modifier = Modifier.clickable { onOpenPlayer(detail, 0) })
                 Spacer(Modifier.height(5.dp))
-                Text(listOf("第1集", "共${episodes.size}集", remarks.takeUnless { it.contains("集") }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "),
-                    color = Color.White.copy(.82f), fontSize = 13.sp, maxLines = 1, style = DramaVideoText)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (detail.item.yearTag.isNotEmpty()) { DramaHotTag(detail.item.yearTag); Spacer(Modifier.width(6.dp)) }
+                    Text(listOf("第1集", "共${episodes.size}集", remarks.takeUnless { it.contains("集") }.orEmpty(), detail.item.numericYear)
+                        .filter { it.isNotEmpty() }.joinToString(" · "),
+                        color = Color.White.copy(.82f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = DramaVideoText)
+                }
                 if (description.isNotBlank()) {
                     Spacer(Modifier.height(5.dp))
                     Text(description, color = Color.White.copy(.72f), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2,
@@ -519,7 +562,34 @@ fun ShortDramaPlayer(
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset).fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .16f))) {
                 Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White.copy(alpha = .9f)))
             }
+        } else if (fullscreen) {
+            DramaFullscreenControls(
+                visible = controls, locked = locked, title = detail.item.name,
+                episodeLabel = episodes.getOrNull(currentIndex)?.name.orEmpty().ifBlank { "第${currentIndex + 1}集" },
+                decoder = decoder, progress = progress, favorite = favorite, danmakuOn = options.enabled,
+                commentTotal = commentTotal.takeIf { commentAvailable }, speed = normalSpeed,
+                qualityName = qualityName.ifBlank { dramaResolutionLabel(decoder?.videoWidth ?: 0, decoder?.videoHeight ?: 0) },
+                hasNext = currentIndex + 1 < episodes.size,
+                onBack = { fullscreen = false }, onLock = { locked = !locked; controls = true }, onNext = ::nextEpisode,
+                onFavorite = ::toggleFavorite, onComments = { episodes.getOrNull(currentIndex)?.let { onComments(detail, it) } },
+                onDanmaku = ::toggleDanmaku, onSpeed = { panel = "speed" }, onQuality = {
+                    if (qualities.size > 1) panel = "quality"
+                    else Toast.makeText(context, "该视频仅提供当前清晰度", Toast.LENGTH_SHORT).show()
+                }, onEpisodes = { panel = "episodes" },
+                onSettings = { panel = "settings" }, onExitFullscreen = { fullscreen = false },
+            )
         } else {
+            // Landscape episodes are letterboxed in portrait; the pill sits just under the picture.
+            if (decoder?.landscape == true && displayedError == null) {
+                val pictureHeight = LocalConfiguration.current.screenWidthDp.dp * decoder.videoHeight / decoder.videoWidth
+                Row(Modifier.align(Alignment.Center).offset(y = pictureHeight / 2 + 36.dp).height(36.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = .14f)).clickable { fullscreen = true; controls = true }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.ScreenRotation, null, Modifier.size(16.dp), tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("全屏观看", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
             AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 60.dp + bottomInset)) {
                     Column(Modifier.padding(end = 64.dp)) {
@@ -548,22 +618,16 @@ fun ShortDramaPlayer(
                 Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(.72f), modifier = Modifier.size(20.dp))
             }
         }
-        if (boost) Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp).clip(CircleShape)
+        if (boost) Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (fullscreen) 24.dp else 64.dp).clip(CircleShape)
             .background(Color.Black.copy(.55f)).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
             Text("${dramaSpeedLabel(longPressSpeed)} 快进中", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
         }
     }
-    if (panel.isNotEmpty()) ModalBottomSheet(
-        onDismissRequest = { panel = "" },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = DramaVideoSheet,
-        contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-        dragHandle = { DramaSheetHandle(Color.White.copy(alpha = .18f)) },
-    ) {
+    // Panel body shared by the portrait bottom sheet and the full-screen side drawer.
+    val panelContent: @Composable () -> Unit = {
         when (panel) {
-            "episodes" -> Column(Modifier.fillMaxWidth().height(screenHeight * if (feedMode) .58f else .62f)) {
+            "episodes" -> Column(Modifier.fillMaxWidth().then(if (fullscreen) Modifier.fillMaxHeight().padding(top = 16.dp) else Modifier.height(screenHeight * if (feedMode) .58f else .62f))) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(42.dp).height(58.dp).clip(RoundedCornerShape(6.dp)).background(video.fill)) {
                         if (detail.item.pic.isNotBlank()) AsyncImage(model = rememberPicModel(detail.item.pic), contentDescription = null,
@@ -585,7 +649,7 @@ fun ShortDramaPlayer(
                 if (infoTab == 0 || feedMode) DramaEpisodeGrid(episodes, if (feedMode) -1 else currentIndex, ::selectEpisode)
                 else Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height(8.dp))
-                    listOf("状态" to remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集", "年份" to detail.item.year,
+                    listOf("状态" to remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集", "年份" to detail.item.numericYear, "标签" to detail.item.yearTag,
                         "演员" to detail.item.actor, "导演" to detail.item.director, "简介" to description).filter { it.second.isNotBlank() }.forEach { (name, value) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
                             Text(name, color = video.tertiary, fontSize = 13.5.sp, modifier = Modifier.width(48.dp))
@@ -594,6 +658,11 @@ fun ShortDramaPlayer(
                     }
                     Spacer(Modifier.height(24.dp))
                 }
+            }
+            "speed" -> DramaPanelList("播放倍速", DRAMA_SPEEDS.map { (if (it == 1f) "1.0x 正常" else dramaSpeedLabel(it)) to (it == normalSpeed) }) {
+                panel = ""
+                normalSpeed = DRAMA_SPEEDS[it]
+                activeDecoder?.takeUnless { d -> d.released }?.changeSpeed(normalSpeed)
             }
             "sources" -> DramaPanelList("播放线路", detail.sources.mapIndexed { index, source -> source.name to (index == sourceIndex) }) { changeSource(it) }
             "quality" -> DramaPanelList("清晰度", qualities.map { it.name to (it.name == qualityName) }) { selectQuality(qualities[it]) }
@@ -631,6 +700,130 @@ fun ShortDramaPlayer(
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+    if (panel.isNotEmpty()) {
+        if (fullscreen) DramaSideDrawer(onDismiss = { panel = "" }) { panelContent() }
+        else ModalBottomSheet(
+            onDismissRequest = { panel = "" },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = DramaVideoSheet,
+            contentColor = Color.White,
+            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+            dragHandle = { DramaSheetHandle(Color.White.copy(alpha = .18f)) },
+        ) { panelContent() }
+    }
+}
+
+/**
+ * Landscape full-screen layout, modelled on the reference player: title bar on top, lock on the
+ * right edge, then a progress row and an action row at the bottom. When locked only the lock stays.
+ */
+@Composable
+private fun BoxScope.DramaFullscreenControls(
+    visible: Boolean, locked: Boolean, title: String, episodeLabel: String, decoder: DramaDecoder?, progress: Float,
+    favorite: Boolean, danmakuOn: Boolean, commentTotal: Int?, speed: Float, qualityName: String, hasNext: Boolean,
+    onBack: () -> Unit, onLock: () -> Unit, onNext: () -> Unit, onFavorite: () -> Unit, onComments: () -> Unit,
+    onDanmaku: () -> Unit, onSpeed: () -> Unit, onQuality: () -> Unit, onEpisodes: () -> Unit, onSettings: () -> Unit,
+    onExitFullscreen: () -> Unit,
+) {
+    val safe = Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
+    AnimatedVisibility(visible && !locked, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .6f), Color.Transparent)))
+            .then(safe).padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { DramaShadowIcon(Icons.AutoMirrored.Rounded.ArrowBackIos, "退出全屏", 20.dp, Color.White) }
+            Text("$title  $episodeLabel", Modifier.weight(1f), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = DramaVideoText)
+            IconButton(onClick = onSettings) { DramaShadowIcon(Icons.Rounded.MoreHoriz, "播放设置", 24.dp, Color.White) }
+        }
+    }
+    AnimatedVisibility(visible, Modifier.align(Alignment.CenterEnd).then(safe).padding(end = 20.dp), enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .32f)).clickable(onClick = onLock),
+            contentAlignment = Alignment.Center) {
+            Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, if (locked) "解锁屏幕" else "锁定屏幕", Modifier.size(22.dp), tint = Color.White)
+        }
+    }
+    AnimatedVisibility(visible && !locked, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+        Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .7f))))
+            .then(safe).padding(start = 16.dp, end = 16.dp, top = 36.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { decoder?.toggle() }, modifier = Modifier.size(40.dp)) {
+                    DramaShadowIcon(if (decoder?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (decoder?.playing == true) "暂停" else "播放", 28.dp, Color.White)
+                }
+                if (hasNext) IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                    DramaShadowIcon(Icons.Rounded.SkipNext, "下一集", 28.dp, Color.White)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(dramaTime(decoder?.position ?: 0), color = Color.White.copy(.9f), fontSize = 12.sp, style = DramaVideoText)
+                DramaThinSlider(value = progress, onValueChange = { decoder?.seek((it * decoder.duration).toLong()) },
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+                Text(dramaTime(decoder?.duration ?: 0), color = Color.White.copy(.9f), fontSize = 12.sp, style = DramaVideoText)
+            }
+            Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                DramaFullscreenAction(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "已收藏" else "收藏",
+                    if (favorite) DramaFavorite else Color.White, onFavorite)
+                if (commentTotal != null) DramaFullscreenAction(Icons.Rounded.Sms, if (commentTotal > 0) dramaPlayerCount(commentTotal) else "评论", Color.White, onComments)
+                DramaFullscreenAction(if (danmakuOn) Icons.Rounded.Subtitles else Icons.Rounded.SubtitlesOff, if (danmakuOn) "弹幕开" else "弹幕关",
+                    if (danmakuOn) Color.White else Color.White.copy(.6f), onDanmaku)
+                Spacer(Modifier.weight(1f))
+                DramaFullscreenText(if (speed == 1f) "倍速" else dramaSpeedLabel(speed), onSpeed)
+                DramaFullscreenText(qualityName.ifBlank { "清晰度" }, onQuality)
+                DramaFullscreenText("选集", onEpisodes)
+                IconButton(onClick = onExitFullscreen) { DramaShadowIcon(Icons.Rounded.FullscreenExit, "退出全屏", 26.dp, Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DramaFullscreenAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Row(Modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        DramaShadowIcon(icon, label, 24.dp, tint)
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = Color.White.copy(.92f), fontSize = 13.sp, maxLines = 1, style = DramaVideoText)
+    }
+}
+
+@Composable
+private fun DramaFullscreenText(text: String, onClick: () -> Unit) {
+    Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, style = DramaVideoText)
+    }
+}
+
+/** Right-hand drawer used for panels in full screen, where a bottom sheet would cover the picture. */
+@Composable
+private fun DramaSideDrawer(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val state = remember { MutableTransitionState(false).apply { targetState = true } }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f))
+        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)) {
+        AnimatedVisibility(state, Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
+            Box(Modifier.width(380.dp).fillMaxHeight().background(DramaVideoSheet.copy(alpha = .97f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
+                .padding(top = 12.dp)) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) { content() }
+            }
+        }
+    }
+}
+
+private val DRAMA_SPEEDS = listOf(.75f, 1f, 1.25f, 1.5f, 2f, 3f)
+
+/** Fallback quality label from the decoded picture when the source names none, e.g. 1920x1080 → "1080P". */
+private fun dramaResolutionLabel(width: Int, height: Int): String {
+    val short = minOf(width, height)
+    return when {
+        short <= 0 -> ""
+        short >= 2000 -> "4K"
+        short >= 1400 -> "2K"
+        short >= 1000 -> "1080P"
+        short >= 700 -> "720P"
+        short >= 520 -> "540P"
+        short >= 440 -> "480P"
+        else -> "${short}P"
     }
 }
 

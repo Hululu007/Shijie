@@ -2,16 +2,28 @@ package com.github.tvbox.osc.mobile.data.shortdrama
 
 import org.json.JSONObject
 
+/** Source-declared layout: type is rect/oval/list, ratio is width / height (0 = default poster). */
+data class DramaStyle(val type: String, val ratio: Float) {
+    val isList: Boolean get() = type == "list"
+    val isOval: Boolean get() = type == "oval"
+}
+
 data class DramaItem(
     val id: String = "", val name: String = "", val pic: String = "",
     val remarks: String = "", val content: String = "", val tag: String = "",
     val sourceKey: String = "", val year: String = "", val type: String = "",
     val actor: String = "", val director: String = "", val action: String = "",
+    // Nullable: history rows saved before this field existed deserialize it as null through Gson.
+    val style: DramaStyle? = null,
 ) {
     val isFolder: Boolean get() = tag == "folder" || tag == "cover"
+    /** vod_year as a 4-digit year, or empty. */
+    val numericYear: String get() = year.trim().takeIf { it.toIntOrNull() != null && it.toInt() > 0 }.orEmpty()
+    /** Non-numeric vod_year such as "爆剧" or "新剧", shown as a highlight tag. */
+    val yearTag: String get() = year.trim().takeIf { it.isNotEmpty() && it.toIntOrNull() == null }.orEmpty()
 }
 
-data class DramaCategory(val id: String, val name: String)
+data class DramaCategory(val id: String, val name: String, val style: DramaStyle? = null)
 data class DramaFilterOption(val name: String, val value: String)
 data class DramaFilter(val key: String, val name: String, val options: List<DramaFilterOption>, val initial: String = "")
 data class DramaHome(

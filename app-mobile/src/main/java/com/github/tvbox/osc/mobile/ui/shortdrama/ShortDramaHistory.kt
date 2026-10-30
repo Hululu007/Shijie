@@ -187,6 +187,7 @@ private fun DramaHistoryRow(row: DramaProgress, page: Int, palette: DramaPalette
                         Box(Modifier.fillMaxWidth((row.positionMs.toFloat() / row.durationMs).coerceIn(0f, 1f)).fillMaxHeight().background(palette.accent))
                     }
                 }
+                if (row.item.yearTag.isNotEmpty()) DramaHotTag(row.item.yearTag, Modifier.align(Alignment.TopStart))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

@@ -22,6 +22,8 @@ internal data class DramaHomeState(
     val sources: List<SourceBean> = emptyList(),
     val sourceKey: String = "",
     val sourceName: String = "",
+    /** style declared on the source in the interface config; wins over class and item styles. */
+    val sourceStyle: DramaStyle? = null,
     val tab: Int = 0,
     val homeLoading: Boolean = true,
     val homeError: String = "",
@@ -81,7 +83,8 @@ internal class ShortDramaHomeViewModel : ViewModel() {
         val changed = force || !initialized || signature != sourceSignature || selected?.key.orEmpty() != mutable.value.sourceKey
         initialized = true
         sourceSignature = signature
-        mutable.update { it.copy(sources = sources, sourceKey = selected?.key.orEmpty(), sourceName = selected?.name.orEmpty()) }
+        mutable.update { it.copy(sources = sources, sourceKey = selected?.key.orEmpty(), sourceName = selected?.name.orEmpty(),
+            sourceStyle = selected?.key?.let(ShortDramaRepository::sourceStyle)) }
         if (!changed) return
         loadTheater()
         refreshFeed()
