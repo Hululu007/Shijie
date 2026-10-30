@@ -64,14 +64,17 @@ import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuFollowKey
 import com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuImage
 import kotlinx.coroutines.launch
 
-// PeekPro TmdbZhuijuPanel 的固定配色：白玻璃上白字 + 橙色强调
+// PeekPro TmdbZhuijuPanel 的固定配色：白玻璃上白字 + 强调色（深底取值）
 private val PanelCardColor = Color(0x14FFFFFF)
 private val PanelHairline = Color(0x24FFFFFF)
 private val PanelDivider = Color(0x14FFFFFF)
 private val PanelTextPrimary = Color(0xEBFFFFFF)
 private val PanelTextSecondary = Color(0x8AFFFFFF)
 private val PanelTextMuted = Color(0x59FFFFFF)
-private val PanelAccent = Color(0xFFFFB74D)
+private val PanelAccent: Color
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark
 
 /**
  * TMDB 详情页的悬浮磨砂玻璃面板壳（PeekPro _showZhuijuPanel 的 showModalBottomSheet：

@@ -1,57 +1,171 @@
 package com.github.tvbox.osc.mobile.ui.theme
 
+import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 
-// 浅色：冷调白底
-private val KoreplayLightScheme = lightColorScheme(
-    primary = Amber,
-    onPrimary = Surface,
-    primaryContainer = AmberSoft,
-    onPrimaryContainer = AmberDeep,
-    secondary = AmberSoft,
-    onSecondary = AmberDeep,
-    background = Canvas,
-    onBackground = TextPrimary,
-    surface = Surface,
-    onSurface = TextPrimary,
-    surfaceVariant = SurfaceAlt,
-    onSurfaceVariant = TextSecondary,
-    surfaceContainer = Surface,
-    surfaceContainerHigh = Surface,
-    surfaceContainerHighest = SurfaceAlt,
-    outline = TextTertiary,
-    outlineVariant = Line,
+/** 当前主题设置，供各模块读取圆角/品牌色/导航文字等开关 */
+val LocalThemeConfig = staticCompositionLocalOf { ThemeConfig() }
+
+/** 浅/深底色板：默认冷调白底与近黑底，OLED 换纯黑，染色时向强调色靠拢 */
+private data class Neutrals(
+    val canvas: Color,
+    val surface: Color,
+    val surfaceAlt: Color,
+    val line: Color,
+    val text: Color,
+    val textSub: Color,
+    val textHint: Color,
 )
 
-// 深色：近黑底
-private val KoreplayDarkScheme = darkColorScheme(
-    primary = NightAmber,
-    onPrimary = NightOnAmber,
-    primaryContainer = NightAmberSoft,
-    onPrimaryContainer = NightAmber,
-    secondary = NightAmberSoft,
-    onSecondary = NightAmber,
-    background = NightCanvas,
-    onBackground = NightTextPrimary,
-    surface = NightSurface,
-    onSurface = NightTextPrimary,
-    surfaceVariant = NightSurfaceAlt,
-    onSurfaceVariant = NightTextSecondary,
-    surfaceContainer = NightSurface,
-    surfaceContainerHigh = NightSurfaceAlt,
-    surfaceContainerHighest = NightSurfaceAlt,
-    outline = NightTextTertiary,
-    outlineVariant = NightLine,
+private val LightNeutrals = Neutrals(Canvas, Surface, SurfaceAlt, Line, TextPrimary, TextSecondary, TextTertiary)
+private val DarkNeutrals = Neutrals(NightCanvas, NightSurface, NightSurfaceAlt, NightLine, NightTextPrimary, NightTextSecondary, NightTextTertiary)
+private val OledNeutrals = DarkNeutrals.copy(
+    canvas = Color.Black,
+    surface = Color(0xFF0B0B0E),
+    surfaceAlt = Color(0xFF17171C),
+    line = Color(0xFF24242C),
 )
 
-@Composable
-fun KoreplayTheme(darkTheme: Boolean = false, content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) KoreplayDarkScheme else KoreplayLightScheme,
-        typography = KoreplayTypography,
-        content = content,
+private fun Neutrals.tinted(toward: Color, amount: Float): Neutrals {
+    if (amount <= 0f) return this
+    return copy(
+        canvas = lerp(canvas, toward, amount * 0.55f),
+        surface = lerp(surface, toward, amount * 0.22f),
+        surfaceAlt = lerp(surfaceAlt, toward, amount * 0.5f),
+        line = lerp(line, toward, amount * 0.4f),
     )
 }
+
+private fun lightScheme(t: AccentTones, n: Neutrals): ColorScheme = lightColorScheme(
+    primary = t.light,
+    onPrimary = t.onLight,
+    primaryContainer = t.lightContainer,
+    onPrimaryContainer = t.onLightContainer,
+    secondary = t.lightContainer,
+    onSecondary = t.onLightContainer,
+    secondaryContainer = t.lightContainer,
+    onSecondaryContainer = t.onLightContainer,
+    background = n.canvas,
+    onBackground = n.text,
+    surface = n.surface,
+    onSurface = n.text,
+    surfaceVariant = n.surfaceAlt,
+    onSurfaceVariant = n.textSub,
+    surfaceContainerLow = n.surface,
+    surfaceContainer = n.surface,
+    surfaceContainerHigh = n.surface,
+    surfaceContainerHighest = n.surfaceAlt,
+    outline = n.textHint,
+    outlineVariant = n.line,
+)
+
+private fun darkScheme(t: AccentTones, n: Neutrals): ColorScheme = darkColorScheme(
+    primary = t.dark,
+    onPrimary = t.onDark,
+    primaryContainer = t.darkContainer,
+    onPrimaryContainer = t.onDarkContainer,
+    secondary = t.darkContainer,
+    onSecondary = t.onDarkContainer,
+    secondaryContainer = t.darkContainer,
+    onSecondaryContainer = t.onDarkContainer,
+    background = n.canvas,
+    onBackground = n.text,
+    surface = n.surface,
+    onSurface = n.text,
+    surfaceVariant = n.surfaceAlt,
+    onSurfaceVariant = n.textSub,
+    surfaceContainerLow = n.surface,
+    surfaceContainer = n.surface,
+    surfaceContainerHigh = n.surfaceAlt,
+    surfaceContainerHighest = n.surfaceAlt,
+    outline = n.textHint,
+    outlineVariant = n.line,
+)
+
+/** 当前设置下是否深色（跟随系统时读系统） */
+@Composable
+fun ThemeConfig.isDark(): Boolean = when (mode) {
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+}
+
+@Composable
+fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val dark = config.isDark()
+    val dynamic = config.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val tones = remember(config.accent, dynamic, context) {
+        if (dynamic) {
+            val l = dynamicLightColorScheme(context)
+            val d = dynamicDarkColorScheme(context)
+            AccentTones(
+                light = l.primary, onLight = l.onPrimary,
+                lightContainer = l.primaryContainer, onLightContainer = l.onPrimaryContainer,
+                dark = d.primary, onDark = d.onPrimary,
+                darkContainer = d.primaryContainer, onDarkContainer = d.onPrimaryContainer,
+            )
+        } else {
+            accentTones(config.accent)
+        }
+    }
+    val scheme = remember(tones, dark, config.darkStyle, config.tint) {
+        if (dark) {
+            val base = if (config.darkStyle == DarkStyle.OLED) OledNeutrals else DarkNeutrals
+            darkScheme(tones, base.tinted(tones.darkContainer, config.tint))
+        } else {
+            lightScheme(tones, LightNeutrals.tinted(tones.lightContainer, config.tint))
+        }
+    }
+
+    // 字号：资源配置里已带 Activity 创建时的倍率（MainActivity.attachBaseContext），
+    // 这里只补上之后的改动，主窗口即时生效
+    val density = LocalDensity.current
+    val fontRatio = config.fontScale.factor / ThemeState.appliedFontFactor
+    val themedDensity = remember(density, fontRatio) {
+        if (fontRatio == 1f) density else Density(density.density, density.fontScale * fontRatio)
+    }
+    val systemHaptics = LocalHapticFeedback.current
+    val haptics = if (config.haptics) systemHaptics else NoHaptics
+
+    MaterialTheme(colorScheme = scheme, typography = KoreplayTypography) {
+        CompositionLocalProvider(
+            LocalThemeConfig provides config,
+            LocalAccentTones provides tones,
+            LocalDensity provides themedDensity,
+            LocalHapticFeedback provides haptics,
+            content = content,
+        )
+    }
+}
+
+private object NoHaptics : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
+
+/** 按用户的圆角风格缩放的圆角形状，卡片/海报/底栏用 */
+@Composable
+@ReadOnlyComposable
+fun themedShape(radius: Dp): RoundedCornerShape =
+    RoundedCornerShape(radius * LocalThemeConfig.current.corner.factor)

@@ -16,11 +16,13 @@ import com.github.tvbox.osc.mobile.ui.settings.DisclaimerGate
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIcons
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
+import com.github.tvbox.osc.mobile.ui.theme.isDark
 
-/** 主题外壳：沉浸页声明栈顶优先（PeekPro AnnotatedRegion），无声明跟随深色开关 */
+/** 主题外壳：沉浸页声明栈顶优先（PeekPro AnnotatedRegion），无声明跟随深浅模式 */
 @Composable
 fun KoreplayApp(onDecline: () -> Unit = {}) {
-    val dark by ThemeState.dark.collectAsStateWithLifecycle()
+    val config by ThemeState.config.collectAsStateWithLifecycle()
+    val dark = config.isDark()
     val context = LocalContext.current
     val lightIcons = SystemBarIcons.effective ?: dark
 
@@ -38,7 +40,7 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
         )
     }
 
-    KoreplayTheme(darkTheme = dark) {
+    KoreplayTheme(config) {
         var accepted by remember { mutableStateOf(Disclaimer.isAccepted()) }
         if (accepted) {
             MobileRoot()

@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.github.tvbox.osc.mobile.ui.theme.Amber
 import com.github.tvbox.osc.mobile.ui.theme.Line
 import com.github.tvbox.osc.mobile.ui.theme.RadiusLg
 import com.github.tvbox.osc.mobile.ui.theme.SpaceMd
@@ -74,7 +73,7 @@ fun SettingRow(
     title: String,
     modifier: Modifier = Modifier,
     value: String? = null,
-    tint: Color = Amber,
+    tint: Color = MaterialTheme.colorScheme.primary,
     showDivider: Boolean = true,
     onClick: () -> Unit,
 ) {

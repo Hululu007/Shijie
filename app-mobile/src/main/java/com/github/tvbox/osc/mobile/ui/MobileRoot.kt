@@ -143,7 +143,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -587,7 +587,7 @@ fun MobileRoot() {
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.AdvancedConfig || page == Page.RecommendSetting ||
-                page == Page.WallpaperSetting || page == Page.ShortDramaSources ||
+                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
@@ -743,6 +743,10 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.ShortDramaSources
                                 },
+                                onThemeSetting = {
+                                    navForward = true
+                                    page = Page.ThemeSetting
+                                },
                             )
                         }
                         }
@@ -882,6 +886,18 @@ fun MobileRoot() {
 
             Page.ShortDramaSources -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaSourceAssignments(onBack = {
+                    navForward = false
+                    page = Page.Tabs
+                })
+            }
+
+            // 主题页不铺壁纸，底色直接展示当前主题
+            Page.ThemeSetting -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                com.github.tvbox.osc.mobile.ui.settings.ThemeSettingScreen(onBack = {
                     navForward = false
                     page = Page.Tabs
                 })
@@ -1796,7 +1812,8 @@ private fun BottomNavBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(30.dp)
+    val themeConfig = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current
+    val shape = com.github.tvbox.osc.mobile.ui.theme.themedShape(30.dp)
     // 壁纸模式下玻璃胶囊配色随文字模式反切（PeekPro 悬浮胶囊栏：浅字模式=白玻璃深图标）
     val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
         .collectAsStateWithLifecycle()
@@ -1867,14 +1884,16 @@ private fun BottomNavBar(
                             tint = tint,
                             modifier = Modifier.size(22.dp),
                         )
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            text = entry.label,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = tint,
-                        )
+                        if (themeConfig.navLabels) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                text = entry.label,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = tint,
+                            )
+                        }
                     }
                 }
             }

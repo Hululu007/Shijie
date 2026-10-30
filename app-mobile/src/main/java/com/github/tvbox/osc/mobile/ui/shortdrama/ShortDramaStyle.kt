@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
+import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.gradientStart
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
@@ -44,8 +47,22 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 
 /** Brand red-orange shared by every short-drama surface, including the dark video layers. */
-internal val DramaRed = Color(0xFFFF4B33)
-internal val DramaGradient = listOf(Color(0xFFFF7A45), Color(0xFFFF3B4E))
+private val DramaBrandRed = Color(0xFFFF4B33)
+private val DramaBrandGradient = listOf(Color(0xFFFF7A45), Color(0xFFFF3B4E))
+
+/** Brand red, or the theme accent when module brand colors are turned off in theme settings. */
+internal val DramaRed: Color
+    @Composable @ReadOnlyComposable
+    get() = if (LocalThemeConfig.current.brandColors) DramaBrandRed else LocalAccentTones.current.light
+
+internal val DramaGradient: List<Color>
+    @Composable @ReadOnlyComposable
+    get() = if (LocalThemeConfig.current.brandColors) {
+        DramaBrandGradient
+    } else {
+        val accent = LocalAccentTones.current.light
+        listOf(accent.gradientStart(), accent)
+    }
 internal val DramaFavorite = Color(0xFFFFC53D)
 internal val DramaDanger = Color(0xFFF2463A)
 
@@ -79,7 +96,7 @@ private val LightPalette = DramaPalette(
     wallpaper = false, lightContent = false, background = Color.White,
     text = Color(0xFF16171C), secondary = Color(0xFF6A6C75), tertiary = Color(0xFFA0A2AA),
     card = Color(0xFFF6F7F9), cardBorder = Color.Transparent, fill = Color(0xFFF2F3F5),
-    divider = Color(0xFFEFF0F2), bar = Color.White, accent = DramaRed, accentSoft = DramaRed.copy(alpha = .08f),
+    divider = Color(0xFFEFF0F2), bar = Color.White, accent = DramaBrandRed, accentSoft = DramaBrandRed.copy(alpha = .08f),
 )
 
 private val DarkPalette = DramaPalette(
@@ -106,12 +123,26 @@ private val WallpaperDarkTextPalette = DramaPalette(
 )
 
 /** Fixed palette for layers that always sit on video. */
-internal val DramaVideoPalette = DramaPalette(
+private val DramaVideoBase = DramaPalette(
     wallpaper = false, lightContent = true, background = Color.Black,
     text = Color.White, secondary = Color.White.copy(alpha = .64f), tertiary = Color.White.copy(alpha = .42f),
     card = Color.White.copy(alpha = .08f), cardBorder = Color.Transparent, fill = Color.White.copy(alpha = .10f),
     divider = Color.White.copy(alpha = .10f), bar = Color.Black, accent = Color(0xFFFF5A45), accentSoft = Color(0xFFFF5A45).copy(alpha = .18f),
 )
+
+internal val DramaVideoPalette: DramaPalette
+    @Composable @ReadOnlyComposable
+    get() = DramaVideoBase.themed()
+
+/** Swaps the brand accent for the theme accent when module brand colors are turned off. */
+@Composable
+@ReadOnlyComposable
+private fun DramaPalette.themed(): DramaPalette {
+    if (LocalThemeConfig.current.brandColors) return this
+    val tones = LocalAccentTones.current
+    val themed = if (lightContent) tones.dark else tones.light
+    return copy(accent = themed, accentSoft = themed.copy(alpha = accentSoft.alpha))
+}
 
 /** Sheet color for the video player panels. */
 internal val DramaVideoSheet = Color(0xFF17171B)
@@ -128,14 +159,14 @@ internal fun dramaPalette(): DramaPalette {
         !wallpaper.isActive -> if (dark) DarkPalette else LightPalette
         wallpaper.useLightText -> WallpaperLightTextPalette
         else -> WallpaperDarkTextPalette
-    }
+    }.themed()
 }
 
 /** Palette for solid sheets and dialogs, which never take wallpaper colors. */
 @Composable
 internal fun dramaSheetPalette(): DramaPalette =
-    if (baseIsDark()) DarkPalette.copy(background = Color(0xFF1C1C21), card = Color(0xFF26262C), fill = Color(0xFF2A2A31))
-    else LightPalette.copy(card = Color(0xFFF5F6F8))
+    (if (baseIsDark()) DarkPalette.copy(background = Color(0xFF1C1C21), card = Color(0xFF26262C), fill = Color(0xFF2A2A31))
+    else LightPalette.copy(card = Color(0xFFF5F6F8))).themed()
 
 /** Lets the hit test stop at this layer so taps on empty areas never reach the page underneath. */
 internal fun Modifier.dramaTouchBlocker(): Modifier = pointerInput(Unit) {

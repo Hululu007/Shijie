@@ -690,7 +690,7 @@ private fun RowScope.DrawerTab(label: String, selected: Boolean, onClick: () -> 
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) LiveDark.Accent.copy(alpha = 0.18f) else Color.Transparent)
+            .background(if (selected) DarkPalette.accent.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     )

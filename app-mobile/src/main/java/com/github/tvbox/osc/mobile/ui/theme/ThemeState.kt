@@ -1,20 +1,193 @@
 package com.github.tvbox.osc.mobile.ui.theme
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** 深色开关，存 Hawk，默认浅色 */
+enum class ThemeMode(val label: String) {
+    LIGHT("浅色"),
+    DARK("深色"),
+    SYSTEM("跟随系统"),
+}
+
+/** 深色模式底色：标准深灰 / OLED 纯黑 */
+enum class DarkStyle(val label: String) {
+    STANDARD("深灰"),
+    OLED("纯黑"),
+}
+
+enum class FontScale(val label: String, val factor: Float) {
+    SMALL("小", 0.9f),
+    NORMAL("标准", 1f),
+    LARGE("大", 1.1f),
+    XLARGE("特大", 1.2f),
+}
+
+/** 卡片圆角：按倍率缩放海报/卡片/底栏的圆角 */
+enum class CornerStyle(val label: String, val factor: Float) {
+    SQUARE("方正", 0.35f),
+    STANDARD("标准", 1f),
+    ROUND("圆润", 1.6f),
+}
+
+/** 界面切换动画速度：按倍率缩放 AppMotion 时长，关闭 = 0 */
+enum class MotionSpeed(val label: String, val factor: Float) {
+    OFF("关闭", 0f),
+    FAST("快速", 0.6f),
+    NORMAL("标准", 1f),
+    RELAXED("舒缓", 1.4f),
+}
+
+/** 主题与外观的全部设置 */
+data class ThemeConfig(
+    val mode: ThemeMode = ThemeMode.LIGHT,
+    /** 强调色种子（ARGB），浅/深两套主色由它推导 */
+    val accent: Int = AccentPresets.Default.argb,
+    /** Android 12+ 跟随系统壁纸取色，开启时忽略 [accent] */
+    val dynamicColor: Boolean = false,
+    val darkStyle: DarkStyle = DarkStyle.STANDARD,
+    /** 背景随强调色染色的强度 0..1 */
+    val tint: Float = 0f,
+    val fontScale: FontScale = FontScale.NORMAL,
+    val corner: CornerStyle = CornerStyle.STANDARD,
+    val motion: MotionSpeed = MotionSpeed.NORMAL,
+    val haptics: Boolean = true,
+    val navLabels: Boolean = true,
+    /** 短剧（红橙）与直播全屏面板（蓝）保留各自品牌色；关闭后统一用强调色 */
+    val brandColors: Boolean = true,
+    /** 最近用过的自定义颜色，新的在前 */
+    val customColors: List<Int> = emptyList(),
+)
+
+/** 主题设置，JSON 存 Hawk；首次启动从旧的 darkTheme 开关迁移 */
 object ThemeState {
 
-    private const val KEY = "darkTheme"
+    private const val KEY = "themeConfig"
+    private const val LEGACY_DARK_KEY = "darkTheme"
+    const val MAX_CUSTOM_COLORS = 8
 
-    private val _dark = MutableStateFlow(Hawk.get<Boolean>(KEY, false) ?: false)
-    val dark: StateFlow<Boolean> = _dark.asStateFlow()
+    private val _config = MutableStateFlow(load())
+    val config: StateFlow<ThemeConfig> = _config.asStateFlow()
 
-    fun setDark(value: Boolean) {
-        _dark.value = value
-        Hawk.put(KEY, value)
+    /**
+     * Activity 创建时写进资源配置的字体倍率（MainActivity.attachBaseContext）。
+     * 弹窗/底部面板是独立窗口，密度取自资源配置，所以它们的字号在下次启动后才跟上。
+     */
+    @Volatile
+    var appliedFontFactor: Float = 1f
+
+    fun update(transform: (ThemeConfig) -> ThemeConfig) {
+        val next = transform(_config.value)
+        if (next == _config.value) return
+        _config.value = next
+        Hawk.put(KEY, ThemeCodec.encode(next))
+    }
+
+    /** 选定强调色；[remember] 为 true 时记入最近自定义颜色 */
+    fun setAccent(argb: Int, remember: Boolean = false) = update {
+        it.copy(
+            accent = argb,
+            dynamicColor = false,
+            customColors = if (remember) {
+                (listOf(argb) + it.customColors).distinct().take(MAX_CUSTOM_COLORS)
+            } else it.customColors,
+        )
+    }
+
+    fun reset() = update { ThemeConfig(customColors = it.customColors) }
+
+    fun exportCode(): String = ThemeCodec.encode(_config.value)
+
+    /** 导入主题代码，格式不对返回 false；本机的最近自定义颜色保留并合并 */
+    fun importCode(code: String): Boolean {
+        val parsed = ThemeCodec.decode(code) ?: return false
+        update {
+            parsed.copy(
+                customColors = (parsed.customColors + it.customColors).distinct().take(MAX_CUSTOM_COLORS),
+            )
+        }
+        return true
+    }
+
+    private fun load(): ThemeConfig {
+        Hawk.get<String>(KEY, null)?.let { saved -> ThemeCodec.decode(saved)?.let { return it } }
+        val legacyDark = Hawk.get<Boolean>(LEGACY_DARK_KEY, false) ?: false
+        return ThemeConfig(mode = if (legacyDark) ThemeMode.DARK else ThemeMode.LIGHT)
     }
 }
+
+/**
+ * 主题代码编解码。手写 JSON 而不用 Gson 反射：反射建对象不走 Kotlin 默认值，
+ * 旧代码/手改代码里缺的字段会变成 null；这里缺什么就回落默认值。
+ */
+internal object ThemeCodec {
+
+    fun encode(c: ThemeConfig): String = JsonObject().apply {
+        addProperty("v", 1)
+        addProperty("mode", c.mode.name)
+        addProperty("accent", c.accent.toHexColor())
+        addProperty("dynamicColor", c.dynamicColor)
+        addProperty("darkStyle", c.darkStyle.name)
+        addProperty("tint", c.tint)
+        addProperty("fontScale", c.fontScale.name)
+        addProperty("corner", c.corner.name)
+        addProperty("motion", c.motion.name)
+        addProperty("haptics", c.haptics)
+        addProperty("navLabels", c.navLabels)
+        addProperty("brandColors", c.brandColors)
+        add("customColors", JsonArray().apply { c.customColors.forEach { add(it.toHexColor()) } })
+    }.toString()
+
+    /** 必须是带 accent 的 JSON 对象，否则视为无效（防止误粘贴任意文本） */
+    fun decode(text: String): ThemeConfig? = runCatching {
+        val o = JsonParser.parseString(text.trim()).asJsonObject
+        val accent = o.string("accent")?.let(::parseHexColor) ?: return null
+        val d = ThemeConfig()
+        ThemeConfig(
+            mode = o.enumOf("mode", d.mode),
+            accent = accent,
+            dynamicColor = o.bool("dynamicColor", d.dynamicColor),
+            darkStyle = o.enumOf("darkStyle", d.darkStyle),
+            tint = (o.string("tint")?.toFloatOrNull() ?: d.tint).coerceIn(0f, 1f),
+            fontScale = o.enumOf("fontScale", d.fontScale),
+            corner = o.enumOf("corner", d.corner),
+            motion = o.enumOf("motion", d.motion),
+            haptics = o.bool("haptics", d.haptics),
+            navLabels = o.bool("navLabels", d.navLabels),
+            brandColors = o.bool("brandColors", d.brandColors),
+            customColors = o.get("customColors")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive }?.asString?.let(::parseHexColor) }
+                ?.distinct()?.take(ThemeState.MAX_CUSTOM_COLORS)
+                .orEmpty(),
+        )
+    }.getOrNull()
+
+    private fun JsonObject.string(key: String): String? =
+        get(key)?.takeIf { it.isJsonPrimitive }?.asString
+
+    private fun JsonObject.bool(key: String, fallback: Boolean): Boolean =
+        when (string(key)?.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> fallback
+        }
+
+    private inline fun <reified E : Enum<E>> JsonObject.enumOf(key: String, fallback: E): E {
+        val name = string(key) ?: return fallback
+        return enumValues<E>().firstOrNull { it.name.equals(name, ignoreCase = true) } ?: fallback
+    }
+}
+
+/** "#RRGGBB" / "RRGGBB" / "#AARRGGBB" → 不透明 ARGB；格式不对返回 null */
+fun parseHexColor(text: String): Int? {
+    val hex = text.trim().removePrefix("#")
+    if (hex.length != 6 && hex.length != 8) return null
+    val value = hex.toLongOrNull(16) ?: return null
+    return value.toInt() or 0xFF000000.toInt()
+}
+
+fun Int.toHexColor(): String = "#%06X".format(this and 0xFFFFFF)

@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.tween
+import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 
 /**
  * 全 App 统一的界面切换动画规范。
@@ -23,8 +24,10 @@ import androidx.compose.animation.core.tween
  * 底部 tab 淡入淡出。
  */
 object AppMotion {
-    /** 统一时长（毫秒） */
-    const val Duration = 320
+    private const val BaseDuration = 320
+
+    /** 统一时长（毫秒），随主题设置里的动画速度缩放，关闭时为 0 */
+    val Duration: Int get() = (BaseDuration * ThemeState.config.value.motion.factor).toInt()
 
     /** 统一缓动：Material emphasized（快出慢收） */
     val Easing = CubicBezierEasing(0.20f, 0.0f, 0.0f, 1.0f)

@@ -2,7 +2,9 @@ package com.github.tvbox.osc.mobile
 
 import android.graphics.Color
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.base.MediaInfoProvider
 import com.github.tvbox.osc.mobile.ui.KoreplayApp
+import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.util.AppManager
 import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,6 +39,18 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
 
     /** Compose 的虚拟详情页承接 TV 独立 DetailActivity 的 finish 语义。 */
     internal var onSpiderFinish: (() -> Boolean)? = null
+
+    /** 主题字号倍率写进资源配置，弹窗/底部面板等独立窗口也能吃到 */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        val factor = ThemeState.config.value.fontScale.factor
+        ThemeState.appliedFontFactor = factor
+        if (factor != 1f) {
+            applyOverrideConfiguration(
+                Configuration().apply { fontScale = newBase.resources.configuration.fontScale * factor },
+            )
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(

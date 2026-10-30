@@ -25,10 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Theaters
@@ -39,7 +39,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,10 +74,11 @@ fun SettingsScreen(
     onRecommendSetting: () -> Unit = {},
     onWallpaperSetting: () -> Unit = {},
     onShortDramaSources: () -> Unit = {},
+    onThemeSetting: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val dark by ThemeState.dark.collectAsStateWithLifecycle()
+    val themeConfig by ThemeState.config.collectAsStateWithLifecycle()
     val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
         .collectAsStateWithLifecycle()
     var cacheSize by remember { mutableStateOf<String?>(null) }
@@ -154,16 +154,10 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(12.dp))
         SettingCard(
-            icon = Icons.Rounded.DarkMode,
-            title = "深色模式",
-            subtitle = if (dark) "已开启" else "已关闭",
-            onClick = { ThemeState.setDark(!dark) },
-            trailing = {
-                Switch(
-                    checked = dark,
-                    onCheckedChange = { ThemeState.setDark(it) },
-                )
-            },
+            icon = Icons.Rounded.Palette,
+            title = "主题与外观",
+            subtitle = themeSubtitle(themeConfig),
+            onClick = onThemeSetting,
         )
         Spacer(Modifier.height(12.dp))
         // 壁纸背景大入口（PeekPro 外观与个性化 → 壁纸背景）

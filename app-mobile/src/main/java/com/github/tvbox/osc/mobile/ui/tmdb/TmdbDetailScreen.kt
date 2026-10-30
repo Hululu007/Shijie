@@ -452,7 +452,7 @@ fun TmdbDetailScreen(
                             onSurface = Color.White,
                             onSurfaceVariant = Color.White.copy(alpha = 0.66f),
                             outlineVariant = Color.White.copy(alpha = 0.18f),
-                            primary = Color(0xFFFFB74D),
+                            primary = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark,
                         ),
                     ) {
                         DoubanReviewTab(

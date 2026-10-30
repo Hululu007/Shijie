@@ -96,7 +96,19 @@ fun themePalette(): LivePalette {
     )
 }
 
-val DarkPalette = LivePalette(
+/** 全屏抽屉配色；关闭主题里的「保留模块品牌色」后蓝色强调换成主题强调色 */
+val DarkPalette: LivePalette
+    @Composable
+    @androidx.compose.runtime.ReadOnlyComposable
+    get() = LiveDarkBase.let { base ->
+        if (com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.brandColors) base
+        else {
+            val tones = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current
+            base.copy(selected = tones.dark.copy(alpha = 0.16f), accent = tones.dark, onAccent = tones.onDark)
+        }
+    }
+
+private val LiveDarkBase = LivePalette(
     surface = Color.Transparent,
     rail = Color.White.copy(alpha = 0.04f),
     card = Color.White.copy(alpha = 0.06f),

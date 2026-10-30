@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.theme.themedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -116,7 +117,7 @@ fun PosterCard(
     onLongClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = if (oval) CircleShape else RoundedCornerShape(8.dp)
+    val shape = if (oval) CircleShape else themedShape(8.dp)
     Column(
         modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
@@ -192,7 +193,7 @@ fun BannerCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(themedShape(12.dp))
                 .background(scheme.surfaceContainerHighest.copy(alpha = 0.35f)),
         ) {
             VodImage(item, Modifier.fillMaxSize())
@@ -252,7 +253,7 @@ fun ListCard(
         modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(themedShape(12.dp))
             .background(scheme.surfaceContainer)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(12.dp),
@@ -261,7 +262,7 @@ fun ListCard(
             Box(
                 Modifier
                     .size(LIST_IMAGE_WIDTH, LIST_IMAGE_HEIGHT)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(themedShape(8.dp))
                     .background(scheme.surfaceVariant),
             ) {
                 VodImage(item, Modifier.fillMaxSize())
@@ -322,9 +323,9 @@ fun CompactCard(
         modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(themedShape(12.dp))
             .background(scheme.surfaceContainerHigh)
-            .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.45f), themedShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
@@ -332,7 +333,7 @@ fun CompactCard(
             Box(
                 Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(themedShape(10.dp))
                     .background(scheme.surfaceVariant),
             ) {
                 VodImage(item, Modifier.fillMaxSize())
@@ -395,9 +396,9 @@ fun TextListCard(
         modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(themedShape(12.dp))
             .background(scheme.surfaceContainer.copy(alpha = 0.72f))
-            .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.35f), themedShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
     ) {
@@ -460,7 +461,7 @@ fun LargeCard(
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(themedShape(16.dp))
             .background(scheme.surfaceContainer)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
