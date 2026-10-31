@@ -69,6 +69,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -809,6 +811,10 @@ fun MobileRoot() {
                     LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
                 }
                 tmdbMatchLoading?.let { name ->
+                    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+                        com.github.tvbox.osc.mobile.ui.modern.ModernMatchingHud(name)
+                        return@let
+                    }
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             "正在匹配影视信息…\n$name",
@@ -1063,6 +1069,12 @@ fun MobileRoot() {
             label = "tmdbOverlay",
         ) { top ->
             if (top != null) {
+                // TMDB 页面（含内联播放器面板）不参与「现代」界面风格，固定按经典渲染
+                val themeConfig = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig provides
+                        themeConfig.copy(uiStyle = com.github.tvbox.osc.mobile.ui.theme.UiStyle.CLASSIC),
+                ) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -1145,6 +1157,7 @@ fun MobileRoot() {
                             }
                         },
                     )
+                }
                 }
             }
         }
@@ -1888,6 +1901,10 @@ private fun BottomNavBar(
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val themeConfig = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current
+    if (themeConfig.uiStyle == com.github.tvbox.osc.mobile.ui.theme.UiStyle.MODERN) {
+        ModernLiquidNavBar(hazeState, current, shortDramaAvailable, themeConfig.navLabels, onSelect, modifier)
+        return
+    }
     val shape = com.github.tvbox.osc.mobile.ui.theme.themedShape(30.dp)
     // 壁纸模式下玻璃胶囊配色随文字模式反切（PeekPro 悬浮胶囊栏：浅字模式=白玻璃深图标）
     val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
@@ -1971,6 +1988,126 @@ private fun BottomNavBar(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 现代底栏：液态玻璃胶囊（折射 + 高光，Android 12 以下自动退成磨砂），
+ * 选中项下面是一枚跟手滑动的强调色「镜片」（iOS 26 标签栏）。可见 tab 的筛选规则与经典底栏相同。
+ */
+@Composable
+private fun ModernLiquidNavBar(
+    hazeState: HazeState,
+    current: Tab,
+    shortDramaAvailable: Boolean,
+    showLabels: Boolean,
+    onSelect: (Tab) -> Unit,
+    modifier: Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tones = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current
+    val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
+    // 玻璃深浅：壁纸下随文字模式反切（浅字 → 白玻璃深图标），否则跟页面底色
+    val glassLight = if (wallpaper.isActive) wallpaper.useLightText else scheme.background.isLightTone()
+    val accent = if (glassLight) tones.light else tones.dark
+    val idle = if (glassLight) Color.Black.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.7f)
+    val shape = RoundedCornerShape(50)
+    val entries = Tab.entries.filter {
+        (it != Tab.Weekly || com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.zhuijuAvailable) &&
+            (it != Tab.Recommend || com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) &&
+            (it != Tab.ShortDrama || shortDramaAvailable)
+    }
+    val selectedIndex = entries.indexOf(current).coerceAtLeast(0)
+
+    com.github.tvbox.osc.mobile.ui.glass.LiquidGlass(
+        hazeState = hazeState,
+        shape = shape,
+        tint = if (glassLight) Color.White.copy(alpha = 0.5f) else Color(0xFF1C1C1E).copy(alpha = 0.42f),
+        specularIntensity = if (glassLight) 0.34f else 0.16f,
+        chromaticAberration = 0.12f,
+        ambientResponse = if (glassLight) 0.22f else 0.12f,
+        light = glassLight,
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
+            .height(if (showLabels) 60.dp else 52.dp)
+            .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.22f)),
+    ) {
+        // 高光描边由 LiquidGlass 画；内部留 4 给镜片
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
+            val itemWidth = maxWidth / entries.size.coerceAtLeast(1)
+            val lensX by androidx.compose.animation.core.animateDpAsState(
+                itemWidth * selectedIndex,
+                androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 380f),
+                label = "navLens",
+            )
+            Box(
+                Modifier
+                    .offset(x = lensX)
+                    .width(itemWidth)
+                    .fillMaxHeight()
+                    .clip(shape)
+                    .background(accent.copy(alpha = if (glassLight) 0.14f else 0.24f))
+                    .border(0.6.dp, Color.White.copy(alpha = if (glassLight) 0.6f else 0.16f), shape),
+            )
+            Row(Modifier.fillMaxSize()) {
+                entries.forEach { entry ->
+                    val selected = entry == current
+                    LiquidNavItem(
+                        entry = entry,
+                        selected = selected,
+                        tint = if (selected) accent else idle,
+                        showLabel = showLabels,
+                        onClick = { onSelect(entry) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f
+
+/** 底栏单项：图标 + 文字，点中时弹一下 */
+@Composable
+private fun LiquidNavItem(entry: Tab, selected: Boolean, tint: Color, showLabel: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (selected) 1f else 0.92f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 420f),
+        label = "navScale",
+    )
+    Box(
+        modifier
+            .fillMaxHeight()
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = if (selected) entry.activeIcon else entry.icon,
+                contentDescription = entry.label,
+                tint = tint,
+                modifier = Modifier.size(21.dp),
+            )
+            if (showLabel) {
+                Text(
+                    text = entry.label,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = tint,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
         }
     }

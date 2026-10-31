@@ -109,7 +109,8 @@ object WallpaperStore {
         val colors = runCatching {
             val list = gson.fromJson<List<Long>>(
                 colorsJson,
-                TypeToken.getParameterized(List::class.java, Long::class.java).type,
+                // 必须装箱：Long::class.java 是基本类型 long，getParameterized 会抛 IllegalArgumentException
+                TypeToken.getParameterized(List::class.java, Long::class.javaObjectType).type,
             )
             if (list.isNullOrEmpty()) null else list.map { Color(it.toInt()) }
         }.getOrNull()

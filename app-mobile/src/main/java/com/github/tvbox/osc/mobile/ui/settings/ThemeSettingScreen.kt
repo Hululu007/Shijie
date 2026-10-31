@@ -76,6 +76,7 @@ import com.github.tvbox.osc.mobile.ui.theme.MotionSpeed
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.ThemeMode
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
+import com.github.tvbox.osc.mobile.ui.theme.UiStyle
 import com.github.tvbox.osc.mobile.ui.theme.accentTones
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
 import com.github.tvbox.osc.mobile.ui.theme.toHexColor
@@ -87,7 +88,8 @@ fun themeSubtitle(config: ThemeConfig): String {
     } else {
         AccentPresets.nameOf(config.accent) ?: config.accent.toHexColor()
     }
-    return "$accent · ${config.mode.label}"
+    val style = if (config.uiStyle == UiStyle.MODERN) " · 现代" else ""
+    return "$accent · ${config.mode.label}$style"
 }
 
 /**
@@ -117,6 +119,21 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
     ) {
         Spacer(Modifier.height(8.dp))
         ThemePreviewCard()
+
+        SettingsGroup(
+            "界面风格",
+            footer = if (config.uiStyle == UiStyle.MODERN) {
+                "现代：首页、搜索、收藏与历史、播放详情页换成新版界面，操作方式不变；播放器、短剧、直播、推荐、TMDB 页面不受影响。"
+            } else {
+                "经典：原有界面。切换即时生效。"
+            },
+        ) {
+            SettingsBlock(divider = false) {
+                SettingsChoices(UiStyle.entries.map { it to it.label }, config.uiStyle, { style ->
+                    ThemeState.update { it.copy(uiStyle = style) }
+                })
+            }
+        }
 
         SettingsGroup("外观模式") {
             SettingsBlock(divider = config.mode != ThemeMode.LIGHT) {

@@ -79,6 +79,13 @@ internal fun EpisodePanel(
     qualityIndex: Int = 0,
     onSelectQuality: (Int) -> Unit = {},
 ) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        ModernEpisodePanel(
+            sources, sourceIndex, episodeIndex, onSelectSource, onPickEpisode, onDismiss,
+            episodeMeta, toolbarActions, qualities, qualityIndex, onSelectQuality,
+        )
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var reversed by remember { mutableStateOf(false) }

@@ -20,14 +20,19 @@ import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -47,6 +52,7 @@ import com.github.tvbox.osc.mobile.ui.settings.SettingsSecondaryButton
 import com.github.tvbox.osc.mobile.ui.settings.SettingsSwitchRow
 import com.github.tvbox.osc.mobile.ui.settings.SettingsTextField
 import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 
 /**
  * TMDB 配置页（PeekPro TmdbConfigView）：功能开关 → 站源匹配管理 → Access Token → 代理设置 → 底部按钮。
@@ -66,6 +72,7 @@ fun TmdbConfigScreen(
     var apiProxy by rememberSaveable { mutableStateOf(TmdbStore.apiProxy) }
     var imageProxy by rememberSaveable { mutableStateOf(TmdbStore.imageProxy) }
     var tokenVisible by rememberSaveable { mutableStateOf(false) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
     var integration by rememberSaveable { mutableStateOf(TmdbStore.integrationEnabled) }
     var inlinePlay by rememberSaveable { mutableStateOf(TmdbStore.inlinePlaybackEnabled) }
     var style2 by rememberSaveable { mutableStateOf(TmdbStore.style2Enabled) }
@@ -79,17 +86,14 @@ fun TmdbConfigScreen(
         title = "TMDB 配置",
         onBack = onBack,
         bottomBar = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 SettingsSecondaryButton(
                     text = "清除配置",
                     danger = true,
-                    onClick = {
-                        TmdbStore.clearConfig()
-                        accessToken = ""
-                        apiProxy = ""
-                        imageProxy = ""
-                        Toast.makeText(context, "配置已清除", Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { confirmClear = true },
                     modifier = Modifier.weight(1f),
                 )
                 SettingsPrimaryButton(
@@ -214,6 +218,32 @@ fun TmdbConfigScreen(
                 onValueChange = { imageProxy = it },
                 proxies = TmdbStore.recommendedImageProxies,
                 divider = false,
+            )
+        }
+    }
+
+    if (confirmClear) {
+        BaseThemeOverlay {
+            val scheme = MaterialTheme.colorScheme
+            AlertDialog(
+                onDismissRequest = { confirmClear = false },
+                title = { Text("清除配置？") },
+                text = {
+                    Text("清空 Access Token 和 API / 图片代理，内置 Token 不再自动填入。功能开关和站源匹配记录保留。")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmClear = false
+                        TmdbStore.clearConfig()
+                        accessToken = ""
+                        apiProxy = ""
+                        imageProxy = ""
+                        Toast.makeText(context, "配置已清除", Toast.LENGTH_SHORT).show()
+                    }) { Text("清除", color = scheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClear = false }) { Text("取消") }
+                },
             )
         }
     }

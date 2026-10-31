@@ -188,6 +188,7 @@ fun DetailScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     // 用户壁纸：PeekPro _shouldUsePosterWallpaperBackground 有壁纸时海报沉浸背景让位
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
     val wallpaperActive = wallpaper.isActive
@@ -493,7 +494,19 @@ fun DetailScreen(
                 // 状态栏留白 + 播放器占位（16:9）
                 Spacer(Modifier.fillMaxWidth().height(statusTop))
                 Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                DetailTabRow(
+                if (modern) {
+                    ModernDetailTabRow(
+                        tabs = tabs,
+                        immersive = immersive,
+                        selected = tab,
+                        onSelect = { tab = it },
+                        danmakuOn = session.danmakuOn,
+                        onToggleDanmaku = { session.toggleDanmaku() },
+                        onDanmakuSearch = { playerSheet = PlayerSheet.DanmakuSearch },
+                        isFavorite = isFavorite,
+                        onToggleFavorite = onToggleFavorite,
+                    )
+                } else DetailTabRow(
                     tabs = tabs,
                     immersive = immersive,
                     selected = tab,
@@ -535,7 +548,16 @@ fun DetailScreen(
                     when (state.phase) {
                     LoadPhase.Loading -> Box(Modifier.fillMaxSize())
 
-                    LoadPhase.Error -> Column(
+                    LoadPhase.Error -> if (modern) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            com.github.tvbox.osc.mobile.ui.modern.ModernEmpty(
+                                icon = com.github.tvbox.osc.mobile.ui.modern.ModernIcons.Refresh,
+                                title = "详情加载失败",
+                                message = state.message.ifBlank { null },
+                                actions = { com.github.tvbox.osc.mobile.ui.modern.ModernButton("重试", onClick = onRetry, height = 40.dp) },
+                            )
+                        }
+                    } else Column(
                         Modifier
                             .fillMaxSize()
                             .padding(24.dp),
@@ -567,6 +589,7 @@ fun DetailScreen(
                         0 -> IntroTab(
                             state = state,
                             immersive = immersive,
+                            playing = { session.playing },
                             onSelectSource = onSelectSource,
                             onSelectQuality = onSelectQuality,
                             onSelectEpisode = onSelectEpisode,
@@ -793,6 +816,8 @@ fun DetailScreen(
 private fun IntroTab(
     state: DetailUiState,
     immersive: Boolean = false,
+    /** 只给选集律动条读：播放状态变化时只重组律动条，不重组整页 */
+    playing: () -> Boolean = { false },
     onSelectSource: (Int) -> Unit,
     onSelectQuality: (Int) -> Unit = {},
     onSelectEpisode: (Int) -> Unit,
@@ -814,6 +839,7 @@ private fun IntroTab(
     val inlineHeight = inlineEpisodeHeight()
     val episodes = state.visibleEpisodes
     val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
+    val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     BoxWithConstraints(Modifier.fillMaxSize().testTag("detailIntroViewport")) {
         val viewportHeightPx = constraints.maxHeight
         // 只把简介高度计入外层的可滚动范围。播放源、合集头和选集视口
@@ -825,7 +851,17 @@ private fun IntroTab(
                 .onGloballyPositioned(gate::setContent),
             content = {
                 Box(Modifier.fillMaxWidth()) {
-                    state.effectiveInfo?.let { info ->
+                    if (modern) state.effectiveInfo?.let { info ->
+                        ModernIntroCard(
+                            info = info,
+                            tmdb = state.tmdb,
+                            loading = state.detailLoading,
+                            onToggle = onToggleSummary,
+                            onShowPoster = onShowPoster,
+                            onOpenLink = onOpenLink,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                        )
+                    } else state.effectiveInfo?.let { info ->
                         IntroCard(
                             info = info,
                             tmdb = state.tmdb,
@@ -840,7 +876,41 @@ private fun IntroTab(
                     }
                 }
                 Column(Modifier.fillMaxWidth()) {
-                    if (state.sources.isNotEmpty()) {
+                    if (modern) {
+                        // 现代：边距放进横滑列表里，胶囊能滑到屏幕边；限位锚点仍是「线路」块顶部
+                        if (state.sources.isNotEmpty()) {
+                            ModernSourceSelector(
+                                sources = state.sources,
+                                selected = state.sourceIndex,
+                                onSelect = onSelectSource,
+                                modifier = Modifier.padding(top = ItemTopGap).onGloballyPositioned(gate::setLimit),
+                            )
+                        }
+                        if (state.qualities.size > 1) {
+                            ModernQualitySelector(
+                                qualities = state.qualities,
+                                selected = state.qualityIndex,
+                                onSelect = onSelectQuality,
+                                modifier = Modifier.padding(top = ItemTopGap),
+                            )
+                        }
+                        ModernEpisodeHeader(
+                            current = state.currentEpisode,
+                            reversed = state.reversed,
+                            grid = state.episodeGrid,
+                            resolving = state.resolving,
+                            playing = playing,
+                            onToggleReversed = onToggleReversed,
+                            onToggleLayout = onToggleEpisodeLayout,
+                            onLocate = {
+                                val target = episodes.indexOfFirst { it.first == state.episodeIndex }
+                                if (target >= 0) scope.launch { episodeState.animateScrollToItem(target) }
+                            },
+                            modifier = Modifier
+                                .padding(start = 16.dp, end = 16.dp, top = ItemTopGap, bottom = 4.dp)
+                                .then(if (state.sources.isEmpty()) Modifier.onGloballyPositioned(gate::setLimit) else Modifier),
+                        )
+                    } else if (state.sources.isNotEmpty()) {
                         SourceSelector(
                             immersive = immersive,
                             sources = state.sources,
@@ -852,7 +922,7 @@ private fun IntroTab(
                         )
                     }
                     // 画质行（PeekPro t4_detail_view：播放源下面一行，多画质才显示）
-                    if (state.qualities.size > 1) {
+                    if (!modern && state.qualities.size > 1) {
                         QualitySelector(
                             immersive = immersive,
                             qualities = state.qualities,
@@ -861,7 +931,7 @@ private fun IntroTab(
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = ItemTopGap),
                         )
                     }
-                    EpisodeHeader(
+                    if (!modern) EpisodeHeader(
                         immersive = immersive,
                         current = state.currentEpisode,
                         reversed = state.reversed,
@@ -911,7 +981,25 @@ private fun IntroTab(
                                     val meta = richMeta.getOrNull(index)
                                     // 列表模式 + 有 TMDB 元数据 = 富卡片（剧照/标题/简介）；
                                     // 网格模式保持紧凑格，切换按钮随时可用
-                                    if (!state.episodeGrid && (meta != null || episode.hasVisualMetadata)) {
+                                    if (modern && !state.episodeGrid && (meta != null || episode.hasVisualMetadata)) {
+                                        ModernRichEpisodeCell(
+                                            episode = episode,
+                                            fallbackName = episode.name.ifBlank { "第${index + 1}集" },
+                                            meta = meta,
+                                            selected = index == state.episodeIndex,
+                                            playing = playing,
+                                            onClick = { onPlay(index) },
+                                        )
+                                    } else if (modern) {
+                                        ModernEpisodeCell(
+                                            episode = episode,
+                                            index = index,
+                                            selected = index == state.episodeIndex,
+                                            compact = state.episodeGrid,
+                                            playing = playing,
+                                            onClick = { onPlay(index) },
+                                        )
+                                    } else if (!state.episodeGrid && (meta != null || episode.hasVisualMetadata)) {
                                         InlineRichEpisodeCell(
                                             episode = episode,
                                             fallbackName = episode.name.ifBlank { "第${index + 1}集" },
@@ -977,6 +1065,16 @@ private fun ItemGridTab(
         }
         return
     }
+    if (items.isEmpty() && com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        Box(Modifier.fillMaxSize().padding(top = 36.dp), contentAlignment = Alignment.TopCenter) {
+            com.github.tvbox.osc.mobile.ui.modern.ModernEmpty(
+                icon = com.github.tvbox.osc.mobile.ui.modern.ModernIcons.Tv,
+                title = emptyText,
+                actions = { com.github.tvbox.osc.mobile.ui.modern.ModernButton("重试", onClick = onRetry, prominent = false, height = 38.dp) },
+            )
+        }
+        return
+    }
     if (items.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
@@ -1010,6 +1108,10 @@ private fun QuickSearchTab(
     onSelectSource: (Int) -> Unit,
     onOpenItem: (VodItem) -> Unit,
 ) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        ModernQuickSearchTab(state, onSearch, onSelectSource, onOpenItem)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -1711,6 +1813,8 @@ private fun IntroDetailSheet(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
+    val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+    val sheetRadius = if (modern) 22.dp else 16.dp
     if (anchorTop != null) {
         Dialog(
             onDismissRequest = onDismiss,
@@ -1725,11 +1829,12 @@ private fun IntroDetailSheet(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .height(panelH)
-                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                        .clip(RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius))
                         .background(scheme.surface)
                         .testTag("detailIntroSheet"),
                 ) {
-                    IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
+                    if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
+                    else IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
                 }
             }
         }
@@ -1738,11 +1843,12 @@ private fun IntroDetailSheet(
             onDismissRequest = onDismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             dragHandle = null,
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            shape = RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius),
             containerColor = scheme.surface,
         ) {
             Column(Modifier.fillMaxWidth().height(panelH).testTag("detailIntroSheet")) {
-                IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
+                if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
+                else IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
             }
         }
     }
@@ -2087,7 +2193,7 @@ private fun EpisodeCell(
     }
 }
 
-private fun compactEpisodeLabel(name: String, index: Int): String {
+internal fun compactEpisodeLabel(name: String, index: Int): String {
     val trimmed = name.trim()
     if (trimmed.isEmpty()) return name.ifBlank { "第${index + 1}集" }
     val episodeCode = Regex("\\bS\\d{1,3}E(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
@@ -2103,7 +2209,7 @@ private fun compactEpisodeLabel(name: String, index: Int): String {
 }
 
 /** 头部简介：TMDB 优先（类型 · 年份 / 简介 / 演员 / 导演），否则用接口数据 */
-private fun summaryLines(info: DetailInfo, tmdb: com.github.tvbox.osc.mobile.data.DetailTmdbInfo?): List<String> {
+internal fun summaryLines(info: DetailInfo, tmdb: com.github.tvbox.osc.mobile.data.DetailTmdbInfo?): List<String> {
     val lines = ArrayList<String>(5)
     if (tmdb != null) {
         val head = listOfNotNull(
@@ -2133,7 +2239,7 @@ private fun summaryLines(info: DetailInfo, tmdb: com.github.tvbox.osc.mobile.dat
 }
 
 /** 接口里的简介常带 HTML，简单压成纯文本 */
-private fun stripHtml(raw: String): String {
+internal fun stripHtml(raw: String): String {
     if (raw.isBlank()) return ""
     var text = raw
     repeat(2) { text = text.replace("&amp;", "&") }

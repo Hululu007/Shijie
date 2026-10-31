@@ -43,6 +43,13 @@ object PlaybackPrefs {
 
     val cinema: Boolean get() = controlStyle == STYLE_CINEMA
 
+    /**
+     * 弹层（面板、下拉菜单）走 iOS 版式：影院控件，或主题里选了「现代」界面风格。
+     * 只影响弹层，屏幕上的控件布局和图标仍由 [controlStyle] 决定。
+     */
+    @androidx.compose.runtime.Composable
+    fun iosPanels(): Boolean = cinema || com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+
     /** 0 TextureView，1 SurfaceView（默认） */
     var render: Int
         get() = Hawk.get(HawkConfig.PLAY_RENDER, 1)

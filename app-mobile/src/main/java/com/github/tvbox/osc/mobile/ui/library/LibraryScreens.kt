@@ -80,6 +80,10 @@ fun FavoriteScreen(
     onBack: () -> Unit,
     onOpenItem: (VodItem) -> Unit,
 ) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        com.github.tvbox.osc.mobile.ui.modern.ModernFavoriteScreen(vm, onBack, onOpenItem)
+        return
+    }
     val state by vm.state.collectAsState()
     val scheme = MaterialTheme.colorScheme
     var confirmClear by remember { mutableStateOf(false) }
@@ -150,6 +154,10 @@ fun HistoryScreen(
     onBack: () -> Unit,
     onOpenHistory: (VodItem, String?, Int) -> Unit,
 ) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        com.github.tvbox.osc.mobile.ui.modern.ModernHistoryScreen(vm, onBack, onOpenHistory)
+        return
+    }
     val state by vm.state.collectAsState()
     val scheme = MaterialTheme.colorScheme
     var confirmClear by remember { mutableStateOf(false) }

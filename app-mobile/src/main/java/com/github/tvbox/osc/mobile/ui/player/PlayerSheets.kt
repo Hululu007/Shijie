@@ -562,6 +562,10 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
 /** 弹幕时延：提前/延后 + 分钟/秒微调 + 快捷档（对应 PeekPro t4_danmaku_delay_sheet） */
 @Composable
 private fun DanmakuDelayContent(session: PlayerSession, onDismiss: () -> Unit) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        ModernDanmakuDelay(session, onDismiss)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val initial = session.danmakuOffsetMs
     var ahead by remember { mutableStateOf(initial >= 0) }

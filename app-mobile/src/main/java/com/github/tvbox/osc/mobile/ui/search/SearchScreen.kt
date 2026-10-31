@@ -142,6 +142,10 @@ fun SearchScreen(
     onBack: () -> Unit,
     onOpenItem: (VodItem) -> Unit,
 ) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        com.github.tvbox.osc.mobile.ui.modern.ModernSearchScreen(vm, onBack, onOpenItem)
+        return
+    }
     val state by vm.state.collectAsState()
     val scheme = MaterialTheme.colorScheme
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE

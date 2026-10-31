@@ -63,6 +63,7 @@ import com.github.tvbox.osc.mobile.data.ListDisplayStyle
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.component.StateHint
+import com.github.tvbox.osc.mobile.ui.theme.isModernUi
 import kotlin.math.abs
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -97,6 +98,29 @@ fun HomeScreen(
     onHistory: () -> Unit = {},
     onFavorite: () -> Unit = {},
 ) {
+    if (isModernUi()) {
+        com.github.tvbox.osc.mobile.ui.modern.ModernHomeScreen(
+            state = state,
+            onRetry = onRetry,
+            onGoSettings = onGoSettings,
+            onOpenApi = onOpenApi,
+            onRefreshApi = onRefreshApi,
+            onFolderBack = onFolderBack,
+            onOpenDetail = onOpenDetail,
+            onItemLongPress = onItemLongPress,
+            onSelectCategory = onSelectCategory,
+            onSelectFilter = onSelectFilter,
+            onToggleFilters = onToggleFilters,
+            onCycleStyle = onCycleStyle,
+            onLoadMore = onLoadMore,
+            onRefresh = onRefresh,
+            onSwitchSite = onSwitchSite,
+            onSearch = onSearch,
+            onHistory = onHistory,
+            onFavorite = onFavorite,
+        )
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var showSites by remember { mutableStateOf(false) }
@@ -294,56 +318,72 @@ private fun HomeBody(
                         Text("暂无数据", color = scheme.onSurface)
                     }
 
-                    else -> {
-                        // 站源在接口里声明了 style（rect/oval/list）时按它排版；用户手动切过就听用户的
-                        val forced = state.sourceStyle.takeIf { !state.manualStyle }
-                        val effectiveStyle = when {
-                            forced == null -> state.displayStyle
-                            forced.type.equals("list", true) -> ListDisplayStyle.List
-                            else -> ListDisplayStyle.Grid
-                        }
-                        // 比例始终按源声明的走（手动切只换排版），条目自己带 style 时按条目
-                        val posterRatio = state.sourceStyle?.ratio?.takeIf { it > 0f } ?: POSTER_RATIO
-                        val oval = state.sourceStyle?.type.equals("oval", true)
-                        key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
-                            val gridState = rememberLazyGridState()
-                            val listState = rememberLazyListState()
-                            val isGrid = effectiveStyle == ListDisplayStyle.Grid ||
-                                effectiveStyle == ListDisplayStyle.LargeGrid ||
-                                effectiveStyle == ListDisplayStyle.Banner
-                            LaunchedEffect(isGrid) {
-                                var last = -1
-                                val flow = if (isGrid) {
-                                    snapshotFlow {
-                                        gridState.firstVisibleItemIndex * 10000 + gridState.firstVisibleItemScrollOffset
-                                    }
-                                } else {
-                                    snapshotFlow {
-                                        listState.firstVisibleItemIndex * 10000 + listState.firstVisibleItemScrollOffset
-                                    }
-                                }
-                                flow.collect { now ->
-                                    val delta = if (last < 0) 0 else now - last
-                                    last = now
-                                    onScroll(now == 0, delta)
-                                }
-                            }
-                            ContentByStyle(
-                                state = state,
-                                style = effectiveStyle,
-                                posterRatio = posterRatio,
-                                oval = oval,
-                                onLoadMore = onLoadMore,
-                                gridState = gridState,
-                                listState = listState,
-                                onItemTap = onOpenDetail,
-                                onItemLongPress = onItemLongPress,
-                            )
-                        }
-                    }
+                    else -> HomeItemList(
+                        state = state,
+                        onLoadMore = onLoadMore,
+                        onItemTap = onOpenDetail,
+                        onItemLongPress = onItemLongPress,
+                        onScroll = onScroll,
+                    )
                 }
             }
         }
+    }
+}
+
+/** 列表本体：按站源/用户样式排版，滚动位移回报给顶栏收起逻辑（经典与现代首页共用） */
+@Composable
+internal fun HomeItemList(
+    state: HomeUiState,
+    onLoadMore: () -> Unit,
+    onItemTap: (VodItem) -> Unit,
+    onItemLongPress: (VodItem) -> Unit,
+    onScroll: (Boolean, Int) -> Unit,
+) {
+    // 站源在接口里声明了 style（rect/oval/list）时按它排版；用户手动切过就听用户的
+    val forced = state.sourceStyle.takeIf { !state.manualStyle }
+    val effectiveStyle = when {
+        forced == null -> state.displayStyle
+        forced.type.equals("list", true) -> ListDisplayStyle.List
+        else -> ListDisplayStyle.Grid
+    }
+    // 比例始终按源声明的走（手动切只换排版），条目自己带 style 时按条目
+    val posterRatio = state.sourceStyle?.ratio?.takeIf { it > 0f } ?: POSTER_RATIO
+    val oval = state.sourceStyle?.type.equals("oval", true)
+    key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
+        val gridState = rememberLazyGridState()
+        val listState = rememberLazyListState()
+        val isGrid = effectiveStyle == ListDisplayStyle.Grid ||
+            effectiveStyle == ListDisplayStyle.LargeGrid ||
+            effectiveStyle == ListDisplayStyle.Banner
+        LaunchedEffect(isGrid) {
+            var last = -1
+            val flow = if (isGrid) {
+                snapshotFlow {
+                    gridState.firstVisibleItemIndex * 10000 + gridState.firstVisibleItemScrollOffset
+                }
+            } else {
+                snapshotFlow {
+                    listState.firstVisibleItemIndex * 10000 + listState.firstVisibleItemScrollOffset
+                }
+            }
+            flow.collect { now ->
+                val delta = if (last < 0) 0 else now - last
+                last = now
+                onScroll(now == 0, delta)
+            }
+        }
+        ContentByStyle(
+            state = state,
+            style = effectiveStyle,
+            posterRatio = posterRatio,
+            oval = oval,
+            onLoadMore = onLoadMore,
+            gridState = gridState,
+            listState = listState,
+            onItemTap = onItemTap,
+            onItemLongPress = onItemLongPress,
+        )
     }
 }
 
@@ -428,13 +468,15 @@ private fun PosterGrid(
         lastVisibleIndex = { gridState.lastVisibleIndex() },
         onLoadMore = onLoadMore,
     )
+    val modern = isModernUi()
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp, bottom = ListBottomPadding),
+        // 现代首页外层不加左右边距，边距放进列表里，滚动时内容贴边更通透
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = ListBottomPadding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
         gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
             val itemOval = item.style?.type.equals("oval", true) ||
@@ -469,13 +511,14 @@ private fun BannerGrid(
         lastVisibleIndex = { gridState.lastVisibleIndex() },
         onLoadMore = onLoadMore,
     )
+    val modern = isModernUi()
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp, bottom = ListBottomPadding),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = ListBottomPadding),
+        horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 2.dp),
     ) {
         gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
             BannerCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
@@ -500,10 +543,11 @@ private fun CardList(
         },
         onLoadMore = onLoadMore,
     )
+    val modern = isModernUi()
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp, bottom = ListBottomPadding),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = ListBottomPadding),
     ) {
         items(state.items, key = { uniqueKeyOf(state.items, it) }) { item -> itemContent(item) }
         if (state.loadingMore) {
@@ -512,8 +556,14 @@ private fun CardList(
     }
 }
 
+private fun modernInset(modern: Boolean) = if (modern) ContentPadding else 0.dp
+
 @Composable
 private fun LoadingMoreRow() {
+    if (isModernUi()) {
+        com.github.tvbox.osc.mobile.ui.modern.ModernLoadingMore()
+        return
+    }
     Box(
         Modifier
             .fillMaxWidth()
@@ -599,7 +649,7 @@ private fun gridColumns(
 }
 
 /** 左右快速滑动切换上下一个分类 */
-private fun Modifier.swipeToSwitchCategory(
+internal fun Modifier.swipeToSwitchCategory(
     classes: List<CategoryItem>,
     selectedTypeId: String,
     onSelect: (String) -> Unit,

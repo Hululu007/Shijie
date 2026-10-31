@@ -52,6 +52,23 @@ fun FolderBrowseScreen(
     onLoadMore: () -> Unit,
     onOpenItem: (VodItem) -> Unit,
 ) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+        Column(Modifier.fillMaxSize()) {
+            com.github.tvbox.osc.mobile.ui.modern.ModernNavBar(state.title, onBack = onBack)
+            when {
+                state.loading -> com.github.tvbox.osc.mobile.ui.modern.HomeSkeleton(Modifier.fillMaxSize().padding(top = 8.dp), withCategories = false)
+                state.message.isNotEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    com.github.tvbox.osc.mobile.ui.modern.ModernEmpty(
+                        icon = com.github.tvbox.osc.mobile.ui.modern.ModernIcons.Folder,
+                        title = state.message,
+                        actions = { com.github.tvbox.osc.mobile.ui.modern.ModernButton("重试", onClick = onRetry, height = 40.dp) },
+                    )
+                }
+                else -> FolderGrid(state, onLoadMore = onLoadMore, onOpenItem = onOpenItem)
+            }
+        }
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().background(scheme.background)) {
         Row(
@@ -111,13 +128,18 @@ private fun FolderGrid(
             .distinctUntilChanged()
             .collect { last -> if (last >= 0 && last >= itemCount - 6) currentOnLoadMore() }
     }
+    val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 40.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = if (modern) {
+            PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 40.dp)
+        } else {
+            PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 40.dp)
+        },
+        horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
         itemsIndexed(state.items, key = { index, item -> "${item.sourceKey}#${item.id}#$index" }) { _, item ->
             PosterCard(

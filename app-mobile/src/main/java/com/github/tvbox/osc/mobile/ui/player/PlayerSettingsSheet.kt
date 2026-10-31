@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private enum class SettingsPage { Root, Sleep, Url, Repeat, Skip, LongPressSpeed, BottomProgress, PlayerInfo, Engine, Style }
+internal enum class SettingsPage { Root, Sleep, Url, Repeat, Skip, LongPressSpeed, BottomProgress, PlayerInfo, Engine, Style }
 
 /**
  * 「更多设置」：照 PeekPro 旧版高级设置面板的清单与顺序。
@@ -68,7 +68,17 @@ internal fun PlayerSettingsPanel(
         label = "settingsDrill",
     ) { current ->
         when (current) {
-        SettingsPage.Root -> PlayerPanel(
+        SettingsPage.Root -> if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+            ModernSettingsRoot(
+                session = session,
+                onOpen = onOpen,
+                onDismiss = onDismiss,
+                maxPanelHeight = maxPanelHeight,
+                anchorTop = anchorTop,
+                visible = visible,
+                go = { page = it },
+            )
+        } else PlayerPanel(
             maxPanelHeight = maxPanelHeight,
             anchorTop = anchorTop,
             title = "更多设置",

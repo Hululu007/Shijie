@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.res.Configuration
+import com.github.tvbox.osc.mobile.ui.theme.isModernUi
 import kotlinx.coroutines.delay
 
 /**
@@ -84,7 +85,7 @@ internal fun PlayerPanel(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val useBottom = !landscape || alwaysBottom
-    val cinema = PlaybackPrefs.cinema
+    val cinema = PlaybackPrefs.iosPanels()
     val panelRadius = if (cinema) 24.dp else 16.dp
     // 打开面板的那一下不能被刚出现的遮罩当成“点外面”，否则面板会一闪就关
     var scrimReady by remember { mutableStateOf(false) }
@@ -200,6 +201,7 @@ internal fun PlayerPanel(
 
 @Composable
 private fun PanelHeader(title: String, subtitle: String?, onBack: (() -> Unit)?, onDismiss: () -> Unit) {
+    if (isModernUi()) return ModernPanelHeader(title, subtitle, onBack, onDismiss)
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -269,6 +271,7 @@ internal fun PanelRow(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
+    if (isModernUi()) return ModernPanelRow(title, detail, selected, icon, onClick)
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -319,6 +322,7 @@ internal fun PanelRow(
 /** 行间分隔线，克制一点 */
 @Composable
 internal fun PanelDivider() {
+    if (isModernUi()) return ModernPanelDivider()
     Box(
         Modifier
             .fillMaxWidth()
@@ -330,6 +334,7 @@ internal fun PanelDivider() {
 
 @Composable
 internal fun PanelSection(title: String) {
+    if (isModernUi()) return ModernPanelSection(title)
     Text(
         text = title,
         fontSize = 12.sp,
@@ -347,6 +352,7 @@ internal fun PanelChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    if (isModernUi()) return ModernPanelChip(label, selected, modifier, onClick)
     val scheme = MaterialTheme.colorScheme
     Box(
         modifier
@@ -372,6 +378,7 @@ internal fun PanelChip(
 /** 面板里的键值信息行 */
 @Composable
 internal fun PanelInfo(key: String, value: String) {
+    if (isModernUi()) return ModernPanelInfo(key, value)
     val scheme = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp)) {
         Text(
@@ -391,6 +398,7 @@ internal fun PanelInfo(key: String, value: String) {
 
 @Composable
 internal fun CopyablePanelInfo(key: String, value: String, onClick: () -> Unit) {
+    if (isModernUi()) return ModernPanelInfo(key, value, maxLines = 3, onClick = onClick)
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -430,7 +438,8 @@ internal fun Popover(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val radius = if (PlaybackPrefs.cinema) 14.dp else 12.dp
+    val ios = PlaybackPrefs.iosPanels()
+    val radius = if (ios) 14.dp else 12.dp
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -451,7 +460,7 @@ internal fun Popover(
             Modifier
                 .padding(12.dp)
                 .offset(y = offsetY)
-                .widthIn(min = if (PlaybackPrefs.cinema) 180.dp else 140.dp, max = 260.dp)
+                .widthIn(min = if (ios) 180.dp else 140.dp, max = 260.dp)
                 .clip(RoundedCornerShape(radius))
                 .background(scheme.surface.copy(alpha = 0.97f))
                 .border(1.dp, scheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(radius))
@@ -476,7 +485,7 @@ internal fun PopoverRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = if (PlaybackPrefs.cinema) 12.dp else 9.dp),
+            .padding(horizontal = 12.dp, vertical = if (PlaybackPrefs.iosPanels()) 12.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {

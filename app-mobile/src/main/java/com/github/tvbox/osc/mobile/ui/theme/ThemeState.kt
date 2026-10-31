@@ -42,8 +42,15 @@ enum class MotionSpeed(val label: String, val factor: Float) {
     RELAXED("舒缓", 1.4f),
 }
 
+/** 界面风格：经典 = 原有界面；现代 = 首页、搜索、收藏历史与播放详情页的新版界面，操作逻辑不变 */
+enum class UiStyle(val label: String) {
+    CLASSIC("经典"),
+    MODERN("现代"),
+}
+
 /** 主题与外观的全部设置 */
 data class ThemeConfig(
+    val uiStyle: UiStyle = UiStyle.CLASSIC,
     val mode: ThemeMode = ThemeMode.LIGHT,
     /** 强调色种子（ARGB），浅/深两套主色由它推导 */
     val accent: Int = AccentPresets.Default.argb,
@@ -128,6 +135,7 @@ internal object ThemeCodec {
 
     fun encode(c: ThemeConfig): String = JsonObject().apply {
         addProperty("v", 1)
+        addProperty("uiStyle", c.uiStyle.name)
         addProperty("mode", c.mode.name)
         addProperty("accent", c.accent.toHexColor())
         addProperty("dynamicColor", c.dynamicColor)
@@ -148,6 +156,7 @@ internal object ThemeCodec {
         val accent = o.string("accent")?.let(::parseHexColor) ?: return null
         val d = ThemeConfig()
         ThemeConfig(
+            uiStyle = o.enumOf("uiStyle", d.uiStyle),
             mode = o.enumOf("mode", d.mode),
             accent = accent,
             dynamicColor = o.bool("dynamicColor", d.dynamicColor),

@@ -164,6 +164,11 @@ private object NoHaptics : HapticFeedback {
     override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
 }
 
+/** 当前是否「现代」界面风格（主题与外观里切换） */
+@Composable
+@ReadOnlyComposable
+fun isModernUi(): Boolean = LocalThemeConfig.current.uiStyle == UiStyle.MODERN
+
 /** 按用户的圆角风格缩放的圆角形状，卡片/海报/底栏用 */
 @Composable
 @ReadOnlyComposable

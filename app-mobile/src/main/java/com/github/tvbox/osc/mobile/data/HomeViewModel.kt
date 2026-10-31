@@ -58,13 +58,11 @@ class HomeViewModel : ViewModel() {
     /** 当前在这层文件夹上；非空时列表请求按文件夹自己的站源发 */
     private var folderId: String? = null
     private var folderSourceKey = ""
-    private var folderStyle: VodStyle? = null
 
     private data class LevelSnapshot(
         val typeId: String,
         val folderId: String?,
         val folderSourceKey: String,
-        val folderStyle: VodStyle?,
         val items: List<VodItem>,
         val page: Int,
         val pageCount: Int,
@@ -116,7 +114,6 @@ class HomeViewModel : ViewModel() {
         levelStack.clear()
         folderId = null
         folderSourceKey = ""
-        folderStyle = null
         sortDataList.firstOrNull { it.id == typeId }?.filterSelect = HashMap()
         _state.update {
             it.copy(
@@ -139,7 +136,6 @@ class HomeViewModel : ViewModel() {
                 typeId = snapshot.selectedTypeId,
                 folderId = folderId,
                 folderSourceKey = folderSourceKey,
-                folderStyle = folderStyle,
                 items = snapshot.items,
                 page = snapshot.page,
                 pageCount = snapshot.pageCount,
@@ -148,7 +144,7 @@ class HomeViewModel : ViewModel() {
         )
         folderId = id
         folderSourceKey = item.sourceKey.ifEmpty { snapshot.sourceKey }
-        folderStyle = item.style
+        // 文件夹这一层的样式按它自己返回的条目算，不吃被点条目的样式
         _state.update {
             it.copy(
                 selectedTypeId = id,
@@ -166,7 +162,6 @@ class HomeViewModel : ViewModel() {
         ++listRequestId
         folderId = snapshot.folderId
         folderSourceKey = snapshot.folderSourceKey
-        folderStyle = snapshot.folderStyle
         _state.update {
             it.copy(
                 selectedTypeId = snapshot.typeId,
@@ -294,7 +289,6 @@ class HomeViewModel : ViewModel() {
         levelStack.clear()
         folderId = null
         folderSourceKey = ""
-        folderStyle = null
         recommend = emptyList()
         categoryCache.clear()
         _state.update {
@@ -596,9 +590,11 @@ class HomeViewModel : ViewModel() {
         return parseSourceStyle(raw) ?: items.firstOrNull { it.style != null }?.style
     }
 
-    /** 当前层的样式：源声明的 > 文件夹条目带的 > 分类/条目自己的 */
+    /** 当前层的样式按 PeekPro 三级取：首条目 style → 站源 style → 分类 style；不吃上一层文件夹的样式 */
     private fun listStyle(items: List<VodItem>): VodStyle? =
-        declaredStyle ?: folderStyle ?: categoryStyle(_state.value.selectedTypeId, items)
+        items.firstOrNull()?.style
+            ?: declaredStyle
+            ?: categoryStyle(_state.value.selectedTypeId, items)
 
     private fun showFiltersKey(sourceKey: String) = "t4ProShowFilters_$sourceKey"
 
