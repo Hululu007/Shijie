@@ -192,7 +192,14 @@ fun DetailScreen(
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
     val wallpaperActive = wallpaper.isActive
     // TMDB 沉浸模式：有氛围背景时整页切玻璃深色风格（PeekPro hasWallpaper 分支）
-    val immersive = state.tmdbAmbient.isNotEmpty() && !wallpaperActive
+    // 没开 TMDB 时，「壁纸背景 → 沉浸式详情」开关用详情页封面当氛围背景，版式不变
+    val ambientUrls = when {
+        state.tmdbAmbient.isNotEmpty() -> state.tmdbAmbient
+        com.github.tvbox.osc.mobile.ui.detail.DetailBackgroundPrefs.immersive ->
+            listOfNotNull((state.effectiveInfo ?: state.info)?.pic?.takeIf { it.isNotBlank() })
+        else -> emptyList()
+    }
+    val immersive = ambientUrls.isNotEmpty() && !wallpaperActive
     // 系统栏图标跟随背景（PeekPro _wrapDetailSystemUi：壁纸=文字模式，沉浸=浅色，普通=主题基调）
     SystemBarIconClaim(
         lightIcons = when {
@@ -476,10 +483,10 @@ fun DetailScreen(
     }
 
     Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
-        // TMDB 沉浸背景（PeekPro _buildTmdbAmbientBackground）：
+        // 沉浸背景（PeekPro _buildTmdbAmbientBackground）：TMDB 用剧照，开关模式用封面
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
         if (immersive) {
-            TmdbAmbientBackground(urls = state.tmdbAmbient)
+            AmbientBackground(urls = ambientUrls)
         }
         if (!pip) {
             Column(Modifier.fillMaxSize()) {
@@ -827,9 +834,8 @@ private fun IntroTab(
                             onToggle = onToggleSummary,
                             onShowPoster = onShowPoster,
                             onOpenLink = onOpenLink,
-                            // PeekPro 沉浸分支边距 LTRB(8,6,8,4)；普通模式保持卡片边距
-                            modifier = if (immersive) Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp)
-                            else Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                            // 两套模式共用 PeekPro 沉浸分支的边距 LTRB(8,6,8,4)
+                            modifier = Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp),
                         )
                     }
                 }
@@ -1515,8 +1521,7 @@ private fun IntroCard(
     }
     val shape = RoundedCornerShape(22.dp)
     // 沉浸模式：PeekPro hasWallpaper 分支的黑玻璃卡（black 0.24 + 白 0.08 边框）
-    val immersiveCard = com.github.tvbox.osc.mobile.tmdb.TmdbStore.integrationEnabled &&
-        tmdb != null && tmdbAmbientActive
+    val immersiveCard = tmdbAmbientActive
     // TMDB 匹配时：海报/简介/年份优先用 TMDB（PeekPro applyRuntimeTmdbMetadata）
     val posterUrl = tmdb?.posterPath
         ?.takeIf { it.isNotEmpty() }
@@ -2156,14 +2161,16 @@ private fun detailMeta(state: DetailUiState): String {
 }
 
 /**
- * TMDB 沉浸背景，一比一复刻 PeekPro _buildTmdbAmbientBackground：
- * 双层剧照（清晰 0.28 + 模糊 24dp 0.74 放大 1.12），
+ * 沉浸背景，一比一复刻 PeekPro _buildTmdbAmbientBackground：
+ * 双层大图（清晰 0.28 + 模糊 24dp 0.74 放大 1.12），
  * 黑色遮罩组（8% 纯色 + 纵向/横向/径向渐变），12s 轮换、1800ms 交叉淡入。
  */
 @Composable
-private fun TmdbAmbientBackground(urls: List<String>) {
+private fun AmbientBackground(urls: List<String>) {
     var index by remember { mutableIntStateOf(0) }
     LaunchedEffect(urls) {
+        // 单图（封面模式）不轮换
+        if (urls.size <= 1) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(12_000L)
             index = (index + 1) % urls.size
@@ -2171,9 +2178,9 @@ private fun TmdbAmbientBackground(urls: List<String>) {
     }
     Box(Modifier.fillMaxSize()) {
         Crossfade(
-            targetState = urls[index],
+            targetState = urls.getOrElse(index) { urls.firstOrNull().orEmpty() },
             animationSpec = tween(1800),
-            label = "tmdbAmbient",
+            label = "ambient",
         ) { url ->
             // PeekPro 配方：同一张图两层——底层原图清晰 28%，
             // 上层模糊 24dp 74% 放大 1.12 浮在清晰层上（不是糊在黑底上），

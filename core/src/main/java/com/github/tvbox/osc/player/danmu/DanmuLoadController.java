@@ -310,16 +310,21 @@ public class DanmuLoadController {
         releaseView();
     }
 
+    /**
+     * 开关弹幕：方向以落盘的开关状态为准（check() 会重置 temporarilyClosed，切集后靠它判断会反）。
+     * 先写开关再重新 prepare——reloadForPlayback / startIfReady 都读 DanmuHelper.isOpen()。
+     */
     public boolean toggle() {
-        if (temporarilyClosed) {
-            temporarilyClosed = false;
+        boolean next = !DanmuHelper.isOpen();
+        DanmuHelper.setOpen(next);
+        temporarilyClosed = !next;
+        if (next) {
             reloadForPlayback();
             startIfReady();
-            return true;
+        } else {
+            close();
         }
-        temporarilyClosed = true;
-        close();
-        return false;
+        return next;
     }
 
     public void reloadForPlayback() {

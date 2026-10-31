@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.player
 
+import androidx.compose.runtime.mutableIntStateOf
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 
@@ -25,6 +26,22 @@ object PlaybackPrefs {
     private const val KEY_LONG_PRESS_SPEED = "mobile_long_press_speed"
     private const val KEY_GESTURE_SEEK = "mobile_gesture_seek"
     private const val KEY_GESTURE_LEVEL = "mobile_gesture_level"
+    private const val KEY_CONTROL_STYLE = "mobile_player_style"
+
+    const val STYLE_CLASSIC = 0
+    const val STYLE_CINEMA = 1
+
+    /** 播放器控件样式：0 经典（默认），1 影院；包一层 Compose 状态，改了正在播放的控件立即换 */
+    private val controlStyleState = mutableIntStateOf(Hawk.get(KEY_CONTROL_STYLE, STYLE_CLASSIC))
+
+    var controlStyle: Int
+        get() = controlStyleState.intValue
+        set(value) {
+            controlStyleState.intValue = value
+            Hawk.put(KEY_CONTROL_STYLE, value)
+        }
+
+    val cinema: Boolean get() = controlStyle == STYLE_CINEMA
 
     /** 0 TextureView，1 SurfaceView（默认） */
     var render: Int
@@ -129,6 +146,7 @@ object PlaybackPrefs {
             KEY_AUTO_FULLSCREEN, KEY_CELLULAR_HINT, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
         ).forEach { Hawk.delete(it) }
+        controlStyle = STYLE_CLASSIC
         render = 1
         engine = 2
         ijkCodec = "硬解码"

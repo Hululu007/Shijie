@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.wallpaper.hasValidWallpaper
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 设置页：大标题 + 分组列表（内容源 / 播放 / 个性化 / 服务与存储 / 其他） */
@@ -68,9 +70,11 @@ fun SettingsScreen(
     onThemeSetting: () -> Unit = {},
     onDanmakuStyleSetting: () -> Unit = {},
     onPlaybackSetting: () -> Unit = {},
+    onCacheCleared: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val themeConfig by ThemeState.config.collectAsStateWithLifecycle()
     // 从弹幕外观页返回时设置页重新组合，读一次当前快照版本刷新副标题
     val danmakuStyleVersion = com.github.tvbox.osc.player.danmu.DanmuStyle.current().version
@@ -172,17 +176,29 @@ fun SettingsScreen(
             onDismissRequest = { showClearCache = false },
             containerColor = scheme.surface,
             title = { Text("清除缓存", color = scheme.onSurface) },
-            text = { Text("该操作将清除图片及网络请求缓存数据，确认清除？", color = scheme.onSurfaceVariant) },
+            text = {
+                Text(
+                    "将清除图片、网络请求缓存，以及已下载的爬虫包（jar / py / js）；清完重新拉一遍接口和首页。",
+                    color = scheme.onSurfaceVariant,
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showClearCache = false
-                        with(context.cacheDir.listFiles().orEmpty()) {
-                            forEach { it.deleteRecursively() }
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                context.cacheDir.listFiles().orEmpty().forEach { it.deleteRecursively() }
+                                context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+                                com.github.tvbox.osc.util.FileUtils.clearSpiderCacheFiles()
+                            }
+                            // 光删文件不够：内存里的 spider 和已编译的包还活着
+                            com.github.tvbox.osc.api.ApiConfig.get().clearSpiderCache()
+                            com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache()
+                            cacheSize = "0B"
+                            Toast.makeText(context, "已清除缓存，正在重新加载接口", Toast.LENGTH_SHORT).show()
+                            onCacheCleared()
                         }
-                        context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
-                        cacheSize = "0B"
-                        Toast.makeText(context, "已清除缓存", Toast.LENGTH_SHORT).show()
                     },
                 ) {
                     Text("清除", color = scheme.primary)

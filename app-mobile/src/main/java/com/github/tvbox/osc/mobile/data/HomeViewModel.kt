@@ -23,6 +23,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /** 首页数据，交互对齐 PeekPro mode_shell_pro 的首页逻辑 */
@@ -52,10 +53,23 @@ class HomeViewModel : ViewModel() {
     /** 最近一次接口初始化的失败原因（node 启动错误直接显示在首页错误态） */
     private var initError: String? = null
 
-    /** 文件夹下钻的返回栈，元素是进入前的分类 id */
-    private val folderStack = ArrayDeque<String>()
-    /** 当前正在看的文件夹 id（不在分类列表里） */
-    private var folderTypeId: String? = null
+    /** 下钻前的整层快照，返回时直接还原（TV GridFragment 的 mGrids） */
+    private val levelStack = ArrayDeque<LevelSnapshot>()
+    /** 当前在这层文件夹上；非空时列表请求按文件夹自己的站源发 */
+    private var folderId: String? = null
+    private var folderSourceKey = ""
+    private var folderStyle: VodStyle? = null
+
+    private data class LevelSnapshot(
+        val typeId: String,
+        val folderId: String?,
+        val folderSourceKey: String,
+        val folderStyle: VodStyle?,
+        val items: List<VodItem>,
+        val page: Int,
+        val pageCount: Int,
+        val sourceStyle: VodStyle?,
+    )
     
     /** 分类列表缓存，无筛选时先出缓存 */
     private val categoryCache = HashMap<String, Feed>()
@@ -99,8 +113,10 @@ class HomeViewModel : ViewModel() {
             com.github.tvbox.osc.mobile.node.NodeUiEvents.emitWebview(selected.name)
             return
         }
-        folderStack.clear()
-        folderTypeId = null
+        levelStack.clear()
+        folderId = null
+        folderSourceKey = ""
+        folderStyle = null
         sortDataList.firstOrNull { it.id == typeId }?.filterSelect = HashMap()
         _state.update {
             it.copy(
@@ -110,14 +126,29 @@ class HomeViewModel : ViewModel() {
             )
         }
         applyFilters(typeId)
-        viewModelScope.launch { loadCategory(typeId, refresh = true) }
+        viewModelScope.launch { loadList(refresh = true) }
     }
 
-    /** 点文件夹条目：把当前分类压栈，再按文件夹 id 当分类拉一层 */
-    fun openFolder(id: String) {
-        if (id.isEmpty() || id == _state.value.selectedTypeId) return
-        folderStack.addLast(_state.value.selectedTypeId)
-        folderTypeId = id
+    /** 点文件夹条目：整层压栈，按条目自己的站源再拉一层（TV GridFragment 的 createView） */
+    fun openFolder(item: VodItem) {
+        val id = item.id
+        if (id.isEmpty() || id == folderId) return
+        val snapshot = _state.value
+        levelStack.addLast(
+            LevelSnapshot(
+                typeId = snapshot.selectedTypeId,
+                folderId = folderId,
+                folderSourceKey = folderSourceKey,
+                folderStyle = folderStyle,
+                items = snapshot.items,
+                page = snapshot.page,
+                pageCount = snapshot.pageCount,
+                sourceStyle = snapshot.sourceStyle,
+            )
+        )
+        folderId = id
+        folderSourceKey = item.sourceKey.ifEmpty { snapshot.sourceKey }
+        folderStyle = item.style
         _state.update {
             it.copy(
                 selectedTypeId = id,
@@ -126,18 +157,30 @@ class HomeViewModel : ViewModel() {
                 selectedFilters = emptyMap(),
             )
         }
-        viewModelScope.launch { loadCategory(id, refresh = true) }
+        viewModelScope.launch { loadList(refresh = true) }
     }
 
-    /** 文件夹里返回上一层分类 */
+    /** 文件夹里返回上一层：还原进入前的列表，不重新请求（TV GridFragment 的 restoreView） */
     fun closeFolder() {
-        val previous = folderStack.removeLastOrNull() ?: return
-        folderTypeId = null
+        val snapshot = levelStack.removeLastOrNull() ?: return
+        ++listRequestId
+        folderId = snapshot.folderId
+        folderSourceKey = snapshot.folderSourceKey
+        folderStyle = snapshot.folderStyle
         _state.update {
-            it.copy(selectedTypeId = previous, canGoBack = folderStack.isNotEmpty())
+            it.copy(
+                selectedTypeId = snapshot.typeId,
+                canGoBack = levelStack.isNotEmpty(),
+                items = snapshot.items,
+                page = snapshot.page,
+                pageCount = snapshot.pageCount,
+                listPhase = if (snapshot.items.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                listMessage = "",
+                loadingMore = false,
+                sourceStyle = snapshot.sourceStyle,
+            )
         }
-        applyFilters(previous)
-        viewModelScope.launch { loadCategory(previous, refresh = true) }
+        applyFilters(snapshot.typeId)
     }
 
     /** value 为空表示取消这个筛选组 */
@@ -149,7 +192,7 @@ class HomeViewModel : ViewModel() {
         if (value.isEmpty()) next.remove(groupKey) else next[groupKey] = value
         sortData.filterSelect = next
         _state.update { it.copy(selectedFilters = next) }
-        viewModelScope.launch { loadCategory(typeId, refresh = true) }
+        viewModelScope.launch { loadList(refresh = true) }
     }
 
     fun toggleFilters() {
@@ -177,9 +220,11 @@ class HomeViewModel : ViewModel() {
     fun refresh() {
         val typeId = _state.value.selectedTypeId
         if (typeId.isEmpty()) return
-        val filters = selectedFiltersOf(sortDataList.firstOrNull { it.id == typeId })
-        categoryCache.remove(cacheKeyOf(typeId, filters))
-        viewModelScope.launch { loadCategory(typeId, refresh = true) }
+        if (folderId == null) {
+            val filters = selectedFiltersOf(sortDataList.firstOrNull { it.id == typeId })
+            categoryCache.remove(cacheKeyOf(typeId, filters))
+        }
+        viewModelScope.launch { loadList(refresh = true) }
     }
 
     /** 按 key 换首页站源 */
@@ -222,9 +267,10 @@ class HomeViewModel : ViewModel() {
     fun loadMore() {
         val snapshot = _state.value
         if (snapshot.phase != LoadPhase.Ready) return
-        if (snapshot.selectedTypeId.isEmpty() || snapshot.selectedTypeId == RECOMMEND_TYPE_ID) return
+        if (snapshot.selectedTypeId.isEmpty()) return
+        if (folderId == null && snapshot.selectedTypeId == RECOMMEND_TYPE_ID) return
         if (snapshot.page >= snapshot.pageCount) return
-        viewModelScope.launch { loadMoreInternal(snapshot.selectedTypeId) }
+        viewModelScope.launch { loadMoreInternal() }
     }
 
     private suspend fun loadHome() {
@@ -245,8 +291,10 @@ class HomeViewModel : ViewModel() {
 
         sortDataList = emptyList()
         declaredStyle = parseSourceStyle(bean.style)
-        folderStack.clear()
-        folderTypeId = null
+        levelStack.clear()
+        folderId = null
+        folderSourceKey = ""
+        folderStyle = null
         recommend = emptyList()
         categoryCache.clear()
         _state.update {
@@ -304,11 +352,14 @@ class HomeViewModel : ViewModel() {
         val first = classes.first().id
         _state.update { it.copy(phase = LoadPhase.Ready, classes = classes, selectedTypeId = first) }
         applyFilters(first)
-        loadCategory(first, refresh = true)
+        loadList(refresh = true)
     }
 
-    private suspend fun loadCategory(typeId: String, refresh: Boolean) {
+    /** 拉当前层第一页或下一页；分类走 sortData，文件夹走条目自己的源 + id */
+    private suspend fun loadList(refresh: Boolean) {
         val requestId = ++listRequestId
+        val currentFolder = folderId
+        val typeId = _state.value.selectedTypeId
 
         if (refresh) {
             _state.update {
@@ -319,20 +370,20 @@ class HomeViewModel : ViewModel() {
                     listMessage = "",
                     items = emptyList(),
                     // 条目样式只属于当前分类，切换分类时不能沿用上一分类的圆形状态。
-                    sourceStyle = declaredStyle ?: categoryStyle(typeId),
+                    sourceStyle = listStyle(emptyList()),
                 )
             }
         }
 
         // 精选直接用首页带的推荐，没有分页
-        if (typeId == RECOMMEND_TYPE_ID) {
+        if (currentFolder == null && typeId == RECOMMEND_TYPE_ID) {
             if (requestId != listRequestId) return
             val mapped = recommend.map(::toVodItem)
             _state.update {
                 it.copy(
                     listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = mapped,
-                    sourceStyle = declaredStyle ?: categoryStyle(typeId, mapped),
+                    sourceStyle = listStyle(mapped),
                     page = 1,
                     pageCount = 1,
                 )
@@ -340,9 +391,8 @@ class HomeViewModel : ViewModel() {
             return
         }
 
-        val sortData = sortDataList.firstOrNull { it.id == typeId }
-            ?: if (typeId == folderTypeId) MovieSort.SortData(typeId, typeId) else null
-        if (sortData == null) {
+        val sortData = if (currentFolder == null) sortDataList.firstOrNull { it.id == typeId } else null
+        if (currentFolder == null && sortData == null) {
             _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "这个分类已经不存在了") }
             return
         }
@@ -350,7 +400,7 @@ class HomeViewModel : ViewModel() {
         val filters = selectedFiltersOf(sortData)
         val cacheKey = cacheKeyOf(typeId, filters)
 
-        if (refresh && filters.isEmpty()) {
+        if (sortData != null && refresh && filters.isEmpty()) {
             val cached = categoryCache[cacheKey]
             if (cached != null) {
                 if (requestId != listRequestId) return
@@ -359,7 +409,7 @@ class HomeViewModel : ViewModel() {
                     it.copy(
                         listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                         items = mapped,
-                        sourceStyle = declaredStyle ?: categoryStyle(typeId, mapped),
+                        sourceStyle = listStyle(mapped),
                         page = cached.page,
                         pageCount = maxOf(cached.pageCount, 1),
                     )
@@ -370,7 +420,11 @@ class HomeViewModel : ViewModel() {
         }
 
         val page = _state.value.page
-        val movie = fetchList(sortData, page)
+        val movie = when {
+            currentFolder != null -> fetchFolderList(folderSourceKey, currentFolder, page)
+            sortData != null -> fetchList(sortData, page)
+            else -> null
+        }
         if (requestId != listRequestId) return
 
         if (movie == null) {
@@ -384,7 +438,7 @@ class HomeViewModel : ViewModel() {
             limit = movie.pagesize,
             videos = movie.videoList.orEmpty(),
         )
-        if (refresh && filters.isEmpty()) categoryCache[cacheKey] = feed
+        if (sortData != null && refresh && filters.isEmpty()) categoryCache[cacheKey] = feed
 
         if (refresh) {
             val mapped = feed.videos.map(::toVodItem)
@@ -392,14 +446,14 @@ class HomeViewModel : ViewModel() {
                 it.copy(
                     listPhase = if (feed.videos.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = mapped,
-                    sourceStyle = declaredStyle ?: categoryStyle(typeId, mapped),
+                    sourceStyle = listStyle(mapped),
                     page = feed.page,
                     pageCount = maxOf(feed.pageCount, 1),
                 )
             }
             // 不满一屏又还有下一页时列表滚不动，主动补一页
             if (feed.limit > 0 && feed.videos.size < feed.limit && feed.page < feed.pageCount) {
-                loadMoreInternal(typeId)
+                loadMoreInternal()
             }
         } else {
             val merged = mergeItems(_state.value.items, feed.videos.map(::toVodItem))
@@ -414,15 +468,14 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    private suspend fun loadMoreInternal(typeId: String) {
+    private suspend fun loadMoreInternal() {
         if (loadingMore) return
         val snapshot = _state.value
-        if (typeId != snapshot.selectedTypeId) return
         if (snapshot.page >= snapshot.pageCount) return
         loadingMore = true
         _state.update { it.copy(loadingMore = true, page = it.page + 1) }
         try {
-            loadCategory(typeId, refresh = false)
+            loadList(refresh = false)
         } finally {
             loadingMore = false
             _state.update { it.copy(loadingMore = false) }
@@ -431,7 +484,13 @@ class HomeViewModel : ViewModel() {
 
     private suspend fun fetchList(sortData: MovieSort.SortData, page: Int): Movie? = listMutex.withLock {
         source.getList(sortData, page)
-        source.listResult.awaitNext()?.movie
+        withTimeoutOrNull(RequestTimeoutMs) { source.listResult.awaitNext() }?.movie
+    }
+
+    /** 文件夹按条目自己的站源和 id 拉，不能拿首页分类的 sortData 去问 */
+    private suspend fun fetchFolderList(sourceKey: String, id: String, page: Int): Movie? = listMutex.withLock {
+        source.getList(sourceKey, id, page, emptyMap())
+        withTimeoutOrNull(RequestTimeoutMs) { source.listResult.awaitNext() }?.movie
     }
 
     private suspend fun refreshCategoryInBackground(sortData: MovieSort.SortData, cacheKey: String) {
@@ -457,8 +516,13 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    private fun sitesOf(): List<SiteItem> =
-        ApiConfig.get().getSwitchSourceBeanList().map { SiteItem(it.key, it.name, it.isSearchable()) }
+    /** 接口里给源配了 hide:1 的不进首页源列表；正在用的那个例外，不然弹窗里选不中当前源 */
+    private fun sitesOf(): List<SiteItem> {
+        val activeKey = ApiConfig.get().homeSourceBean.key
+        return ApiConfig.get().getSwitchSourceBeanList()
+            .filter { it.hide != 1 || it.key == activeKey }
+            .map { SiteItem(it.key, it.name, it.isSearchable()) }
+    }
 
     /** 空 id 不参与跨页去重 */
     private fun mergeItems(previous: List<VodItem>, incoming: List<VodItem>): List<VodItem> {
@@ -531,6 +595,10 @@ class HomeViewModel : ViewModel() {
         val raw = sortDataList.firstOrNull { it.id == typeId }?.style
         return parseSourceStyle(raw) ?: items.firstOrNull { it.style != null }?.style
     }
+
+    /** 当前层的样式：源声明的 > 文件夹条目带的 > 分类/条目自己的 */
+    private fun listStyle(items: List<VodItem>): VodStyle? =
+        declaredStyle ?: folderStyle ?: categoryStyle(_state.value.selectedTypeId, items)
 
     private fun showFiltersKey(sourceKey: String) = "t4ProShowFilters_$sourceKey"
 
@@ -641,4 +709,9 @@ class HomeViewModel : ViewModel() {
                 }
             })
         }
+
+    private companion object {
+        /** 分类请求的最长等待：源不回包时放掉互斥锁，别把后面所有分类一起卡住 */
+        const val RequestTimeoutMs = 30_000L
+    }
 }

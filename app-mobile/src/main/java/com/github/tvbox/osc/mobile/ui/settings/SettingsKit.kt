@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -197,8 +198,8 @@ fun SettingsPage(
         Column(
             Modifier
                 .weight(1f)
-                .then(if (bottomBar == null) Modifier.navigationBarsPadding() else Modifier)
-                .imePadding()
+                // 有底部按钮时键盘高度由底部栏让出来，内容区再垫一次会把滚动区挤成 0
+                .then(if (bottomBar == null) Modifier.navigationBarsPadding().imePadding() else Modifier)
                 .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
         ) {
@@ -408,6 +409,8 @@ fun SettingsRow(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 值不能让标题没地方：窄屏按比例收，宽屏维持 180dp
+    val valueMaxWidth = (LocalConfiguration.current.screenWidthDp * 0.32f).dp.coerceIn(96.dp, 180.dp)
     Row(
         modifier
             .fillMaxWidth()
@@ -460,7 +463,7 @@ fun SettingsRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.widthIn(max = 180.dp),
+                        modifier = Modifier.widthIn(max = valueMaxWidth),
                     )
                     Spacer(Modifier.width(4.dp))
                 }

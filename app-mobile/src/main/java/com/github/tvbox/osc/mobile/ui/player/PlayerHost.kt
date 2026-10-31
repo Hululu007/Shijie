@@ -148,7 +148,7 @@ import xyz.doikki.videoplayer.player.VideoView
 private const val HIDE_DELAY = 3000L
 
 private val IconShadow = Color(0x80000000)
-private val ScrimBlack = Color(0x33000000)
+internal val ScrimBlack = Color(0x33000000)
 private val ActiveBlueStart = Color(0xA64FA7FF)
 private val ActiveBlueEnd = Color(0x885A8BFF)
 private val ActiveIconTint = Color(0xFFBFE2FF)
@@ -303,9 +303,11 @@ fun PlayerHost(
         if (PlaybackPrefs.autoFullscreen && !currentFullscreen && !pip) onToggleFullscreen()
     }
 
-    LaunchedEffect(session.playing, controls, dragging, fullscreen, locked, pip) {
+    // 影院样式的 ⋯ 菜单打开期间不自动隐藏控件
+    var chromeMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(session.playing, controls, dragging, fullscreen, locked, pip, chromeMenuOpen) {
         // 暂停时也要自动隐藏，PeekPro 不区分播放状态
-        if (controls && !locked && dragging < 0f && !pip) {
+        if (controls && !locked && dragging < 0f && !pip && !chromeMenuOpen) {
             delay(HIDE_DELAY)
             controls = false
         }
@@ -375,11 +377,44 @@ fun PlayerHost(
             onToggleFullscreen = onToggleFullscreen,
         )
 
-        hud?.let { GestureHudView(it) }
+        // 控件样式：经典 / 影院，状态和回调两套共用，只换外观
+        val cinema = PlaybackPrefs.cinema
+        hud?.let { if (cinema) CinemaHud(it) else GestureHudView(it) }
 
         if (started) {
             AnimatedVisibility(visible = controls && !locked && !pip, enter = fadeIn(), exit = fadeOut()) {
-                if (fullscreen) {
+                if (fullscreen && cinema) {
+                    CinemaFullscreenChrome(
+                        session = session,
+                        statusTop = statusTop,
+                        navBottom = navBottom,
+                        dragging = dragging,
+                        onDrag = { dragging = it },
+                        onSeekCommit = {
+                            session.seekTo(it)
+                            dragging = -1f
+                        },
+                        title = playerTitle,
+                        meta = meta,
+                        episodeName = episodeName,
+                        tmdbLogoUrl = tmdbLogoUrl,
+                        tmdbTitle = tmdbTitle,
+                        tmdbCast = tmdbCast,
+                        onOpenTmdbPerson = onOpenTmdbPerson,
+                        tmdbId = tmdbId,
+                        onOpenTmdbPlot = onOpenTmdbPlot,
+                        onBack = onBack,
+                        onPrev = onPrev,
+                        onNext = onNext,
+                        hasPrev = hasPrev,
+                        hasNext = hasNext,
+                        onToggleFullscreen = onToggleFullscreen,
+                        onLock = { locked = true; controls = false },
+                        onPip = enterPip,
+                        onOpen = onOpenSheet,
+                        onMenuOpen = { chromeMenuOpen = it },
+                    )
+                } else if (fullscreen) {
                     FullscreenChrome(
                         session = session,
                         statusTop = statusTop,
@@ -409,6 +444,28 @@ fun PlayerHost(
                         onPip = enterPip,
                         onOpen = onOpenSheet,
                     )
+                } else if (cinema) {
+                    CinemaInlineChrome(
+                        session = session,
+                        dragging = dragging,
+                        onDrag = { dragging = it },
+                        onSeekCommit = {
+                            session.seekTo(it)
+                            dragging = -1f
+                        },
+                        title = playerTitle,
+                        meta = meta,
+                        onBack = onBack,
+                        showBack = showInlineBack,
+                        onPrev = onPrev,
+                        onNext = onNext,
+                        hasPrev = hasPrev,
+                        hasNext = hasNext,
+                        onToggleFullscreen = onToggleFullscreen,
+                        onPip = enterPip,
+                        onOpen = onOpenSheet,
+                        onMenuOpen = { chromeMenuOpen = it },
+                    )
                 } else {
                     InlineChrome(
                         session = session,
@@ -435,38 +492,57 @@ fun PlayerHost(
 
             // 侧栏与锁定态无关：锁定后左侧只剩锁定按钮，PeekPro 行为
             if (fullscreen && !pip) {
-                SideRails(
-                    visible = controls || locked,
-                    locked = locked,
-                    onToggleLock = {
-                        locked = !locked
-                        if (!locked) controls = true
-                    },
-                    onDanmakuSearch = { onOpenSheet(PlayerSheet.DanmakuSearch) },
-                    onScreenshot = { session.screenshot() },
-                    onRotate = onToggleOrientation,
-                )
+                val toggleLock = {
+                    locked = !locked
+                    if (!locked) controls = true
+                }
+                if (cinema) {
+                    CinemaSideRails(
+                        visible = controls || locked,
+                        locked = locked,
+                        onToggleLock = toggleLock,
+                        onDanmakuSearch = { onOpenSheet(PlayerSheet.DanmakuSearch) },
+                        onScreenshot = { session.screenshot() },
+                        onRotate = onToggleOrientation,
+                    )
+                } else {
+                    SideRails(
+                        visible = controls || locked,
+                        locked = locked,
+                        onToggleLock = toggleLock,
+                        onDanmakuSearch = { onOpenSheet(PlayerSheet.DanmakuSearch) },
+                        onScreenshot = { session.screenshot() },
+                        onRotate = onToggleOrientation,
+                    )
+                }
             }
 
             if (!controls && !locked && !pip) {
                 OsdCorners(session = session, fullscreen = fullscreen, statusTop = statusTop)
             }
             if (locked && !pip) {
-                LockPill(
-                    navBottom = navBottom,
-                    onClick = {
-                        locked = false
-                        controls = true
-                    },
-                    modifier = Modifier.align(Alignment.BottomStart),
-                )
+                val unlock = {
+                    locked = false
+                    controls = true
+                }
+                if (cinema) {
+                    CinemaLockPill(navBottom = navBottom, onClick = unlock, modifier = Modifier.align(Alignment.BottomStart))
+                } else {
+                    LockPill(navBottom = navBottom, onClick = unlock, modifier = Modifier.align(Alignment.BottomStart))
+                }
             }
         }
 
         // 长按控件的标题气泡（PeekPro Tooltip 同款）
         PeekTooltipOverlay()
 
-        if (session.message.isNotBlank() && !pip) {
+        if (session.message.isNotBlank() && !pip && cinema) {
+            CinemaToast(
+                text = session.message,
+                top = statusTop + if (fullscreen) 72.dp else 52.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        } else if (session.message.isNotBlank() && !pip) {
             Text(
                 text = session.message,
                 color = Color.White,
@@ -883,7 +959,7 @@ private fun InlineTransport(
 }
 
 /** 播放中的二次缓冲（初始缓冲不转圈，交给封面层） */
-private fun isBuffering(session: PlayerSession): Boolean =
+internal fun isBuffering(session: PlayerSession): Boolean =
     (session.playState == VideoView.STATE_BUFFERING || session.playState == VideoView.STATE_PREPARING) &&
         (session.position > 0L || session.duration > 0L)
 
@@ -1515,7 +1591,7 @@ private fun DockIcon(
  * 头像放不下时从尾部裁剪，logo 宽度在 [minLogoWidth, maxLogoWidthWithActors] 内自适应。
  */
 @Composable
-private fun TmdbSnapshotRow(
+internal fun TmdbSnapshotRow(
     logoUrl: String,
     title: String,
     cast: List<com.github.tvbox.osc.mobile.data.DetailTmdbCast>,
@@ -1788,7 +1864,7 @@ private fun TimeLabel(text: String, compact: Boolean) {
     )
 }
 
-private fun textShadow(color: Long = 0x99000000, blur: Float = 10f): androidx.compose.ui.graphics.Shadow =
+internal fun textShadow(color: Long = 0x99000000, blur: Float = 10f): androidx.compose.ui.graphics.Shadow =
     androidx.compose.ui.graphics.Shadow(
         color = Color(color),
         offset = Offset(0f, 1f),
@@ -1796,7 +1872,7 @@ private fun textShadow(color: Long = 0x99000000, blur: Float = 10f): androidx.co
     )
 
 /** "1920×1080" → "1080P"；不够 720P 返回 null */
-private fun qualityBadge(videoSizeText: String): String? {
+internal fun qualityBadge(videoSizeText: String): String? {
     if (videoSizeText.isBlank()) return null
     val numbers = videoSizeText.split("×", "x", "X").mapNotNull { it.trim().toIntOrNull() }
     if (numbers.size < 2) return null
@@ -1999,7 +2075,7 @@ private fun ProSlider(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.sliderThumbX(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.sliderThumbX(
     fraction: Float,
     radius: Float,
 ): Float {
@@ -2008,7 +2084,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.sliderThumbX(
     else (width * fraction).coerceIn(radius, width - radius)
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSkipZone(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSkipZone(
     startFraction: Float,
     endFraction: Float,
     centerY: Float,
@@ -2028,7 +2104,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSkipZone(
     )
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBoundary(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBoundary(
     fraction: Float,
     centerY: Float,
     laneHalf: Float,
@@ -2366,7 +2442,7 @@ private fun OsdCorners(session: PlayerSession, fullscreen: Boolean, statusTop: D
 // ---------------------------------------------------------------- 工具
 
 @Composable
-private fun rememberClock(withSeconds: Boolean = false): String {
+internal fun rememberClock(withSeconds: Boolean = false): String {
     var text by remember { mutableStateOf("") }
     LaunchedEffect(withSeconds) {
         val format = SimpleDateFormat(if (withSeconds) "HH:mm:ss" else "HH:mm", Locale.getDefault())
@@ -2379,7 +2455,7 @@ private fun rememberClock(withSeconds: Boolean = false): String {
 }
 
 @Composable
-private fun rememberBatteryLevel(): Int {
+internal fun rememberBatteryLevel(): Int {
     val context = LocalContext.current
     var level by remember { mutableIntStateOf(-1) }
     LaunchedEffect(Unit) {
@@ -2395,14 +2471,14 @@ private fun rememberBatteryLevel(): Int {
 }
 
 /** 快退/快进图标跟随设置里的步长 */
-private fun seekBackIcon(): ImageVector = when (PlaybackPrefs.seekStep) {
+internal fun seekBackIcon(): ImageVector = when (PlaybackPrefs.seekStep) {
     5 -> Icons.Rounded.Replay5
     30 -> Icons.Rounded.Replay30
     10 -> Icons.Rounded.Replay10
     else -> Icons.Rounded.FastRewind
 }
 
-private fun seekForwardIcon(): ImageVector = when (PlaybackPrefs.seekStep) {
+internal fun seekForwardIcon(): ImageVector = when (PlaybackPrefs.seekStep) {
     5 -> Icons.Rounded.Forward5
     30 -> Icons.Rounded.Forward30
     10 -> Icons.Rounded.Forward10
@@ -2452,7 +2528,7 @@ internal fun formatOsdSpeed(bytesPerSecond: Long): String {
     return "$text${SpeedUnits[unit]}"
 }
 
-private fun Context.findActivity(): Activity? {
+internal fun Context.findActivity(): Activity? {
     var ctx: Context? = this
     while (ctx is ContextWrapper) {
         if (ctx is Activity) return ctx
@@ -2461,7 +2537,7 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-private fun Modifier.clickableNoRipple(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+internal fun Modifier.clickableNoRipple(enabled: Boolean = true, onClick: () -> Unit): Modifier =
     this.clickable(
         enabled = enabled,
         indication = null,

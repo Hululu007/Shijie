@@ -124,6 +124,21 @@ fun WallpaperSettingScreen(
             )
         }
 
+        SettingsGroup(
+            "详情页",
+            footer = "和开了 TMDB 之后的沉浸详情同一套版式，只是背景图换成详情页封面；启用壁纸时让位给壁纸。",
+        ) {
+            SettingsSwitchRow(
+                title = "沉浸式详情",
+                icon = Icons.Rounded.PhotoLibrary,
+                iconColor = SettingsTint.Teal,
+                subtitle = "详情页铺满封面大图 + 暗色玻璃版式，不用开 TMDB",
+                checked = com.github.tvbox.osc.mobile.ui.detail.DetailBackgroundPrefs.immersive,
+                onCheckedChange = { com.github.tvbox.osc.mobile.ui.detail.DetailBackgroundPrefs.immersive = it },
+                divider = false,
+            )
+        }
+
         if (state.history.isNotEmpty()) {
             SettingsGroup(
                 "历史壁纸",

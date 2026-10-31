@@ -141,6 +141,8 @@ def registerPluginAlias(alias,fileName):
 def loadFromDisk(fileName):
     name = fileName.split('/')[-1].split('.')[0]
     spList = gParam['SpiderList']
+    # 插件文件被替换后要重新 import：不清 sys.modules 会一直拿到老代码
+    sys.modules.pop(name, None)
     sp = SourceFileLoader(name, fileName).load_module().Spider()
     spList[name] = sp
     return spList[name]

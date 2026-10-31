@@ -10,18 +10,13 @@ import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.MD5;
 
 import com.github.catvod.crawler.js.JsSpider;
-import com.lzy.okgo.OkGo;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import dalvik.system.DexClassLoader;
-import okhttp3.Response;
 
 public class JsLoader {
     private static final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
@@ -99,40 +94,14 @@ public class JsLoader {
             return classes.get(key);
         }
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp/" + key + ".jar");
-        if (!md5.isEmpty()) {
-            if (cache.exists() && MD5.getFileMd5(cache).equalsIgnoreCase(md5)) {
-                loadClassLoader(cache.getAbsolutePath(), key);
-                return classes.get(key);
-            }
-        }else {
-            if (cache.exists() && !FileUtils.isWeekAgo(cache)) {
-                if(loadClassLoader(cache.getAbsolutePath(), key)){
-                    return classes.get(key);
-                }
-            }
+        File jarFile;
+        if (!md5.isEmpty() && cache.exists() && MD5.getFileMd5(cache).equalsIgnoreCase(md5)) {
+            jarFile = FileUtils.contentNamed(cache, cache.getParentFile());
+        } else {
+            jarFile = FileUtils.contentNamed(FileUtils.refreshSpiderFile(cache, jar), cache.getParentFile());
         }
-        try {
-            Response response = OkGo.<File>get(jar).execute();
-            InputStream is = response.body().byteStream();
-            OutputStream os = new FileOutputStream(cache);
-            try {
-                byte[] buffer = new byte[2048];
-                int length;
-                while ((length = is.read(buffer)) > 0) {
-                    os.write(buffer, 0, length);
-                }
-            } finally {
-                try {
-                    is.close();
-                    os.close();
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            }
-            loadClassLoader(cache.getAbsolutePath(), key);
+        if (jarFile != null && jarFile.exists() && loadClassLoader(jarFile.getAbsolutePath(), key)) {
             return classes.get(key);
-        } catch (Throwable e) {
-            e.printStackTrace();
         }
         return null;
     }

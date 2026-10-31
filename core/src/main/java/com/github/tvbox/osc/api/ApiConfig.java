@@ -564,27 +564,9 @@ public class ApiConfig {
                 }
                 return;
             }
-        }else {
-            if (Boolean.parseBoolean(jarCache) && cache.exists() && !FileUtils.isWeekAgo(cache)) {
-                LOG.i("echo-load jar jarCache:"+jarUrl);
-                if (cache.exists()) {
-                    loadJarAsync(cache, new JarLoadCallback() {
-                        @Override
-                        public void complete(boolean success) {
-                            if (success) {
-                                callback.success();
-                            } else {
-                                loadJar(false, spider, callback, retryCount);
-                            }
-                        }
-                    });
-                    return;
-                }
-                if (jarLoader.load(cache.getAbsolutePath())) {
-                    callback.success();
-                    return;
-                }
-            }
+        } else {
+            // 没有 md5 时不再按时间猜缓存：每次都重新拉，换包才能生效；拉失败会退回本地那份
+            LOG.i("echo-load jar refresh:" + jarUrl);
         }
 
         boolean isJarInImg = jarUrl.startsWith("img+");

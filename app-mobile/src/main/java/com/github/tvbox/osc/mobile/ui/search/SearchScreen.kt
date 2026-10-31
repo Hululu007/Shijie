@@ -118,6 +118,7 @@ import com.github.tvbox.osc.mobile.data.SearchUiState
 import com.github.tvbox.osc.mobile.data.SearchViewModel
 import com.github.tvbox.osc.mobile.data.TrendingItem
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.data.visibleSources
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.orhanobut.hawk.Hawk
 
@@ -1643,7 +1644,7 @@ private fun SourceFilterSheet(
     val sheetHeight = configuration.screenHeightDp.dp * 0.78f
     var query by remember { mutableStateOf("") }
     val sources = remember(state.blockedSources) {
-        ApiConfig.get().sourceBeanList.orEmpty().map { Triple(it.key, it.name, it.isSearchable()) }
+        ApiConfig.get().sourceBeanList.visibleSources().map { Triple(it.key, it.name, it.isSearchable()) }
     }
     val filtered = if (query.isBlank()) sources else sources.filter { it.second.contains(query, ignoreCase = true) }
 

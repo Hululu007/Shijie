@@ -12,6 +12,8 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinearScale
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Settings
@@ -35,7 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private enum class SettingsPage { Root, Sleep, Url, Repeat, Skip, LongPressSpeed, BottomProgress, PlayerInfo }
+private enum class SettingsPage { Root, Sleep, Url, Repeat, Skip, LongPressSpeed, BottomProgress, PlayerInfo, Engine, Style }
 
 /**
  * 「更多设置」：照 PeekPro 旧版高级设置面板的清单与顺序。
@@ -81,6 +83,18 @@ internal fun PlayerSettingsPanel(
             ) { page = SettingsPage.Sleep }
             PanelDivider()
             PanelRow("播放地址", icon = Icons.Rounded.Link) { page = SettingsPage.Url }
+            PanelDivider()
+            PanelRow(
+                title = "播放内核",
+                detail = if (session.engine == 1) "IJK" else "EXO",
+                icon = Icons.Rounded.SmartDisplay,
+            ) { page = SettingsPage.Engine }
+            PanelDivider()
+            PanelRow(
+                title = "控件样式",
+                detail = if (PlaybackPrefs.cinema) "影院" else "经典",
+                icon = Icons.Rounded.Palette,
+            ) { page = SettingsPage.Style }
             PanelDivider()
             PanelRow("重载视频", icon = Icons.Rounded.Refresh) {
                 session.reload()
@@ -239,6 +253,29 @@ internal fun PlayerSettingsPanel(
 
         SettingsPage.PlayerInfo -> PlayerPanel("播放信息", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             session.playerInfo().forEach { (key, value) -> PanelInfo(key, value) }
+        }
+
+        SettingsPage.Engine -> PlayerPanel("播放内核", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
+            val engines = listOf(2 to "EXO 播放器", 1 to "IJK 播放器")
+            engines.forEachIndexed { index, (type, label) ->
+                PanelRow(title = label, selected = session.engine == type) {
+                    // 换内核会从当前进度重新起播
+                    session.updateEngine(type)
+                    page = SettingsPage.Root
+                }
+                if (index != engines.lastIndex) PanelDivider()
+            }
+        }
+
+        SettingsPage.Style -> PlayerPanel("控件样式", subtitle = "切换后即时生效", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
+            val styles = listOf(PlaybackPrefs.STYLE_CLASSIC to "经典", PlaybackPrefs.STYLE_CINEMA to "影院")
+            styles.forEachIndexed { index, (style, label) ->
+                PanelRow(title = label, selected = PlaybackPrefs.controlStyle == style) {
+                    PlaybackPrefs.controlStyle = style
+                    page = SettingsPage.Root
+                }
+                if (index != styles.lastIndex) PanelDivider()
+            }
         }
     }
     }

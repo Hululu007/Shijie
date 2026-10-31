@@ -815,7 +815,8 @@ class PlayerSession(context: Context) {
     }
 
     fun toggleDanmaku(): Boolean {
-        val on = danmuController?.toggle() ?: false
+        // 还没起播时控制器是空的，只翻开关，下次起播按它加载
+        val on = danmuController?.toggle() ?: !DanmuHelper.isOpen()
         danmakuOn = on
         DanmuHelper.setOpen(on)
         return on
@@ -1017,8 +1018,8 @@ class PlayerSession(context: Context) {
     fun useAutoMatchedDanmaku(danmu: String) {
         if (danmu.isBlank()) return
         request?.danmaku = danmu
-        danmakuOn = true
-        DanmuHelper.setOpen(true)
+        // 自动匹配不硬开弹幕：用户关掉过就保持关（弹幕已备好，打开开关即可显示）
+        danmakuOn = DanmuHelper.isOpen()
         loadDanmaku(
             danmu = danmu,
             title = title,

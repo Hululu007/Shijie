@@ -220,7 +220,7 @@ class SearchViewModel : ViewModel() {
             )
         }
         searchJob = viewModelScope.launch {
-            val beans = runCatching { ApiConfig.get().sourceBeanList.orEmpty() }.getOrDefault(emptyList())
+            val beans = runCatching { ApiConfig.get().sourceBeanList.visibleSources() }.getOrDefault(emptyList())
                 .filter { it.isSearchable() }
             val current = _state.value
             val toSearch = if (restrictSourceKey != null) {
@@ -561,7 +561,7 @@ class SearchViewModel : ViewModel() {
     }
 
     fun setAllSourcesBlocked(blocked: Boolean) {
-        val keys = runCatching { ApiConfig.get().sourceBeanList.orEmpty().map { it.key } }
+        val keys = runCatching { ApiConfig.get().sourceBeanList.visibleSources().map { it.key } }
             .getOrDefault(emptyList())
         val value = if (blocked) keys else emptyList()
         Hawk.put(BLOCKED_SOURCES_KEY, ArrayList(value))

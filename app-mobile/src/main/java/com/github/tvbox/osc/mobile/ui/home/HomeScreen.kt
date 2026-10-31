@@ -36,6 +36,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -277,10 +278,16 @@ private fun HomeBody(
                     }
 
                     state.listPhase == LoadPhase.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = state.listMessage.ifBlank { "加载失败" },
-                            color = scheme.onSurface,
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = state.listMessage.ifBlank { "加载失败" },
+                                color = scheme.onSurface,
+                            )
+                            TextButton(onClick = {
+                                refreshing = true
+                                onRefresh()
+                            }) { Text("重试", color = scheme.primary) }
+                        }
                     }
 
                     state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

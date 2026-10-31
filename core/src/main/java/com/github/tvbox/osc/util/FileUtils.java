@@ -9,6 +9,7 @@ import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.server.ControlManager;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import com.lzy.okgo.OkGo;
 import com.orhanobut.hawk.Hawk;
 
 import org.json.JSONObject;
@@ -155,10 +156,85 @@ public class FileUtils {
         return timeDiff > oneWeekMillis;
     }
 
+    /** 爬虫包按内容命名：换了内容就是另一个文件，不会命中旧的已编译产物 */
+    public static File contentNamed(File source, File dir) {
+        if (source == null || !source.exists() || source.length() <= 0) return source;
+        String md5 = MD5.getFileMd5(source);
+        if (TextUtils.isEmpty(md5)) return source;
+        File target = new File(dir, md5 + ".jar");
+        if (!target.exists() && !dir.exists()) dir.mkdirs();
+        if (!target.exists() && !source.equals(target)) {
+            try {
+                copyFile(source, target);
+            } catch (IOException e) {
+                e.printStackTrace();
+                return source;
+            }
+        }
+        return target.exists() ? target : source;
+    }
+
+    /** 下载爬虫包：内容变了才替换，下载失败沿用旧文件 */
+    public static File refreshSpiderFile(File file, String url) {
+        File temp = new File(file.getAbsolutePath() + ".new");
+        okhttp3.Response response = null;
+        InputStream is = null;
+        OutputStream os = null;
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            if (temp.exists()) temp.delete();
+            response = OkGo.<File>get(url).execute();
+            if (response.body() == null) return file;
+            is = response.body().byteStream();
+            os = new FileOutputStream(temp);
+            byte[] buffer = new byte[16384];
+            int length;
+            while ((length = is.read(buffer)) != -1) {
+                os.write(buffer, 0, length);
+            }
+            os.flush();
+        } catch (Throwable e) {
+            e.printStackTrace();
+        } finally {
+            closeQuietly(is);
+            closeQuietly(os);
+            closeQuietly(response);
+        }
+        if (!temp.exists() || temp.length() <= 0) {
+            temp.delete();
+            return file;
+        }
+        if (file.exists() && MD5.getFileMd5(temp).equalsIgnoreCase(MD5.getFileMd5(file))) {
+            temp.delete();
+            return file;
+        }
+        file.setWritable(true);
+        file.delete();
+        if (!temp.renameTo(file)) {
+            try {
+                copyFile(temp, file);
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
+            temp.delete();
+        }
+        return file;
+    }
+
+    private static void closeQuietly(java.io.Closeable closeable) {
+        try {
+            if (closeable != null) closeable.close();
+        } catch (Exception ignored) {
+        }
+    }
+
     public static void deleteFile(File file) {
         if (!file.exists()) return;
         if (file.isFile()) {
-            if (file.canWrite()) file.delete();
+            // 爬虫包加载时会被设成只读，不改回来删不掉
+            file.setWritable(true);
+            file.delete();
             return;
         }
         if (file.isDirectory()) {

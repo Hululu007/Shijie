@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.CircularProgressIndicator
@@ -162,9 +161,6 @@ fun PosterCard(
                     )
                 }
             }
-            if (item.isFolder) {
-                FolderBadge(Modifier.align(Alignment.BottomEnd).padding(4.dp))
-            }
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -266,9 +262,6 @@ fun ListCard(
                     .background(scheme.surfaceVariant),
             ) {
                 VodImage(item, Modifier.fillMaxSize())
-                if (item.isFolder) {
-                    FolderBadge(Modifier.align(Alignment.BottomEnd).padding(3.dp))
-                }
             }
             Spacer(Modifier.width(12.dp))
             Column {
@@ -524,25 +517,6 @@ fun LargeCard(
 }
 
 /** 卡片副标题：年份 + 类型，参考实现放的是年份和源名 */
-/** 文件夹角标，和参考的 folder_open 标记一致 */
-@Composable
-private fun FolderBadge(modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    Box(
-        modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(scheme.primary.copy(alpha = 0.9f))
-            .padding(4.dp),
-    ) {
-        Icon(
-            Icons.Rounded.FolderOpen,
-            contentDescription = null,
-            tint = scheme.onPrimary,
-            modifier = Modifier.size(12.dp),
-        )
-    }
-}
-
 private fun metaLine(item: VodItem, separator: String = "  "): String {
     val parts = ArrayList<String>(2)
     if (item.yearText.isNotBlank()) parts.add(item.yearText) else if (item.year > 0) parts.add("${item.year}")

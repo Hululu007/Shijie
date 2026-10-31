@@ -84,6 +84,8 @@ internal fun PlayerPanel(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val useBottom = !landscape || alwaysBottom
+    val cinema = PlaybackPrefs.cinema
+    val panelRadius = if (cinema) 24.dp else 16.dp
     // 打开面板的那一下不能被刚出现的遮罩当成“点外面”，否则面板会一闪就关
     var scrimReady by remember { mutableStateOf(false) }
     LaunchedEffect(visible) {
@@ -149,14 +151,25 @@ internal fun PlayerPanel(
                 )
                 .then(
                     if (useBottom) {
-                        Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                        Modifier.clip(RoundedCornerShape(topStart = panelRadius, topEnd = panelRadius))
                     } else {
-                        Modifier.clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                        Modifier.clip(RoundedCornerShape(topStart = panelRadius, bottomStart = panelRadius))
                     },
                 )
                 .background(scheme.surface)
                 .padding(bottom = navBottom),
         ) {
+            // 影院样式：底部面板顶上的抓手条（iOS sheet 同款）
+            if (cinema && useBottom) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 8.dp)
+                        .size(width = 36.dp, height = 5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(scheme.onSurfaceVariant.copy(alpha = 0.35f)),
+                )
+            }
             if (title != null) {
                 PanelHeader(
                     title = title,
@@ -417,6 +430,7 @@ internal fun Popover(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val radius = if (PlaybackPrefs.cinema) 14.dp else 12.dp
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -437,10 +451,10 @@ internal fun Popover(
             Modifier
                 .padding(12.dp)
                 .offset(y = offsetY)
-                .widthIn(min = 140.dp, max = 220.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .widthIn(min = if (PlaybackPrefs.cinema) 180.dp else 140.dp, max = 260.dp)
+                .clip(RoundedCornerShape(radius))
                 .background(scheme.surface.copy(alpha = 0.97f))
-                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(radius))
                 .padding(vertical = 6.dp),
             content = content,
         )
@@ -462,7 +476,7 @@ internal fun PopoverRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = if (PlaybackPrefs.cinema) 12.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {

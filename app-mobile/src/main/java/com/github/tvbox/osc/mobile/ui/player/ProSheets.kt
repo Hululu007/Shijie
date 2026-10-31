@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ui.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -24,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -95,16 +97,18 @@ internal fun ProMenuPopover(
             exit = com.github.tvbox.osc.mobile.ui.anim.AppMotion.scrimExit(),
             modifier = Modifier.align(alignment),
         ) {
+        val cinema = PlaybackPrefs.cinema
         Column(
             Modifier
                 .offset(y = offsetY)
                 .padding(horizontal = 12.dp)
-                .widthIn(min = 148.dp, max = 240.dp)
+                .widthIn(min = if (cinema) 180.dp else 148.dp, max = 260.dp)
                 .heightIn(max = maxMenuH)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xF014171B))
+                .clip(RoundedCornerShape(if (cinema) 14.dp else 18.dp))
+                .background(if (cinema) Color(0xF21C1C1E) else Color(0xF014171B))
+                .then(if (cinema) Modifier.border(0.5.dp, Color(0x26FFFFFF), RoundedCornerShape(14.dp)) else Modifier)
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 6.dp),
+                .padding(vertical = if (cinema) 0.dp else 6.dp),
         ) {
             if (twoColumns) {
                 items.chunked(2).forEach { rowItems ->
@@ -116,7 +120,13 @@ internal fun ProMenuPopover(
                     }
                 }
             } else {
-                items.forEach { item -> ProMenuCell(item) }
+                items.forEachIndexed { index, item ->
+                    // 影院样式：iOS 菜单行间细分隔线
+                    if (cinema && index > 0) {
+                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0x1FFFFFFF)))
+                    }
+                    ProMenuCell(item)
+                }
             }
         }
         }
@@ -125,26 +135,33 @@ internal fun ProMenuPopover(
 
 @Composable
 private fun ProMenuCell(item: ProOption, modifier: Modifier = Modifier) {
+    val cinema = PlaybackPrefs.cinema
+    val selectedColor = if (cinema) Color.White else ProSelectedBlue
     Row(
         modifier
             .fillMaxWidth()
             .clickable { item.onClick() }
-            .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+            .padding(
+                start = 14.dp,
+                end = 12.dp,
+                top = if (cinema) 12.dp else 9.dp,
+                bottom = if (cinema) 12.dp else 9.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         item.icon?.let { icon ->
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (item.selected) ProSelectedBlue else Color(0xC2FFFFFF),
+                tint = if (item.selected) selectedColor else Color(0xC2FFFFFF),
                 modifier = Modifier.size(17.dp),
             )
             Spacer(Modifier.width(10.dp))
         }
         Text(
             text = item.title,
-            color = if (item.selected) ProSelectedBlue else Color.White,
-            fontSize = 13.sp,
+            color = if (item.selected) selectedColor else Color.White,
+            fontSize = if (cinema) 15.sp else 13.sp,
             fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -153,9 +170,9 @@ private fun ProMenuCell(item: ProOption, modifier: Modifier = Modifier) {
         if (item.selected) {
             Spacer(Modifier.width(6.dp))
             Icon(
-                Icons.Rounded.CheckCircle,
+                if (cinema) Icons.Rounded.Check else Icons.Rounded.CheckCircle,
                 contentDescription = null,
-                tint = ProSelectedBlue,
+                tint = selectedColor,
                 modifier = Modifier.size(18.dp),
             )
         }

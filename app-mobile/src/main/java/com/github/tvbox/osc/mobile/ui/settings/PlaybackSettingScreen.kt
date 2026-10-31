@@ -50,6 +50,7 @@ import com.github.tvbox.osc.util.PlayerHelper
 
 /** 设置页入口副标题：渲染 · 内核 · 自动画中画 */
 fun playbackSubtitle(): String = buildList {
+    if (PlaybackPrefs.cinema) add("影院界面")
     add(PlayerHelper.getRenderName(PlaybackPrefs.render))
     add(if (PlaybackPrefs.engine == 1) "IJK" else "EXO")
     if (PlaybackPrefs.autoPip) add("自动画中画")
@@ -126,6 +127,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
     val longPress = remember(resetKey) { Pref(PlaybackPrefs.longPressSpeed) { PlaybackPrefs.longPressSpeed = it } }
     val gestureSeek = remember(resetKey) { Pref(PlaybackPrefs.gestureSeek) { PlaybackPrefs.gestureSeek = it } }
     val gestureLevel = remember(resetKey) { Pref(PlaybackPrefs.gestureLevel) { PlaybackPrefs.gestureLevel = it } }
+    val controlStyle = remember(resetKey) { Pref(PlaybackPrefs.controlStyle) { PlaybackPrefs.controlStyle = it } }
 
     val ijkCodecs = remember {
         runCatching { com.github.tvbox.osc.api.ApiConfig.get().ijkCodes?.map { it.name } }
@@ -151,6 +153,23 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
         onBack = onBack,
         actions = { SettingsTopAction("恢复默认", onClick = { showReset = true }) },
     ) {
+        SettingsGroup(
+            "播放器界面",
+            footer = if (controlStyle.value == PlaybackPrefs.STYLE_CINEMA) {
+                "影院：iOS 版式，中央大播放键 + 上下集，全宽进度条按住变粗、全屏标片头片尾；功能与经典相同。"
+            } else {
+                "经典：原有的控件布局。切换后正在播放的视频即时生效，播放器「更多设置」里也能切。"
+            },
+        ) {
+            SettingsBlock(divider = false) {
+                SettingsChoices(
+                    listOf(PlaybackPrefs.STYLE_CLASSIC to "经典", PlaybackPrefs.STYLE_CINEMA to "影院"),
+                    controlStyle.value,
+                    { controlStyle.set(it) },
+                )
+            }
+        }
+
         SettingsGroup("渲染与解码", footer = "渲染、内核和缓冲在下次起播时生效，点播和直播通用。") {
             SettingsBlock(title = "Exo 渲染方式") {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

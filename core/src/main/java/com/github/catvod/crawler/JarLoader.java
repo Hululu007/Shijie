@@ -11,7 +11,6 @@ import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.server.RemoteServer;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.MD5;
-import com.lzy.okgo.OkGo;
 
 import org.json.JSONObject;
 
@@ -25,7 +24,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import dalvik.system.DexClassLoader;
-import okhttp3.Response;
 
 public class JarLoader {
 
@@ -44,7 +42,7 @@ public class JarLoader {
     private volatile String recent = MAIN_KEY;
 
     public boolean load(String cache) {
-        boolean success = load(MAIN_KEY, new File(cache));
+        boolean success = load(MAIN_KEY, FileUtils.contentNamed(new File(cache), jarDir()));
         if (success) recent = MAIN_KEY;
         return success;
     }
@@ -177,17 +175,17 @@ public class JarLoader {
             }
             File file = fileForJar(source);
             if (!TextUtils.isEmpty(md5) && exists(file) && MD5.getFileMd5(file).equalsIgnoreCase(md5)) {
-                load(key, file);
-            } else if (TextUtils.isEmpty(md5) && exists(file) && !FileUtils.isWeekAgo(file)) {
-                load(key, file);
+                load(key, FileUtils.contentNamed(file, jarDir()));
             } else if (source.startsWith("http")) {
-                load(key, download(source, file));
+                load(key, FileUtils.contentNamed(FileUtils.refreshSpiderFile(file, source), jarDir()));
             } else if (source.startsWith("assets")) {
-                load(key, copyAsset(source, file));
+                load(key, FileUtils.contentNamed(copyAsset(source, file), jarDir()));
             } else if (source.startsWith("file")) {
-                load(key, local(source));
+                load(key, FileUtils.contentNamed(local(source), jarDir()));
             } else if (source.startsWith("clan://")) {
-                load(key, download(clanToAddress(source), file));
+                load(key, FileUtils.contentNamed(FileUtils.refreshSpiderFile(file, clanToAddress(source)), jarDir()));
+            } else if (exists(file) && !FileUtils.isWeekAgo(file)) {
+                load(key, FileUtils.contentNamed(file, jarDir()));
             }
         }
     }
@@ -321,30 +319,6 @@ public class JarLoader {
         loader = loaders.get(MAIN_KEY);
         if (loader != null) return loader.loadClass(name);
         throw new ClassNotFoundException(name);
-    }
-
-    private File download(String url, File file) {
-        InputStream is = null;
-        FileOutputStream os = null;
-        try {
-            Response response = OkGo.<File>get(url).execute();
-            if (response.body() == null) return file;
-            is = response.body().byteStream();
-            os = new FileOutputStream(create(file));
-            byte[] buffer = new byte[16384];
-            int length;
-            while ((length = is.read(buffer)) != -1) {
-                if (Thread.interrupted()) return file;
-                os.write(buffer, 0, length);
-            }
-            os.flush();
-        } catch (Throwable e) {
-            e.printStackTrace();
-        } finally {
-            close(is);
-            close(os);
-        }
-        return file;
     }
 
     private File copyAsset(String url, File file) {

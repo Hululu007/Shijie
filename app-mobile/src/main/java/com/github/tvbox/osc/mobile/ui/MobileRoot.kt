@@ -143,7 +143,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -195,6 +195,8 @@ fun MobileRoot() {
     var personSheet by remember { mutableStateOf<Pair<Int, String?>?>(null) }
     // 简介超链接的分类页（PeekPro navigateToCategory）：站源 + 链接
     var vodLinkCategory by remember { mutableStateOf<Pair<String, com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan>?>(null) }
+    // 文件夹浏览页（搜索结果里的文件夹等）：返回时回到来的那页
+    var browseOrigin by remember { mutableStateOf(Page.Search) }
 
     val enterDetail: () -> Unit = {
         if (page != Page.Detail) detailOrigin = page
@@ -229,6 +231,8 @@ fun MobileRoot() {
     val libraryVm: com.github.tvbox.osc.mobile.data.LibraryViewModel = viewModel()
     val vodLinkVm: com.github.tvbox.osc.mobile.data.VodLinkCategoryViewModel = viewModel()
     val vodLinkState by vodLinkVm.state.collectAsStateWithLifecycle()
+    val browseVm: com.github.tvbox.osc.mobile.data.FolderBrowseViewModel = viewModel()
+    val browseState by browseVm.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(shortDramaAvailable) {
         if (!shortDramaAvailable && tab == Tab.ShortDrama) tab = Tab.Home
@@ -445,7 +449,27 @@ fun MobileRoot() {
         }
     }
 
-    val openItem: (VodItem) -> Unit = { item ->
+    /** 文件夹浏览页：按条目自己的站源拉分类，返回回到来的那页 */
+    val openFolderPage: (VodItem) -> Unit = { item ->
+        if (item.id.isNotBlank()) {
+            browseOrigin = page
+            browseVm.open(
+                com.github.tvbox.osc.mobile.data.FolderLevel(
+                    sourceKey = item.sourceKey.ifEmpty { homeState.sourceKey },
+                    categoryId = item.id,
+                    title = item.name,
+                ),
+            )
+            navForward = true
+            page = Page.SourceFolder
+        }
+    }
+
+    /** onFolder 决定文件夹条目在哪下钻：首页分类列表里原地进，其它列表新开一层 */
+    fun openVodItem(
+        item: VodItem,
+        onFolder: (VodItem) -> Unit = openFolderPage,
+    ) {
         android.util.Log.i(
             "MobileVodClick",
             "tap source=${item.sourceKey} id=${item.id} name=${item.name} tag=${item.tag} action=${item.action}",
@@ -489,9 +513,7 @@ fun MobileRoot() {
             }
             item.isCategoryEntry -> {
                 detailVm.cancelOpening()
-                homeVm.openFolder(item.id)
-                navForward = false
-                page = Page.Tabs
+                onFolder(item)
             }
             // PeekPro _handleItemTap：indexs=1 的源专门用来搜索，msearch: 项同理，点一下直接跳搜索
             item.id.contains("msearch:") ||
@@ -529,6 +551,8 @@ fun MobileRoot() {
             }
         }
     }
+
+    val openItem: (VodItem) -> Unit = { openVodItem(it) }
 
     // spider 扩展动作的提示（对应 TV 端 actionResult 的 msg Toast）
     val actionMessage by homeVm.actionMessage.collectAsStateWithLifecycle()
@@ -598,6 +622,13 @@ fun MobileRoot() {
                 page = detailOrigin
                 detailOrigin = Page.Tabs
             }
+            page == Page.SourceFolder -> {
+                // 先在文件夹里退一层，退完了才关页面
+                if (!browseVm.back()) {
+                    navForward = false
+                    page = browseOrigin
+                }
+            }
             homeState.canGoBack -> homeVm.closeFolder()
             else -> tab = Tab.Home
         }
@@ -646,8 +677,8 @@ fun MobileRoot() {
                                     Toast.makeText(context, "正在刷新接口...", Toast.LENGTH_SHORT).show()
                                     activity?.let { homeVm.load(it, force = true) }
                                 },
-                                onOpenFolder = { homeVm.openFolder(it.id) },
-                                onOpenDetail = openItem,
+                                onOpenFolder = { homeVm.openFolder(it) },
+                                onOpenDetail = { openVodItem(it) { item -> homeVm.openFolder(item) } },
                                 onItemLongPress = openQuickSearch,
                                 onFolderBack = homeVm::closeFolder,
                                 onSelectCategory = homeVm::selectCategory,
@@ -713,6 +744,10 @@ fun MobileRoot() {
                             )
 
                             Tab.Settings -> SettingsScreen(
+                                onCacheCleared = {
+                                    // 爬虫包清掉后按新接口重新拉一遍，不然首页还是旧数据
+                                    activity?.let { homeVm.load(it, force = true) }
+                                },
                                 onLiveConfig = {
                                     navForward = true
                                     page = Page.LiveConfig
@@ -968,6 +1003,24 @@ fun MobileRoot() {
                         page = Page.Tabs
                     },
                     onOpenItem = openItem,
+                )
+            }
+
+            Page.SourceFolder -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.search.FolderBrowseScreen(
+                    state = browseState,
+                    onBack = {
+                        if (!browseVm.back()) {
+                            navForward = false
+                            page = browseOrigin
+                        }
+                    },
+                    onRetry = browseVm::retry,
+                    onLoadMore = browseVm::loadMore,
+                    onOpenItem = { item ->
+                        // 文件夹里的文件夹继续往下钻，别重开一层
+                        openVodItem(item) { folderItem -> browseVm.openFolder(folderItem) }
+                    },
                 )
             }
 
@@ -1252,7 +1305,7 @@ fun MobileRoot() {
             onLoadMore = vodLinkVm::loadMore,
             onOpenItem = { item ->
                 vodLinkCategory = null
-                openItem(item.copy(sourceKey = item.sourceKey.ifEmpty { sourceKey }))
+                openVodItem(item.copy(sourceKey = item.sourceKey.ifEmpty { sourceKey }))
             },
         )
     }
