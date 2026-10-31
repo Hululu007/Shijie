@@ -310,6 +310,11 @@ fun MobileRoot() {
         if (page != Page.Detail) detailVm.cancelOpening()
     }
 
+    // 搜索只在搜索页跑：进详情/离开就暂停，回来续跑（TV 端 pauseSearchTasks / onResume）
+    LaunchedEffect(page) {
+        if (page == Page.Search) searchVm.resumeSearch() else searchVm.pauseSearch()
+    }
+
     // 自动刮削：列表数据到齐后后台匹配（并发 2、间隔 300ms，见 TmdbAutoScraper）
     LaunchedEffect(
         homeState.sourceKey, homeState.selectedTypeId, homeState.selectedFilters,
@@ -332,6 +337,8 @@ fun MobileRoot() {
     }
 
     val openVodDetail: (VodItem) -> Unit = { item ->
+        // 进详情先让搜索让路，详情才有车道（TV 端 openSearchVideo → pauseSearchTasks）
+        searchVm.pauseSearch()
         // 秒进：立刻进详情页（页面自身显示加载态），数据到了再填
         detailItem = item
         enterDetail()

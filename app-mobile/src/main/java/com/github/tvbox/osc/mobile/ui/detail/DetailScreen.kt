@@ -735,14 +735,14 @@ fun DetailScreen(
             // 再减导航栏 inset（ModalBottomSheet 会在内容下垫这一段）
             val config = LocalConfiguration.current
             val playerBottom = statusTop + config.screenWidthDp.dp * 9f / 16f
-            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val bottomGap = systemBarBottomGap()
             IntroDetailSheet(
                 info = it,
                 loading = state.detailLoading,
                 onDismiss = onToggleSummary,
                 onOpenLink = onOpenVodLink,
                 maxPanelHeight = if (fullscreen) null
-                else config.screenHeightDp.dp - playerBottom - navBottom,
+                else config.screenHeightDp.dp - playerBottom - bottomGap,
                 anchorTop = if (fullscreen) null else playerBottom,
             )
         }
@@ -1810,7 +1810,7 @@ private fun IntroDetailSheet(
     val scheme = MaterialTheme.colorScheme
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val panelH = if (maxPanelHeight != null) minOf(screenH * 0.7f, maxPanelHeight) else screenH * 0.7f
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomGap = systemBarBottomGap()
     com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
@@ -1820,21 +1820,24 @@ private fun IntroDetailSheet(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
-            Box(Modifier.fillMaxSize().padding(top = anchorTop, bottom = navBottom)) {
+            Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(onClick = onDismiss),
                 )
-                Column(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(panelH)
-                        .clip(RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius))
-                        .background(scheme.surface)
-                        .testTag("detailIntroSheet"),
-                ) {
-                    if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
-                    else IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
+                Box(Modifier.fillMaxSize().padding(top = anchorTop)) {
+                    Column(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(panelH + bottomGap)
+                            .clip(RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius))
+                            .background(scheme.surface)
+                            .padding(bottom = bottomGap)
+                            .testTag("detailIntroSheet"),
+                    ) {
+                        if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
+                        else IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
+                    }
                 }
             }
         }
@@ -1846,13 +1849,38 @@ private fun IntroDetailSheet(
             shape = RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius),
             containerColor = scheme.surface,
         ) {
-            Column(Modifier.fillMaxWidth().height(panelH).testTag("detailIntroSheet")) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .height(panelH + bottomGap)
+                    .padding(bottom = bottomGap)
+                    .testTag("detailIntroSheet"),
+            ) {
                 if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
                 else IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
             }
         }
     }
     }
+}
+
+/** 底部系统栏占掉的高度：这个 App 的窗口不报 inset，只能拿屏幕高和窗口高的差 */
+@Composable
+private fun systemBarBottomGap(): Dp {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val windowH = LocalConfiguration.current.screenHeightDp
+    val screenPx = remember(context) {
+        runCatching {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            (context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
+                .defaultDisplay.getRealMetrics(metrics)
+            metrics.heightPixels
+        }.getOrDefault(0)
+    }
+    if (screenPx <= 0 || density <= 0f) return 0.dp
+    return (screenPx / density - windowH).coerceAtLeast(0f).dp
 }
 
 @Composable

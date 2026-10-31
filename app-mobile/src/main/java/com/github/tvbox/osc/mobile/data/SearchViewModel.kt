@@ -1,17 +1,19 @@
 package com.github.tvbox.osc.mobile.data
 
+import android.os.Build
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.catvod.crawler.JsLoader
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.HistoryHelper
 import com.github.tvbox.osc.viewmodel.SourceViewModel
+import com.lzy.okgo.OkGo
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -20,8 +22,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -30,7 +30,15 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Collections
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 
 /** 一个站源的搜索结果（TVBox 逻辑：先返回的先显示） */
 data class SourceSearchEntry(
@@ -92,22 +100,40 @@ data class SearchUiState(
     fun entryOf(key: String): SourceSearchEntry? = results[key]
 }
 
-/** 搜索页：多站源并发搜索走 core 的 SourceViewModel.getSearch（TV 端搜索能力） */
+/**
+ * 搜索页：多站源并发搜索走 core 的 SourceViewModel.getSearch（TV 端搜索能力）。
+ * 并发调度与 TV 端 SearchActivity 一致：6 个起步、3 秒让位、15 秒单源超时、
+ * 离开搜索页暂停、回来续跑，迟到的回包按 token 丢弃。
+ */
 class SearchViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
 
-    private var searchJob: Job? = null
-    private var suggestJob: Job? = null
-    private var trendingJob: Job? = null
-    private var session = 0
+    private var suggestJob: kotlinx.coroutines.Job? = null
+    private var trendingJob: kotlinx.coroutines.Job? = null
     private val resultOrder = HashMap<String, Int>()
     private val orderCounter = AtomicInteger(0)
     private val trendingCache = HashMap<Int, List<TrendingGroup>>()
-    /** PeekPro limits the search fan-out to twenty sources and lets the
-     * source implementation decide how much work it can do concurrently. */
-    private val searchSemaphore = Semaphore(20)
+
+    private var searchExecutor: ThreadPoolExecutor? = null
+    private var searchDispatcher: ExecutorCoroutineDispatcher? = null
+    private var searchScheduler: ScheduledExecutorService? = null
+
+    private val pendingKeys = Collections.synchronizedSet(HashSet<String>())
+    private val waitingTasks = Collections.synchronizedList(ArrayList<SearchTask>())
+    private val startedKeys = Collections.synchronizedSet(HashSet<String>())
+    private val releasedKeys = Collections.synchronizedSet(HashSet<String>())
+    private val runningJobs = Collections.synchronizedMap(HashMap<String, kotlinx.coroutines.Job>())
+    /** 正在跑的源，线程池上限即并发上限 */
+    private val startedTasks = Collections.synchronizedSet(HashSet<SearchTask>())
+    private val searchTokenSeq = AtomicInteger(0)
+
+    @Volatile
+    private var currentToken = ""
+
+    @Volatile
+    private var searchPaused = false
 
     init {
         _state.update {
@@ -201,11 +227,17 @@ class SearchViewModel : ViewModel() {
 
     // ---- 搜索 ----
 
+    /** 一轮搜索里的单个站源任务（对应 TV 端 SearchActivity.SearchTask） */
+    private class SearchTask(
+        val sourceKey: String,
+        val sourceName: String,
+        val word: String,
+        val token: String,
+    )
+
     fun search(keywordRaw: String? = null, restrictSourceKey: String? = null) {
         val word = (keywordRaw ?: _state.value.input).trim()
         if (word.isEmpty()) return
-        val mySession = ++session
-        searchJob?.cancel()
         suggestJob?.cancel()
         HistoryHelper.setSearchHistory(word)
         resultOrder.clear()
@@ -219,44 +251,49 @@ class SearchViewModel : ViewModel() {
                 showSuggestions = false, suggestions = emptyList(),
             )
         }
-        searchJob = viewModelScope.launch {
-            val beans = runCatching { ApiConfig.get().sourceBeanList.visibleSources() }.getOrDefault(emptyList())
-                .filter { it.isSearchable() }
-            val current = _state.value
-            val toSearch = if (restrictSourceKey != null) {
-                // 追剧推荐绑定站源：只在绑定的源里搜（PeekPro _searchWithBoundSourceOrFallback）
-                beans.filter { it.key == restrictSourceKey }
-            } else if (current.onlyDefaultSource) {
-                val home = ApiConfig.get().homeSourceBean
-                beans.filter { home != null && it.key == home.key }
-            } else {
-                val homeKey = ApiConfig.get().homeSourceBean?.key
-                val enabled = beans.filter { it.key !in current.blockedSources }
-                // 首页选中的源优先（PeekPro 首页源优先逻辑）
-                enabled.sortedByDescending { bean -> bean.key == homeKey }
-            }
-            if (toSearch.isEmpty()) {
-                _state.update { it.copy(searching = false) }
-                return@launch
-            }
-            _state.update {
-                it.copy(results = toSearch.associate { bean -> bean.key to SourceSearchEntry(bean.key, bean.name) })
-            }
-            val jobs = toSearch.map { bean ->
-                launch {
-                    // PeekPro uses one shared 20-source limiter. Every source
-                    // starts independently, and results are committed as they
-                    // return rather than following source list order.
-                    searchSemaphore.withPermit {
-                        searchSingle(bean.key, bean.name, word, mySession)
-                    }
-                }
-            }
-            jobs.forEach { it.join() }
-            if (session == mySession) {
-                _state.update { it.copy(searching = false) }
-            }
+        beginSearch(word, restrictSourceKey)
+    }
+
+    /** 起一轮新搜索：掐掉上一轮（TV 端 searchResult 的 shutdownNow + cancel）后重新排队 */
+    private fun beginSearch(word: String, restrictSourceKey: String?) {
+        stopSearchRuntime()
+        cancelNetwork()
+        synchronized(waitingTasks) { waitingTasks.clear() }
+        pendingKeys.clear()
+        startedKeys.clear()
+        releasedKeys.clear()
+        runningJobs.clear()
+        startedTasks.clear()
+        searchPaused = false
+
+        val beans = runCatching { ApiConfig.get().sourceBeanList.visibleSources() }.getOrDefault(emptyList())
+            .filter { it.isSearchable() }
+        val current = _state.value
+        val toSearch = if (restrictSourceKey != null) {
+            // 追剧推荐绑定站源：只在绑定的源里搜（PeekPro _searchWithBoundSourceOrFallback）
+            beans.filter { it.key == restrictSourceKey }
+        } else if (current.onlyDefaultSource) {
+            val home = ApiConfig.get().homeSourceBean
+            beans.filter { home != null && it.key == home.key }
+        } else {
+            val homeKey = ApiConfig.get().homeSourceBean?.key
+            val enabled = beans.filter { it.key !in current.blockedSources }
+            // 首页选中的源优先（PeekPro 首页源优先逻辑）
+            enabled.sortedByDescending { bean -> bean.key == homeKey }
         }
+        if (toSearch.isEmpty()) {
+            _state.update { it.copy(searching = false) }
+            return
+        }
+        _state.update {
+            it.copy(results = toSearch.associate { bean -> bean.key to SourceSearchEntry(bean.key, bean.name) })
+        }
+        val token = nextToken()
+        val tasks = toSearch.map { SearchTask(it.key, it.name, word, token) }
+        pendingKeys.addAll(tasks.map { it.sourceKey })
+        synchronized(waitingTasks) { waitingTasks.addAll(tasks) }
+        ensureSearchRuntime()
+        startBatch(token)
     }
 
     /**
@@ -294,48 +331,146 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    /** 单站源搜索：core 的 getSearch（TV 端搜索），失败静默按空结果处理（PeekPro 同款） */
-    private suspend fun searchSingle(sourceKey: String, sourceName: String, word: String, mySession: Int) {
-        val items = try {
-            val source = SourceViewModel()
-            // searchResult 的回包只走 EventBus（TV 端订阅事件拿结果），LiveData 上没有值；
-            // detailFallbackSearchResult 是同一条搜索链路里正经 postValue 的通道
-            val xml = source.detailFallbackSearchResult.request {
-                withContext(Dispatchers.IO) { source.getDetailFallbackSearch(sourceKey, word, "m$mySession") }
-            }
-            xml?.movie?.videoList.orEmpty()
-                .filter { !it.id.isNullOrBlank() }
-                .distinctBy { it.id }
-                .map { video ->
-                    VodItem(
-                        id = video.id.orEmpty(),
-                        name = video.name.orEmpty(),
-                        pic = video.pic.orEmpty(),
-                        note = video.note.orEmpty(),
-                        year = video.year,
-                        type = video.type.orEmpty(),
-                        area = video.area.orEmpty(),
-                        sourceKey = sourceKey,
-                        tag = video.tag.orEmpty(),
-                        action = video.action,
-                    )
-                }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
+    /** 离开搜索页时暂停（TV 端 openSearchVideo → pauseSearchTasks） */
+    fun pauseSearch() {
+        if (searchPaused) return
+        val running = pendingKeys.isNotEmpty()
+        stopSearchRuntime()
+        cancelNetwork()
+        if (!running) return
+        searchPaused = true
+        currentToken = ""
+        _state.update { it.copy(searching = false) }
+    }
+
+    /** 回到搜索页继续跑没搜完的源（TV 端 onResume → resumePausedSearches） */
+    fun resumeSearch() {
+        if (!searchPaused) return
+        searchPaused = false
+        val keys = synchronized(pendingKeys) { pendingKeys.toList() }
+        if (keys.isEmpty()) {
+            _state.update { it.copy(searching = false) }
+            return
         }
-        if (session != mySession) return
+        val token = nextToken()
+        startedKeys.clear()
+        releasedKeys.clear()
+        startedTasks.clear()
+        val word = _state.value.keyword
+        synchronized(waitingTasks) {
+            waitingTasks.clear()
+            keys.forEach { key ->
+                waitingTasks.add(SearchTask(key, _state.value.entryOf(key)?.name.orEmpty(), word, token))
+            }
+        }
+        _state.update { it.copy(searching = true) }
+        ensureSearchRuntime()
+        startBatch(token)
+    }
+
+    /** TV 端 startNextSearchBatch：窗口从 6 个源起步，之后逐个补位 */
+    private fun startBatch(token: String) {
+        for (i in 0 until SEARCH_BATCH_SIZE) {
+            if (!startNextTask(token)) return
+        }
+    }
+
+    private fun startNextTask(token: String): Boolean {
+        if (currentToken != token) return false
+        val task = takeNextTask(token) ?: return false
+        if (!submitTask(task)) {
+            startedKeys.remove(task.sourceKey)
+            synchronized(waitingTasks) { waitingTasks.add(0, task) }
+            return false
+        }
+        return true
+    }
+
+    private fun takeNextTask(token: String): SearchTask? {
+        synchronized(waitingTasks) {
+            while (waitingTasks.isNotEmpty()) {
+                val task = waitingTasks.removeAt(0)
+                if (task.token != token || !pendingKeys.contains(task.sourceKey)) continue
+                if (!startedKeys.add(task.sourceKey)) continue
+                return task
+            }
+        }
+        return null
+    }
+
+    private fun submitTask(task: SearchTask): Boolean {
+        if (!pendingKeys.contains(task.sourceKey) || task.token != currentToken) return false
+        if (startedTasks.size >= SEARCH_MAX_THREADS) return false
+        startedTasks.add(task)
+        runningJobs[task.sourceKey] = viewModelScope.launch {
+            try {
+                runSource(task)
+            } finally {
+                startedTasks.remove(task)
+            }
+        }
+        scheduleAdvance(task)
+        scheduleTimeout(task)
+        return true
+    }
+
+    /** 单源跑完：丢迟到回包 → 记账 → 出结果 → 补下一个（TV 端 searchData 的顺序） */
+    private suspend fun runSource(task: SearchTask) {
+        if (task.token != currentToken || !pendingKeys.contains(task.sourceKey)) return
+        val items = fetchSourceItems(task.sourceKey, task.word, task.token)
+        if (task.token != currentToken) return
+        if (!markFinished(task.sourceKey, task.token)) return
+        runningJobs.remove(task.sourceKey)
+        startedTasks.remove(task)
+        publishResult(task, items)
+        startNextTask(task.token)
+        finishIfDone(task.token)
+    }
+
+    /** 单站源搜索：core 的 getSearch（TV 端搜索），失败静默按空结果处理（PeekPro 同款） */
+    private suspend fun fetchSourceItems(sourceKey: String, word: String, token: String): List<VodItem> = try {
+        val source = SourceViewModel()
+        // 爬虫调用放搜索专用线程池，不占 Dispatchers.IO（详情要用那条）
+        val crawler = searchDispatcher ?: Dispatchers.IO
+        // searchResult 的回包只走 EventBus（TV 端订阅事件拿结果），LiveData 上没有值；
+        // detailFallbackSearchResult 是同一条搜索链路里正经 postValue 的通道
+        val xml = source.detailFallbackSearchResult.request {
+            withContext(crawler) { source.getDetailFallbackSearch(sourceKey, word, token) }
+        }
+        xml?.movie?.videoList.orEmpty()
+            .filter { !it.id.isNullOrBlank() }
+            .distinctBy { it.id }
+            .map { video ->
+                VodItem(
+                    id = video.id.orEmpty(),
+                    name = video.name.orEmpty(),
+                    pic = video.pic.orEmpty(),
+                    note = video.note.orEmpty(),
+                    year = video.year,
+                    type = video.type.orEmpty(),
+                    area = video.area.orEmpty(),
+                    sourceKey = sourceKey,
+                    tag = video.tag.orEmpty(),
+                    action = video.action,
+                )
+            }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun publishResult(task: SearchTask, items: List<VodItem>) {
         synchronized(resultOrder) {
-            resultOrder[sourceKey] = orderCounter.getAndIncrement()
+            resultOrder[task.sourceKey] = orderCounter.getAndIncrement()
         }
         _state.update { st ->
             val results = st.results.toMutableMap()
-            results[sourceKey] = SourceSearchEntry(sourceKey, sourceName, loading = false, items = items)
+            results[task.sourceKey] = SourceSearchEntry(task.sourceKey, task.sourceName, loading = false, items = items)
             val tabs = st.tabs.toMutableList()
             // TVBox 逻辑：先返回且有结果的站源先追加，「全部」始终第一位
-            if (items.isNotEmpty() && tabs.none { it.first == sourceKey }) {
-                tabs.add(sourceKey to sourceName)
+            if (items.isNotEmpty() && tabs.none { it.first == task.sourceKey }) {
+                tabs.add(task.sourceKey to task.sourceName)
             }
             val aggregated = results.entries
                 .filter { it.value.items.isNotEmpty() }
@@ -343,6 +478,96 @@ class SearchViewModel : ViewModel() {
                 .flatMap { it.value.items }
             st.copy(results = results, tabs = tabs, aggregated = aggregated)
         }
+    }
+
+    /** 这个源算结束了（TV 端 markSearchFinished）：已结束或 token 变了都返回 false，回包直接丢 */
+    private fun markFinished(sourceKey: String, token: String): Boolean {
+        if (token != currentToken || sourceKey.isEmpty()) return false
+        return synchronized(pendingKeys) { pendingKeys.remove(sourceKey) }
+    }
+
+    /** 3 秒让位：源还在跑，但先把窗口让给下一个（TV 端 scheduleSearchAdvance） */
+    private fun scheduleAdvance(task: SearchTask) {
+        val scheduler = searchScheduler ?: return
+        runCatching {
+            scheduler.schedule({
+                if (pendingKeys.contains(task.sourceKey) && releasedKeys.add(task.sourceKey)) {
+                    startNextTask(task.token)
+                }
+            }, SEARCH_ADVANCE_MILLIS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** 15 秒单源超时：释放窗口、补下一个，回包作废（TV 端 scheduleSearchTimeout） */
+    private fun scheduleTimeout(task: SearchTask) {
+        val scheduler = searchScheduler ?: return
+        runCatching {
+            scheduler.schedule({
+                if (markFinished(task.sourceKey, task.token)) {
+                    runningJobs.remove(task.sourceKey)?.cancel()
+                    startedTasks.remove(task)
+                    publishResult(task, emptyList())
+                    startNextTask(task.token)
+                    finishIfDone(task.token)
+                }
+            }, SEARCH_SITE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun finishIfDone(token: String) {
+        if (token != currentToken) return
+        if (pendingKeys.isNotEmpty()) return
+        _state.update { it.copy(searching = false) }
+        stopScheduler()
+        cancelNetwork()
+    }
+
+    private fun nextToken(): String {
+        val token = searchTokenSeq.incrementAndGet().toString()
+        currentToken = token
+        return token
+    }
+
+    private fun ensureSearchRuntime() {
+        val executor = searchExecutor
+        if (executor == null || executor.isShutdown) {
+            val created = ThreadPoolExecutor(
+                0,
+                SEARCH_MAX_THREADS,
+                30L,
+                TimeUnit.SECONDS,
+                SynchronousQueue<Runnable>(),
+            ) { runnable -> Thread(runnable, "mobile-search").apply { isDaemon = true } }
+            searchExecutor = created
+            searchDispatcher = created.asCoroutineDispatcher()
+        }
+        val scheduler = searchScheduler
+        if (scheduler == null || scheduler.isShutdown) {
+            searchScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+                Thread(runnable, "mobile-search-timer").apply { isDaemon = true }
+            }
+        }
+    }
+
+    private fun stopScheduler() {
+        searchScheduler?.shutdownNow()
+        searchScheduler = null
+    }
+
+    private fun stopSearchRuntime() {
+        stopScheduler()
+        synchronized(runningJobs) { runningJobs.values.toList() }.forEach { runCatching { it.cancel() } }
+        runningJobs.clear()
+        searchExecutor?.shutdownNow()
+        searchExecutor = null
+        searchDispatcher?.close()
+        searchDispatcher = null
+    }
+
+    /** 掐断还挂在网络上的搜索请求和 JS 爬虫（TV 端 cancel + JsLoader.stopAll） */
+    private fun cancelNetwork() {
+        runCatching { OkGo.getInstance().cancelTag(SEARCH_REQUEST_TAG) }
+        runCatching { JsLoader.stopAll() }
     }
 
     fun selectTab(index: Int) {
@@ -574,10 +799,24 @@ class SearchViewModel : ViewModel() {
     }
 
     fun reset() {
-        session++
-        searchJob?.cancel()
+        searchTokenSeq.incrementAndGet()
+        currentToken = ""
+        searchPaused = false
         suggestJob?.cancel()
+        stopSearchRuntime()
+        cancelNetwork()
+        synchronized(waitingTasks) { waitingTasks.clear() }
+        pendingKeys.clear()
+        startedKeys.clear()
+        releasedKeys.clear()
+        startedTasks.clear()
         _state.update { it.copy(searching = false, showSuggestions = false) }
+    }
+
+    override fun onCleared() {
+        stopSearchRuntime()
+        cancelNetwork()
+        super.onCleared()
     }
 
     // ---- 工具 ----
@@ -621,6 +860,19 @@ class SearchViewModel : ViewModel() {
         private const val ONLY_DEFAULT_KEY = "mobile_search_only_default"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
+        /** core 搜索请求的 OkGo tag，暂停/换词时按它掐断 */
+        private const val SEARCH_REQUEST_TAG = "detail_fallback_search"
+
+        // 与 TV 端 SearchActivity 同一套阈值
+        private const val SEARCH_BATCH_SIZE = 6
+        private const val SEARCH_ADVANCE_MILLIS = 3_000L
+        private const val SEARCH_SITE_TIMEOUT_MILLIS = 15_000L
+        private val SEARCH_MAX_THREADS = when {
+            Build.VERSION.SDK_INT >= 35 -> 24
+            Build.VERSION.SDK_INT >= 30 -> 18
+            else -> 12
+        }
     }
 }
 
