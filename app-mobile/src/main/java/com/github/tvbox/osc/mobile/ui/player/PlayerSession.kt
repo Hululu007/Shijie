@@ -43,7 +43,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import master.flame.danmaku.ui.widget.DanmakuView
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
@@ -74,7 +73,7 @@ class PlayerSession(context: Context) {
 
     val videoView = MyVideoView(context)
 
-    private val danmakuView = DanmakuView(context)
+    private val danmakuView = MobileDanmakuView(context)
     private val subtitleView = SimpleSubtitleView(context)
     private var danmuController: DanmuLoadController? = null
 
