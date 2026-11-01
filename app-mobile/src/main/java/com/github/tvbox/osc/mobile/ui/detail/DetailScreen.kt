@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBars
@@ -125,6 +126,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
@@ -136,6 +138,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.DetailInfo
@@ -731,18 +734,14 @@ fun DetailScreen(
 
     if (state.summaryExpanded && !pip) {
         state.effectiveInfo?.let {
-            // 非全屏：顶边不得高过播放器底边（状态栏 + 屏宽 16:9），
-            // 再减导航栏 inset（ModalBottomSheet 会在内容下垫这一段）
+            // 非全屏：顶边贴住播放器底边，底边由弹窗的实际布局空间决定。
             val config = LocalConfiguration.current
             val playerBottom = statusTop + config.screenWidthDp.dp * 9f / 16f
-            val bottomGap = systemBarBottomGap()
             IntroDetailSheet(
                 info = it,
                 loading = state.detailLoading,
                 onDismiss = onToggleSummary,
                 onOpenLink = onOpenVodLink,
-                maxPanelHeight = if (fullscreen) null
-                else config.screenHeightDp.dp - playerBottom - bottomGap,
                 anchorTop = if (fullscreen) null else playerBottom,
             )
         }
@@ -1795,8 +1794,8 @@ private fun IntroCard(
     }
 }
 
-/** T4IntroDetailPanel：默认 70% 屏高，详情正文独立滚动，不改变外层限位。
- *  非全屏时传入 maxPanelHeight 压到播放器底边以下。 */
+/** T4IntroDetailPanel：全屏时默认 70% 屏高，非全屏时从播放器底边铺到窗口底部。
+ *  详情正文独立滚动，不改变外层限位。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IntroDetailSheet(
@@ -1804,13 +1803,8 @@ private fun IntroDetailSheet(
     loading: Boolean,
     onDismiss: () -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit = {},
-    maxPanelHeight: Dp? = null,
     anchorTop: Dp? = null,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val screenH = LocalConfiguration.current.screenHeightDp.dp
-    val panelH = if (maxPanelHeight != null) minOf(screenH * 0.7f, maxPanelHeight) else screenH * 0.7f
-    val bottomGap = systemBarBottomGap()
     com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
@@ -1820,6 +1814,19 @@ private fun IntroDetailSheet(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
+            // 弹窗有独立 Window，底部图标应跟随面板底色，而不是后面的沉浸播放页。
+            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+            SideEffect {
+                dialogWindow?.let { window ->
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        window.isNavigationBarContrastEnforced = false
+                    }
+                    WindowCompat.getInsetsController(window, window.decorView)
+                        .isAppearanceLightNavigationBars = !scheme.surface.isDarkTone()
+                }
+            }
             Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(onClick = onDismiss),
@@ -1827,13 +1834,13 @@ private fun IntroDetailSheet(
                 Box(Modifier.fillMaxSize().padding(top = anchorTop)) {
                     Column(
                         Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(panelH + bottomGap)
+                            // Dialog 是 edge-to-edge，配置中的 screenHeightDp 可能不含系统栏，
+                            // 不能用它计算底边；旋转和系统栏恢复后直接跟随窗口重新测量。
+                            .fillMaxSize()
                             .clip(RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius))
                             .background(scheme.surface)
-                            .padding(bottom = bottomGap)
-                            .testTag("detailIntroSheet"),
+                            .testTag("detailIntroSheet")
+                            .windowInsetsPadding(WindowInsets.navigationBars),
                     ) {
                         if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
                         else IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
@@ -1852,8 +1859,7 @@ private fun IntroDetailSheet(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(panelH + bottomGap)
-                    .padding(bottom = bottomGap)
+                    .height(LocalConfiguration.current.screenHeightDp.dp * 0.7f)
                     .testTag("detailIntroSheet"),
             ) {
                 if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
@@ -1862,25 +1868,6 @@ private fun IntroDetailSheet(
         }
     }
     }
-}
-
-/** 底部系统栏占掉的高度：这个 App 的窗口不报 inset，只能拿屏幕高和窗口高的差 */
-@Composable
-private fun systemBarBottomGap(): Dp {
-    val context = LocalContext.current
-    val density = LocalDensity.current.density
-    val windowH = LocalConfiguration.current.screenHeightDp
-    val screenPx = remember(context) {
-        runCatching {
-            val metrics = android.util.DisplayMetrics()
-            @Suppress("DEPRECATION")
-            (context.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
-                .defaultDisplay.getRealMetrics(metrics)
-            metrics.heightPixels
-        }.getOrDefault(0)
-    }
-    if (screenPx <= 0 || density <= 0f) return 0.dp
-    return (screenPx / density - windowH).coerceAtLeast(0f).dp
 }
 
 @Composable
