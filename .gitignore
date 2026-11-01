@@ -104,3 +104,4 @@ output-metadata.json
 .py/
 .local/
 .kotlin/
+__pycache__/

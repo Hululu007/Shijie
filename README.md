@@ -279,6 +279,39 @@ keyPassword=YOUR_KEY_PASSWORD
 
 `storeFile` 可以使用绝对路径或相对仓库根目录的路径。缺少 `keystore.properties` 时仍会生成 Release APK，但产物未签名，需要完成签名后才能安装或分发。
 
+### 在 GitHub Actions 一键发布
+
+打开仓库 **Actions → Build and release APK → Run workflow**，选择分支后运行。每次都会并行构建手机端的以下四个 Release APK，全部通过校验后统一发布到同一个 GitHub Release。
+
+| 安装包 | 架构 | 运行时 |
+| --- | --- | --- |
+| `java32` | ARM32（`armeabi-v7a`） | Java / QuickJS / Node.js |
+| `java64` | ARM64（`arm64-v8a`） | Java / QuickJS / Node.js |
+| `python32` | ARM32（`armeabi-v7a`） | 上述能力 + Python |
+| `python64` | ARM64（`arm64-v8a`） | 上述能力 + Python |
+
+| 参数 | 用途 |
+| --- | --- |
+| `tag` | 可留空，自动生成 `v<应用版本>-build.<运行序号>`；自定义标签不能与已有标签重复 |
+| `prerelease` | 是否将该 Release 标记为预发布 |
+
+工作流会使用 JDK 21、Android API 37、Build Tools 36.0.0、NDK 28.2.13676358 和 CMake 3.22.1；Python 变体另配置宿主 Python 3.10，并预先构建 `jsonpath` 的通用 wheel。流程执行真正的 Release 构建及压缩，验证 APK 签名、包名、版本、ABI、Python 运行时及非 Debug 状态，再核对四个包的签名和版本一致。任意一个包失败都不会发布不完整的 Release。
+
+四个 APK 使用同一套发布签名。APK 同时保存在 Actions Artifacts（14 天）与 Release；Release 另附对应源码 ZIP、`LICENSE`、`NOTICE`、构建信息及 `SHA256SUMS`。
+
+首次配置或将仓库 Fork 到其他账号时，在 **Settings → Secrets and variables → Actions** 添加以下仓库 Secrets：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 发布 keystore 文件的 Base64 内容 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 签名密钥密码 |
+
+同一个应用应长期使用同一套签名密钥，并在仓库外备份密钥和密码，以便后续版本覆盖安装。缺少签名配置时工作流会明确失败；密钥仅在构建期间恢复到运行器临时目录，任务结束后清理，不会进入构建产物或 Release。
+
+标签只用于标识一次发布，不会修改 Gradle 中的 `versionName` 和 `versionCode`。发布新版前应在对应应用的 `build.gradle` 中更新这两个值。构建失败时不会发布 Release，修复后可重新运行；已有发布不会被覆盖。
+
 ### 构建产物与原生运行库
 
 | 客户端 | APK 输出位置 |

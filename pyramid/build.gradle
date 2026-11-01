@@ -3,8 +3,8 @@ plugins {
     id 'com.chaquo.python'
 }
 
-// Chaquopy 12 只支持 Python 3.8，可用 -PpythonExe=... 或 gradle.properties 覆盖
-def buildPythonExe = project.findProperty('pythonExe') ?: 'D:/Programs/Python/Python38/python.exe'
+// Chaquopy 17 使用 Python 3.10，兼容 ARM32 / ARM64；宿主解释器须匹配。
+def buildPythonExe = project.findProperty('pythonExe') ?: 'python3'
 
 android {
     compileSdk 37
@@ -13,6 +13,7 @@ android {
         minSdk 24
         targetSdk 28
         python {
+            version '3.10'
             buildPython(buildPythonExe)
             pip {
                 // jsonpath 只有源码包，Chaquopy 不能现编，用 build/pywheels 里的本地 wheel
