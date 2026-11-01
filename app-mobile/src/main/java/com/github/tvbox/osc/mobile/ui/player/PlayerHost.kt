@@ -1873,6 +1873,13 @@ internal fun textShadow(color: Long = 0x99000000, blur: Float = 10f): androidx.c
         blurRadius = blur,
     )
 
+/**
+ * 分辨率显示：原样给出「宽×高」像素（如 1920×1080）；未知时显示「未知」。
+ * 影院控件用它替代画质分级，让用户看到真实像素。
+ */
+internal fun resolutionLabel(videoSizeText: String): String =
+    videoSizeText.trim().ifBlank { "未知" }.replace('x', '×').replace('X', '×')
+
 /** "1920×1080" → "1080P"；不够 720P 返回 null */
 internal fun qualityBadge(videoSizeText: String): String? {
     if (videoSizeText.isBlank()) return null

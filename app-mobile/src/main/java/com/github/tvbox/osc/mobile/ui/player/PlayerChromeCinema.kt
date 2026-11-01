@@ -163,16 +163,31 @@ internal fun CinemaInlineChrome(
             } else {
                 Spacer(Modifier.width(10.dp))
             }
-            Text(
-                title,
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(shadow = TextShade),
-                modifier = Modifier.weight(1f).padding(start = 2.dp, end = 10.dp),
-            )
+            Column(
+                Modifier.weight(1f).padding(start = 2.dp, end = 10.dp),
+            ) {
+                Text(
+                    title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(shadow = TextShade),
+                )
+                val inlineSubline = resolutionLabel(session.videoSizeText)
+                if (inlineSubline.isNotEmpty()) {
+                    Text(
+                        inlineSubline,
+                        color = White72,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = Mono.merge(TextStyle(shadow = TextShade)),
+                        modifier = Modifier.padding(top = 1.dp),
+                    )
+                }
+            }
             GlassCapsule(height = 34.dp) {
                 Glyph(CinemaIcons.Cast, "投屏", box = 34.dp, icon = 18.dp) { onOpen(PlayerSheet.Cast) }
                 Glyph(CinemaIcons.Pip, "画中画", box = 34.dp, icon = 18.dp, onClick = onPip)
@@ -230,7 +245,7 @@ internal fun CinemaInlineChrome(
             onDismiss = { menu = false },
             entries = entries,
             maxHeight = maxHeight - 52.dp,
-            modifier = Modifier.padding(top = 44.dp, end = 8.dp),
+            modifier = Modifier.padding(top = 52.dp, end = 8.dp),
         )
     }
 }
@@ -356,7 +371,7 @@ internal fun CinemaFullscreenChrome(
                     }
                     val subline = listOfNotNull(
                         episodeName.ifBlank { null },
-                        qualityBadge(session.videoSizeText),
+                        resolutionLabel(session.videoSizeText),
                         if (hasTmdb) null else meta.ifBlank { null },
                     ).joinToString("  ·  ")
                     if (subline.isNotEmpty()) {
