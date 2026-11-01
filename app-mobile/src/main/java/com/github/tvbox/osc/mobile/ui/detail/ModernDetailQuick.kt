@@ -105,9 +105,9 @@ internal fun ModernQuickSearchTab(
                 selected == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     ModernEmpty(icon = ModernIcons.Search, title = "暂无搜索结果", message = "换个片名试试，结果会按站源分组")
                 }
-                else -> {
-                    val width = LocalConfiguration.current.screenWidthDp
-                    val columns = ((width - 32) / 112).coerceIn(3, 6)
+                else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // 列数按页签区实际宽度算（横屏分栏后比屏宽窄）
+                    val columns = ((maxWidth.value - 32) / 112).toInt().coerceIn(3, 10)
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 100.dp),

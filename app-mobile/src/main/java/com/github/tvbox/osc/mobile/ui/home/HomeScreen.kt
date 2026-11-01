@@ -62,6 +62,9 @@ import com.github.tvbox.osc.mobile.data.HomeUiState
 import com.github.tvbox.osc.mobile.data.ListDisplayStyle
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
+import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.component.StateHint
 import com.github.tvbox.osc.mobile.ui.theme.isModernUi
 import kotlin.math.abs
@@ -137,7 +140,9 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(wallpaperSurface(scheme.surface)),
+            .background(wallpaperSurface(scheme.surface))
+            // 横屏让出左侧导航栏与挖孔，背景仍铺满
+            .tabContentPadding(),
     ) {
         Box(
             Modifier
@@ -351,23 +356,13 @@ internal fun HomeItemList(
     val posterRatio = state.sourceStyle?.ratio?.takeIf { it > 0f } ?: POSTER_RATIO
     val oval = state.sourceStyle?.type.equals("oval", true)
     key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
+        // 所有样式都走网格（列表样式在宽屏上并排多列），滚动位置统一读网格
         val gridState = rememberLazyGridState()
-        val listState = rememberLazyListState()
-        val isGrid = effectiveStyle == ListDisplayStyle.Grid ||
-            effectiveStyle == ListDisplayStyle.LargeGrid ||
-            effectiveStyle == ListDisplayStyle.Banner
-        LaunchedEffect(isGrid) {
+        LaunchedEffect(gridState) {
             var last = -1
-            val flow = if (isGrid) {
-                snapshotFlow {
-                    gridState.firstVisibleItemIndex * 10000 + gridState.firstVisibleItemScrollOffset
-                }
-            } else {
-                snapshotFlow {
-                    listState.firstVisibleItemIndex * 10000 + listState.firstVisibleItemScrollOffset
-                }
-            }
-            flow.collect { now ->
+            snapshotFlow {
+                gridState.firstVisibleItemIndex * 10000 + gridState.firstVisibleItemScrollOffset
+            }.collect { now ->
                 val delta = if (last < 0) 0 else now - last
                 last = now
                 onScroll(now == 0, delta)
@@ -380,7 +375,6 @@ internal fun HomeItemList(
             oval = oval,
             onLoadMore = onLoadMore,
             gridState = gridState,
-            listState = listState,
             onItemTap = onItemTap,
             onItemLongPress = onItemLongPress,
         )
@@ -395,7 +389,6 @@ private fun ContentByStyle(
     oval: Boolean,
     onLoadMore: () -> Unit,
     gridState: LazyGridState,
-    listState: LazyListState,
     onItemTap: (VodItem) -> Unit,
     onItemLongPress: (VodItem) -> Unit,
 ) {
@@ -423,19 +416,19 @@ private fun ContentByStyle(
         )
 
         ListDisplayStyle.Banner -> BannerGrid(state, onLoadMore = onLoadMore, gridState = gridState, onItemTap = onItemTap, onItemLongPress = onItemLongPress)
-        ListDisplayStyle.List -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+        ListDisplayStyle.List -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item ->
             ListCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
-        ListDisplayStyle.List2 -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+        ListDisplayStyle.List2 -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item ->
             CompactCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
-        ListDisplayStyle.TextList -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+        ListDisplayStyle.TextList -> CardList(state, onLoadMore = onLoadMore, gridState = gridState, minCardWidth = 300.dp) { item ->
             TextListCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
-        ListDisplayStyle.Card -> CardList(state, onLoadMore = onLoadMore, listState = listState) { item ->
+        ListDisplayStyle.Card -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item ->
             LargeCard(
                 item,
                 modifier = Modifier.padding(bottom = 16.dp),
@@ -457,24 +450,25 @@ private fun PosterGrid(
     onItemTap: (VodItem) -> Unit,
     onItemLongPress: (VodItem) -> Unit,
 ) {
-    val screenWidth = LocalConfiguration.current.screenWidthDp
-    val columns = gridColumns(
-        screenWidthDp = screenWidth,
-        style = if (isLarge) ListDisplayStyle.LargeGrid else ListDisplayStyle.Grid,
-        isWide = ratio > 1.2f,
-    )
+    val modern = isModernUi()
     LoadMoreEffect(
         state = state,
         lastVisibleIndex = { gridState.lastVisibleIndex() },
         onLoadMore = onLoadMore,
     )
-    val modern = isModernUi()
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    // 按实际可用宽度算列数：横屏/平板自动加列，侧边导航让出的宽度不算
+    val columns = gridColumns(
+        screenWidthDp = listWidthDp(maxWidth, modern),
+        style = if (isLarge) ListDisplayStyle.LargeGrid else ListDisplayStyle.Grid,
+        isWide = ratio > 1.2f,
+    )
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         // 现代首页外层不加左右边距，边距放进列表里，滚动时内容贴边更通透
-        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = ListBottomPadding),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding)),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
@@ -494,6 +488,7 @@ private fun PosterGrid(
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
         }
     }
+    }
 }
 
 @Composable
@@ -504,19 +499,19 @@ private fun BannerGrid(
     onItemTap: (VodItem) -> Unit,
     onItemLongPress: (VodItem) -> Unit,
 ) {
-    val screenWidth = LocalConfiguration.current.screenWidthDp
-    val columns = gridColumns(screenWidth, ListDisplayStyle.Banner)
+    val modern = isModernUi()
     LoadMoreEffect(
         state = state,
         lastVisibleIndex = { gridState.lastVisibleIndex() },
         onLoadMore = onLoadMore,
     )
-    val modern = isModernUi()
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    val columns = gridColumns(listWidthDp(maxWidth, modern), ListDisplayStyle.Banner)
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = ListBottomPadding),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding)),
         horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 8.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 2.dp),
     ) {
@@ -527,34 +522,45 @@ private fun BannerGrid(
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
         }
     }
+    }
 }
 
 @Composable
 private fun CardList(
     state: HomeUiState,
     onLoadMore: () -> Unit,
-    listState: LazyListState,
+    gridState: LazyGridState,
+    /** 单列卡片在宽屏上的最小卡宽：放得下两张就并排，竖屏手机保持单列 */
+    minCardWidth: androidx.compose.ui.unit.Dp = 340.dp,
     itemContent: @Composable (VodItem) -> Unit,
 ) {
     LoadMoreEffect(
         state = state,
-        lastVisibleIndex = {
-            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        },
+        lastVisibleIndex = { gridState.lastVisibleIndex() },
         onLoadMore = onLoadMore,
     )
     val modern = isModernUi()
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = ListBottomPadding),
-    ) {
-        items(state.items, key = { uniqueKeyOf(state.items, it) }) { item -> itemContent(item) }
-        if (state.loadingMore) {
-            item { LoadingMoreRow() }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val inner = maxWidth - modernInset(modern) * 2
+        val columns = if (maxWidth < 600.dp) 1 else com.github.tvbox.osc.mobile.ui.adaptive.adaptiveColumns(inner, minCardWidth, 12.dp, max = 4)
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding)),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item -> itemContent(item) }
+            if (state.loadingMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
+            }
         }
     }
 }
+
+/** 网格列数用的「屏宽」：经典首页外层已有左右 16 边距，现代首页边距在列表里 */
+private fun listWidthDp(maxWidth: androidx.compose.ui.unit.Dp, modern: Boolean): Int =
+    (maxWidth.value + if (modern) 0f else 32f).toInt()
 
 private fun modernInset(modern: Boolean) = if (modern) ContentPadding else 0.dp
 
@@ -626,6 +632,8 @@ private fun gridColumns(
     }
     return when (style) {
         ListDisplayStyle.Grid -> when {
+            available >= 1200 -> 8
+            available >= 1000 -> 7
             available >= 800 -> 6
             available >= 600 -> 5
             available >= 480 -> 4
@@ -633,12 +641,15 @@ private fun gridColumns(
         }
 
         ListDisplayStyle.LargeGrid -> when {
+            available >= 1000 -> 6
+            available >= 800 -> 5
             available >= 600 -> 4
             available >= 400 -> 3
             else -> 2
         }
 
         ListDisplayStyle.Banner -> when {
+            screenWidthDp >= 1200 -> 5
             screenWidthDp >= 900 -> 4
             screenWidthDp >= 700 -> 3
             else -> 2

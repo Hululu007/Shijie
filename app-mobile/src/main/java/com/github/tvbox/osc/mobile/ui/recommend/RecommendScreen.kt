@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -134,11 +136,15 @@ fun RecommendScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                // 横屏让出左侧导航栏与挖孔，沉浸背景仍铺满
+                .tabContentPadding(),
         ) {
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 100.dp + bottomInset.calculateBottomPadding()),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    bottom = bottomNavClearance(100.dp + bottomInset.calculateBottomPadding()),
+                ),
             ) {
                 item(key = "banner") {
                     HeroBanner(
@@ -263,7 +269,9 @@ private fun HeroBanner(
     val bannerHeight = run {
         val config = LocalConfiguration.current
         val screenH = config.screenHeightDp.dp
-        (config.screenWidthDp.dp * 0.5625f).coerceIn(150.dp, screenH * 0.42f)
+        // 横屏屏高矮：轮播最多占屏高的 62%，下面的分区才露得出来
+        val maxFraction = if (config.screenWidthDp > config.screenHeightDp) 0.62f else 0.42f
+        (config.screenWidthDp.dp * 0.5625f).coerceIn(150.dp, screenH * maxFraction)
     }
 
     if (loading && items.isEmpty()) {
@@ -652,15 +660,20 @@ private fun HotSectionGrid(
     textColor: Color,
     subTextColor: Color,
 ) {
-    val visible = items.take(6)
-    val showSkeleton = loading && visible.isEmpty()
-    if (!showSkeleton && visible.isEmpty()) return
-
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.padding(horizontal = 16.dp)) {
-        val columns = if (maxWidth < 520.dp) 2 else 3
+        // 窄屏两列、中屏三列，横屏/平板按宽度加列（每列不小于 200dp），始终摆两行
+        val columns = when {
+            maxWidth < 520.dp -> 2
+            maxWidth < 800.dp -> 3
+            else -> com.github.tvbox.osc.mobile.ui.adaptive.adaptiveColumns(maxWidth, 200.dp, 12.dp, min = 4, max = 6)
+        }
+        val visible = items.take(columns * if (columns <= 3) 3 else 2)
+        val showSkeleton = loading && visible.isEmpty()
+        if (!showSkeleton && visible.isEmpty()) return@BoxWithConstraints
         val spacing = 12.dp
         val cardWidth = (maxWidth - spacing * (columns - 1)) / columns
-        val count = if (showSkeleton) 6 else visible.size
+        val skeletonCount = if (columns <= 3) 6 else columns * 2
+        val count = if (showSkeleton) skeletonCount else visible.size
         val rows = (count + columns - 1) / columns
         val gridHeight = (cardWidth * 9f / 16f + 78.dp) * rows + 20.dp * (rows - 1)
         LazyVerticalGrid(
@@ -673,7 +686,7 @@ private fun HotSectionGrid(
                 .height(gridHeight),
         ) {
             if (showSkeleton) {
-                items((0 until 6).toList()) { _ -> SectionSkeletonCard(cardWidth) }
+                items((0 until skeletonCount).toList()) { _ -> SectionSkeletonCard(cardWidth) }
             } else {
                 items(visible) { item ->
                     HotItemCard(item, compact = true, textColor = textColor, subTextColor = subTextColor, onTap = { onTapItem(item) })
@@ -760,7 +773,8 @@ private fun HotSectionPageScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .tabContentPadding(),
         ) {
             // AppBar：竖条 + 标题
             Row(
@@ -784,8 +798,12 @@ private fun HotSectionPageScreen(
                 Text(section.title, color = textColor, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
 
+            val moreColumns = with(com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()) {
+                // 竖屏手机保持三列，横屏/平板按宽度加列（海报卡约 130dp）
+                if (widthDp < 520) 3 else (widthDp / 130).coerceIn(4, 9)
+            }
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(moreColumns),
                 state = rememberLazyGridState(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -795,7 +813,7 @@ private fun HotSectionPageScreen(
                 items(items) { item ->
                     HotPosterCard(item, textColor = textColor, subTextColor = subTextColor, onTap = { onOpenItem(item) })
                 }
-                item(key = "footer", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(3) }) {
+                item(key = "footer", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

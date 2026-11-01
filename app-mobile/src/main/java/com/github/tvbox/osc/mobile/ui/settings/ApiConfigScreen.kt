@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
 import android.app.Activity
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -146,7 +147,8 @@ fun ApiConfigScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    // 横屏/平板：让开挖孔，整页限宽居中
+    Column(Modifier.fillMaxSize().adaptivePage()) {
         SettingsTopBar(title = "接口配置", onBack = onBack) {
             SettingsTopIcon(Icons.Rounded.Link, "添加自定义站源") { showCustomSourceDialog = true }
             SettingsTopIcon(Icons.Rounded.FolderOpen, "批量导入 py/js 站源", pickLocalScripts)
@@ -355,7 +357,7 @@ fun ApiConfigScreen(
         val scheme = MaterialTheme.colorScheme
         val sheetColor = if (scheme.background.luminance() < 0.5f) scheme.surface else Color.White
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val maxSheetHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.5f) - 64.dp
+        val maxSheetHeight = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.5f, 0.78f) - 64.dp
         ModalBottomSheet(
             onDismissRequest = { cacheSettings = null },
             sheetState = sheetState,

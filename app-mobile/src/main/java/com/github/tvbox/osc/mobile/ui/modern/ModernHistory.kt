@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +58,7 @@ fun ModernHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory:
     val width = LocalConfiguration.current.screenWidthDp
     val side = if (width > 720) ((width - 680) / 2).dp else ModernTokens.PagePadding
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().horizontalSafePadding()) {
         ModernNavBar("播放历史", onBack = onBack, collapsed = collapsed) {
             if (state.history.isNotEmpty()) {
                 Text("清空", color = palette.accent, fontSize = 16.sp, modifier = Modifier.modernClick { confirmClear = true }.padding(8.dp))

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +57,7 @@ fun VodLinkCategoryScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = scheme.background) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().horizontalSafePadding()) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -110,9 +111,11 @@ private fun LinkCategoryGrid(
             .distinctUntilChanged()
             .collect { last -> if (last >= 0 && last >= itemCount - 6) currentOnLoadMore() }
     }
+    // 竖屏三列，横屏/平板按宽度加列
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(com.github.tvbox.osc.mobile.ui.adaptive.posterColumns(maxWidth)),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 40.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -135,5 +138,6 @@ private fun LinkCategoryGrid(
                 }
             }
         }
+    }
     }
 }

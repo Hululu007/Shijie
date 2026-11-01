@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.search
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -148,7 +149,8 @@ fun SearchScreen(
     }
     val state by vm.state.collectAsState()
     val scheme = MaterialTheme.colorScheme
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 按窗口宽高比判横屏：平板横放、折叠屏展开后的横向窗口都算
+    val isLandscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     var showFilterSheet by remember { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
@@ -168,7 +170,7 @@ fun SearchScreen(
     }
 
     Box(Modifier.fillMaxSize().background(scheme.background)) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().horizontalSafePadding()) {
             SearchTopBar(
                 state = state,
                 isLandscape = isLandscape,
@@ -1315,7 +1317,14 @@ private fun ResultsContent(
             }
         }
         else -> LazyVerticalGrid(
-            columns = GridCells.Fixed(if (isLandscape) 3 else 2),
+            // 竖屏两列、横屏三列，平板/折叠屏展开后按宽度再加列
+            columns = GridCells.Fixed(
+                when {
+                    com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().widthDp >= 1000 -> if (isLandscape) 4 else 3
+                    isLandscape -> 3
+                    else -> 2
+                },
+            ),
             contentPadding = PaddingValues(start = SafeSpace, end = SafeSpace, top = 12.dp, bottom = 108.dp),
             horizontalArrangement = Arrangement.spacedBy(CardSpace),
             verticalArrangement = Arrangement.spacedBy(CardSpace),

@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -89,10 +91,13 @@ fun ArticleDetailPage(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        // 横屏/平板：让开挖孔，正文限宽居中，长文行宽保持可读
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
+                .horizontalSafePadding()
+                .readableWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
         ) {
             Text(

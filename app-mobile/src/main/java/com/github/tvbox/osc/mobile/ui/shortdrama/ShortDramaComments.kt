@@ -119,7 +119,7 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
-        Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * .72f).dp)) {
+        Column(Modifier.fillMaxWidth().height(com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(.72f))) {
             Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
                 Text(if (total > 0) "${dramaDetailCount(total)} 条评论" else "评论", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {

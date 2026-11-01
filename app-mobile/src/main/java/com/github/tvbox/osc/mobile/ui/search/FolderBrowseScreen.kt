@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.search
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,7 +54,7 @@ fun FolderBrowseScreen(
     onOpenItem: (VodItem) -> Unit,
 ) {
     if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().horizontalSafePadding()) {
             com.github.tvbox.osc.mobile.ui.modern.ModernNavBar(state.title, onBack = onBack)
             when {
                 state.loading -> com.github.tvbox.osc.mobile.ui.modern.HomeSkeleton(Modifier.fillMaxSize().padding(top = 8.dp), withCategories = false)
@@ -70,7 +71,7 @@ fun FolderBrowseScreen(
         return
     }
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().background(scheme.background)) {
+    Column(Modifier.fillMaxSize().background(scheme.background).horizontalSafePadding()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -129,9 +130,11 @@ private fun FolderGrid(
             .collect { last -> if (last >= 0 && last >= itemCount - 6) currentOnLoadMore() }
     }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+    // 竖屏三列，横屏/平板按宽度加列
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(com.github.tvbox.osc.mobile.ui.adaptive.posterColumns(maxWidth)),
         modifier = Modifier.fillMaxSize(),
         contentPadding = if (modern) {
             PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 40.dp)
@@ -158,5 +161,6 @@ private fun FolderGrid(
                 }
             }
         }
+    }
     }
 }

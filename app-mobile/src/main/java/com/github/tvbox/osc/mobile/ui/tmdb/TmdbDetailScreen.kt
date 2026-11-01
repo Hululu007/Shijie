@@ -71,6 +71,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -131,25 +133,30 @@ fun TmdbDetailScreen(
 
     val posterUrl = TmdbApi.getImageUrl(state.posterPath, "w780")
     val bgUrl = TmdbApi.getImageUrl(state.backdropPath ?: state.posterPath, "w1280")
-    val heroUrl = posterUrl.ifEmpty { bgUrl }
-    val backgroundImage = heroUrl.ifEmpty { bgUrl }
-
     // 接缝色：海报底部取色，未就绪时用色板兜底
     val isPortraitScreen = screenH >= screenW
-    val expandedHeight = if (style2) minOf(screenH * 0.58f, 640.dp)
-    else minOf(maxOf(screenH * 0.72f, screenW / (2f / 3f)), screenH * 0.88f)
+    // 横屏（平板/折叠屏横放、手机横放）英雄图换横版剧照，竖版海报横着铺会只剩一截脸
+    val heroUrl = if (isPortraitScreen) posterUrl.ifEmpty { bgUrl } else bgUrl.ifEmpty { posterUrl }
+    val heroAspect = if (isPortraitScreen || bgUrl.isEmpty()) 1.5f else 9f / 16f
+    val backgroundImage = heroUrl.ifEmpty { bgUrl }
+    val expandedHeight = when {
+        // 横屏：英雄图占屏高的 78%，标题和播放按钮在首屏内
+        !isPortraitScreen -> screenH * 0.78f
+        style2 -> minOf(screenH * 0.58f, 640.dp)
+        else -> minOf(maxOf(screenH * 0.72f, screenW / (2f / 3f)), screenH * 0.88f)
+    }
     LaunchedEffect(backgroundImage, expandedHeight) {
         if (backgroundImage.isNotEmpty()) {
             vm.artworkTint(backgroundImage, context)
             vm.artworkBottomColor(
                 backgroundImage,
-                heroVisibleFraction(screenW, expandedHeight),
+                heroVisibleFraction(screenW, expandedHeight, heroAspect),
                 context,
             )
         }
     }
     val fallback = tints[backgroundImage]?.firstOrNull()
-    val seamColor = bottomColors["$backgroundImage|${seamBucket(screenW, expandedHeight)}"]
+    val seamColor = bottomColors["$backgroundImage|${seamBucket(screenW, expandedHeight, heroAspect)}"]
         ?: fallbackSeam(fallback)
 
     if (state.loading) {
@@ -173,6 +180,30 @@ fun TmdbDetailScreen(
     val isPinned = scroll.value >= threshold
 
     Box(Modifier.fillMaxSize().background(seamColor)) {
+        // 横屏：横版剧照铺满的影片页（TmdbLandscapeLayout），竖屏保持样式一/二原样
+        if (!isPortraitScreen) {
+            TmdbLandscapeLayout(
+                state = state,
+                vm = vm,
+                isMovie = isMovie,
+                hasVod = vodRef != null,
+                canShowEpisodes = inlineCanShowEpisodes,
+                screenHeight = screenH,
+                onBack = onBack,
+                onPlay = onPlay,
+                onEditMatch = onOpenEditMatch,
+                onEpisodes = onInlineEpisodeClick,
+                onZhuiju = { zhuijuPanelOpen = true },
+                onDouban = { doubanPanelOpen = true },
+                onRefreshArtwork = {
+                    val msg = vm.refreshArtwork(false, false)
+                    Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
+                },
+                onOpenPerson = onOpenPerson,
+                onOpenSeason = onOpenSeason,
+                onOpenItem = onOpenItem,
+            )
+        } else {
         Column(
             Modifier
                 .fillMaxSize()
@@ -408,6 +439,7 @@ fun TmdbDetailScreen(
                 },
             )
         }
+        } // 竖屏版式
 
         // 追更面板（PeekPro TmdbZhuijuPanel：无遮罩悬浮磨砂玻璃，竖屏 50% 高）
         if (zhuijuPanelOpen) {
@@ -485,12 +517,16 @@ fun TmdbDetailScreen(
     }
 }
 
-private fun seamBucket(screenW: androidx.compose.ui.unit.Dp, expandedHeight: androidx.compose.ui.unit.Dp): Float =
-    heroVisibleFraction(screenW, expandedHeight).let { (it.coerceIn(0.15f, 1f) * 20).toInt() / 20f }
+private fun seamBucket(screenW: androidx.compose.ui.unit.Dp, expandedHeight: androidx.compose.ui.unit.Dp, aspect: Float): Float =
+    heroVisibleFraction(screenW, expandedHeight, aspect).let { (it.coerceIn(0.15f, 1f) * 20).toInt() / 20f }
 
 /** cover 裁切后，主图底部落在海报的哪一行 */
-private fun heroVisibleFraction(heroWidth: androidx.compose.ui.unit.Dp, heroHeight: androidx.compose.ui.unit.Dp): Float {
-    val posterAspect = 1.5f
+private fun heroVisibleFraction(
+    heroWidth: androidx.compose.ui.unit.Dp,
+    heroHeight: androidx.compose.ui.unit.Dp,
+    /** 图片高宽比：竖版海报 1.5，横版剧照 9/16 */
+    posterAspect: Float = 1.5f,
+): Float {
     val displayHeight = heroWidth * posterAspect
     if (displayHeight <= heroHeight) return 0.98f
     return (heroHeight / displayHeight).coerceIn(0.15f, 0.98f)
@@ -558,7 +594,7 @@ private fun TopBar(
     onEditMatch: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth().statusBarsPadding()) {
+    Box(Modifier.fillMaxWidth().statusBarsPadding().horizontalSafePadding()) {
         // 收起后的模糊标题栏
         AnimatedVisibility(visible = isPinned, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             Box(
@@ -933,7 +969,7 @@ private fun Style2EpisodesSection(state: TmdbDetailUiState, vm: TmdbDetailViewMo
 }
 
 @Composable
-private fun SeasonPickerDropdown(
+internal fun SeasonPickerDropdown(
     seasons: List<TmdbSeasonSummary>,
     current: Int,
     onDismiss: () -> Unit,

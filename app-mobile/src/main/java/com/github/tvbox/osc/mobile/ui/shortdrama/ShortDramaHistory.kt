@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -62,7 +64,7 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
     var clear by remember { mutableIntStateOf(-1) }
     val labels = listOf("浏览", "观看", "收藏")
     val palette = dramaPalette()
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().tabContentPadding()) {
         Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 labels.forEachIndexed { index, label ->
@@ -83,7 +85,8 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
                 DramaHistoryEmpty(page, palette)
             } else {
                 val grouped = remember(rows) { if (page == 2) linkedMapOf("" to rows) else rows.groupBy { dramaDateGroup(it.updatedAt) } }
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomInset + 16.dp)) {
+                // 宽屏时记录列表居中限宽，行不会拉得过长
+                LazyColumn(Modifier.fillMaxSize().readableWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomInset + 16.dp)) {
                     grouped.forEach { (label, group) ->
                         if (label.isNotEmpty()) item(key = "date_$label") {
                             Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.secondary,

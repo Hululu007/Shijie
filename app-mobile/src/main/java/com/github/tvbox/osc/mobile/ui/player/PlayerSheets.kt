@@ -95,11 +95,15 @@ private val ScaleOptions = listOf(
     VideoView.SCREEN_SCALE_CENTER_CROP,
 )
 
-/** 非全屏时面板不得越过播放器底边：详情页播放器高 = 屏宽 * 9/16 */
+/**
+ * 非全屏时面板不得越过播放器底边：竖屏详情页播放器高 = 屏宽 * 9/16；
+ * 横屏分栏时播放器只占左栏，面板改走右侧抽屉，不再按这个高度截断
+ */
 @Composable
-private fun playerMaxHeight(): Dp {
-    val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    return w * 9f / 16f
+private fun playerMaxHeight(): Dp? {
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    if (config.screenWidthDp > config.screenHeightDp) return null
+    return config.screenWidthDp.dp * 9f / 16f
 }
 
 @Composable

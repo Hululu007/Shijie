@@ -55,7 +55,7 @@ internal fun ModernSiteSheet(sites: List<SiteItem>, activeKey: String, onPick: (
         mutableStateOf(if (saved.isEmpty() || saved in tags) saved else "")
     }
     val shown = remember(sites, tag, keyword) { SiteFilter.apply(sites, tag, keyword) }
-    val listHeight = (LocalConfiguration.current.screenHeightDp * 0.58f).dp
+    val listHeight = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.58f, 0.62f)
 
     ModernSheet(
         onDismiss = onDismiss,

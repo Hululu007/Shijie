@@ -68,6 +68,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
@@ -194,7 +196,8 @@ fun SettingsPage(
     bottomBar: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.fillMaxSize()) {
+    // 横屏/平板：让开挖孔与侧边导航栏，表单限宽居中（720dp），不会拉成一整排长条
+    Column(modifier.fillMaxSize().horizontalSafePadding()) {
         SettingsTopBar(title = title, onBack = onBack, actions = actions)
         Column(
             Modifier
@@ -202,6 +205,7 @@ fun SettingsPage(
                 // 有底部按钮时键盘高度由底部栏让出来，内容区再垫一次会把滚动区挤成 0
                 .then(if (bottomBar == null) Modifier.navigationBarsPadding().imePadding() else Modifier)
                 .verticalScroll(rememberScrollState())
+                .readableWidth()
                 .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
         ) {
             if (intro != null) SettingsIntro(intro)
@@ -210,9 +214,9 @@ fun SettingsPage(
         if (bottomBar != null) {
             Box(
                 Modifier
-                    .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
+                    .readableWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) { bottomBar() }
         }
@@ -411,7 +415,8 @@ fun SettingsRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     // 值不能让标题没地方：窄屏按比例收，宽屏维持 180dp
-    val valueMaxWidth = (LocalConfiguration.current.screenWidthDp * 0.32f).dp.coerceIn(96.dp, 180.dp)
+    // 横屏时行宽受限于 720dp 阅读宽度，按行宽而不是屏宽算右侧值的宽度
+    val valueMaxWidth = (minOf(LocalConfiguration.current.screenWidthDp, 720) * 0.32f).dp.coerceIn(96.dp, 180.dp)
     Row(
         modifier
             .fillMaxWidth()
@@ -896,7 +901,8 @@ fun SettingsListPage(
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.fillMaxSize()) {
+    // 列表页内容自己滚动、自己决定宽度；这里只让开横屏两侧的挖孔和导航栏
+    Column(modifier.fillMaxSize().horizontalSafePadding()) {
         SettingsTopBar(title = title, onBack = onBack, actions = actions)
         content()
     }

@@ -43,7 +43,7 @@ internal fun ModernSourceFilterSheet(state: SearchUiState, vm: SearchViewModel, 
     }
     val filtered = if (query.isBlank()) sources else sources.filter { it.second.contains(query, ignoreCase = true) }
     val enabledCount = sources.count { it.third && it.first !in state.blockedSources }
-    val gridHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
+    val gridHeight = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.5f, 0.55f)
 
     ModernSheet(onDismiss = onDismiss, title = "指定搜索源", subtitle = "已启用 $enabledCount / ${sources.size}") {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

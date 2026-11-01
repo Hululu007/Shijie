@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.HomeUiState
@@ -129,9 +128,12 @@ internal fun ModernHomeBody(
 @Composable
 internal fun HomeSkeleton(modifier: Modifier, withCategories: Boolean) {
     val brush = rememberShimmerBrush()
-    val width = LocalConfiguration.current.screenWidthDp
-    val columns = ((width - 32) / 112).coerceIn(3, 6)
-    Column(modifier.padding(horizontal = ModernTokens.PagePadding)) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+    // 按实际可用宽度排骨架列数，横屏/平板不会只铺半屏
+    val columns = ((maxWidth.value - 32) / 112).toInt().coerceIn(3, 10)
+    // 横屏手机高度矮，少排一行
+    val rows = if (maxHeight < 420.dp) 2 else 3
+    Column(Modifier.padding(horizontal = ModernTokens.PagePadding)) {
         if (withCategories) {
             Row(
                 Modifier.height(48.dp),
@@ -144,7 +146,7 @@ internal fun HomeSkeleton(modifier: Modifier, withCategories: Boolean) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        repeat(3) {
+        repeat(rows) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(columns) {
                     Column(Modifier.weight(1f)) {
@@ -156,6 +158,7 @@ internal fun HomeSkeleton(modifier: Modifier, withCategories: Boolean) {
             }
             Spacer(Modifier.height(18.dp))
         }
+    }
     }
 }
 

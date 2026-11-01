@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.asSharedFlow
  * 不实现 MediaInfoProvider、不注册 AppManager，接口的弹幕匹配就拿不到
  * 上下文、永远返回空。
  */
-class MainActivity : ComponentActivity(), MediaInfoProvider {
+class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize.internal.CancelAdapt {
 
     companion object {
         private val _externalScriptUris = MutableSharedFlow<List<Uri>>(
@@ -40,7 +40,14 @@ class MainActivity : ComponentActivity(), MediaInfoProvider {
     /** Compose 的虚拟详情页承接 TV 独立 DetailActivity 的 finish 语义。 */
     internal var onSpiderFinish: (() -> Boolean)? = null
 
-    /** 主题字号倍率写进资源配置，弹窗/底部面板等独立窗口也能吃到 */
+    /**
+     * 主题字号倍率写进资源配置，弹窗/底部面板等独立窗口也能吃到。
+     *
+     * 密度：core 带进来的 AutoSize（TV 端屏幕适配用）会把「当前屏宽」硬换算成 360dp，横屏启动或
+     * 转屏后回到前台时整屏只剩 360dp 宽、控件放大好几倍。移动端实现
+     * [me.jessyan.autosize.internal.CancelAdapt] 退出 AutoSize，密度改由 Compose 根节点按短边计算
+     * （见 KoreplayTheme 的 adaptiveDensity），转屏、折叠屏展开都实时跟随。
+     */
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
         val factor = ThemeState.config.value.fontScale.factor

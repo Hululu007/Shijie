@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.doubanreview
 
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -118,7 +120,8 @@ fun DoubanReviewDetailScreen(
         Modifier
             .fillMaxSize()
             .background(scheme.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .horizontalSafePadding(),
     ) {
         // AppBar：返回 + 在豆瓣打开
         Row(
@@ -187,8 +190,9 @@ private fun ReviewBody(
 ) {
     val scheme = MaterialTheme.colorScheme
     val content = review.content.ifEmpty { review.abstract }
+    // 长文：横屏/平板限宽居中，行长保持可读
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().readableWidth(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 32.dp),
     ) {
         // 作者行

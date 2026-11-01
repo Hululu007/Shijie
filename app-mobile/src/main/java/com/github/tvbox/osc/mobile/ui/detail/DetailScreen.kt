@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
@@ -52,6 +54,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -197,7 +200,10 @@ fun DetailScreen(
     val wallpaperActive = wallpaper.isActive
     // TMDB 沉浸模式：有氛围背景时整页切玻璃深色风格（PeekPro hasWallpaper 分支）
     // 没开 TMDB 时，「壁纸背景 → 沉浸式详情」开关用详情页封面当氛围背景，版式不变
+    // 横屏用横版剧照铺满，竖屏用竖版海报（比例对得上，不会只剩中间一截）
+    val landscapeAmbient = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     val ambientUrls = when {
+        landscapeAmbient && state.tmdbAmbientLandscape.isNotEmpty() -> state.tmdbAmbientLandscape
         state.tmdbAmbient.isNotEmpty() -> state.tmdbAmbient
         com.github.tvbox.osc.mobile.ui.detail.DetailBackgroundPrefs.immersive ->
             listOfNotNull((state.effectiveInfo ?: state.info)?.pic?.takeIf { it.isNotBlank() })
@@ -317,7 +323,8 @@ fun DetailScreen(
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (!fullscreen) {
             controller.show(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            // 非全屏跟随设备方向：竖着拿是上下布局，横着拿（平板/折叠屏）是左右分栏
+            activity.releaseOrientation()
             forceOrientation = 0
             return@LaunchedEffect
         }
@@ -486,6 +493,19 @@ fun DetailScreen(
         return
     }
 
+    // 横屏（平板/折叠屏横放、手机横放未全屏）：左边播放器 + 正在播信息，右边页签内容
+    val layout = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
+    val split = layout.split
+    val startInset = com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset()
+    val endInset = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset()
+    val usableWidth = layout.widthDp.dp - startInset - endInset
+    // 播放器宽：最多占 58%，且 16:9 的高度放得进状态栏以下
+    val playerWidth = if (split) {
+        minOf(usableWidth * 0.58f, (layout.heightDp.dp - statusTop) * 16f / 9f).coerceAtLeast(240.dp)
+    } else {
+        0.dp
+    }
+
     Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
         // 沉浸背景（PeekPro _buildTmdbAmbientBackground）：TMDB 用剧照，开关模式用封面
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
@@ -493,10 +513,19 @@ fun DetailScreen(
             AmbientBackground(urls = ambientUrls)
         }
         if (!pip) {
-            Column(Modifier.fillMaxSize()) {
-                // 状态栏留白 + 播放器占位（16:9）
+            Row(Modifier.fillMaxSize().padding(start = startInset, end = endInset)) {
+            if (split) {
+                // 左栏：播放器占位 + 正在播（播放器本体叠在占位上，切全屏不重建画面）
+                Column(Modifier.width(playerWidth).fillMaxHeight()) {
+                    Spacer(Modifier.fillMaxWidth().height(statusTop))
+                    Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    LandscapeNowPlaying(state = state, immersive = immersive, modifier = Modifier.weight(1f))
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                // 状态栏留白 + 播放器占位（16:9）；分栏时播放器在左栏，这里只留状态栏
                 Spacer(Modifier.fillMaxWidth().height(statusTop))
-                Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                if (!split) Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                 if (modern) {
                     ModernDetailTabRow(
                         tabs = tabs,
@@ -660,6 +689,7 @@ fun DetailScreen(
             } // MaterialTheme
         }
         }
+        }
 
         PlayerHost(
             session = session,
@@ -712,18 +742,21 @@ fun DetailScreen(
                 state.tmdb?.let { onOpenTmdbPlot(it.tmdbId, it.isMovie, it.title) }
             },
             episodeMeta = state.episodeMeta,
-            sheetAnchorTop = if (
-                !fullscreen && !pip &&
-                context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-            ) {
+            sheetAnchorTop = if (!fullscreen && !pip && !split && layout.portrait) {
                 statusTop + LocalConfiguration.current.screenWidthDp.dp * 9f / 16f
             } else {
                 null
             },
-            modifier = if (fullscreen || pip) {
-                Modifier.fillMaxSize().zIndex(2f)
-            } else {
-                Modifier
+            modifier = when {
+                fullscreen || pip -> Modifier.fillMaxSize().zIndex(2f)
+                split -> Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = startInset)
+                    .offset(y = statusTop)
+                    .width(playerWidth)
+                    .aspectRatio(16f / 9f)
+                else -> Modifier
+                    .padding(start = startInset, end = endInset)
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .align(Alignment.TopCenter)
@@ -742,7 +775,8 @@ fun DetailScreen(
                 loading = state.detailLoading,
                 onDismiss = onToggleSummary,
                 onOpenLink = onOpenVodLink,
-                anchorTop = if (fullscreen) null else playerBottom,
+                // 分栏/横屏时播放器不在顶部整宽，简介面板按普通底部弹层显示
+                anchorTop = if (fullscreen || split || layout.landscape) null else playerBottom,
             )
         }
     }
@@ -835,12 +869,15 @@ private fun IntroTab(
     val pageState = rememberScrollState()
     val episodeState = rememberLazyGridState()
     val gate = remember(pageState) { DetailScrollGate(pageState) }
-    val inlineHeight = inlineEpisodeHeight()
+    val baseInlineHeight = inlineEpisodeHeight()
+    val landscapeWindow = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     val episodes = state.visibleEpisodes
     val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     BoxWithConstraints(Modifier.fillMaxSize().testTag("detailIntroViewport")) {
         val viewportHeightPx = constraints.maxHeight
+        // 横屏页签区很矮：选集视口不超过页签区高度，滚到限位后整块都在屏内
+        val inlineHeight = if (landscapeWindow) minOf(baseInlineHeight, maxHeight) else baseInlineHeight
         // 只把简介高度计入外层的可滚动范围。播放源、合集头和选集视口
         // 在同一个内容面板里移动，但选集的高度/末行补白不增加外层范围。
         Layout(
@@ -1085,8 +1122,11 @@ private fun ItemGridTab(
         }
         return
     }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // 窄屏三列，横屏/平板按页签区宽度加列
+    val columns = if (maxWidth < 480.dp) 3 else com.github.tvbox.osc.mobile.ui.adaptive.adaptiveColumns(maxWidth - 32.dp, 110.dp, 10.dp, min = 3, max = 8)
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1096,6 +1136,7 @@ private fun ItemGridTab(
             val item = items[index]
             PosterCard(item = item, onClick = { onOpenItem(item) }, onLongClick = {})
         }
+    }
     }
 }
 
@@ -1300,14 +1341,10 @@ private fun QuickSearchTab(
                             Text("暂无搜索结果", fontSize = 15.sp, color = scheme.onSurfaceVariant)
                         }
                     }
-                else -> {
-                    val density = androidx.compose.ui.platform.LocalDensity.current
-                    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-                    val columns = with(density) {
-                        val available = configuration.screenWidthDp.dp.toPx() - 24.dp.toPx()
-                        kotlin.math.ceil((available - 8.dp.toPx()) / (120.dp.toPx() + 8.dp.toPx()))
-                            .toInt().coerceAtLeast(2)
-                    }
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // 列数按页签区实际宽度算（横屏分栏后比屏宽窄）
+                    val columns = kotlin.math.ceil(((maxWidth - 24.dp - 8.dp) / (120.dp + 8.dp)).toDouble())
+                        .toInt().coerceAtLeast(2)
                     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                         columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(columns),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -1859,7 +1896,7 @@ private fun IntroDetailSheet(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(LocalConfiguration.current.screenHeightDp.dp * 0.7f)
+                    .height(com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.7f))
                     .testTag("detailIntroSheet"),
             ) {
                 if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink)
@@ -2272,6 +2309,45 @@ internal fun stripHtml(raw: String): String {
 }
 
 /** 播放器底部影片卡第二行：备注 / 导演 / 演员 */
+/** 横屏左栏播放器下面的正在播：片名、当前集、线路与演职员，内容多时自己滚动 */
+@Composable
+private fun LandscapeNowPlaying(state: DetailUiState, immersive: Boolean, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val info = state.effectiveInfo ?: state.info ?: return
+    val primary = if (immersive) Color.White else scheme.onSurface
+    val secondary = if (immersive) Color.White.copy(alpha = 0.72f) else scheme.onSurfaceVariant
+    Column(
+        modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
+    ) {
+        Text(
+            info.name,
+            color = primary,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val episode = state.currentEpisode?.name.orEmpty()
+        val line = listOfNotNull(
+            episode.takeIf { it.isNotBlank() }?.let { "正在播放 $it" },
+            state.currentSource?.flag?.takeIf { it.isNotBlank() },
+            info.year.takeIf { it > 0 }?.toString(),
+            info.area.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        if (line.isNotBlank()) {
+            Text(line, color = secondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        }
+        val meta = detailMeta(state)
+        if (meta.isNotBlank()) {
+            Text(meta, color = secondary, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
 private fun detailMeta(state: DetailUiState): String {
     val info = state.info ?: return ""
     return listOfNotNull(

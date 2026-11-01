@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
+import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -73,7 +74,8 @@ fun ShortDramaSourceAssignments(onBack: () -> Unit) {
     // 浅色普通页明确声明深色图标；深色主题、壁纸文字模式使用各自对应的图标亮度
     SystemBarIconClaim(lightIcons = if (wallpaper.isActive) wallpaper.useLightText else scheme.background.isDarkTone())
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    // 横屏/平板：让开挖孔，整页限宽居中
+    Column(Modifier.fillMaxSize().adaptivePage().imePadding()) {
         SettingsTopBar(title = "短剧源归类", onBack = onBack) {
             SettingsTopAction("重置手动", onClick = { ShortDramaRepository.clearManual() }, enabled = manualCount > 0)
         }

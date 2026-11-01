@@ -80,7 +80,8 @@ internal fun PlayerPanel(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 按窗口宽高比判横屏：平板横放、折叠屏展开后的横向窗口都走右侧抽屉
+    val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     val scheme = MaterialTheme.colorScheme
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val screenH = LocalConfiguration.current.screenHeightDp.dp
@@ -145,9 +146,10 @@ internal fun PlayerPanel(
                             .fillMaxWidth()
                             .height(screenH * (if (landscape) 0.62f else 0.7f))
                     } else {
+                        // 右侧抽屉：半屏宽，平板上不超过 480dp
                         Modifier
                             .fillMaxHeight()
-                            .width(LocalConfiguration.current.screenWidthDp.dp * 0.5f)
+                            .width(minOf(LocalConfiguration.current.screenWidthDp.dp * 0.5f, 480.dp))
                     },
                 )
                 .then(

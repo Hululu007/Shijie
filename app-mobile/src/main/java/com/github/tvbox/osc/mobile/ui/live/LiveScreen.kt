@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.live
 
+import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -220,7 +222,7 @@ fun LiveScreen(
             else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            act.releaseOrientation()
             portraitFull = false
         }
     }
@@ -229,7 +231,7 @@ fun LiveScreen(
             onFullscreenChanged(false)
             activity?.let {
                 WindowCompat.getInsetsController(it.window, it.window.decorView).show(WindowInsetsCompat.Type.systemBars())
-                it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                it.releaseOrientation()
             }
         }
     }
@@ -303,8 +305,21 @@ fun LiveScreen(
         SystemBarIconClaim(lightIcons = false)
     }
 
-    Box(Modifier.fillMaxSize()) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 横屏（非全屏）：左边播放器 + 正在播，右边频道/节目单；让出左侧导航栏与右侧安全区
+        val railInset = com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset.current
+        val endInset = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset()
+        val startInset = if (railInset > 0.dp) railInset else com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset()
+        val split = maxWidth > maxHeight && maxWidth >= 560.dp
+        val usableWidth = maxWidth - startInset - endInset
+        // 播放器宽度：最多占 60%，并保证下面还放得下一行「正在播」
+        val leftWidth = if (split) {
+            minOf(usableWidth * 0.6f, (maxHeight - statusTop - 64.dp) * 16f / 9f).coerceAtLeast(240.dp)
+        } else {
+            0.dp
+        }
         if (!immersive) {
+            val pagePadding = Modifier.padding(start = startInset, end = endInset)
             when {
                 !state.hasConfig -> EmptyState(
                     icon = Icons.Rounded.LiveTv,
@@ -312,9 +327,11 @@ fun LiveScreen(
                     subtitle = "支持 TVBox 直播配置、m3u / txt 订阅和本地文件",
                     action = "添加直播源",
                     onAction = onOpenConfig,
-                    modifier = Modifier.padding(top = statusTop),
+                    modifier = pagePadding.padding(top = statusTop),
                 )
-                !state.hasData && state.loading -> LoadingSkeleton(statusTop, state.configName, wallpaperActive)
+                !state.hasData && state.loading -> Box(pagePadding) {
+                    LoadingSkeleton(statusTop, state.configName, wallpaperActive)
+                }
                 !state.hasData && state.error.isNotEmpty() -> EmptyState(
                     icon = Icons.Rounded.CloudOff,
                     title = "直播源加载失败",
@@ -322,7 +339,7 @@ fun LiveScreen(
                     action = "重新加载",
                     onAction = { vm.load(force = true) },
                     secondary = "切换直播源" to { sheet = LiveSheet.Configs },
-                    modifier = Modifier.padding(top = statusTop),
+                    modifier = pagePadding.padding(top = statusTop),
                 )
                 else -> Column(Modifier.fillMaxSize()) {
                     Box(
@@ -331,26 +348,56 @@ fun LiveScreen(
                             .height(statusTop)
                             .then(if (wallpaperActive) Modifier else Modifier.background(Color.White)),
                     )
-                    // 播放器叠在这块占位上，全屏时同一个节点直接铺满，切换不重建画面
-                    Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                    ChannelStrip(
-                        state = state,
-                        player = player,
-                        onLines = { sheet = LiveSheet.Lines },
-                        onSettings = { sheet = LiveSheet.Settings },
-                        onPrograms = { page = 1 },
-                        onResumeLive = actions.resumeLive,
-                    )
-                    BrowserPanel(
-                        state = state,
-                        page = page,
-                        onPage = { page = it },
-                        actions = actions,
-                        onConfigs = { sheet = LiveSheet.Configs },
-                        onRefresh = { vm.load(force = true) },
-                        onManage = onOpenConfig,
-                        modifier = Modifier.weight(1f),
-                    )
+                    val strip: @Composable () -> Unit = {
+                        ChannelStrip(
+                            state = state,
+                            player = player,
+                            onLines = { sheet = LiveSheet.Lines },
+                            onSettings = { sheet = LiveSheet.Settings },
+                            onPrograms = { page = 1 },
+                            onResumeLive = actions.resumeLive,
+                        )
+                    }
+                    val browser: @Composable (Modifier) -> Unit = { modifier ->
+                        BrowserPanel(
+                            state = state,
+                            page = page,
+                            onPage = { page = it },
+                            actions = actions,
+                            onConfigs = { sheet = LiveSheet.Configs },
+                            onRefresh = { vm.load(force = true) },
+                            onManage = onOpenConfig,
+                            modifier = modifier,
+                        )
+                    }
+                    if (split) {
+                        Row(Modifier.fillMaxSize().then(pagePadding)) {
+                            Column(
+                                Modifier
+                                    .width(leftWidth)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.surfaceContainer),
+                            ) {
+                                // 播放器叠在这块占位上，全屏时同一个节点直接铺满，切换不重建画面
+                                Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                                strip()
+                            }
+                            Box(
+                                Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            )
+                            browser(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize().then(pagePadding)) {
+                            // 播放器叠在这块占位上，全屏时同一个节点直接铺满，切换不重建画面
+                            Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                            strip()
+                            browser(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }
@@ -361,11 +408,17 @@ fun LiveScreen(
                 fullscreen = immersive,
                 pip = pip,
                 actions = actions,
-                modifier = if (immersive) Modifier.fillMaxSize()
-                else Modifier
-                    .padding(top = statusTop)
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
+                modifier = when {
+                    immersive -> Modifier.fillMaxSize()
+                    split -> Modifier
+                        .padding(start = startInset, top = statusTop)
+                        .width(leftWidth)
+                        .aspectRatio(16f / 9f)
+                    else -> Modifier
+                        .padding(start = startInset, top = statusTop, end = endInset)
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                },
             )
         }
     }
@@ -585,7 +638,7 @@ private fun BrowserPanel(
                     onBrowseGroup = actions.browseGroup,
                     onSelectChannel = actions.selectChannel,
                     modifier = Modifier.fillMaxSize(),
-                    bottomPadding = NAV_CLEARANCE,
+                    bottomPadding = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(NAV_CLEARANCE),
                 )
             } else {
                 ProgramList(
@@ -596,7 +649,7 @@ private fun BrowserPanel(
                     onResumeLive = actions.resumeLive,
                     onSelectDay = actions.selectEpgDay,
                     modifier = Modifier.fillMaxSize(),
-                    bottomPadding = NAV_CLEARANCE,
+                    bottomPadding = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(NAV_CLEARANCE),
                 )
             }
         }
@@ -692,7 +745,15 @@ private fun LoadingSkeleton(statusTop: Dp, configName: String, wallpaperActive: 
                 .height(statusTop)
                 .then(if (wallpaperActive) Modifier else Modifier.background(Color.White)),
         )
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
+        // 横屏时 16:9 占位按屏高收窄，不顶出屏幕
+        val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
+        Box(
+            Modifier
+                .then(if (landscape) Modifier.fillMaxWidth(0.6f) else Modifier.fillMaxWidth())
+                .aspectRatio(16f / 9f)
+                .background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.size(26.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.4.dp)
                 Spacer(Modifier.height(10.dp))
@@ -742,7 +803,7 @@ private fun LiveBottomSheet(
     settings: @Composable () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
+    val maxHeight = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.72f)
     BaseThemeOverlay {
         val scheme = MaterialTheme.colorScheme
         ModalBottomSheet(

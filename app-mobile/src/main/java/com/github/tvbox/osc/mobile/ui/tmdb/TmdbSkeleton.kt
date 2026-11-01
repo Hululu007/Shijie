@@ -223,7 +223,9 @@ fun TmdbDetailSkeleton(
 ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (!style2) {
-            val heroHeight = minOf(maxOf(screenHeight * 0.72f, screenWidth * 1.5f), screenHeight * 0.88f)
+            // 与详情页英雄图同高：横屏占屏高 78%
+            val heroHeight = if (screenWidth > screenHeight) screenHeight * 0.78f
+            else minOf(maxOf(screenHeight * 0.72f, screenWidth * 1.5f), screenHeight * 0.88f)
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(heroHeight)) {
                     // 主视觉位：整块扫光占位（PeekPro _heroBlock：base 5% / highlight 13%）

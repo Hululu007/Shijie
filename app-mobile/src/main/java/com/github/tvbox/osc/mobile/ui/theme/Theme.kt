@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -141,7 +142,7 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
 
     // 字号：资源配置里已带 Activity 创建时的倍率（MainActivity.attachBaseContext），
     // 这里只补上之后的改动，主窗口即时生效
-    val density = LocalDensity.current
+    val density = adaptiveDensity(LocalDensity.current)
     val fontRatio = config.fontScale.factor / ThemeState.appliedFontFactor
     val themedDensity = remember(density, fontRatio) {
         if (fontRatio == 1f) density else Density(density.density, density.fontScale * fontRatio)
@@ -154,9 +155,53 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
             LocalThemeConfig provides config,
             LocalAccentTones provides tones,
             LocalDensity provides themedDensity,
+            LocalConfiguration provides adaptiveConfiguration(),
             LocalHapticFeedback provides haptics,
             content = content,
         )
+    }
+}
+
+/**
+ * 手机（短边 < 600dp）按短边 360dp 定密度：竖屏和原来 AutoSize 的观感一致，横屏宽度按比例放大到六百多 dp，
+ * 不会再出现「横屏也只有 360dp 宽、控件放大三倍」。平板/折叠屏展开用系统原生密度。
+ * 短边不随转屏变化，转屏前后控件大小一致。
+ */
+@Composable
+private fun adaptiveDensity(base: Density): Density {
+    val config = LocalConfiguration.current
+    val scale = phoneScale(config)
+    return remember(base, scale) {
+        if (scale == 1f) base else Density(base.density * scale, base.fontScale)
+    }
+}
+
+/** 系统短边 dp 换算到 360dp 的缩放比；大屏为 1 */
+private fun phoneScale(config: android.content.res.Configuration): Float {
+    val shortDp = config.smallestScreenWidthDp
+    if (shortDp <= 0 || shortDp >= 600) return 1f
+    return shortDp / 360f
+}
+
+/**
+ * 页面里大量直接读 LocalConfiguration.screenWidthDp/screenHeightDp 排版：密度换算后这里同步换算，
+ * 读到的就是与 Compose dp 一致的窗口尺寸。
+ */
+@Composable
+private fun adaptiveConfiguration(): android.content.res.Configuration {
+    val config = LocalConfiguration.current
+    val scale = phoneScale(config)
+    return remember(config, scale) {
+        if (scale == 1f) {
+            config
+        } else {
+            android.content.res.Configuration(config).apply {
+                screenWidthDp = (config.screenWidthDp / scale).toInt()
+                screenHeightDp = (config.screenHeightDp / scale).toInt()
+                smallestScreenWidthDp = 360
+                densityDpi = (config.densityDpi * scale).toInt()
+            }
+        }
     }
 }
 

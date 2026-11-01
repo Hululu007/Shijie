@@ -88,10 +88,11 @@ fun SitePickerDialog(
         Surface(
             color = scheme.surface,
             shape = RoundedCornerShape(16.dp),
+            // 横屏：高度按屏高收（手机横放 500dp 放不下），宽度放到 560dp 排三列
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .widthIn(max = 360.dp)
-                .height(500.dp),
+                .widthIn(max = if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape) 560.dp else 360.dp)
+                .height(minOf(500.dp, com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.8f, 0.86f))),
         ) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,7 +259,7 @@ private fun SiteGrid(sites: List<SiteItem>, activeKey: String, onPick: (String) 
     }
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape) 3 else 2),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(0.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

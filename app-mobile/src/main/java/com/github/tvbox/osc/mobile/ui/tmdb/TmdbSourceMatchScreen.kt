@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,7 +75,8 @@ fun TmdbSourceMatchScreen(onBack: () -> Unit) {
     }
     val enabledCount = remember(allSources, revision) { TmdbStore.sourceMatchEnabledCount(allSources.map { it.key }) }
 
-    Column(Modifier.fillMaxSize()) {
+    // 横屏/平板：让开挖孔，整页限宽居中
+    Column(Modifier.fillMaxSize().adaptivePage()) {
         // 顶栏 + 批量菜单
         SettingsTopBar(title = "站源 TMDB 匹配", onBack = onBack) {
             var menuOpen by remember { mutableStateOf(false) }

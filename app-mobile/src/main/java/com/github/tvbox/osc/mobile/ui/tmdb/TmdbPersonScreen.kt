@@ -47,11 +47,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -134,8 +140,11 @@ fun TmdbPersonScreen(
     val context = LocalContext.current
     val scroll = rememberScrollState()
 
-    val expandedHeight = screenH * 0.6f
-    val threshold = with(LocalDensity.current) { (screenH * 0.6f - 56.dp - 32.dp).toPx() }
+    // 横屏屏高矮：头图占屏高 78%，竖版人物照放左侧原比例显示
+    val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
+    val heroFraction = if (landscape) 0.78f else 0.6f
+    val expandedHeight = screenH * heroFraction
+    val threshold = with(LocalDensity.current) { (screenH * heroFraction - 56.dp - 32.dp).toPx() }
     val isPinned = scroll.value >= threshold
 
     var creditType by remember { mutableStateOf("cast") }   // cast | crew
@@ -182,7 +191,27 @@ fun TmdbPersonScreen(
             // ---------- 头图 ----------
             Box(Modifier.fillMaxWidth().height(expandedHeight)) {
                 val profileUrl = TmdbApi.getImageUrl(person.profilePath, "h632")
-                if (profileUrl.isNotEmpty()) {
+                if (profileUrl.isNotEmpty() && landscape) {
+                    // 横屏：模糊放大的同图铺底，人物照按 2:3 放在左侧（标题在照片右边）
+                    AsyncImage(
+                        model = rememberPicModel(profileUrl),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().blur(28.dp).graphicsLayer { alpha = 0.55f },
+                    )
+                    AsyncImage(
+                        model = rememberPicModel(profileUrl),
+                        contentDescription = person.name,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier
+                            .horizontalSafePadding()
+                            .padding(start = 20.dp, top = 56.dp, bottom = 20.dp)
+                            .fillMaxHeight()
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(14.dp)),
+                    )
+                } else if (profileUrl.isNotEmpty()) {
                     AsyncImage(
                         model = rememberPicModel(profileUrl),
                         contentDescription = person.name,
@@ -209,6 +238,9 @@ fun TmdbPersonScreen(
                 Column(
                     Modifier
                         .align(Alignment.BottomStart)
+                        .horizontalSafePadding()
+                        // 横屏时名字排在左侧人物照的右边
+                        .padding(start = if (landscape && profileUrl.isNotEmpty()) 20.dp + (expandedHeight - 76.dp) * 2f / 3f else 0.dp)
                         .padding(horizontal = 20.dp, vertical = 20.dp),
                 ) {
                     Text(
@@ -228,7 +260,12 @@ fun TmdbPersonScreen(
             }
 
             // ---------- 内容 ----------
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(
+                Modifier
+                    .horizontalSafePadding()
+                    .then(if (landscape) Modifier.readableWidth(960.dp) else Modifier.fillMaxWidth())
+                    .padding(horizontal = 20.dp),
+            ) {
                 Spacer(Modifier.height(20.dp))
                 InfoRow("领域", person.knownForDepartment)
                 if ((person.gender ?: 0) > 0) InfoRow("性别", person.genderText)

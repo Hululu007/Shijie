@@ -43,7 +43,8 @@ internal fun AboutDialog(version: String, onDismiss: () -> Unit) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 460.dp)
+                        // 横屏屏高矮，弹窗正文按屏高收，按钮不被顶出
+                        .heightIn(max = minOf(460.dp, com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.62f, 0.5f)))
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {

@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,8 +124,11 @@ fun TmdbSeasonScreen(
     val scroll = rememberScrollState()
     var expandedIndex by remember { mutableStateOf(-1) }
 
-    val expandedHeight = screenH * 0.65f
-    val threshold = with(LocalDensity.current) { (screenH * 0.6f - 56.dp - 32.dp).toPx() }
+    // 横屏屏高矮：头图占屏高 72%，下面的集列表露得出来
+    val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
+    val expandedHeight = screenH * if (landscape) 0.72f else 0.65f
+    // 收起阈值与原逻辑一致：头图比阈值高出 5% 屏高
+    val threshold = with(LocalDensity.current) { (expandedHeight - screenH * 0.05f - 56.dp - 32.dp).toPx() }
     val isPinned = scroll.value >= threshold
 
     if (state.loading) {
@@ -205,7 +210,12 @@ fun TmdbSeasonScreen(
                 }
             }
 
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(
+                Modifier
+                    .horizontalSafePadding()
+                    .then(if (landscape) Modifier.readableWidth(960.dp) else Modifier.fillMaxWidth())
+                    .padding(horizontal = 20.dp),
+            ) {
                 Spacer(Modifier.height(20.dp))
                 season.overview?.takeIf { it.isNotEmpty() }?.let {
                     Text(

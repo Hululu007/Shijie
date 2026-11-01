@@ -69,6 +69,8 @@ data class TmdbDetailUiState(
     val featuredSeasonLoading: Boolean = false,
     // 当前展示的图片（进入页面随机一次；内联模式取首图并轮播）
     val backdropPath: String? = null,
+    /** 横屏英雄图：评分最高的无字剧照 */
+    val landscapeBackdropPath: String? = null,
     val posterPath: String? = null,
     val logoPath: String? = null,
 ) {
@@ -122,6 +124,13 @@ class TmdbDetailViewModel : ViewModel() {
     private var landscapePaths: List<String> = emptyList()
     private var portraitPaths: List<String> = emptyList()
     var hasRefreshableArtwork: Boolean = false
+        private set
+
+    /**
+     * 横屏英雄图用的「无字」剧照：TMDB 里 iso_639_1 为空的 backdrop 不带片名字样，
+     * 叠上我们自己的字标不会和图里的标题撞在一起；按评分排序，没有无字图再退回全部 backdrop。
+     */
+    var cleanBackdrops: List<String> = emptyList()
         private set
 
     fun start(tmdbId: Int, isMovie: Boolean, vodRef: TmdbVodRef?) {
@@ -200,12 +209,19 @@ class TmdbDetailViewModel : ViewModel() {
     private fun initializeImages() {
         val s = _state.value
         landscapePaths = localizedPaths(s.images?.backdrops.orEmpty(), if (isMovie) s.movie?.backdropPath else s.tv?.backdropPath)
+        cleanBackdrops = s.images?.backdrops.orEmpty()
+            .filter { it.iso639_1.isNullOrBlank() && !it.filePath.isNullOrEmpty() }
+            .sortedByDescending { (it.voteAverage ?: 0.0) * 100 + (it.width ?: 0) / 1000.0 }
+            .mapNotNull { it.filePath }
+            .distinct()
+            .ifEmpty { landscapePaths }
         portraitPaths = localizedPaths(s.images?.posters.orEmpty(), if (isMovie) s.movie?.posterPath else s.tv?.posterPath)
         hasRefreshableArtwork = landscapePaths.size > 1 || portraitPaths.size > 1
         val inlineMode = TmdbStore.inlinePlaybackActive
         _state.update {
             it.copy(
                 backdropPath = if (inlineMode) landscapePaths.firstOrNull() else landscapePaths.randomOrNull(random),
+                landscapeBackdropPath = cleanBackdrops.firstOrNull(),
                 posterPath = if (inlineMode) portraitPaths.firstOrNull() else portraitPaths.randomOrNull(random),
                 logoPath = pickLogoPath(),
             )
@@ -236,7 +252,12 @@ class TmdbDetailViewModel : ViewModel() {
             _state.update { it.copy(posterPath = portraitPaths[next]) }
             changed = true
         }
-        if (landscapePaths.size > 1) {
+        if (!portraitScreen && cleanBackdrops.size > 1) {
+            // 横屏只在无字剧照里轮换
+            val next = (cleanBackdrops.indexOf(_state.value.landscapeBackdropPath) + 1).mod(cleanBackdrops.size)
+            _state.update { it.copy(landscapeBackdropPath = cleanBackdrops[next]) }
+            changed = true
+        } else if (landscapePaths.size > 1) {
             val next = (landscapePaths.indexOf(_state.value.backdropPath) + 1).mod(landscapePaths.size)
             _state.update { it.copy(backdropPath = landscapePaths[next]) }
             changed = true

@@ -233,7 +233,7 @@ private fun LocalFileBrowser(title: String, onDismiss: () -> Unit, onPick: (File
     }
     val atRoot = dir.absolutePath.trimEnd('/') == root.absolutePath.trimEnd('/')
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
+    val maxHeight = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.8f)
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
     BaseThemeOverlay {

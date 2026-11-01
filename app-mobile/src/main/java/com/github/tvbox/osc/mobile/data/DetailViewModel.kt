@@ -112,14 +112,14 @@ class DetailViewModel : ViewModel() {
     private val tmdbCastCache = HashMap<String, List<DetailTmdbCast>>()
 
     /** 沉浸背景缓存：movie:id / tv:id -> 剧照 url 列表 */
-    private val tmdbAmbientCache = HashMap<String, List<String>>()
+    private val tmdbAmbientCache = HashMap<String, Pair<List<String>, List<String>>>()
     private val linkedDetailCache = HashMap<String, DetailInfo>()
 
     /** 拉详情页沉浸背景（PeekPro _buildTmdbAmbientBackground：backdrops w1280，取 8 张轮换） */
     private fun loadTmdbAmbient(info: DetailTmdbInfo) {
         val key = "${if (info.isMovie) "movie" else "tv"}:${info.tmdbId}"
-        tmdbAmbientCache[key]?.let { cached ->
-            _state.update { it.copy(tmdbAmbient = cached) }
+        tmdbAmbientCache[key]?.let { (portrait, landscape) ->
+            _state.update { it.copy(tmdbAmbient = portrait, tmdbAmbientLandscape = landscape) }
             return
         }
         viewModelScope.launch {
@@ -148,9 +148,17 @@ class DetailViewModel : ViewModel() {
                 }
                 val urls = paths.map { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w1280") }
                     .filter { it.isNotEmpty() }
-                tmdbAmbientCache[key] = urls
+                // 横屏：横版剧照铺满（backdrops 前 6 张），没有横图再用竖版海报兜底
+                val landscape = images.backdrops.asSequence()
+                    .mapNotNull { it.filePath?.takeIf { p -> p.isNotEmpty() } }
+                    .distinct().take(6)
+                    .map { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w1280") }
+                    .filter { it.isNotEmpty() }
+                    .toList()
+                    .ifEmpty { urls }
+                tmdbAmbientCache[key] = urls to landscape
                 if (_state.value.tmdb?.tmdbId == info.tmdbId) {
-                    _state.update { it.copy(tmdbAmbient = urls) }
+                    _state.update { it.copy(tmdbAmbient = urls, tmdbAmbientLandscape = landscape) }
                 }
             } catch (_: Exception) {
                 // 背景拉不到就保持普通底色

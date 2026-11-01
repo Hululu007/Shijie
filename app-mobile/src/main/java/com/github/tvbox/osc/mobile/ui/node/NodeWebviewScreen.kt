@@ -621,7 +621,7 @@ fun NodeWebviewScreen(
         Modifier
             .fillMaxSize()
             .background(chromeBg)
-            .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding().navigationBarsPadding()),
+            .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding().navigationBarsPadding().displayCutoutPadding()),
     ) {
         if (!fullscreen) {
             Surface(color = chromeBg, tonalElevation = 0.dp) {

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.library
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,7 +91,7 @@ fun FavoriteScreen(
     var deleteTarget by remember { mutableStateOf<FavoriteItem?>(null) }
     LaunchedEffect(Unit) { vm.loadFavorites() }
 
-    Column(Modifier.fillMaxSize().background(scheme.background)) {
+    Column(Modifier.fillMaxSize().background(scheme.background).horizontalSafePadding()) {
         LibraryTopBar(
             title = "我的收藏",
             showClear = state.favorites.isNotEmpty(),
@@ -164,7 +165,7 @@ fun HistoryScreen(
     var deleteTarget by remember { mutableStateOf<HistoryItem?>(null) }
     LaunchedEffect(Unit) { vm.loadHistory() }
 
-    Column(Modifier.fillMaxSize().background(scheme.background)) {
+    Column(Modifier.fillMaxSize().background(scheme.background).horizontalSafePadding()) {
         LibraryTopBar(
             title = "播放历史",
             showClear = state.history.isNotEmpty(),
@@ -265,10 +266,11 @@ private fun LibraryEmptyState(icon: androidx.compose.ui.graphics.vector.ImageVec
 /** PeekPro MediaGridDelegate：ceil((可用宽-间距)/(最大宽+间距)) 列，图 0.75 + 50dp 文字区 */
 @Composable
 private fun RecordGrid(bottomPadding: androidx.compose.ui.unit.Dp, count: Int, item: @Composable (Int) -> Unit) {
+    // 列数按网格实际宽度算（横屏让开挖孔后比屏宽窄）
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
     val columns = with(density) {
-        val available = configuration.screenWidthDp.dp.toPx() - SafeSpace.toPx() * 2
+        val available = maxWidth.toPx() - SafeSpace.toPx() * 2
         kotlin.math.ceil((available - CardSpace.toPx()) / (CardMaxExtent.dp.toPx() + CardSpace.toPx())).toInt().coerceAtLeast(1)
     }
     LazyVerticalGrid(
@@ -279,6 +281,7 @@ private fun RecordGrid(bottomPadding: androidx.compose.ui.unit.Dp, count: Int, i
         modifier = Modifier.fillMaxSize(),
     ) {
         items(count) { index -> item(index) }
+    }
     }
 }
 

@@ -79,7 +79,9 @@ fun FilterBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     var sheetGroup by remember { mutableStateOf<FilterGroup?>(null) }
-    val visibleRows = groups.size.coerceAtMost(MAX_VISIBLE_ROWS)
+    // 横屏手机屏高只有三百多 dp：筛选最多露两行，其余进「更多」，列表才放得下
+    val maxRows = if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().let { it.landscape && it.heightDp < 720 }) 2 else MAX_VISIBLE_ROWS
+    val visibleRows = groups.size.coerceAtMost(maxRows)
 
     Column(modifier.fillMaxWidth().background(wallpaperSurface(scheme.surface))) {
         LazyColumn(Modifier.height((44 * visibleRows).dp)) {
@@ -160,7 +162,7 @@ fun FilterBar(
                 }
             }
         }
-        if (groups.size > MAX_VISIBLE_ROWS) {
+        if (groups.size > maxRows) {
             Text(
                 text = "↕ 上下滑动查看更多筛选",
                 fontSize = 10.sp,

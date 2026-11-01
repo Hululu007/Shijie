@@ -2,7 +2,11 @@ package com.github.tvbox.osc.mobile.ui.settings
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -95,12 +99,24 @@ fun SettingsScreen(
         ServiceConfig.doubanReviewAvailable,
     ).count { it }
 
+    val layout = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
+    // 宽屏（横屏/平板/折叠屏展开）分组排成左右两栏，竖屏保持单列
+    val twoColumns = layout.widthDp >= 720
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .tabContentPadding()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 132.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            .padding(
+                start = 16.dp,
+                top = 8.dp,
+                end = 16.dp,
+                bottom = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(
+                    132.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
+            )
+            .then(if (twoColumns) Modifier else Modifier.readableWidth()),
     ) {
         Text(
             "设置",
@@ -110,62 +126,75 @@ fun SettingsScreen(
             modifier = Modifier.padding(start = 4.dp, top = 12.dp),
         )
 
-        SettingsGroup("内容源") {
-            SettingsRow(icon = Icons.Rounded.Link, iconColor = SettingsTint.Blue, title = "接口配置", onClick = onEditApi)
-            SettingsRow(icon = Icons.Rounded.LiveTv, iconColor = SettingsTint.Red, title = "直播配置", onClick = onLiveConfig)
-            SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "短剧源归类", onClick = onShortDramaSources)
-            SettingsRow(icon = Icons.Rounded.Movie, iconColor = SettingsTint.Teal, title = "TMDB 配置",
-                value = if (tmdbConfigured) "已配置" else "未配置",
-                onClick = onTmdbConfig,
-                divider = false,
-            )
+        val contentGroups: @Composable () -> Unit = {
+            SettingsGroup("内容源") {
+                SettingsRow(icon = Icons.Rounded.Link, iconColor = SettingsTint.Blue, title = "接口配置", onClick = onEditApi)
+                SettingsRow(icon = Icons.Rounded.LiveTv, iconColor = SettingsTint.Red, title = "直播配置", onClick = onLiveConfig)
+                SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "短剧源归类", onClick = onShortDramaSources)
+                SettingsRow(icon = Icons.Rounded.Movie, iconColor = SettingsTint.Teal, title = "TMDB 配置",
+                    value = if (tmdbConfigured) "已配置" else "未配置",
+                    onClick = onTmdbConfig,
+                    divider = false,
+                )
+            }
+
+            SettingsGroup("播放") {
+                SettingsRow(icon = Icons.Rounded.SmartDisplay, iconColor = SettingsTint.Green, title = "播放设置", value = playbackSubtitle(), onClick = onPlaybackSetting)
+                SettingsRow(icon = Icons.Rounded.Subtitles, iconColor = SettingsTint.Pink, title = "弹幕外观",
+                    value = remember(danmakuStyleVersion) { com.github.tvbox.osc.mobile.ui.danmaku.danmakuStyleSubtitle() },
+                    onClick = onDanmakuStyleSetting,
+                    divider = false,
+                )
+            }
+        }
+        val otherGroups: @Composable () -> Unit = {
+            SettingsGroup("个性化") {
+                SettingsRow(icon = Icons.Rounded.Palette, iconColor = SettingsTint.Purple, title = "主题与外观", value = themeSubtitle(themeConfig), onClick = onThemeSetting)
+                SettingsRow(icon = Icons.Rounded.Wallpaper, iconColor = SettingsTint.Indigo, title = "壁纸背景", value = wallpaperSubtitle(wallpaperState), onClick = onWallpaperSetting)
+                SettingsRow(icon = Icons.Rounded.Recommend, iconColor = SettingsTint.Amber, title = "追剧推荐",
+                    value = if (RecommendStore.enabled) "已启用" else "未启用",
+                    onClick = onRecommendSetting,
+                    divider = false,
+                )
+            }
+
+            SettingsGroup("服务与存储") {
+                SettingsRow(icon = Icons.Rounded.Tune, iconColor = SettingsTint.Slate, title = "高级配置",
+                    value = if (advancedCount == 0) "未配置" else "已配置 $advancedCount 项",
+                    onClick = onAdvancedConfig,
+                )
+                SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Gray, title = "清除缓存",
+                    value = cacheSize ?: "计算中…",
+                    onClick = {
+                        val size = cacheSize
+                        if (size == null || size == "0B") {
+                            Toast.makeText(context, "缓存已清空", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showClearCache = true
+                        }
+                    },
+                    divider = false,
+                )
+            }
+
+            SettingsGroup("其他") {
+                SettingsRow(icon = Icons.Rounded.Gavel, iconColor = SettingsTint.Brown, title = "免责声明", onClick = { showDisclaimer = true })
+                SettingsRow(icon = Icons.Rounded.Info, iconColor = SettingsTint.Blue, title = "关于 Koreplay",
+                    value = "v${versionName(context)}",
+                    onClick = onAbout,
+                    divider = false,
+                )
+            }
         }
 
-        SettingsGroup("播放") {
-            SettingsRow(icon = Icons.Rounded.SmartDisplay, iconColor = SettingsTint.Green, title = "播放设置", value = playbackSubtitle(), onClick = onPlaybackSetting)
-            SettingsRow(icon = Icons.Rounded.Subtitles, iconColor = SettingsTint.Pink, title = "弹幕外观",
-                value = remember(danmakuStyleVersion) { com.github.tvbox.osc.mobile.ui.danmaku.danmakuStyleSubtitle() },
-                onClick = onDanmakuStyleSetting,
-                divider = false,
-            )
-        }
-
-        SettingsGroup("个性化") {
-            SettingsRow(icon = Icons.Rounded.Palette, iconColor = SettingsTint.Purple, title = "主题与外观", value = themeSubtitle(themeConfig), onClick = onThemeSetting)
-            SettingsRow(icon = Icons.Rounded.Wallpaper, iconColor = SettingsTint.Indigo, title = "壁纸背景", value = wallpaperSubtitle(wallpaperState), onClick = onWallpaperSetting)
-            SettingsRow(icon = Icons.Rounded.Recommend, iconColor = SettingsTint.Amber, title = "追剧推荐",
-                value = if (RecommendStore.enabled) "已启用" else "未启用",
-                onClick = onRecommendSetting,
-                divider = false,
-            )
-        }
-
-        SettingsGroup("服务与存储") {
-            SettingsRow(icon = Icons.Rounded.Tune, iconColor = SettingsTint.Slate, title = "高级配置",
-                value = if (advancedCount == 0) "未配置" else "已配置 $advancedCount 项",
-                onClick = onAdvancedConfig,
-            )
-            SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Gray, title = "清除缓存",
-                value = cacheSize ?: "计算中…",
-                onClick = {
-                    val size = cacheSize
-                    if (size == null || size == "0B") {
-                        Toast.makeText(context, "缓存已清空", Toast.LENGTH_SHORT).show()
-                    } else {
-                        showClearCache = true
-                    }
-                },
-                divider = false,
-            )
-        }
-
-        SettingsGroup("其他") {
-            SettingsRow(icon = Icons.Rounded.Gavel, iconColor = SettingsTint.Brown, title = "免责声明", onClick = { showDisclaimer = true })
-            SettingsRow(icon = Icons.Rounded.Info, iconColor = SettingsTint.Blue, title = "关于 Koreplay",
-                value = "v${versionName(context)}",
-                onClick = onAbout,
-                divider = false,
-            )
+        if (twoColumns) {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(Modifier.weight(1f)) { contentGroups() }
+                Column(Modifier.weight(1f)) { otherGroups() }
+            }
+        } else {
+            contentGroups()
+            otherGroups()
         }
     }
 
@@ -221,7 +250,7 @@ fun SettingsScreen(
             text = {
                 Column(
                     Modifier
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = minOf(420.dp, com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.6f, 0.55f)))
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(

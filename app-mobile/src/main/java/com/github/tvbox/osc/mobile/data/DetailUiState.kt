@@ -209,6 +209,8 @@ data class DetailUiState(
     val tmdbCast: List<DetailTmdbCast> = emptyList(),
     /** 有匹配时详情页的沉浸背景图（TMDB 剧照 w1280，12s 轮换） */
     val tmdbAmbient: List<String> = emptyList(),
+    /** 横屏用的横版剧照（backdrops），沉浸背景按窗口方向二选一 */
+    val tmdbAmbientLandscape: List<String> = emptyList(),
     /** 当前线路每集对齐后的 TMDB 元数据（无则空表；PeekPro _ensureTmdbEpisodeMetadata） */
     val episodeMeta: List<EpisodeMeta?> = emptyList(),
     /** 当前播放线路关联的详情展示数据（PeekPro displayDetail），播放列表仍保留基础详情。 */

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.wallpaper
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,6 +89,8 @@ fun WallpaperLibraryScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
     val crossAxisCount = when {
+        // 平板横放 / 折叠屏展开后的大横屏再多排两列
+        isLandscape && configuration.screenWidthDp > 1100 -> 6
         isLandscape && configuration.screenWidthDp > 800 -> 4
         isLandscape -> 3
         configuration.screenWidthDp > 600 -> 3
@@ -177,7 +180,8 @@ fun WallpaperLibraryScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(scheme.background),
+            .background(scheme.background)
+            .horizontalSafePadding(),
     ) {
         com.github.tvbox.osc.mobile.ui.settings.SettingsTopBar(title = "壁纸库", onBack = onBack)
         // 分类 Tab

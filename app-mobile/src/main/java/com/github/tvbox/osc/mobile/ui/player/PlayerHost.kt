@@ -769,7 +769,9 @@ private fun InlineChrome(
     val shown = if (dragging >= 0f) dragging.toLong() else session.position
     val subtitle = session.videoSizeText.ifBlank { meta }
 
-    Box(Modifier.fillMaxSize()) {
+    // 操作条宽度按播放器自身宽度算：横屏分栏时播放器只占左栏，不能按屏宽
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val chromeWidth = maxWidth
         // 头部：纯图标玻璃按钮 + 标题 + 右上角操作条（无底衬，靠文字阴影保证可读）
         Row(
             Modifier
@@ -814,7 +816,7 @@ private fun InlineChrome(
             }
             Row(
                 Modifier
-                    .widthIn(max = (LocalConfiguration.current.screenWidthDp * 0.52f).coerceIn(120f, 240f).dp)
+                    .widthIn(max = (chromeWidth * 0.52f).coerceIn(120.dp, 240.dp))
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,

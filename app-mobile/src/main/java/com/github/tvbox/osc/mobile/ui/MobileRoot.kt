@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui
 
+import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.core.view.WindowCompat
@@ -20,6 +22,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,6 +126,7 @@ import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSeasonScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSourceMatchScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbVodRef
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.outlined.PlayCircleOutline
@@ -665,6 +676,17 @@ fun MobileRoot() {
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
             ) {
+                // 横屏：底栏换成左侧竖向导航，Tab 页内容整体右移让出导航栏（背景仍铺满）
+                val shellLandscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
+                val showNav = !liveFullscreen && tab != Tab.ShortDrama
+                val railInset = if (shellLandscape && showNav) {
+                    NavRailWidth + com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset()
+                } else {
+                    0.dp
+                }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides railInset,
+                ) {
                 Box(Modifier.fillMaxSize()) {
                 Column(
                     Modifier
@@ -808,7 +830,13 @@ fun MobileRoot() {
                     // 玻璃胶囊后面才不会出现硬切线；频道页同样自己留白
                 }
 
-                if (!liveFullscreen && tab != Tab.ShortDrama) BottomNavBar(
+                if (showNav && shellLandscape) SideNavRail(
+                    hazeState = hazeState,
+                    current = tab,
+                    shortDramaAvailable = shortDramaAvailable,
+                    onSelect = { tab = it },
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) else if (showNav) BottomNavBar(
                     hazeState = hazeState,
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
@@ -837,6 +865,7 @@ fun MobileRoot() {
                     }
                 }
                 }
+                } // LocalNavRailInset
             }
 
             Page.Detail -> WallpaperBackground(
@@ -1321,9 +1350,10 @@ fun MobileRoot() {
                 personSheet = null
                 openTmdbDetail(id, isMovie, null)
             },
+            // 只有竖屏详情页播放器整宽贴顶，人物面板才从播放器下缘开始；横屏分栏按普通底部弹层
             anchorTop = if (
                 page == Page.Detail &&
-                LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().portrait
             ) {
                 WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
                     LocalConfiguration.current.screenWidthDp.dp * 9f / 16f
@@ -1483,7 +1513,7 @@ private fun TmdbDetailWithPlay(
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (!inlineFullscreen) {
             controller.show(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity.releaseOrientation()
             inlineForceOrientation = 0
             return@LaunchedEffect
         }
@@ -1674,13 +1704,27 @@ private fun TmdbDetailWithPlay(
                     modifier = if (inlineFullscreen) {
                         Modifier.fillMaxSize().zIndex(2f)
                     } else {
-                        // 半屏停靠在状态栏下方（不遮系统栏）
+                        // 半屏停靠在状态栏下方（不遮系统栏）；横屏时改为右上角小窗（占屏宽 46%），
+                        // 不再整宽 16:9 把整屏盖住，TMDB 详情在左侧继续可见
                         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = statusTop)
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
+                        val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
+                        if (landscape) {
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .windowInsetsPadding(
+                                    WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.End),
+                                )
+                                .padding(top = statusTop + 8.dp, end = 12.dp)
+                                .fillMaxWidth(0.46f)
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(14.dp))
+                        } else {
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = statusTop)
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                        }
                     },
                 )
             }
@@ -1739,9 +1783,11 @@ private fun InlineEpisodeSheet(
     onDismiss: () -> Unit,
 ) {
     val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val landscape = config.screenWidthDp > config.screenHeightDp
     val playerHeight = config.screenWidthDp.dp * 9f / 16f
     val panelHeight = (config.screenHeightDp.dp - playerHeight).coerceAtLeast(config.screenHeightDp.dp * 0.7f)
-    val sheetHeight = minOf(panelHeight, config.screenHeightDp.dp * 0.5f)
+    // 横屏屏高矮，面板给到 86% 屏高、宽度限制在 640dp 居中，不会只剩一两行
+    val sheetHeight = if (landscape) config.screenHeightDp.dp * 0.86f else minOf(panelHeight, config.screenHeightDp.dp * 0.5f)
     var frosted by remember { mutableStateOf(com.github.tvbox.osc.mobile.tmdb.TmdbStore.inlineEpisodePanelFrosted) }
     val panelShape = RoundedCornerShape(28.dp)
 
@@ -1764,7 +1810,8 @@ private fun InlineEpisodeSheet(
         Column(
             Modifier
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                .fillMaxWidth()
+                .navigationBarsPadding()
+                .then(if (landscape) Modifier.widthIn(max = 640.dp).fillMaxWidth() else Modifier.fillMaxWidth())
                 .height(sheetHeight)
                 .shadow(
                     elevation = 20.dp,
@@ -1958,11 +2005,7 @@ private fun BottomNavBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 推荐/周历 Tab 按设置与可用性显示（PeekPro _isRecommendEnabled/_isWeeklyEnabled 的展示条件）
-                val navEntries = Tab.entries.filter {
-                    (it != Tab.Weekly || com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.zhuijuAvailable) &&
-                        (it != Tab.Recommend || com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) &&
-                        (it != Tab.ShortDrama || shortDramaAvailable)
-                }
+                val navEntries = visibleTabs(shortDramaAvailable)
                 navEntries.forEach { entry ->
                     val selected = entry == current
                     val tint = if (selected) scheme.primary else inactiveTint
@@ -2021,11 +2064,7 @@ private fun ModernLiquidNavBar(
     val accent = if (glassLight) tones.light else tones.dark
     val idle = if (glassLight) Color.Black.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.7f)
     val shape = RoundedCornerShape(50)
-    val entries = Tab.entries.filter {
-        (it != Tab.Weekly || com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.zhuijuAvailable) &&
-            (it != Tab.Recommend || com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) &&
-            (it != Tab.ShortDrama || shortDramaAvailable)
-    }
+    val entries = visibleTabs(shortDramaAvailable)
     val selectedIndex = entries.indexOf(current).coerceAtLeast(0)
 
     com.github.tvbox.osc.mobile.ui.glass.LiquidGlass(
@@ -2078,6 +2117,129 @@ private fun ModernLiquidNavBar(
 }
 
 private fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f
+
+/** 横屏侧边导航宽度（不含左侧安全区） */
+private val NavRailWidth = 76.dp
+
+/** 底栏/侧栏共用的可见 Tab：推荐/周历/短剧按设置与可用性显示 */
+private fun visibleTabs(shortDramaAvailable: Boolean): List<Tab> = Tab.entries.filter {
+    (it != Tab.Weekly || com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.zhuijuAvailable) &&
+        (it != Tab.Recommend || com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) &&
+        (it != Tab.ShortDrama || shortDramaAvailable)
+}
+
+/**
+ * 横屏导航：左侧竖向玻璃胶囊，项目和底栏一致。手机横放高度很矮，
+ * 胶囊高度随内容、放不下时可滚动；配色规则沿用两套底栏（现代=液态玻璃，经典=磨砂玻璃）。
+ */
+@Composable
+private fun SideNavRail(
+    hazeState: HazeState,
+    current: Tab,
+    shortDramaAvailable: Boolean,
+    onSelect: (Tab) -> Unit,
+    modifier: Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val themeConfig = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current
+    val modern = themeConfig.uiStyle == com.github.tvbox.osc.mobile.ui.theme.UiStyle.MODERN
+    val tones = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current
+    val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
+    val entries = visibleTabs(shortDramaAvailable)
+    val shape = if (modern) RoundedCornerShape(50) else com.github.tvbox.osc.mobile.ui.theme.themedShape(30.dp)
+    val showLabels = themeConfig.navLabels
+
+    // 选中色/未选中色：现代按玻璃深浅取强调色，经典沿用底栏的壁纸反切规则
+    val glassLight = if (wallpaper.isActive) wallpaper.useLightText else scheme.background.isLightTone()
+    val accent = if (modern) (if (glassLight) tones.light else tones.dark) else scheme.primary
+    val idle = when {
+        modern -> if (glassLight) Color.Black.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.7f)
+        wallpaper.isActive -> if (wallpaper.useLightText) Color.Black.copy(alpha = 0.87f) else Color.White.copy(alpha = 0.7f)
+        else -> scheme.onSurfaceVariant.copy(alpha = 0.6f)
+    }
+    val railModifier = modifier
+        .windowInsetsPadding(
+            WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start),
+        )
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
+        .width(NavRailWidth - 18.dp)
+        .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.2f))
+
+    val items: @Composable () -> Unit = {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp, horizontal = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            entries.forEach { entry ->
+                val selected = entry == current
+                val tint = if (selected) accent else idle
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(if (modern) 22.dp else 16.dp))
+                        .background(if (selected) accent.copy(alpha = if (glassLight) 0.14f else 0.22f) else Color.Transparent)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(entry) }
+                        .padding(vertical = if (showLabels) 8.dp else 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = if (selected) entry.activeIcon else entry.icon,
+                        contentDescription = entry.label,
+                        tint = tint,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    if (showLabels) {
+                        Text(
+                            text = entry.label,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = tint,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (modern) {
+        com.github.tvbox.osc.mobile.ui.glass.LiquidGlass(
+            hazeState = hazeState,
+            shape = shape,
+            tint = if (glassLight) Color.White.copy(alpha = 0.5f) else Color(0xFF1C1C1E).copy(alpha = 0.42f),
+            specularIntensity = if (glassLight) 0.34f else 0.16f,
+            chromaticAberration = 0.12f,
+            ambientResponse = if (glassLight) 0.22f else 0.12f,
+            light = glassLight,
+            modifier = railModifier,
+        ) { items() }
+    } else {
+        val barTint = if (wallpaper.isActive) {
+            if (wallpaper.useLightText) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.21f)
+        } else {
+            scheme.surface.copy(alpha = 0.70f)
+        }
+        GlassSurface(
+            hazeState = hazeState,
+            shape = shape,
+            radius = 25.dp,
+            tint = barTint,
+            modifier = railModifier,
+        ) {
+            Box(Modifier.border(1.dp, scheme.outlineVariant, shape)) { items() }
+        }
+    }
+}
 
 /** 底栏单项：图标 + 文字，点中时弹一下 */
 @Composable
@@ -2176,7 +2338,7 @@ private fun BoundSourceResultSheet(
             LazyColumn(
                 Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.6f),
+                    .height(com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.6f, 0.62f)),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
             ) {
                 items(results, key = { "${it.sourceKey}:${it.id}" }) { item ->

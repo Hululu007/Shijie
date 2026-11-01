@@ -61,7 +61,7 @@ fun ApiPickerDialog(
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .width(320.dp)
-                .heightIn(max = 400.dp),
+                .heightIn(max = minOf(400.dp, com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.7f, 0.8f))),
         ) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

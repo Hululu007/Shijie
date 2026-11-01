@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,7 +60,8 @@ internal const val KeySideBySide = "mobile_search_side_by_side"
 fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (VodItem) -> Unit) {
     val state by vm.state.collectAsState()
     val palette = modernPalette()
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 按窗口宽高比判横屏：平板横放、折叠屏展开后的横向窗口都算
+    val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     var showFilter by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var sideBySide by remember { mutableStateOf(Hawk.get(KeySideBySide, false)) }
@@ -82,7 +84,7 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
         vm.search()
     }
 
-    Column(Modifier.fillMaxSize().background(palette.canvas)) {
+    Column(Modifier.fillMaxSize().background(palette.canvas).horizontalSafePadding()) {
         Row(
             Modifier
                 .fillMaxWidth()

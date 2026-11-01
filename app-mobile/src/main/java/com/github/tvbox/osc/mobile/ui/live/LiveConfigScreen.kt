@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.live
 
+import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -100,7 +101,8 @@ fun LiveConfigScreen(onBack: () -> Unit, onSaved: () -> Unit) {
     var deleting by remember { mutableStateOf<LiveConfigEntry?>(null) }
     val expanded = remember { mutableStateOf(setOf<String>()) }
 
-    Column(Modifier.fillMaxSize()) {
+    // 横屏/平板：让开挖孔，整页限宽居中
+    Column(Modifier.fillMaxSize().adaptivePage()) {
         SettingsTopBar(title = "直播配置", onBack = onBack) {
             SettingsTopIcon(Icons.Rounded.Add, "添加直播源") {
                 editing = null

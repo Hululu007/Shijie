@@ -29,6 +29,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.github.tvbox.osc.mobile.data.HomeUiState
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.VodItem
 
@@ -73,7 +74,13 @@ fun ModernHomeScreen(
         label = "modernHeader",
     )
 
-    Column(Modifier.fillMaxSize().background(palette.canvas)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(palette.canvas)
+            // 横屏让出左侧导航栏与挖孔
+            .tabContentPadding(),
+    ) {
         // 状态栏单独占位：头部收起时整块滑进这一条下面并淡出，不会和状态栏图标叠在一起
         Spacer(Modifier.fillMaxWidth().height(statusTop))
         Box(

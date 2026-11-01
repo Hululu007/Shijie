@@ -76,6 +76,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Calendar
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 
 /**
  * 追更周历（PeekPro 周历 Tab / ZhuijuWeekView）：
@@ -191,11 +192,17 @@ fun ZhuijuWeekScreen(
             .fillMaxSize()
             .background(scheme.background),
     ) {
+        val layout = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
+        // 宽屏（平板/折叠屏/横屏）当天更新两列并排
+        val entryColumns = if (layout.widthDp >= 700) 2 else 1
         Column(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(contentPadding),
+                .tabContentPadding()
+                .padding(
+                    bottom = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(contentPadding.calculateBottomPadding()),
+                ),
         ) {
             if (follows.isEmpty()) {
                 EmptyState(style)
@@ -232,7 +239,10 @@ fun ZhuijuWeekScreen(
                 ) {
                     LazyColumn(
                         Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 96.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            start = 16.dp, top = 4.dp, end = 16.dp,
+                            bottom = if (layout.landscape) 24.dp else 96.dp,
+                        ),
                     ) {
                         item {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -255,8 +265,17 @@ fun ZhuijuWeekScreen(
                         if (day.entries.isEmpty()) {
                             item { EmptyDay(style, week) }
                         } else {
-                            items(day.entries.size, key = { "e$it" }) { index ->
-                                EntryCard(style, day.entries[index], onResume = onResume, onLongPress = { actionsFor = day.entries[index].follow })
+                            val rows = day.entries.chunked(entryColumns)
+                            items(rows.size, key = { "e$it" }) { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    rows[row].forEach { entry ->
+                                        Box(Modifier.weight(1f)) {
+                                            EntryCard(style, entry, onResume = onResume, onLongPress = { actionsFor = entry.follow })
+                                        }
+                                    }
+                                    // 末行不满时补位，卡片宽度与上一行一致
+                                    repeat(entryColumns - rows[row].size) { Spacer(Modifier.weight(1f)) }
+                                }
                                 Spacer(Modifier.height(10.dp))
                             }
                         }

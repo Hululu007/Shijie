@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -86,7 +88,10 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
     var openingGeneration by remember { mutableIntStateOf(0) }
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomPadding = if (navInset < 8.dp) 20.dp else navInset
-    val bottomInset = bottomPadding + 52.dp
+    // 横屏：底部五项栏换成左侧竖栏，页面不再给底栏留高度，改为左侧让出竖栏宽度
+    val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
+    val railInset = if (landscape) DramaRailWidth + com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset() else 0.dp
+    val bottomInset = if (landscape) navInset + 8.dp else bottomPadding + 52.dp
     val overlay = searchOpen || folders.isNotEmpty() || player != null || details != null || comments != null || opening != null
     val immersive = state.tab == 0 || player != null
     val feedActive = active && resumed && state.tab == 0 && !overlay && !sourcesOpen
@@ -153,7 +158,10 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
         onExit()
     }
 
-    CompositionLocalProvider(LocalDramaPlaybackPool provides playbackPool) {
+    CompositionLocalProvider(
+        LocalDramaPlaybackPool provides playbackPool,
+        com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides railInset,
+    ) {
     Box(Modifier.fillMaxSize().background(if (state.tab == 0) Color.Black else palette.background)) {
         KeepAliveDramaTab(visible = state.tab == 0) {
             DramaFeed(
@@ -177,9 +185,13 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
         KeepAliveDramaTab(visible = state.tab == 2) {
             DramaHistory(bottomInset, onItem = { item, resume -> openItem(item, resume) })
         }
-        DramaBottomBar(state.tab, bottomPadding, sourceName = state.sourceName, onSelect = vm::selectTab,
+        if (landscape) DramaSideRail(state.tab, sourceName = state.sourceName, onSelect = vm::selectTab,
+            onSources = { sourcesOpen = true }, onExit = onExit, modifier = Modifier.align(Alignment.CenterStart))
+        else DramaBottomBar(state.tab, bottomPadding, sourceName = state.sourceName, onSelect = vm::selectTab,
             onSources = { sourcesOpen = true }, onExit = onExit, modifier = Modifier.align(Alignment.BottomCenter))
 
+        // 以下是整页覆盖层（搜索/文件夹/播放器/详情），盖住侧栏，不需要让位
+        CompositionLocalProvider(com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides 0.dp) {
         if (searchOpen) DramaSearchScreen(
             sourceKey = searchSource, initial = searchInitial, onBack = { searchOpen = false }, onItem = { openItem(it) },
         )
@@ -213,6 +225,7 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .42f)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
                 DramaOpeningCard(item)
             }
+        }
         }
     }
     }
@@ -324,6 +337,64 @@ private fun DramaOpeningCard(item: DramaItem) {
     }
 }
 
+/** 横屏侧栏宽度（不含左侧安全区） */
+private val DramaRailWidth = 72.dp
+
+/** 横屏版五项栏：竖排在左侧，配色、项目与底栏一致 */
+@Composable
+private fun DramaSideRail(
+    tab: Int, sourceName: String, onSelect: (Int) -> Unit, onSources: () -> Unit,
+    onExit: () -> Unit, modifier: Modifier = Modifier,
+) {
+    val immersive = tab == 0
+    val palette = dramaPalette()
+    val inactive = if (immersive) Color.White.copy(alpha = .62f) else palette.secondary
+    val active = if (immersive) Color.White else palette.text
+    val haptic = LocalHapticFeedback.current
+    val background = if (immersive) Brush.horizontalGradient(listOf(Color.Black.copy(alpha = .92f), Color.Black.copy(alpha = .6f)))
+        else SolidColor(palette.bar)
+    Row(modifier.fillMaxHeight().background(background).dramaTouchBlocker()) {
+        Column(
+            Modifier
+                .fillMaxHeight()
+                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .width(DramaRailWidth)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+            @Composable
+            fun railButton(name: String, icon: ImageVector, selectedIcon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+                Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick()
+                }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(if (selected) selectedIcon else icon, name, Modifier.size(23.dp), tint = if (selected) active else inactive)
+                    Spacer(Modifier.height(2.dp))
+                    Text(name, fontSize = 10.5.sp, lineHeight = 12.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) active else inactive)
+                }
+            }
+            railButton("推荐", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle, tab == 0) { onSelect(0) }
+            railButton("剧场", Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary, tab == 1) { onSelect(1) }
+            Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources)
+                .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.width(42.dp).height(27.dp).clip(RoundedCornerShape(9.dp)).background(Brush.horizontalGradient(DramaGradient)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.SwapHoriz, "选择短剧源", Modifier.size(19.dp), tint = Color.White)
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(sourceName.ifBlank { "换源" }, fontSize = 9.5.sp, lineHeight = 11.sp, color = inactive, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+            }
+            railButton("历史", Icons.Outlined.History, Icons.Rounded.History, tab == 2) { onSelect(2) }
+            railButton("首页", Icons.Outlined.Home, Icons.Rounded.Home, false) { onExit() }
+        }
+        VerticalDivider(thickness = .5.dp, color = if (immersive) Color.White.copy(alpha = .08f) else palette.divider)
+    }
+}
+
 @Composable
 private fun DramaBottomBar(
     tab: Int, bottomPadding: Dp, sourceName: String, onSelect: (Int) -> Unit, onSources: () -> Unit,
@@ -377,7 +448,7 @@ private fun DramaSourceSheet(state: DramaHomeState, onDismiss: () -> Unit, onSel
         ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = palette.background, contentColor = palette.text, dragHandle = null,
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
-            Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * .62f).dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(.62f))) {
                 DramaSheetHandle(palette.divider)
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

@@ -64,6 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 
 @Composable
 internal fun DramaTheater(
@@ -76,7 +77,7 @@ internal fun DramaTheater(
     val haptic = LocalHapticFeedback.current
     val palette = dramaPalette()
     val horizontal = if (large) 20.dp else 16.dp
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().tabContentPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = horizontal, end = horizontal, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("剧场", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.text)
             Spacer(Modifier.width(14.dp))
@@ -230,32 +231,34 @@ private fun DramaItemCollection(
     loadingMore: Boolean, hasMore: Boolean, onRefresh: () -> Unit, onMore: () -> Unit, onItem: (DramaItem) -> Unit,
     style: DramaStyle? = null,
 ) {
-    val width = LocalConfiguration.current.screenWidthDp
+    // 列数按实际可用宽度算：横屏让出侧栏后剩下多少就排多少
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val width = maxWidth.value.toInt()
     val large = width >= 600
     val palette = dramaPalette()
     val horizontal = if (large) 20.dp else 16.dp
     val grid = rememberLazyGridState()
-    val list = rememberLazyListState()
     val currentMore by rememberUpdatedState(onMore)
     val listMode = folderMode || style?.isList == true
     LaunchedEffect(items.size, loadingMore, hasMore, listMode) {
         if (!hasMore || loadingMore) return@LaunchedEffect
         snapshotFlow {
-            val last = if (listMode) list.layoutInfo.visibleItemsInfo.lastOrNull()?.index else grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+            val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index
             last != null && last >= items.size - 5
         }.distinctUntilChanged().collect { if (it) currentMore() }
     }
     PullToRefreshBox(isRefreshing = false, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         when {
             items.isEmpty() -> DramaEmpty("暂无内容", subtitle = "下拉刷新试试")
-            listMode -> LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+            // 列表样式：宽屏两列并排，窄屏单列
+            listMode -> LazyVerticalGrid(state = grid, columns = GridCells.Fixed(if (width >= 760) 2 else 1), modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = horizontal, end = horizontal, top = 6.dp, bottom = bottomInset + 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item ->
+                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                gridItemsIndexed(items, key = { index, item -> "${item.key}#$index" }) { _, item ->
                     DramaListTile(item, onClick = { onItem(item) }, ratio = dramaRatio(item.style ?: style))
                 }
-                if (loadingMore) item { DramaMoreLoading(palette) }
-                else if (!hasMore && items.size > 8) item { DramaEndFooter(palette) }
+                if (loadingMore) item(span = { GridItemSpan(maxLineSpan) }) { DramaMoreLoading(palette) }
+                else if (!hasMore && items.size > 8) item(span = { GridItemSpan(maxLineSpan) }) { DramaEndFooter(palette) }
             }
             else -> {
                 val ratio = dramaRatio(style)
@@ -281,6 +284,7 @@ private fun DramaItemCollection(
                 }
             }
         }
+    }
     }
 }
 
