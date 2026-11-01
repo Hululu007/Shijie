@@ -148,6 +148,7 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
+            signingConfig signingConfigs.debug
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             }

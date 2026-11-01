@@ -728,9 +728,15 @@ private fun GestureLayer(
                 var startValue = 0f
                 var startPos = 0L
                 var target = 0L
+                var lastAppliedValue = Float.NaN
+                var lastAppliedVolume = -1
+                var lastHudPercent = -1
                 detectDragGestures(
                     onDragStart = { start ->
                         total = Offset.Zero
+                        lastAppliedValue = Float.NaN
+                        lastAppliedVolume = -1
+                        lastHudPercent = -1
                         mode = if (!currentEnabled || start.x < edge || start.x > size.width - edge ||
                             start.y < edge || start.y > size.height - edge
                         ) -1 else 0
@@ -749,11 +755,27 @@ private fun GestureLayer(
                         }
                     },
                     onDragEnd = {
-                        if (mode == 3) onSeekCommit(target)
+                        when (mode) {
+                            1 -> {
+                                val value = (startValue - total.y / size.height).coerceIn(0f, 1f)
+                                activity?.window?.let { w ->
+                                    w.attributes = w.attributes.apply { screenBrightness = value.coerceAtLeast(0.01f) }
+                                }
+                            }
+                            2 -> {
+                                val value = (startValue - total.y / size.height).coerceIn(0f, 1f)
+                                val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
+                                audio?.setStreamVolume(AudioManager.STREAM_MUSIC, (value * max).toInt(), 0)
+                            }
+                            3 -> onSeekCommit(target)
+                        }
                         mode = -1
                     },
                     onDragCancel = {
                         if (mode == 3) onSeekPreview(-1f)
+                        lastAppliedValue = Float.NaN
+                        lastAppliedVolume = -1
+                        lastHudPercent = -1
                         mode = -1
                     },
                 ) { change, drag ->
@@ -772,15 +794,29 @@ private fun GestureLayer(
                     when (mode) {
                         1, 2 -> {
                             val value = (startValue - total.y / size.height).coerceIn(0f, 1f)
+                            val percent = (value * 100).toInt()
                             if (mode == 1) {
-                                activity?.window?.let { w ->
-                                    w.attributes = w.attributes.apply { screenBrightness = value.coerceAtLeast(0.01f) }
+                                if (lastAppliedValue.isNaN() || kotlin.math.abs(value - lastAppliedValue) >= 0.005f) {
+                                    activity?.window?.let { w ->
+                                        w.attributes = w.attributes.apply { screenBrightness = value.coerceAtLeast(0.01f) }
+                                    }
+                                    lastAppliedValue = value
                                 }
-                                onHud(Hud(Icons.Rounded.Brightness6, "亮度 ${(value * 100).toInt()}%", value))
+                                if (percent != lastHudPercent) {
+                                    onHud(Hud(Icons.Rounded.Brightness6, "亮度 ${percent}%", value))
+                                    lastHudPercent = percent
+                                }
                             } else {
-                                val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
-                                audio?.setStreamVolume(AudioManager.STREAM_MUSIC, (value * max).toInt(), 0)
-                                onHud(Hud(if (value <= 0f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, "音量 ${(value * 100).toInt()}%", value))
+                                val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
+                                val volume = (value * max).toInt()
+                                if (volume != lastAppliedVolume) {
+                                    audio?.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+                                    lastAppliedVolume = volume
+                                }
+                                if (percent != lastHudPercent) {
+                                    onHud(Hud(if (value <= 0f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, "音量 ${percent}%", value))
+                                    lastHudPercent = percent
+                                }
                             }
                         }
                         3 -> {

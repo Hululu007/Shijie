@@ -2238,26 +2238,66 @@ private fun GestureLayer(
                 var mode = 0 // 1 进度 2 亮度 3 音量 4 全屏
                 var start = Offset.Zero
                 var startPosition = 0L
+                var totalDrag = Offset.Zero
+                var startLevel = 0f
                 var level = 0f
+                var seekTarget = 0L
+                var lastAppliedLevel = Float.NaN
+                var lastAppliedVolume = -1
+                var lastHudPercent = -1
                 detectDragGestures(
                     onDragStart = { offset ->
                         mode = 0
                         start = offset
                         startPosition = session.position
-                        level = 0f
+                        totalDrag = Offset.Zero
+                        seekTarget = startPosition
+                        lastAppliedLevel = Float.NaN
+                        lastAppliedVolume = -1
+                        lastHudPercent = -1
+                        startLevel = when {
+                            offset.x < size.width / 3f -> {
+                                activity?.window?.attributes?.screenBrightness
+                                    ?.takeIf { it >= 0f }
+                                    ?: 0.5f
+                            }
+                            offset.x > size.width * 2 / 3f -> {
+                                val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
+                                (audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) / max.toFloat()
+                            }
+                            else -> 0f
+                        }
+                        level = startLevel
                     },
                     onDragEnd = {
-                        if (mode == 1) onSeekCommit((startPosition + (level * session.duration)).toLong())
+                        when (mode) {
+                            1 -> onSeekCommit(seekTarget)
+                            2 -> applyBrightness(activity, level)
+                            3 -> applyVolume(audio, level)
+                        }
+                        totalDrag = Offset.Zero
+                        startLevel = 0f
                         level = 0f
+                        seekTarget = 0L
+                        lastAppliedLevel = Float.NaN
+                        lastAppliedVolume = -1
+                        lastHudPercent = -1
                         mode = 0
                     },
                     onDragCancel = {
+                        totalDrag = Offset.Zero
+                        startLevel = 0f
                         level = 0f
+                        seekTarget = 0L
+                        lastAppliedLevel = Float.NaN
+                        lastAppliedVolume = -1
+                        lastHudPercent = -1
                         mode = 0
                     },
                     onDrag = { change, drag ->
                         change.consume()
                         if (start.x < 40f || start.x > size.width - 40f) return@detectDragGestures
+                        totalDrag += drag
                         if (mode == 0) {
                             val dx = change.position.x - start.x
                             val dy = change.position.y - start.y
@@ -2276,32 +2316,48 @@ private fun GestureLayer(
                         when (mode) {
                             1 -> {
                                 val total = session.duration.coerceAtLeast(1L)
-                                level += drag.x / size.width
+                                level = totalDrag.x / size.width
                                 level = level.coerceIn(
                                     -startPosition.toFloat() / total,
                                     1f - startPosition.toFloat() / total,
                                 )
-                                val target = (startPosition + level * total).toLong()
-                                onSeekPreview(target)
+                                seekTarget = (startPosition + level * total).toLong()
+                                onSeekPreview(seekTarget)
                                 onHud(
                                     GestureHud(
                                         Icons.Rounded.PlayArrow,
-                                        "${formatTime(startPosition)} → ${formatTime(target)}",
+                                        "${formatTime(startPosition)} → ${formatTime(seekTarget)}",
                                         (startPosition + level * total) / total,
                                     ),
                                 )
                             }
 
                             2 -> {
-                                level = (level - drag.y / size.height).coerceIn(0f, 1f)
-                                applyBrightness(activity, level)
-                                onHud(GestureHud(Icons.Rounded.BrightnessHigh, "亮度 ${(level * 100).roundToInt()}%", level))
+                                level = (startLevel - totalDrag.y / size.height).coerceIn(0f, 1f)
+                                val percent = (level * 100).roundToInt()
+                                if (lastAppliedLevel.isNaN() || abs(level - lastAppliedLevel) >= 0.005f) {
+                                    applyBrightness(activity, level)
+                                    lastAppliedLevel = level
+                                }
+                                if (percent != lastHudPercent) {
+                                    onHud(GestureHud(Icons.Rounded.BrightnessHigh, "亮度 ${percent}%", level))
+                                    lastHudPercent = percent
+                                }
                             }
 
                             3 -> {
-                                level = (level - drag.y / size.height).coerceIn(0f, 1f)
-                                applyVolume(audio, level)
-                                onHud(GestureHud(Icons.Rounded.VolumeUp, "音量 ${(level * 100).roundToInt()}%", level))
+                                level = (startLevel - totalDrag.y / size.height).coerceIn(0f, 1f)
+                                val percent = (level * 100).roundToInt()
+                                val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
+                                val target = (level * max).roundToInt()
+                                if (target != lastAppliedVolume) {
+                                    applyVolume(audio, level)
+                                    lastAppliedVolume = target
+                                }
+                                if (percent != lastHudPercent) {
+                                    onHud(GestureHud(Icons.Rounded.VolumeUp, "音量 ${percent}%", level))
+                                    lastHudPercent = percent
+                                }
                             }
 
                             4 -> {
