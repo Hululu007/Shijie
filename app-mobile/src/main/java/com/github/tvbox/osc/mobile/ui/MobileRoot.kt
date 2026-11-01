@@ -1102,6 +1102,22 @@ fun MobileRoot() {
                             tmdbStack = tmdbStack + TmdbRoute.Detail(id, isMovie, null)
                         },
                         onOpenEditMatch = { route -> tmdbEditMatchFor = route },
+                        onSkipTmdb = { ref ->
+                            // 元数据加载失败也能直接拉取站源详情，不再经过 TMDB 导航或播放流程。
+                            val item = VodItem(
+                                id = ref.vodId,
+                                name = ref.vodName.orEmpty(),
+                                pic = ref.pic.orEmpty(),
+                                note = "",
+                                year = 0,
+                                type = "",
+                                area = "",
+                                sourceKey = ref.sourceKey.orEmpty(),
+                                tag = "",
+                            )
+                            tmdbStack = emptyList()
+                            openVodDetail(item)
+                        },
                         onPlayVod = { vodRef, meta ->
                             // 非内联模式：进 VOD 详情页（PeekPro Get.offNamedUntil 的等效）
                             scope.launch {
@@ -1368,6 +1384,7 @@ private fun TmdbStackHost(
     onPlayVod: (TmdbVodRef, TmdbPlayMeta) -> Unit,
     onOpenPersonSheet: (Int, String?) -> Unit,
     onPlayWithoutSource: (TmdbPlayMeta) -> Unit,
+    onSkipTmdb: (TmdbVodRef) -> Unit,
 ) {
     val top = stack.lastOrNull() ?: return
     when (top) {
@@ -1394,6 +1411,7 @@ private fun TmdbStackHost(
             onPlayVod = onPlayVod,
             onOpenPersonSheet = onOpenPersonSheet,
             onPlayWithoutSource = onPlayWithoutSource,
+            onSkipTmdb = onSkipTmdb,
         )
     }
 }
@@ -1411,6 +1429,7 @@ private fun TmdbDetailWithPlay(
     onPlayVod: (TmdbVodRef, TmdbPlayMeta) -> Unit,
     onOpenPersonSheet: (Int, String?) -> Unit,
     onPlayWithoutSource: (TmdbPlayMeta) -> Unit,
+    onSkipTmdb: (TmdbVodRef) -> Unit,
 ) {
     val vm: TmdbDetailViewModel = viewModel(key = "tmdb_${route.tmdbId}")
     val state by vm.state.collectAsStateWithLifecycle()
@@ -1547,6 +1566,7 @@ private fun TmdbDetailWithPlay(
                 onOpenSeason = onOpenSeason,
                 onOpenItem = onOpenItem,
                 onOpenEditMatch = { onOpenEditMatch(route) },
+                onSkipTmdb = route.vodRef?.let { ref -> { onSkipTmdb(ref) } },
                 inlineCanShowEpisodes = inlineMode && inline.sources.isNotEmpty(),
                 onInlineEpisodeClick = { episodeSheetOpen = true },
                 hazeState = hazeState,

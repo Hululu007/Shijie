@@ -106,6 +106,7 @@ fun TmdbDetailScreen(
     onOpenSeason: (Int, Int) -> Unit,
     onOpenItem: (Int, Boolean) -> Unit,
     onOpenEditMatch: () -> Unit,
+    onSkipTmdb: (() -> Unit)? = null,
     inlineCanShowEpisodes: Boolean = false,
     onInlineEpisodeClick: () -> Unit = {},
     hazeState: dev.chrisbanes.haze.HazeState? = null,
@@ -160,6 +161,7 @@ fun TmdbDetailScreen(
             error = state.error,
             onRetry = vm::load,
             onBack = onBack,
+            onSkip = onSkipTmdb.takeIf { vodRef != null },
         )
         return
     }
@@ -1342,7 +1344,12 @@ private fun RecsList(state: TmdbDetailUiState, isMovieType: Boolean, onOpenItem:
 // ---------- 错误页 ----------
 
 @Composable
-private fun TmdbErrorView(error: String, onRetry: () -> Unit, onBack: () -> Unit) {
+private fun TmdbErrorView(
+    error: String,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+    onSkip: (() -> Unit)? = null,
+) {
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().background(Color(0xFF16181D)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 32.dp)) {
@@ -1376,6 +1383,21 @@ private fun TmdbErrorView(error: String, onRetry: () -> Unit, onBack: () -> Unit
                     modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onBack),
                 ) {
                     Text("返回", color = Color.Black, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+                }
+            }
+            if (onSkip != null) {
+                Spacer(Modifier.height(16.dp))
+                Surface(
+                    color = Color.White,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onSkip),
+                ) {
+                    Text(
+                        "跳过，进入播放详情",
+                        color = Color.Black,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
                 }
             }
         }
