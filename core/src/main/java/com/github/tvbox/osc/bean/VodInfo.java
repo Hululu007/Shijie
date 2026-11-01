@@ -47,6 +47,11 @@ public class VodInfo implements Serializable {
     public String playFlag = null;
     public int playIndex = 0;
     public String playNote = "";
+    // 手机端历史记录实际观看的集名（seriesMap 落库时会剔除，无法事后反查）
+    public String watchedEpisodeName = "";
+    // 手机端历史记录实际观看的集数、该线路总集数；用于区分剧集和电影
+    public int watchedEpisodeIndex = -1;
+    public int watchedEpisodeCount = 0;
     // mobile 端历史记录进度（TV 端进度走 CacheManager，不读写这两个字段）
     public long playPosition = 0;
     public long totalDuration = 0;

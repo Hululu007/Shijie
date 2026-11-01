@@ -184,7 +184,7 @@ fun HistoryScreen(
                     pic = item.vodInfo.pic.orEmpty(),
                     name = item.vodInfo.name.orEmpty(),
                     sourceName = item.sourceName,
-                    secondLine = item.episodeName ?: item.vodInfo.note.orEmpty().ifEmpty { null },
+                    secondLine = item.watchedText?.let { "看到 $it" },
                     progressText = if (item.hasProgress) {
                         "${formatDuration(item.vodInfo.playPosition / 1000)} / ${formatDuration(item.vodInfo.totalDuration / 1000)}"
                     } else null,

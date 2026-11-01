@@ -360,9 +360,18 @@ class PlayerSession(context: Context) {
         audioOnly = request.audioOnly || isAudioUrl(request.url)
         applyAudioOnlyView()
         message = ""
+        // 续播定位（历史/收藏点进来）：Room 记录的 playPosition 作为起播位置。
+        // 尊重「记忆播放进度」开关；与 doikki 的 URL 缓存 getSavedProgress 互相兜底，
+        // PREPARED 时统一 seek（缓存丢了这个仍生效）。切画质分支会再覆盖成当前进度。
+        resumePosition = if (PlaybackPrefs.resumeProgress) {
+            request.startPositionMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
         // 切画质（PeekPro _playWithNewQuality）：同集只换地址，起播前记住进度，
-        // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段
-        if (previous != null && previous.title == request.title &&
+        // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段。
+        // 带续播定位（startPositionMs）时以续播为准，不被"当前进度"覆盖。
+        if (request.startPositionMs <= 0 && previous != null && previous.title == request.title &&
             previous.url != request.url && videoView.currentPlayState != VideoView.STATE_IDLE
         ) {
             resumePosition = videoView.currentPosition

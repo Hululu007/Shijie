@@ -134,9 +134,9 @@ private fun HistoryRow(item: HistoryItem, first: Boolean, last: Boolean, onOpen:
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(stripTags(item.vodInfo.name.orEmpty()), color = palette.label, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val watched = item.episodeName ?: item.vodInfo.note.orEmpty().ifEmpty { null }
+                val watched = item.watchedText?.let { "看到 ${stripTags(it)}" }
                 if (watched != null) {
-                    Text("看到 ${stripTags(watched)}", color = palette.accent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                    Text(watched, color = palette.accent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
                 }
                 val progress = if (item.hasProgress) {
                     "${formatDuration(item.vodInfo.playPosition / 1000)} / ${formatDuration(item.vodInfo.totalDuration / 1000)}"

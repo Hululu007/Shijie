@@ -136,6 +136,11 @@ data class PlayRequest(
     var audioOnly: Boolean = false,
     /** false = 只预置画面（停在首帧）不自动播；图文正文视频同 PeekPro autoplay:false */
     val autoplay: Boolean = true,
+    /**
+     * 起播定位（毫秒）：从历史/收藏续播时用 Room 记录里的 playPosition。
+     * 与 doikki 的 URL 进度缓存互为兜底，缓存丢了也能真正续播（对齐 TV getSavedProgress + playNote）。
+     */
+    val startPositionMs: Long = 0,
 )
 
 /** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */

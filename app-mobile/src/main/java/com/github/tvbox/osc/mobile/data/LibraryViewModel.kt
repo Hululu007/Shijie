@@ -52,6 +52,15 @@ data class HistoryItem(
         get() = if (hasProgress) (vodInfo.playPosition.toFloat() / vodInfo.totalDuration).coerceIn(0f, 1f) else 0f
     val episodeName: String?
         get() = vodInfo.seriesMap?.get(vodInfo.playFlag)?.getOrNull(vodInfo.playIndex)?.name
+
+    /**
+     * 「看到的第几集」：供历史卡片展示。
+     * seriesMap 不落库，优先用 saveHistory 快照的 watchedEpisodeName，其次现算 episodeName，
+     * 再退回片源备注 note；全空时返回 null（卡片不显示这一行）。
+     */
+    val watchedText: String?
+        get() = listOf(vodInfo.watchedEpisodeName, episodeName, vodInfo.note)
+            .firstOrNull { !it.isNullOrBlank() }?.trim()
     val vodItem: VodItem
         get() = VodItem(
             id = vodInfo.id.orEmpty(),

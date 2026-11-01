@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.data
 
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -128,6 +130,8 @@ class SearchViewModel : ViewModel() {
     /** 正在跑的源，线程池上限即并发上限 */
     private val startedTasks = Collections.synchronizedSet(HashSet<SearchTask>())
     private val searchTokenSeq = AtomicInteger(0)
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     @Volatile
     private var currentToken = ""
@@ -503,12 +507,19 @@ class SearchViewModel : ViewModel() {
         val scheduler = searchScheduler ?: return
         runCatching {
             scheduler.schedule({
-                if (markFinished(task.sourceKey, task.token)) {
-                    runningJobs.remove(task.sourceKey)?.cancel()
-                    startedTasks.remove(task)
-                    publishResult(task, emptyList())
-                    startNextTask(task.token)
-                    finishIfDone(task.token)
+                // 定时器线程属于后台线程：runningJobs[...].cancel() 会和 LiveData 观察者/状态更新
+                // 发生线程冲突（曾导致 "Cannot invoke removeObserver on a background thread" 闪退）。
+                // 统一切回主线程执行超时收尾逻辑。
+                mainHandler.post {
+                    runCatching {
+                        if (markFinished(task.sourceKey, task.token)) {
+                            runningJobs.remove(task.sourceKey)?.cancel()
+                            startedTasks.remove(task)
+                            publishResult(task, emptyList())
+                            startNextTask(task.token)
+                            finishIfDone(task.token)
+                        }
+                    }
                 }
             }, SEARCH_SITE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         }
