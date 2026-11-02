@@ -106,6 +106,7 @@ Koreplay 的开发工作聚焦于 Android 手机与平板：使用 Kotlin 与 Je
 > | 图文与视频一体的详情页 | **[图文视频详情（点击查看）](docs/source-protocol/图文视频详情.md)** |
 > | 短剧页签的剧场、分类、详情与播放 | **[短剧源协议（点击查看）](docs/source-protocol/短剧源协议.md)** |
 > | 短剧评论、弹幕、剧评与影人数据 | **[短剧详情扩展与互动（点击查看）](docs/source-protocol/短剧详情扩展与互动.md)** |
+> | HTTP 直连短剧源（`type=4`）的完整请求与返回 | **[短剧 HTTP 接口协议（点击查看）](docs/source-protocol/短剧HTTP接口协议.md)** |
 
 ### TVBox 风格配置
 

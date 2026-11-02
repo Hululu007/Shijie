@@ -243,6 +243,7 @@ object ShortDramaRepository {
     }
     suspend fun reviews(sourceKey: String, id: String, cursor: String = "", count: Int = 10): JSONObject =
         call(sourceKey, "dramaReview", mapOf("id" to id, "series_id" to id, "cursor" to cursor, "count" to count))
+            .takeIf(::hasReviewList) ?: throw IllegalStateException("该源未实现剧评接口")
     private val actorCache = ConcurrentHashMap<String, JSONObject>()
     suspend fun actor(sourceKey: String, celebrity: JSONObject): JSONObject? {
         val key = "${scope()}|$sourceKey|${celebrity.text("id")}|${celebrity.text("user_id")}"
@@ -255,6 +256,14 @@ object ShortDramaRepository {
 
     private fun hasInfoContent(info: JSONObject) = info.text("title").isNotBlank() ||
         info.text("intro").isNotBlank() || info.optJSONArray("celebrities").objects().isNotEmpty()
+
+    /** 只认带正文或作者的条目，免得没实现 dramaReview 的接口回一份影片列表当剧评。 */
+    private fun hasReviewList(json: JSONObject): Boolean {
+        if (!json.has("list")) return false
+        val items = json.optJSONArray("list").objects()
+        if (items.isEmpty()) return json.has("cursor") || json.has("has_more") || json.has("total")
+        return items.any { it.text("text").isNotBlank() || it.text("author").isNotBlank() }
+    }
 
     private data class CommentCache(val at: Long, val data: JSONObject)
     private val commentsCache = ConcurrentHashMap<String, CommentCache>()
@@ -304,41 +313,90 @@ object ShortDramaRepository {
         }
     }
 
+    private data class DanmakuCache(val at: Long, val text: String)
+    private val danmakuCache = ConcurrentHashMap<String, DanmakuCache>()
+    private val unsupportedDanmakuUntil = ConcurrentHashMap<String, Long>()
+    private val supportedDanmaku = ConcurrentHashMap.newKeySet<String>()
+    private const val DANMAKU_TTL = 600_000L
+
+    /** 播放响应没带弹幕时按集再要一次：源可以回 XML，也可以回 {danmaku|danmu|url|xml}。 */
+    suspend fun danmaku(sourceKey: String, ids: List<String>): String {
+        val sourceId = "${scope()}|$sourceKey"
+        if ((unsupportedDanmakuUntil[sourceId] ?: 0) > System.currentTimeMillis()) return ""
+        val key = "$sourceId|${ids.joinToString("|")}"
+        danmakuCache[key]?.takeIf { System.currentTimeMillis() - it.at < DANMAKU_TTL }?.let { return it.text }
+        val args = mapOf("ids" to ids, "id" to ids.firstOrNull().orEmpty(), "url" to ids.getOrElse(1) { "" })
+        for (method in listOf("danmaku", "danmu")) {
+            try {
+                val text = danmakuText(callRaw(sourceKey, method, args))
+                if (text.isBlank()) continue
+                supportedDanmaku.add(sourceId)
+                unsupportedDanmakuUntil.remove(sourceId)
+                if (danmakuCache.size > 64) danmakuCache.clear()
+                danmakuCache[key] = DanmakuCache(System.currentTimeMillis(), text)
+                return text
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { }
+        }
+        if (sourceId !in supportedDanmaku) unsupportedDanmakuUntil[sourceId] = System.currentTimeMillis() + DANMAKU_TTL
+        return ""
+    }
+
+    internal fun danmakuText(raw: String): String {
+        val text = raw.trim()
+        if (text.startsWith("<")) return if (text.contains("<d ")) text else ""
+        val json = optionalJson(text) ?: return ""
+        return listOf("danmaku", "danmu", "url", "xml").firstNotNullOfOrNull { key ->
+            json.text(key).trim().takeIf { it.isNotEmpty() }
+        }.orEmpty()
+    }
+
     suspend fun action(item: DramaItem): JSONObject = call(item.sourceKey, "action", mapOf("action" to item.action.ifEmpty { item.id }, "id" to item.id))
 
     private suspend fun call(sourceKey: String, method: String, args: Map<String, Any?> = emptyMap(), expectedScope: String? = null): JSONObject {
+        val raw = callRaw(sourceKey, method, args, expectedScope)
+        val result = if (raw.trimStart().startsWith('<')) parseXml(raw) else JSONObject(raw)
+        if (result.has("error") && !result.has("list") && !result.has("url")) error(result.text("error"))
+        return result
+    }
+
+    /** 各通道统一回原始文本：弹幕可能是 XML，调用方自己决定怎么解。 */
+    private suspend fun callRaw(sourceKey: String, method: String, args: Map<String, Any?> = emptyMap(), expectedScope: String? = null): String {
         val source = ApiConfig.get().getSource(sourceKey) ?: error("该短剧源已不存在，请切换源")
         val requestScope = scope()
         check(expectedScope == null || requestScope == expectedScope) { "接口已切换" }
         return withShortDramaRequestTimeout(90_000, method) {
             val result = if (ApiConfig.isNodeJsSource(source)) {
-                JSONObject(NodeJsSpiderService.callSpider(sourceKey, source.type, method, args, source.api, NodeJsApiStore.activeUrl()).toString())
+                NodeJsSpiderService.callSpider(sourceKey, source.type, method, args, source.api, NodeJsApiStore.activeUrl()).toString()
             } else withContext(Dispatchers.IO) {
-                if (source.type == 3) {
-                    val spider = ApiConfig.get().getCSP(source)
-                    val result = when (method) {
-                        "home" -> spider.homeContent(true)
-                        "homeVod" -> spider.homeVideoContent()
-                        "category" -> {
-                            @Suppress("UNCHECKED_CAST") val filters = args["filters"] as? Map<String, String> ?: emptyMap()
-                            spider.categoryContent(args["id"].toString(), args["page"].toString(), true, HashMap(filters))
-                        }
-                        "search" -> spider.searchContent(args["wd"].toString(), false, args["page"].toString())
-                        "detail" -> spider.detailContent(listOf(args["id"].toString()))
-                        "play" -> spider.playerContent(args["flag"].toString(), args["id"].toString(), ApiConfig.get().vipParseFlags)
-                        "action" -> spider.action(args["action"].toString())
-                        else -> spider.callExtension(method, HashMap(args))
-                    }
-                    JSONObject(result?.takeIf { it.isNotBlank() } ?: throw IllegalStateException("源未返回 $method 数据"))
-                } else httpCall(source, method, args)
+                if (source.type == 3) spiderCall(source, method, args) else httpCall(source, method, args)
             }
             check(scope() == requestScope) { "接口已切换" }
-            if (result.has("error") && !result.has("list") && !result.has("url")) error(result.text("error"))
             result
         }
     }
 
-    private suspend fun httpCall(source: SourceBean, method: String, args: Map<String, Any?>): JSONObject {
+    /** type 3 按 api 后缀分派 jar / js / py，扩展方法都走 callExtension。 */
+    private fun spiderCall(source: SourceBean, method: String, args: Map<String, Any?>): String {
+        val spider = ApiConfig.get().getCSP(source)
+        if (spider == null || spider is com.github.catvod.crawler.SpiderNull) error("该短剧源未加载成功")
+        val result = when (method) {
+            "home" -> spider.homeContent(true)
+            "homeVod" -> spider.homeVideoContent()
+            "category" -> {
+                @Suppress("UNCHECKED_CAST") val filters = args["filters"] as? Map<String, String> ?: emptyMap()
+                spider.categoryContent(args["id"].toString(), args["page"].toString(), true, HashMap(filters))
+            }
+            "search" -> spider.searchContent(args["wd"].toString(), false, args["page"].toString())
+            "detail" -> spider.detailContent(listOf(args["id"].toString()))
+            "play" -> spider.playerContent(args["flag"].toString(), args["id"].toString(), ApiConfig.get().vipParseFlags)
+            "action" -> spider.action(args["action"].toString())
+            else -> spider.callExtension(method, HashMap(args))
+        }
+        return result?.takeIf { it.isNotBlank() } ?: error("源未返回 $method 数据")
+    }
+
+    private suspend fun httpCall(source: SourceBean, method: String, args: Map<String, Any?>): String {
         val url = HttpUrl.parse(source.api)?.newBuilder() ?: error("接口地址无效")
         when (method) {
             "home" -> url.addQueryParameter("filter", "true")
@@ -351,8 +409,8 @@ object ShortDramaRepository {
             "detail" -> url.addQueryParameter("ac", if (source.type == 0) "videolist" else "detail").addQueryParameter("ids", args["id"].toString())
             "search" -> url.addQueryParameter("ac", "detail").addQueryParameter("wd", args["wd"].toString()).addQueryParameter("pg", args["page"].toString())
             "play" -> url.addQueryParameter("play", args["id"].toString()).addQueryParameter("flag", args["flag"].toString())
-            "comment", "commentContent" -> url.addQueryParameter("ac", "comment")
-                .addQueryParameter("ids", (args["ids"] as? List<*>)?.joinToString(",").orEmpty()).addQueryParameter("pg", args["page"].toString())
+            "comment", "commentContent" -> extensionQuery(url, "comment", args)
+            "dramaInfo", "dramaReview", "dramaActor", "danmaku", "danmu" -> extensionQuery(url, method, args)
             else -> error("该源未实现 $method")
         }
         if (source.ext.isNotBlank()) url.addQueryParameter("extend", source.ext)
@@ -360,8 +418,24 @@ object ShortDramaRepository {
         sourceHeaders(source).forEach { (key, value) -> request.header(key, value) }
         val response = client.newCall(request.build()).awaitTextResponse()
         check(response.isSuccessful) { "请求失败 HTTP ${response.code}" }
-        return if (response.body.trimStart().startsWith('<')) parseXml(response.body) else JSONObject(response.body)
+        return response.body
     }
+
+    /** 扩展方法固定带 ac=<方法名>，其余参数按同名查询参数透传，数组用逗号拼。 */
+    private fun extensionQuery(url: HttpUrl.Builder, ac: String, args: Map<String, Any?>) {
+        url.addQueryParameter("ac", ac)
+        args.forEach { (key, value) ->
+            if (key in longTextArgs) return@forEach
+            val text = when (value) {
+                null -> ""
+                is Iterable<*> -> value.joinToString(",") { it?.toString().orEmpty() }
+                else -> value.toString()
+            }
+            if (text.isNotEmpty()) url.addQueryParameter(key, text)
+        }
+    }
+
+    private val longTextArgs = setOf("intro")
 
     private fun parseXml(raw: String): JSONObject {
         val parser = android.util.Xml.newPullParser().apply { setInput(raw.reader()) }
