@@ -442,9 +442,15 @@ class PlayerSession(context: Context) {
         danmakuOn = DanmuHelper.isOpen()
         introApplied = false
         outroStopped = false
-        val key = request.title.ifBlank { request.url }
+        val key = skipKey(request.title)
         skipIntro = Hawk.get<Int>("mobile_skip_intro_$key", 0)
         skipOutro = Hawk.get<Int>("mobile_skip_outro_$key", 0)
+        if (skipIntro == 0 && skipOutro == 0) {
+            // 旧版按「剧名 · 集名」存
+            val episodeKey = request.title.ifBlank { request.url }
+            skipIntro = Hawk.get<Int>("mobile_skip_intro_$episodeKey", 0)
+            skipOutro = Hawk.get<Int>("mobile_skip_outro_$episodeKey", 0)
+        }
         repeat = runCatching {
             RepeatMode.valueOf(Hawk.get<String>("mobile_play_repeat", RepeatMode.Order.name))
         }.getOrDefault(RepeatMode.Order)
@@ -1290,15 +1296,22 @@ class PlayerSession(context: Context) {
         }
     }
 
+    /** 片头片尾按剧名存，同一部剧的各集共用 */
+    private fun skipKey(name: String): String =
+        name.substringBefore(" · ").trim().ifBlank { request?.url.orEmpty() }
+
     /** 跳过片头片尾，秒 */
     fun setSkip(introSeconds: Int, outroSeconds: Int) {
         skipIntro = introSeconds.coerceIn(0, 600)
         skipOutro = outroSeconds.coerceIn(0, 600)
-        val key = title.ifBlank { request?.url.orEmpty() }
+        val key = skipKey(title)
         if (key.isNotBlank()) {
             Hawk.put("mobile_skip_intro_$key", skipIntro)
             Hawk.put("mobile_skip_outro_$key", skipOutro)
         }
+        // 改完重判一次：片头还没过就跳过去，片尾已经在区间里算触发过
+        introApplied = false
+        outroStopped = skipOutro > 0 && duration > 0 && position >= duration - skipOutro * 1000L
         message = "已设置片头 ${skipIntro}s / 片尾 ${skipOutro}s"
     }
 
