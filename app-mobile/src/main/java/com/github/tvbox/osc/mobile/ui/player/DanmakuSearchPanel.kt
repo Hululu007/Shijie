@@ -1489,44 +1489,48 @@ private fun DanmakuSearchDetail(
                         val perPage = DANMAKU_EPISODES_PER_PAGE
                         val pageCount = (episodes.size + perPage - 1) / perPage
                         val pageEpisodes = episodes.drop(page * perPage).take(perPage)
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(6.dp),
-                        ) {
-                            EpisodeButtonFlow(
-                                episodes = pageEpisodes,
-                                selectedEpisodeKey = selectedEpisodeKey,
-                                currentItemKey = item.vodId,
-                                useSimpleTitle = useSimpleTitle,
-                                onPick = onPickEpisode,
-                            )
-                        }
-                        if (pageCount > 1) {
-                            Row(
+                        // 用 Column 纵向排列：网格占 weight(1f) 可滚动，分页条在下方独立占一行，
+                        // 不再用 align(BottomCenter) 悬浮叠加，避免盖住最后一行集数
+                        Column(Modifier.fillMaxSize()) {
+                            Column(
                                 Modifier
+                                    .weight(1f)
                                     .fillMaxWidth()
-                                    .align(Alignment.BottomCenter)
-                                    .background(scheme.surface)
-                                    .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.1f))
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(6.dp),
                             ) {
-                                IconButton(onClick = { if (page > 0) onPageChange(page - 1) }, enabled = page > 0) {
-                                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一页", modifier = Modifier.size(24.dp))
-                                }
-                                Text(
-                                    text = "${page + 1}/$pageCount",
-                                    fontSize = 13.sp,
-                                    color = scheme.onSurface,
+                                EpisodeButtonFlow(
+                                    episodes = pageEpisodes,
+                                    selectedEpisodeKey = selectedEpisodeKey,
+                                    currentItemKey = item.vodId,
+                                    useSimpleTitle = useSimpleTitle,
+                                    onPick = onPickEpisode,
                                 )
-                                IconButton(
-                                    onClick = { if (page < pageCount - 1) onPageChange(page + 1) },
-                                    enabled = page < pageCount - 1,
+                            }
+                            if (pageCount > 1) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(scheme.surface)
+                                        .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.1f))
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(Icons.Rounded.ChevronRight, contentDescription = "下一页", modifier = Modifier.size(24.dp))
+                                    IconButton(onClick = { if (page > 0) onPageChange(page - 1) }, enabled = page > 0) {
+                                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一页", modifier = Modifier.size(24.dp))
+                                    }
+                                    Text(
+                                        text = "${page + 1}/$pageCount",
+                                        fontSize = 13.sp,
+                                        color = scheme.onSurface,
+                                    )
+                                    IconButton(
+                                        onClick = { if (page < pageCount - 1) onPageChange(page + 1) },
+                                        enabled = page < pageCount - 1,
+                                    ) {
+                                        Icon(Icons.Rounded.ChevronRight, contentDescription = "下一页", modifier = Modifier.size(24.dp))
+                                    }
                                 }
                             }
                         }
