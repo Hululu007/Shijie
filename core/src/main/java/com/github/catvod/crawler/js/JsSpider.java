@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class JsSpider extends Spider {
 
     private static final byte BYTECODE_VERSION = 67;
+    private static final String SEARCH_TAG = ":search";
     private static final String EMPTY_MODULE_CODE =
             "const empty = null;\n" +
             "export default empty;\n" +
@@ -64,6 +65,7 @@ public class JsSpider extends Spider {
     private JSObject jsObject;
     private final String key;
     private final String api;
+    private Global global;
     private boolean cat;
     private volatile boolean loaded;
     private byte[] emptyModuleBytecode;
@@ -77,7 +79,13 @@ public class JsSpider extends Spider {
         initializeJS();
     }
     public void cancelByTag() {
-        Connect.cancelByTag("js_okhttp_tag");
+        Connect.cancelByTag(key);
+    }
+
+    /** 只掐搜索请求，不碰正在跑的详情/播放 */
+    @Override
+    public void cancelSearch() {
+        Connect.cancelByTag(key + SEARCH_TAG);
     }
 
     private JSObject createObject() {
@@ -151,12 +159,14 @@ public class JsSpider extends Spider {
         try {
             return submit(() -> {
                 JsSpiderDiag.enter(api);
+                if (global != null) global.setFunc(func);
                 try {
                     Async.Result result = Async.run(jsObject, func, args);
                     Object value = result.get();
                     if (result.isMissing()) JsSpiderDiag.report(api, func, "源没有实现 " + func);
                     return value;
                 } finally {
+                    if (global != null) global.clearFunc();
                     JsSpiderDiag.leave();
                 }
             }).get();
@@ -457,7 +467,8 @@ public class JsSpider extends Spider {
             }
         });
 
-        bind(ctx.getGlobalObject(), new Global(executor));
+        global = new Global(executor, key);
+        bind(ctx.getGlobalObject(), global);
 
         JSObject local = createObject();
         set(ctx.getGlobalObject(), "local", local);

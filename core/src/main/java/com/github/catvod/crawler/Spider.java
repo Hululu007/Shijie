@@ -142,6 +142,13 @@ public class Spider {
     }
 
     /**
+     * 只取消搜索发出的请求
+     */
+    public void cancelSearch() {
+
+    }
+
+    /**
      * 销毁
      */
     public void destroy() {}

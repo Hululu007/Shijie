@@ -31,10 +31,31 @@ public class Global {
     private QuickJSContext runtime;
     public ExecutorService executor;
     private final Timer timer;
+    private final String httpTag;
+    private volatile String func;
 
     public Global(ExecutorService executor) {
+        this(executor, "js_okhttp_tag");
+    }
+
+    public Global(ExecutorService executor, String httpTag) {
         this.executor = executor;
         this.timer = new Timer();
+        this.httpTag = httpTag;
+    }
+
+    /** 当前调用的源方法，请求按「源 + 方法」打 tag，取消搜索时不会误伤详情 */
+    public void setFunc(String func) {
+        this.func = func;
+    }
+
+    public void clearFunc() {
+        this.func = null;
+    }
+
+    private String httpTag() {
+        String current = func;
+        return current == null ? httpTag : httpTag + ":" + current;
     }
 
     @Keep
@@ -300,7 +321,7 @@ public class Global {
     private JSObject req(String url, JSObject options) {
         try {
             Req req = Req.objectFrom(JSUtils.toJsonObject(options).toString());
-            Response res = Connect.to(url, req).execute();
+            Response res = Connect.to(url, req, httpTag()).execute();
             Connect.check(url, res);
             return Connect.success(runtime, req, res);
         } catch (Exception e) {
@@ -315,7 +336,7 @@ public class Global {
         JSFunction complete = options.getJSFunction("complete");
         if (complete == null) return req(url, options);
         Req req = Req.objectFrom(JSUtils.toJsonObject(options).toString());
-        Connect.to(url, req).enqueue(getCallback(complete, req));
+        Connect.to(url, req, httpTag()).enqueue(getCallback(complete, req));
         return null;
     }
 

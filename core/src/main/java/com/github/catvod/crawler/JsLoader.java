@@ -47,6 +47,13 @@ public class JsLoader {
         }
     }
 
+    /** 停搜索，不碰详情/播放正在跑的请求 */
+    public static void stopSearch() {
+        for (Spider spider : spiders.values()){
+            spider.cancelSearch();
+        }
+    }
+
     private boolean loadClassLoader(String jar, String key) {
         boolean success = false;
         Class<?> classInit = null;

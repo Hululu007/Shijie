@@ -575,10 +575,10 @@ class SearchViewModel : ViewModel() {
         searchDispatcher = null
     }
 
-    /** 掐断还挂在网络上的搜索请求和 JS 爬虫（TV 端 cancel + JsLoader.stopAll） */
+    /** 掐断还挂在网络上的搜索请求和搜索中的 JS 请求，详情/播放不受影响 */
     private fun cancelNetwork() {
         runCatching { OkGo.getInstance().cancelTag(SEARCH_REQUEST_TAG) }
-        runCatching { JsLoader.stopAll() }
+        runCatching { JsLoader.stopSearch() }
     }
 
     fun selectTab(index: Int) {

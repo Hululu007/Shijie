@@ -29,6 +29,10 @@ public class Connect {
     static OkHttpClient client;
     
     public static Call to(String url, Req req) {
+        return to(url, req, "js_okhttp_tag");
+    }
+
+    public static Call to(String url, Req req, String tag) {
         client = OkGoHelper.getDefaultClient();
         if (req.hasTimeout()) {
             int connect = req.getConnectTimeout();
@@ -39,7 +43,7 @@ public class Connect {
                     .callTimeout(Math.max(connect, read), java.util.concurrent.TimeUnit.MILLISECONDS)
                     .build();
         }
-        return client.newCall(getRequest(url, req, Headers.of(req.getHeader())));
+        return client.newCall(getRequest(url, req, Headers.of(req.getHeader()), tag));
     }
 
     /** 结果异常时记一笔，源失效和壳报错好区分 */
@@ -103,13 +107,13 @@ public class Connect {
         return jsObject;
     }
 
-    private static Request getRequest(String url, Req req, Headers headers) {
+    private static Request getRequest(String url, Req req, Headers headers, String tag) {
         if (req.getMethod().equalsIgnoreCase("post")) {
-            return new Request.Builder().url(url).tag("js_okhttp_tag").headers(headers).post(getPostBody(req, headers.get(HttpHeaders.CONTENT_TYPE))).build();
+            return new Request.Builder().url(url).tag(tag).headers(headers).post(getPostBody(req, headers.get(HttpHeaders.CONTENT_TYPE))).build();
         } else if (req.getMethod().equalsIgnoreCase("header")) {
-            return new Request.Builder().url(url).tag("js_okhttp_tag").headers(headers).head().build();
+            return new Request.Builder().url(url).tag(tag).headers(headers).head().build();
         } else {
-            return new Request.Builder().url(url).tag("js_okhttp_tag").headers(headers).get().build();
+            return new Request.Builder().url(url).tag(tag).headers(headers).get().build();
         }
     }
 
