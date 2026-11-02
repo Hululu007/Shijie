@@ -21,6 +21,8 @@ import com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaPlayer
 import com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaDetailScreen
 import com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaCommentSheet
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.ThemeMode
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +75,9 @@ class ShortDramaIntegrationTest {
         val source = com.github.tvbox.osc.bean.SourceBean().apply { key = "drama"; name = "红果"; category = "short_drama" }
         assertTrue(ShortDramaRepository.isAutomatic(source))
         source.category = ""
+        source.genre = "shortdrama"
+        assertTrue(ShortDramaRepository.isAutomatic(source))
+        source.genre = ""
         source.name = "[短]红果"
         assertTrue(ShortDramaRepository.isAutomatic(source))
         source.name = "手动源"
@@ -154,7 +159,7 @@ class ShortDramaIntegrationTest {
         File(context.cacheDir, "short-drama-live-report.json").writeText(report.toString(2))
         var panel by mutableIntStateOf(0)
         compose.setContent {
-            KoreplayTheme(darkTheme = true) {
+            KoreplayTheme(ThemeConfig(mode = ThemeMode.DARK)) {
                 ShortDramaPlayer(detail, active = panel == 0, onBack = {}, onDetails = { panel = 1 }, onComments = { _, _ -> panel = 2 })
                 if (panel == 1) ShortDramaDetailScreen(detail, onBack = { panel = 0 }, onPlay = {})
                 if (panel == 2) ShortDramaCommentSheet(detail, episode, onDismiss = { panel = 0 })

@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -8,13 +10,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.printToString
-import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.tvbox.osc.mobile.data.shortdrama.*
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.ThemeMode
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -56,13 +56,27 @@ class ShortDramaPlayerPreloadTest {
         return result
     }
 
+    /** Playback keeps recomposing the frame, so gestures go through the input queue instead of compose's idle sync. */
+    private fun swipeUp() {
+        val x = 540f
+        var y = 1700f
+        val start = SystemClock.uptimeMillis()
+        instrumentation.sendPointerSync(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x, y, 0))
+        repeat(9) {
+            y -= 130f
+            instrumentation.sendPointerSync(MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x, y, 0))
+            Thread.sleep(12)
+        }
+        instrumentation.sendPointerSync(MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0))
+    }
+
     @Test fun swipingPromotesWarmPlayerAndLeavingReleasesBothThenRestoresPlayback() {
         clip = File(instrumentation.targetContext.cacheDir, "drama-pager-test.mp4")
         instrumentation.context.assets.open("drama-preload-test.mp4").use { input -> clip.outputStream().use(input::copyTo) }
         val detail = DramaDetail(DramaItem(id = "fixture", name = "本地预载验证", sourceKey = sourceKey),
             listOf(DramaPlaySource("local", List(5) { DramaEpisode("第${it + 1}集", clip.toURI().toString()) })))
         compose.setContent {
-            KoreplayTheme(darkTheme = true) {
+            KoreplayTheme(ThemeConfig(mode = ThemeMode.DARK)) {
                 CompositionLocalProvider(LocalDramaPlaybackPool provides pool) {
                     if (shown) ShortDramaPlayer(detail, active = active, onBack = {}, onDetails = {}, onComments = { _, _ -> },
                         resolvePlay = { _, _, url -> DramaPlay(url) })
@@ -82,12 +96,12 @@ class ShortDramaPlayerPreloadTest {
                     current.joinToString { "${it.currentPlayState}/${it.isPlaying}/${it.duration}" }
                 true
             }
-            throw AssertionError("$state\n${compose.onRoot(useUnmergedTree = true).printToString()}", failure)
+            throw AssertionError("$state", failure)
         }
         lateinit var warm: VideoView<*>
         val initial = players()
         instrumentation.runOnMainSync { warm = initial.first { !it.isPlaying } }
-        compose.onRoot().performTouchInput { swipeUp(durationMillis = 180) }
+        swipeUp()
         try {
             compose.waitUntil(10_000) { onMain { warm.isPlaying && warm.currentPosition > 300 } }
         } catch (failure: Throwable) {
@@ -98,10 +112,10 @@ class ShortDramaPlayerPreloadTest {
                     current.joinToString { "warm=${it === warm}:${it.currentPlayState}/${it.isPlaying}/${it.currentPosition}" }
                 true
             }
-            throw AssertionError("$state\n${compose.onRoot(useUnmergedTree = true).printToString()}", failure)
+            throw AssertionError("$state", failure)
         }
         assertTrue("The next page recreated its warmed VideoView", players().any { it === warm })
-        repeat(2) { compose.onRoot().performTouchInput { swipeUp(durationMillis = 180) } }
+        repeat(2) { swipeUp() }
         compose.waitUntil(10_000) {
             val current = players()
             onMain { current.count { it.isPlaying } == 1 && current.any { it.currentPosition > 300 } }
