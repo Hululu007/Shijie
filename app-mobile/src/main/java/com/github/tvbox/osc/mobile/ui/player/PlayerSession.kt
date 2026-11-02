@@ -900,7 +900,7 @@ class PlayerSession(context: Context) {
         request?.danmaku = xml
         danmakuOn = true
         DanmuHelper.setOpen(true)
-        if (!danmakuWasOn) Toast.makeText(appContext, "已自动开启弹幕", Toast.LENGTH_SHORT).show()
+        if (!danmakuWasOn) DanmakuToast.show(appContext, "已自动开启弹幕")
         loadDanmaku(
             danmu = xml,
             title = title,
@@ -922,7 +922,7 @@ class PlayerSession(context: Context) {
         Hawk.put("t4_danmaku_url", url)
         danmakuOn = true
         DanmuHelper.setOpen(true)
-        Toast.makeText(appContext, "正在加载弹幕...", Toast.LENGTH_SHORT).show()
+        DanmakuToast.show(appContext, "正在加载弹幕...")
         loadDanmaku(
             danmu = url,
             title = title.substringBefore(" · ").trim(),
@@ -1047,7 +1047,7 @@ class PlayerSession(context: Context) {
         if (lastAutoMatchToastKey == toastKey) return
         lastAutoMatchToastKey = toastKey
         android.util.Log.i("DanmakuToast", text)
-        Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
+        DanmakuToast.show(appContext, text)
     }
 
     /**
@@ -1058,7 +1058,7 @@ class PlayerSession(context: Context) {
         if (count <= 0) return
         val text = if (autoLoad) "已自动加载 $count 条弹幕" else "已加载 $count 条弹幕"
         android.util.Log.i("DanmakuToast", text)
-        Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
+        DanmakuToast.show(appContext, text)
     }
 
     fun clearMessage() {

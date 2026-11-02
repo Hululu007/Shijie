@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import com.github.tvbox.osc.util.HawkConfig
@@ -337,8 +338,8 @@ class ApiConfigViewModel : ViewModel() {
         }
         if (!ok) return false to "加载失败，检查地址或网络"
         val spider = ApiConfig.get().spider.orEmpty()
+        var jarWarning = ""
         if (spider.isNotEmpty()) {
-            var jarWarning = ""
             val jarReady = suspendCancellableCoroutine { cont ->
                 ApiConfig.get().loadJar(true, spider, object : ApiConfig.LoadConfigCallback {
                     override fun success() { if (cont.isActive) cont.resume(true) }
@@ -347,9 +348,10 @@ class ApiConfigViewModel : ViewModel() {
                 })
             }
             if (!jarReady) return false to "站源 Jar 加载失败"
-            return true to jarWarning
         }
-        return true to ""
+        // 接口自带 lives 时自动登记成直播源
+        LiveConfigStore.syncFromApiConfig()
+        return true to jarWarning
     }
 
     private suspend fun deactivateNode() = withContext(Dispatchers.IO) {

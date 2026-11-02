@@ -7,6 +7,7 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.AbsSortXml
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.MovieSort
+import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.util.DefaultConfig
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.viewmodel.SourceViewModel
@@ -98,6 +99,8 @@ class HomeViewModel : ViewModel() {
                     }
                     return@launch
                 }
+                // 接口自带 lives 时自动登记成直播源
+                LiveConfigStore.syncFromApiConfig()
             }
             loadHome()
         }

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -122,6 +123,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
     val rememberSpeed = remember(resetKey) { Pref(PlaybackPrefs.rememberSpeed) { PlaybackPrefs.rememberSpeed = it } }
     val autoFullscreen = remember(resetKey) { Pref(PlaybackPrefs.autoFullscreen) { PlaybackPrefs.autoFullscreen = it } }
     val cellularHint = remember(resetKey) { Pref(PlaybackPrefs.cellularHint) { PlaybackPrefs.cellularHint = it } }
+    val danmakuToast = remember(resetKey) { Pref(PlaybackPrefs.danmakuToast) { PlaybackPrefs.danmakuToast = it } }
     val doubleTap = remember(resetKey) { Pref(PlaybackPrefs.doubleTap) { PlaybackPrefs.doubleTap = it } }
     val seekStep = remember(resetKey) { Pref(PlaybackPrefs.seekStep) { PlaybackPrefs.seekStep = it } }
     val longPress = remember(resetKey) { Pref(PlaybackPrefs.longPressSpeed) { PlaybackPrefs.longPressSpeed = it } }
@@ -310,6 +312,14 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
                 subtitle = "用流量起播时提示一次",
                 checked = cellularHint.value,
                 onCheckedChange = cellularHint::set,
+            )
+            SettingsSwitchRow(
+                title = "弹幕提示",
+                icon = Icons.Rounded.Subtitles,
+                iconColor = SettingsTint.Pink,
+                subtitle = "关闭后弹幕加载、搜索、自动匹配、连接等提示都不再弹出",
+                checked = danmakuToast.value,
+                onCheckedChange = danmakuToast::set,
                 divider = false,
             )
         }

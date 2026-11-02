@@ -579,11 +579,11 @@ internal fun DanmakuSearchSheet(
             try {
                 episodes = DanmakuSearchApi.detail(item)
                 episodePage = 0
-                if (episodes.isNullOrEmpty()) Toast.makeText(context, "暂无集数", Toast.LENGTH_SHORT).show()
+                if (episodes.isNullOrEmpty()) DanmakuToast.show(context, "暂无集数")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(context, "加载详情失败：${e.message}", Toast.LENGTH_SHORT).show()
+                DanmakuToast.show(context, "加载详情失败：${e.message}")
                 selectedItem = null
             } finally {
                 detailLoading = false
@@ -601,11 +601,11 @@ internal fun DanmakuSearchSheet(
                 val (_, eps) = ShellDanmakuApi.detail(shellSource, item.vodId)
                 shellEpisodes = eps
                 shellEpisodePage = 0
-                if (eps.isEmpty()) Toast.makeText(context, "暂无集数", Toast.LENGTH_SHORT).show()
+                if (eps.isEmpty()) DanmakuToast.show(context, "暂无集数")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(context, "加载详情失败：${e.message}", Toast.LENGTH_SHORT).show()
+                DanmakuToast.show(context, "加载详情失败：${e.message}")
                 shellSelected = null
             } finally {
                 shellDetailLoading = false
@@ -620,7 +620,7 @@ internal fun DanmakuSearchSheet(
         shellEpisodeKey = "shell_${item.vodId}_$shellSource#$index"
         scope.launch {
             try {
-                Toast.makeText(context, "正在加载弹幕...", Toast.LENGTH_SHORT).show()
+                DanmakuToast.show(context, "正在加载弹幕...")
                 val xml = ShellDanmakuApi.danmakuXml(episode.url)
                 // PeekPro 会把弹幕地址存进设置（t4DanmakuUrl）
                 Hawk.put(
@@ -634,7 +634,7 @@ internal fun DanmakuSearchSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(context, "加载弹幕失败：${e.message}", Toast.LENGTH_SHORT).show()
+                DanmakuToast.show(context, "加载弹幕失败：${e.message}")
             }
         }
     }
@@ -643,7 +643,7 @@ internal fun DanmakuSearchSheet(
         selectedEpisodeKey = "${item.vodId}#${episode.episodeId}"
         scope.launch {
             try {
-                Toast.makeText(context, "正在加载弹幕...", Toast.LENGTH_SHORT).show()
+                DanmakuToast.show(context, "正在加载弹幕...")
                 val xml = DanmakuSearchApi.commentXml(item, episode.episodeId)
                 session.loadDanmakuXml(xml)
                 delay(300)
@@ -651,7 +651,7 @@ internal fun DanmakuSearchSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(context, "加载弹幕失败：${e.message}", Toast.LENGTH_SHORT).show()
+                DanmakuToast.show(context, "加载弹幕失败：${e.message}")
             }
         }
     }

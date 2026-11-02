@@ -21,6 +21,7 @@ object PlaybackPrefs {
     private const val KEY_REMEMBER_SPEED = "mobile_remember_speed"
     private const val KEY_AUTO_FULLSCREEN = "mobile_auto_fullscreen"
     private const val KEY_CELLULAR_HINT = "mobile_cellular_hint"
+    private const val KEY_DANMAKU_TOAST = "mobile_danmaku_toast"
     private const val KEY_DOUBLE_TAP = "mobile_double_tap"
     private const val KEY_SEEK_STEP = "mobile_seek_step"
     private const val KEY_LONG_PRESS_SPEED = "mobile_long_press_speed"
@@ -123,6 +124,11 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_CELLULAR_HINT, true)
         set(value) { Hawk.put(KEY_CELLULAR_HINT, value) }
 
+    /** 弹幕加载、搜索、连接等提示是否弹 toast */
+    var danmakuToast: Boolean
+        get() = Hawk.get(KEY_DANMAKU_TOAST, true)
+        set(value) { Hawk.put(KEY_DANMAKU_TOAST, value) }
+
     /** 0 播放/暂停，1 左右两侧快退快进、中间播放/暂停 */
     var doubleTap: Int
         get() = Hawk.get(KEY_DOUBLE_TAP, 0)
@@ -150,7 +156,7 @@ object PlaybackPrefs {
             HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
             KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,
             KEY_NOISY_PAUSE, KEY_AUTO_NEXT, KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
-            KEY_AUTO_FULLSCREEN, KEY_CELLULAR_HINT, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
+            KEY_AUTO_FULLSCREEN, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
         ).forEach { Hawk.delete(it) }
         controlStyle = STYLE_CLASSIC

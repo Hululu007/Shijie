@@ -147,6 +147,8 @@ data class LiveConfigEntry(
     val formatHint: String = "",
     /** JSON 根配置里 lives[] 的子配置名 */
     val variants: List<String> = emptyList(),
+    /** 接口自带 lives 自动登记的那条，换接口时跟着撤 */
+    val fromApi: Boolean = false,
 ) {
     val isLocal: Boolean get() = !url.startsWith("http://") && !url.startsWith("https://")
     val sourceTag: String get() = if (isLocal) "本地源" else "在线源"

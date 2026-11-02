@@ -264,6 +264,7 @@ private fun ConfigCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     buildString {
+                        if (entry.fromApi) append("接口自带 · ")
                         append(if (entry.isLocal) "本地文件" else "在线链接")
                         if (entry.formatTag != "AUTO") append(" · ${entry.formatTag}")
                         if (hasVariants) {

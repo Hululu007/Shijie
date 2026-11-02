@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.data.live
 
+import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.HistoryHelper
 import com.google.gson.Gson
@@ -79,6 +80,62 @@ object LiveConfigStore {
         Hawk.put(KEY_CURRENT, id)
         syncTvKeys()
         bump()
+    }
+
+    /**
+     * 接口页新增/切换接口后调用：接口自带 lives 就自动登记成一条直播源，
+     * 换了接口就把上一条自动登记的撤掉。
+     */
+    fun syncFromApiConfig() {
+        val url = Hawk.get(HawkConfig.API_URL, "").orEmpty().trim()
+        if (url.isEmpty()) return
+        val variants = apiLivesVariants()
+        pruneApiEntries(url)
+        val existing = _configs.value.firstOrNull { it.url == url }
+        when {
+            variants.isEmpty() -> existing?.takeIf { it.fromApi }?.let { delete(it.id) }
+            existing != null -> updateMeta(existing.id, "JSON", variants)
+            else -> {
+                val entry = LiveConfigEntry(
+                    id = "api:$url",
+                    name = apiLiveName(url),
+                    url = url,
+                    formatHint = "JSON",
+                    variants = variants,
+                    fromApi = true,
+                )
+                _configs.value = _configs.value + entry
+                persist()
+            }
+        }
+        // 之前选中的那条已经不在了（换接口/接口撤了直播）就落到这条上
+        if (_configs.value.none { it.id == _currentId.value }) {
+            (_configs.value.firstOrNull { it.url == url } ?: _configs.value.firstOrNull())
+                ?.let { setCurrent(it.id) }
+        }
+    }
+
+    private fun apiLivesVariants(): List<String> {
+        val lives = ApiConfig.get().configLives ?: return emptyList()
+        return (0 until lives.size()).map { i ->
+            runCatching { lives.get(i).asJsonObject.get("name").asString }.getOrNull() ?: "线路${i + 1}"
+        }
+    }
+
+    private fun pruneApiEntries(url: String) {
+        val keep = _configs.value.filter { !it.fromApi || it.url == url }
+        if (keep.size == _configs.value.size) return
+        _configs.value = keep
+        persist()
+    }
+
+    private fun apiLiveName(url: String): String {
+        val line = Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>())
+            .firstOrNull { HistoryHelper.getApiLineUrl(it) == url }
+        val name = line?.let { HistoryHelper.getApiLineName(it) }.orEmpty()
+        // 接口没填名字时列表里存的就是地址本身
+        val label = if (name.startsWith("http")) "" else name
+        return if (label.isBlank()) "${defaultName(url)} · 直播" else "$label · 直播"
     }
 
     /** 各配置当前选中的子配置下标（按地址），界面观察它刷新选中态 */

@@ -723,6 +723,7 @@ public class ApiConfig {
         liveChannelGroupList.clear();
         parseBeanList.clear();
         searchSourceBeanList = new ArrayList<>();
+        configLives = null;
         Hawk.put(HawkConfig.LIVE_GROUP_LIST,new JsonArray());
     }
 
@@ -747,6 +748,8 @@ public class ApiConfig {
         spider = DefaultConfig.safeJsonString(infoJson, "spider", "");
         jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true");
         danmaku = DefaultConfig.safeJsonString(infoJson, "danmaku", "");
+        // 点播接口自带的直播
+        configLives = infoJson.has("lives") && infoJson.get("lives").isJsonArray() ? infoJson.getAsJsonArray("lives") : null;
         // wallpaper
         wallpaper = DefaultConfig.safeJsonString(infoJson, "wallpaper", "");
         // logo
@@ -1084,6 +1087,8 @@ public class ApiConfig {
     }
 
     private String liveSpider="";
+    /** 点播接口里带的 lives，移动端据此自动登记直播源 */
+    private JsonArray configLives;
     /** 直播配置里自带的站点：点播接口是别的配置时，直播的 py 爬虫还得从这里取 */
     private final LinkedHashMap<String, JsonObject> liveSiteMap = new LinkedHashMap<>();
 
@@ -1956,6 +1961,11 @@ public class ApiConfig {
 
     public List<LiveChannelGroup> getChannelGroupList() {
         return liveChannelGroupList;
+    }
+
+    /** 当前点播接口自带的 lives，没有返回 null */
+    public JsonArray getConfigLives() {
+        return configLives;
     }
 
     public List<IJKCode> getIjkCodes() {

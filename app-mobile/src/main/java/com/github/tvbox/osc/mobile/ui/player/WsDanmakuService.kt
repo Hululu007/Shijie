@@ -3,7 +3,6 @@ package com.github.tvbox.osc.mobile.ui.player
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -117,7 +116,7 @@ class WsDanmakuService(
 
     private fun toast(text: String) {
         mainHandler.post {
-            if (isActive()) Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            if (isActive()) DanmakuToast.show(context, text)
         }
     }
 

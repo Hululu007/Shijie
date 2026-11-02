@@ -148,34 +148,54 @@ object LiveRepository {
 
     /** TV 端 loadProxyLives：本地代理地址解出真实源，py/js 走 spider.liveContent，其余直接拉 */
     private suspend fun loadProxyLives(proxyUrl: String): List<LiveChannelGroup>? {
-        val body = liveSourceBody(proxyUrl) ?: return null
+        val body = liveSourceBody(proxyUrl) ?: run {
+            android.util.Log.i("echo-live", "no live body: $proxyUrl")
+            return null
+        }
         ApiConfig.get().loadLives(TxtSubscribe.parseToJsonArray(localLinkFix(body)))
         return ApiConfig.get().channelGroupList.toList().takeIf { it.isNotEmpty() }
     }
 
     /** 一条直播源的订阅正文 */
     private suspend fun liveSourceBody(proxyUrl: String): String? {
-        val uri = runCatching { Uri.parse(proxyUrl) }.getOrNull()
-        val host = uri?.host.orEmpty()
+        val uri = runCatching { Uri.parse(proxyUrl) }.getOrNull() ?: return null
+        val host = uri.host.orEmpty()
         if (host == "127.0.0.1" || host == "localhost") {
-            // 本机代理：直接交给 ApiConfig，不用自己请求自己
-            if (uri?.path.orEmpty().startsWith("/proxy")) return proxyBody(uri!!)
+            if (uri.path.orEmpty().startsWith("/proxy")) {
+                // do=live 只是把订阅地址塞进 ext，本机代理没有这个动作，直接解 ext
+                if (uri.getQueryParameter("do") == "live") return extSourceBody(uri)
+                return proxyBody(uri)
+            }
             // 127.0.0.1:8767 这类是 py 爬虫自带的端口，本机没人监听就改问爬虫要订阅
             fetchText(proxyUrl)?.takeIf { it.contains("#EXTM3U") }?.let { return it }
             return spiderPlaylist()
         }
-        val ext = runCatching { uri?.getQueryParameter("ext") }.getOrNull() ?: return null
-        val url = runCatching {
-            String(Base64.decode(ext, Base64.DEFAULT or Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
-        }.getOrNull() ?: return null
+        return extSourceBody(uri)
+    }
+
+    /** ext 参数里的真实直播源地址，py/js 走 spider.liveContent，其余直接拉 */
+    private suspend fun extSourceBody(uri: Uri): String? {
+        val ext = uri.getQueryParameter("ext")?.takeIf { it.isNotBlank() } ?: return null
+        val url = decodeExt(ext)
         val lower = url.trim().lowercase()
         if (!(lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("rtsp://") ||
                 lower.startsWith("rtmp://") || lower.startsWith("rtp://"))
-        ) return null
+        ) {
+            android.util.Log.i("echo-live", "unsupported live source: $url")
+            return null
+        }
         if (!url.contains(".py") && !url.contains(".js")) return fetchText(url)
         return withTimeoutOrNull(ApiConfig.get().liveConnectTimeoutSeconds * 1000L) {
             runCatching { ApiConfig.get().getLiveCSP(url).liveContent(url) }.getOrNull()
         }
+    }
+
+    /** ext 一般是 base64 的地址，个别配置直接写地址 */
+    private fun decodeExt(ext: String): String {
+        if (ext.startsWith("http")) return ext
+        return runCatching {
+            String(Base64.decode(ext, Base64.DEFAULT or Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
+        }.getOrDefault("")
     }
 
     private fun proxyBody(uri: Uri): String? {
