@@ -51,8 +51,10 @@ object ShortDramaRepository {
     private fun scoped(key: String) = "short_drama_${key}_${NodeJsApiStore.md5(scope())}"
 
     fun allSources(): List<SourceBean> = ApiConfig.get().sourceBeanList.filter { it.hide != 1 }
-    fun isAutomatic(source: SourceBean): Boolean = source.category.trim().lowercase() in
-        setOf("短剧", "shortdrama", "short_drama") || source.name.contains("[短]")
+    private val dramaTags = setOf("短剧", "shortdrama", "short_drama")
+    fun isAutomatic(source: SourceBean): Boolean =
+        source.category.trim().lowercase() in dramaTags || source.genre.trim().lowercase() in dramaTags ||
+            source.name.contains("[短]")
     fun isManual(source: SourceBean): Boolean = Hawk.get(scoped("assignments"), arrayListOf<String>()).contains(source.key)
     fun isShortDramaSource(source: SourceBean): Boolean = isAutomatic(source) || isManual(source)
     fun sources(): List<SourceBean> = allSources().filter(::isShortDramaSource)

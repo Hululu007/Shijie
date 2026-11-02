@@ -21,6 +21,7 @@ public class SourceBean {
     private String clickSelector; // 需要点击播放的嗅探站点selector   ddrk.me;#id
     private String style; // 展示风格
     private String category; // 内容归属，如 短剧 / shortdrama（与列表 categories 不同）
+    private String genre; // 内容归属的另一种写法，如 shortdrama
     private int hide;
     private String header;
 
@@ -151,6 +152,8 @@ public class SourceBean {
 
     public String getCategory() { return safeString(category); }
     public void setCategory(String category) { this.category = safeString(category); }
+    public String getGenre() { return safeString(genre); }
+    public void setGenre(String genre) { this.genre = safeString(genre); }
     public int getHide() { return hide; }
     public void setHide(int hide) { this.hide = hide; }
     public String getHeader() { return safeString(header); }

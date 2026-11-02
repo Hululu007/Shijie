@@ -786,6 +786,7 @@ public class ApiConfig {
             sb.setClickSelector(DefaultConfig.safeJsonString(obj, "click", ""));
             sb.setStyle(DefaultConfig.safeJsonString(obj, "style", ""));
             sb.setCategory(DefaultConfig.safeJsonString(obj, "category", ""));
+            sb.setGenre(DefaultConfig.safeJsonString(obj, "genre", ""));
             sb.setHide(DefaultConfig.safeJsonInt(obj, "hide", 0));
             sb.setHeader(DefaultConfig.safeJsonString(obj, "header", ""));
             if (firstSite == null) firstSite = sb;

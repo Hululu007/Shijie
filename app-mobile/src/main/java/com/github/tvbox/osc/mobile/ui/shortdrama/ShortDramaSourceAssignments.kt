@@ -102,7 +102,7 @@ fun ShortDramaSourceAssignments(onBack: () -> Unit) {
             item(key = "summary") {
                 SettingsIntro(
                     "已归类 ${selected.size} 个源（自动 ${automatic.size} · 手动 $manualCount）。" +
-                        "源声明为短剧或名称含 [短] 时自动归类，其它源可手动加入；只对当前接口生效。",
+                        "源声明为短剧（category 或 genre）或名称含 [短] 时自动归类，其它源可手动加入；只对当前接口生效。",
                 )
             }
             if (visibleAutomatic.isNotEmpty()) {
