@@ -218,6 +218,12 @@ class HomeViewModel : ViewModel() {
     fun refresh() {
         val typeId = _state.value.selectedTypeId
         if (typeId.isEmpty()) return
+        _state.update { it.copy(refreshing = true) }
+        // 精选没有分页，走自己的重拉
+        if (folderId == null && typeId == RECOMMEND_TYPE_ID) {
+            viewModelScope.launch { reloadRecommend() }
+            return
+        }
         if (folderId == null) {
             val filters = selectedFiltersOf(sortDataList.firstOrNull { it.id == typeId })
             categoryCache.remove(cacheKeyOf(typeId, filters))
@@ -355,6 +361,15 @@ class HomeViewModel : ViewModel() {
     /** 拉当前层第一页或下一页；分类走 sortData，文件夹走条目自己的源 + id */
     private suspend fun loadList(refresh: Boolean) {
         val requestId = ++listRequestId
+        try {
+            loadListRequest(refresh, requestId)
+        } finally {
+            // 被后面的一次请求顶掉时交给那次收尾，别提前关掉新一代的转圈
+            if (requestId == listRequestId) _state.update { it.copy(refreshing = false) }
+        }
+    }
+
+    private suspend fun loadListRequest(refresh: Boolean, requestId: Int) {
         val currentFolder = folderId
         val typeId = _state.value.selectedTypeId
 
@@ -417,10 +432,16 @@ class HomeViewModel : ViewModel() {
         }
 
         val page = _state.value.page
-        val movie = when {
-            currentFolder != null -> fetchFolderList(folderSourceKey, currentFolder, page)
-            sortData != null -> fetchList(sortData, page)
-            else -> null
+        // 源里抛异常也算这一次请求失败，别把 listPhase 留在 Loading
+        val movie = try {
+            when {
+                currentFolder != null -> fetchFolderList(folderSourceKey, currentFolder, page)
+                sortData != null -> fetchList(sortData, page)
+                else -> null
+            }
+        } catch (e: Throwable) {
+            android.util.Log.w("HomeVM", "list request failed", e)
+            null
         }
         if (requestId != listRequestId) return
 
@@ -462,6 +483,41 @@ class HomeViewModel : ViewModel() {
                     pageCount = maxOf(feed.pageCount, 1),
                 )
             }
+        }
+    }
+
+    /** 精选没有分页：下拉时按当前站源重拉一次首页推荐 */
+    private suspend fun reloadRecommend() {
+        val requestId = ++listRequestId
+        val bean = ApiConfig.get().homeSourceBean
+        if (bean.key.isBlank()) {
+            _state.update { it.copy(refreshing = false) }
+            return
+        }
+        try {
+            val requestSource = SourceViewModel()
+            // 首页内容按站源缓存，不清掉就一直拿到上次那份
+            SourceViewModel.clearSortCache(bean.key)
+            requestSource.getSort(bean.key)
+            val xml = withTimeoutOrNull(RequestTimeoutMs) { requestSource.sortResult.awaitNext() }
+            if (requestId != listRequestId) return
+            if (xml == null) {
+                _actionMessage.value = "精选刷新失败"
+                return
+            }
+            recommend = homeVideosOf(xml)
+            val mapped = recommend.map(::toVodItem)
+            _state.update {
+                it.copy(
+                    listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                    items = mapped,
+                    sourceStyle = listStyle(mapped),
+                    page = 1,
+                    pageCount = 1,
+                )
+            }
+        } finally {
+            if (requestId == listRequestId) _state.update { it.copy(refreshing = false) }
         }
     }
 

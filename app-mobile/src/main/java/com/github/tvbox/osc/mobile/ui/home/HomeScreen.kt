@@ -259,11 +259,6 @@ private fun HomeBody(
     onItemLongPress: (VodItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var refreshing by remember { mutableStateOf(false) }
-
-    LaunchedEffect(state.listPhase) {
-        if (state.listPhase != LoadPhase.Loading) refreshing = false
-    }
 
     Column(modifier.padding(horizontal = ContentPadding)) {
         CategoryBar(
@@ -292,11 +287,8 @@ private fun HomeBody(
                 .weight(1f),
         ) {
             PullToRefreshBox(
-                isRefreshing = refreshing,
-                onRefresh = {
-                    refreshing = true
-                    onRefresh()
-                },
+                isRefreshing = state.refreshing,
+                onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
                     .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
@@ -312,10 +304,7 @@ private fun HomeBody(
                                 text = state.listMessage.ifBlank { "加载失败" },
                                 color = scheme.onSurface,
                             )
-                            TextButton(onClick = {
-                                refreshing = true
-                                onRefresh()
-                            }) { Text("重试", color = scheme.primary) }
+                            TextButton(onClick = onRefresh) { Text("重试", color = scheme.primary) }
                         }
                     }
 

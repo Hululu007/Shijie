@@ -63,6 +63,8 @@ data class HomeUiState(
     val items: List<VodItem> = emptyList(),
     val listPhase: LoadPhase = LoadPhase.Loading,
     val listMessage: String = "",
+    /** 下拉刷新的指示器开关，由列表请求自己收尾 */
+    val refreshing: Boolean = false,
     val page: Int = 1,
     val pageCount: Int = 1,
     val loadingMore: Boolean = false,

@@ -19,11 +19,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,16 +49,8 @@ internal fun ModernHomeBody(
     onItemLongPress: (VodItem) -> Unit,
     onScroll: (Boolean, Int) -> Unit,
 ) {
-    var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(state.listPhase) {
-        if (state.listPhase != LoadPhase.Loading) refreshing = false
-    }
     // 列表离开顶部后，分类栏底下浮出发丝线和内容分层
     val divider by animateFloatAsState(if (scrolled) 1f else 0f, label = "barDivider")
-    val refresh = {
-        refreshing = true
-        onRefresh()
-    }
 
     Column(modifier) {
         ModernCategoryBar(
@@ -84,8 +72,8 @@ internal fun ModernHomeBody(
         Box(Modifier.graphicsLayer { alpha = divider }) { Hairline() }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             PullToRefreshBox(
-                isRefreshing = refreshing,
-                onRefresh = refresh,
+                isRefreshing = state.refreshing,
+                onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
                     .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
@@ -98,7 +86,7 @@ internal fun ModernHomeBody(
                             icon = ModernIcons.Refresh,
                             title = "加载失败",
                             message = state.listMessage.ifBlank { null },
-                            actions = { ModernButton("重试", onClick = refresh, height = 40.dp) },
+                            actions = { ModernButton("重试", onClick = onRefresh, height = 40.dp) },
                         )
                     }
 
@@ -107,7 +95,7 @@ internal fun ModernHomeBody(
                             icon = ModernIcons.Tv,
                             title = "暂无内容",
                             message = "这个分类下还没有影片",
-                            actions = { ModernButton("刷新", onClick = refresh, prominent = false, height = 38.dp) },
+                            actions = { ModernButton("刷新", onClick = onRefresh, prominent = false, height = 38.dp) },
                         )
                     }
 
