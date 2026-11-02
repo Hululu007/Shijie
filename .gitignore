@@ -105,3 +105,6 @@ output-metadata.json
 .local/
 .kotlin/
 __pycache__/
+
+# 本地扫源测试，不入库
+app-mobile/src/androidTest/java/com/github/tvbox/osc/mobile/js/

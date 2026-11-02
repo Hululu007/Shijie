@@ -65,6 +65,7 @@ public class JsSpider extends Spider {
     private final String key;
     private final String api;
     private boolean cat;
+    private volatile boolean loaded;
     private byte[] emptyModuleBytecode;
     private final AtomicBoolean destroyed = new AtomicBoolean(false);
 
@@ -143,14 +144,31 @@ public class JsSpider extends Spider {
     }
 
     private Object call(String func, Object... args) {
-//        return executor.submit((FunCall.call(jsObject, func, args))).get();
-        if (destroyed.get() || jsObject == null) return null;
-        try {
-            return submit(() -> Async.run(jsObject, func, args).get()).get();  // 等待 executor 线程完成 JS 调用
-        } catch (InterruptedException | ExecutionException e) {
-            LOG.i("Executor 提交或等待失败"+ e);
+        if (destroyed.get() || jsObject == null) {
+            JsSpiderDiag.report(api, func, "源未加载完成");
             return null;
         }
+        try {
+            return submit(() -> {
+                JsSpiderDiag.enter(api);
+                try {
+                    Async.Result result = Async.run(jsObject, func, args);
+                    Object value = result.get();
+                    if (result.isMissing()) JsSpiderDiag.report(api, func, "源没有实现 " + func);
+                    return value;
+                } finally {
+                    JsSpiderDiag.leave();
+                }
+            }).get();
+        } catch (InterruptedException | ExecutionException e) {
+            JsSpiderDiag.report(api, func, e);
+            return null;
+        }
+    }
+
+    /** 源脚本是否加载成功 */
+    public boolean isLoaded() {
+        return loaded && jsObject != null;
     }
 
     private JSObject cfg(String ext) {
@@ -328,7 +346,10 @@ public class JsSpider extends Spider {
             if (dex != null) createDex();
 
             String content = FileUtils.loadModule(api);            
-            if (isInvalidModuleContent(content)) {return null;}
+            if (isInvalidModuleContent(content)) {
+                JsSpiderDiag.report(api, "load", "源脚本为空或抓取失败");
+                return null;
+            }
             
             if(content.startsWith("//bb")){
                 cat = true;
@@ -337,7 +358,7 @@ public class JsSpider extends Spider {
                     ctx.execute(byteFF(b));
                     ctx.evaluateModule(String.format(SPIDER_STRING_CODE, key + ".js") + "globalThis." + key + " = globalThis.__JS_SPIDER__;", "tv_box_root.js");
                 } catch (Throwable th) {
-                    LOG.i("echo-bytecode-execute-error " + api + ", msg=" + th.getMessage());
+                    JsSpiderDiag.report(api, "load", th);
                     return null;
                 }
                 //ctx.execute(byteFF(b), key + ".js","__jsEvalReturn");
@@ -355,14 +376,19 @@ public class JsSpider extends Spider {
                     ctx.evaluateModule(content, api);
                     ctx.evaluateModule(String.format(SPIDER_STRING_CODE, api) + "globalThis." + key + " = globalThis.__JS_SPIDER__;", "tv_box_root.js");
                 } catch (Throwable th) {
-                    LOG.i("echo-evaluateModule-error " + api + ", msg=" + th.getMessage());
+                    JsSpiderDiag.report(api, "load", th);
                     return null;
                 }
                 //ctx.evaluateModule(content, api, moduleExtName);
                 //ctx.evaluate("globalThis." + key + " = __JS_SPIDER__;");                
             }
             jsObject = (JSObject) get(ctx.getGlobalObject(), key);
-            if (jsObject != null) jsObject.hold();
+            if (jsObject != null) {
+                jsObject.hold();
+                loaded = true;
+            } else {
+                JsSpiderDiag.report(api, "load", "源没有导出爬虫对象");
+            }
             return null;
         }).get();
     }
@@ -382,14 +408,16 @@ public class JsSpider extends Spider {
             public byte[] getModuleBytecode(String moduleName) {
                 String ss = FileUtils.loadModule(moduleName);
                 if (isInvalidModuleContent(ss)) {
+                    JsSpiderDiag.report(api, "module", moduleName + " 加载为空");
                     return compileEmptyModule(moduleName);
                 }
                 if(ss.startsWith("//DRPY")){
                     try {
                         byte[] bytes = bytecode(Base64.decode(ss.replace("//DRPY",""), Base64.URL_SAFE));
+                        if (bytes == null) JsSpiderDiag.report(api, "module", moduleName + " 字节码版本不匹配");
                         return bytes == null ? compileEmptyModule(moduleName) : bytes;
                     } catch (Throwable th) {
-                        LOG.i("echo-bytecode-module-error " + moduleName + ", msg=" + th.getMessage());
+                        JsSpiderDiag.report(api, "module", th);
                         return compileEmptyModule(moduleName);
                     }
                 } else if(ss.startsWith("//bb")){
@@ -397,7 +425,7 @@ public class JsSpider extends Spider {
                         byte[] b = Base64.decode(ss.replace("//bb",""), 0);
                         return byteFF(b);
                     } catch (Throwable th) {
-                        LOG.i("echo-bytecode-module-error " + moduleName + ", msg=" + th.getMessage());
+                        JsSpiderDiag.report(api, "module", th);
                         return compileEmptyModule(moduleName);
                     }
                 } else {
@@ -437,6 +465,14 @@ public class JsSpider extends Spider {
 
         String net = FileUtils.loadModule("net.js");
         if (!isInvalidModuleContent(net)) ctx.getGlobalObject().getContext().evaluate(net);
+        String polyfill = FileUtils.loadModule("polyfill.js");
+        if (!isInvalidModuleContent(polyfill)) {
+            try {
+                ctx.getGlobalObject().getContext().evaluate(polyfill);
+            } catch (Throwable th) {
+                JsSpiderDiag.report(api, "polyfill", th);
+            }
+        }
         preloadTemplate();
     }
 
@@ -465,7 +501,7 @@ public class JsSpider extends Spider {
             }
             return ctx.compileModule(content, moduleName);
         } catch (Throwable th) {
-            LOG.i("echo-compileModule-error " + moduleName + ", msg=" + th.getMessage());
+            JsSpiderDiag.report(api, "compile " + moduleName, th);
             return compileEmptyModule(moduleName);
         }
     }

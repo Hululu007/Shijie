@@ -51,6 +51,7 @@ public class Async {
     }
 
     private Result empty() {
+        future.markMissing();
         future.complete(null);
         return future;
     }
@@ -78,10 +79,20 @@ public class Async {
         private final CountDownLatch latch = new CountDownLatch(1);
         private Object value;
         private Throwable error;
+        private boolean missing;
 
         void complete(Object value) {
             this.value = value;
             latch.countDown();
+        }
+
+        void markMissing() {
+            this.missing = true;
+        }
+
+        /** 源里没有这个方法 */
+        public boolean isMissing() {
+            return missing;
         }
 
         void completeExceptionally(Throwable error) {

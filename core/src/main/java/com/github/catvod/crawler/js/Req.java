@@ -18,7 +18,7 @@ public class Req {
     @SerializedName("redirect")
     private Integer redirect;
     @SerializedName("timeout")
-    private Integer timeout;
+    private JsonElement timeout;
     @SerializedName("postType")
     private String postType;
     @SerializedName("method")
@@ -29,6 +29,8 @@ public class Req {
     private JsonElement data;
     @SerializedName("headers")
     private JsonElement headers;
+    @SerializedName("stream")
+    private JsonElement stream;
 
     public static Req objectFrom(String json) {
         return new Gson().fromJson(json, Req.class);
@@ -43,7 +45,41 @@ public class Req {
     }
 
     public Integer getTimeout() {
-        return timeout == null ? 10000 : timeout;
+        int[] values = timeouts();
+        return values.length == 0 ? 10000 : values[values.length - 1];
+    }
+
+    /** 源里是否显式写了 timeout */
+    public boolean hasTimeout() {
+        return timeouts().length > 0;
+    }
+
+    /** timeout 支持数字或 [连接, 读取] 数组 */
+    public int getConnectTimeout() {
+        int[] values = timeouts();
+        return values.length == 0 ? 10000 : values[0];
+    }
+
+    public int getReadTimeout() {
+        return getTimeout();
+    }
+
+    private int[] timeouts() {
+        try {
+            if (timeout == null || timeout.isJsonNull()) return new int[0];
+            if (timeout.isJsonArray()) {
+                List<Integer> list = new java.util.ArrayList<>();
+                for (JsonElement element : timeout.getAsJsonArray()) {
+                    if (element != null && !element.isJsonNull()) list.add(element.getAsInt());
+                }
+                int[] values = new int[list.size()];
+                for (int i = 0; i < list.size(); i++) values[i] = list.get(i);
+                return values;
+            }
+            return new int[]{timeout.getAsInt()};
+        } catch (Throwable th) {
+            return new int[0];
+        }
     }
 
     public String getPostType() {
@@ -60,6 +96,17 @@ public class Req {
 
     public JsonElement getData() {
         return data;
+    }
+
+    /** buffer:3 时把响应体写进这个 JSFile */
+    public int getStreamId() {
+        try {
+            if (stream == null || !stream.isJsonObject()) return 0;
+            JsonElement id = stream.getAsJsonObject().get("id");
+            return id == null || id.isJsonNull() ? 0 : id.getAsInt();
+        } catch (Throwable th) {
+            return 0;
+        }
     }
 
     private JsonElement getHeaders() {

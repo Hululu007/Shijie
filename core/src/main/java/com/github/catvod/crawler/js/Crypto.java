@@ -2,6 +2,8 @@ package com.github.catvod.crawler.js;
 
 import android.util.Base64;
 
+import com.github.tvbox.osc.util.LOG;
+
 import java.security.Key;
 import java.security.KeyFactory;
 import java.security.PublicKey;
@@ -16,6 +18,43 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 public class Crypto {
+
+    public static String md5(String text) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("MD5");
+            byte[] bytes = digest.digest(text.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder(bytes.length * 2);
+            for (byte b : bytes) sb.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** DES/3DES，mode 形如 DES/ECB/PKCS7Padding、DESede/CBC/PKCS7Padding */
+    public static String des(String mode, boolean encrypt, String input, boolean inBase64, String key, String iv, boolean outBase64) {
+        try {
+            String transformation = mode == null || mode.isEmpty() ? "DES/ECB/PKCS5Padding" : mode;
+            boolean triple = transformation.startsWith("DESede") || transformation.startsWith("TripleDES");
+            if (transformation.startsWith("TripleDES")) transformation = transformation.replace("TripleDES", "DESede");
+            transformation = transformation.replace("PKCS7Padding", "PKCS5Padding");
+            int keyLength = triple ? 24 : 8;
+            byte[] keyBuf = Arrays.copyOf(key.getBytes(), keyLength);
+            Cipher cipher = Cipher.getInstance(transformation);
+            SecretKeySpec keySpec = new SecretKeySpec(keyBuf, triple ? "DESede" : "DES");
+            if (iv == null || transformation.contains("/ECB/")) {
+                cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, keySpec);
+            } else {
+                cipher.init(encrypt ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, keySpec, new IvParameterSpec(Arrays.copyOf(iv.getBytes(), 8)));
+            }
+            byte[] inBuf = inBase64 ? Base64.decode(input.replaceAll("_", "/").replaceAll("-", "+"), Base64.DEFAULT) : input.getBytes("UTF-8");
+            byte[] out = cipher.doFinal(inBuf);
+            return outBase64 ? Base64.encodeToString(out, Base64.NO_WRAP) : new String(out, "UTF-8");
+        } catch (Exception e) {
+            LOG.i("echo-des-error " + e);
+            return "";
+        }
+    }
 
     public static String aes(String mode, boolean encrypt, String input, boolean inBase64, String key, String iv, boolean outBase64) {
         try {

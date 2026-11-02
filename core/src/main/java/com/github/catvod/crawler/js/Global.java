@@ -8,6 +8,7 @@ import com.github.catvod.crawler.js.rsa.RSAEncrypt;
 import com.whl.quickjs.wrapper.ContextSetter;
 import com.whl.quickjs.wrapper.Function;
 import com.whl.quickjs.wrapper.JSArray;
+import com.whl.quickjs.wrapper.JSCallFunction;
 import com.whl.quickjs.wrapper.JSFunction;
 import com.whl.quickjs.wrapper.JSObject;
 import com.whl.quickjs.wrapper.JSUtils;
@@ -272,12 +273,38 @@ public class Global {
         }
     }
 
+    /** 源里写的是 new JSFile(path)，原生函数不能被 new，实际构造函数在 polyfill.js */
+    @Keep
+    @Function(name = "__jsFile")
+    public JSObject JSFile(String path) {
+        JsFile file = new JsFile(path);
+        JSObject object = runtime.createNewJSObject();
+        runtime.setProperty(object, "id", file.getId());
+        for (java.lang.reflect.Method method : JsFile.class.getMethods()) {
+            if (!method.isAnnotationPresent(Function.class)) continue;
+            setFunction(object, method.getName(), method, file);
+        }
+        return object;
+    }
+
+    private void setFunction(JSObject target, String name, java.lang.reflect.Method method, Object receiver) {
+        runtime.setProperty(target, name, (JSCallFunction) args -> {
+            try {
+                return method.invoke(receiver, args);
+            } catch (Throwable th) {
+                return null;
+            }
+        });
+    }
+
     private JSObject req(String url, JSObject options) {
         try {
             Req req = Req.objectFrom(JSUtils.toJsonObject(options).toString());
             Response res = Connect.to(url, req).execute();
+            Connect.check(url, res);
             return Connect.success(runtime, req, res);
         } catch (Exception e) {
+            JsSpiderDiag.http(url, "请求异常 " + e);
             return Connect.error(runtime);
         }
     }
@@ -290,6 +317,38 @@ public class Global {
         Req req = Req.objectFrom(JSUtils.toJsonObject(options).toString());
         Connect.to(url, req).enqueue(getCallback(complete, req));
         return null;
+    }
+
+    @Keep
+    @Function
+    public String md5X(String text) {
+        return Crypto.md5(text);
+    }
+
+    @Keep
+    @Function
+    public String desX(String mode, boolean encrypt, String input, boolean inBase64, String key, String iv, boolean outBase64) {
+        return Crypto.des(mode, encrypt, input, inBase64, key, iv, outBase64);
+    }
+
+    @Keep
+    @Function
+    public String base64Encode(String text) {
+        try {
+            return android.util.Base64.encodeToString(text.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    @Keep
+    @Function
+    public String base64Decode(String text) {
+        try {
+            return new String(android.util.Base64.decode(text, android.util.Base64.DEFAULT), "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     @Keep
@@ -308,6 +367,7 @@ public class Global {
         return new Callback() {
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response res) {
+                Connect.check(call.request().url().toString(), res);
                 executor.submit(() -> {
                     complete.call(Connect.success(runtime, req, res));
                 });
@@ -315,6 +375,7 @@ public class Global {
 
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                JsSpiderDiag.http(call.request().url().toString(), "请求异常 " + e);
                 executor.submit(() -> {
                     complete.call(Connect.error(runtime));
                 });

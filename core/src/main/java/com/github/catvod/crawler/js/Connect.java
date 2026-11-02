@@ -30,23 +30,62 @@ public class Connect {
     
     public static Call to(String url, Req req) {
         client = OkGoHelper.getDefaultClient();
+        if (req.hasTimeout()) {
+            int connect = req.getConnectTimeout();
+            int read = req.getReadTimeout();
+            client = client.newBuilder()
+                    .connectTimeout(connect, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .readTimeout(read, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .callTimeout(Math.max(connect, read), java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .build();
+        }
         return client.newCall(getRequest(url, req, Headers.of(req.getHeader())));
+    }
+
+    /** 结果异常时记一笔，源失效和壳报错好区分 */
+    public static void check(String url, Response res) {
+        try {
+            int code = res.code();
+            if (code >= 400) {
+                JsSpiderDiag.http(url, "HTTP " + code + " " + describe(res.request()));
+                return;
+            }
+            if (res.body() != null && res.body().contentLength() == 0) {
+                JsSpiderDiag.http(url, "响应为空 " + describe(res.request()));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String describe(Request request) {
+        if (request == null) return "";
+        StringBuilder sb = new StringBuilder(request.method()).append(" headers=");
+        for (String name : request.headers().names()) sb.append(name).append(':').append(request.headers().get(name)).append(";");
+        return sb.toString();
     }    
 
     public static JSObject success(QuickJSContext ctx, Req req, Response res) {
         try {
+            byte[] bytes = res.body() == null ? new byte[0] : res.body().bytes();
+            JsSpiderDiag.response(res.request() == null ? "" : res.request().url().toString(), res.code(), bytes);
             JSObject jsObject = ctx.createNewJSObject();
             JSObject jsHeader = ctx.createNewJSObject();
             setHeader(ctx, res, jsHeader);
+            ctx.setProperty(jsObject, "code", res.code());
+            ctx.setProperty(jsObject, "ok", res.isSuccessful());
+            ctx.setProperty(jsObject, "url", res.request() == null ? "" : res.request().url().toString());
             ctx.setProperty(jsObject, "headers", jsHeader);
-            if (req.getBuffer() == 0) ctx.setProperty(jsObject, "content", new String(res.body().bytes(), req.getCharset()));
+            if (req.getBuffer() == 0) ctx.setProperty(jsObject, "content", new String(bytes, req.getCharset()));
             if (req.getBuffer() == 1) {
                 JSArray array = ctx.createNewJSArray();
-                byte[] bytes = res.body().bytes();
                 for (int i = 0; i < bytes.length; i++) array.set((int) bytes[i], i);
                 ctx.setProperty(jsObject, "content", array);
             }
-            if (req.getBuffer() == 2) ctx.setProperty(jsObject, "content", Base64.encodeToString(res.body().bytes(), Base64.DEFAULT | Base64.NO_WRAP));
+            if (req.getBuffer() == 2) ctx.setProperty(jsObject, "content", Base64.encodeToString(bytes, Base64.DEFAULT | Base64.NO_WRAP));
+            if (req.getBuffer() == 3) {
+                JsFile stream = JsFile.find(req.getStreamId());
+                if (stream != null) stream.writeBytes(bytes);
+            }
             return jsObject;
         } catch (Exception e) {
             return error(ctx);
@@ -56,6 +95,9 @@ public class Connect {
     public static JSObject error(QuickJSContext ctx) {
         JSObject jsObject = ctx.createNewJSObject();
         JSObject jsHeader = ctx.createNewJSObject();
+        ctx.setProperty(jsObject, "code", 500);
+        ctx.setProperty(jsObject, "ok", false);
+        ctx.setProperty(jsObject, "url", "");
         ctx.setProperty(jsObject, "headers", jsHeader);
         ctx.setProperty(jsObject, "content", "");
         return jsObject;
