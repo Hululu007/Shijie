@@ -151,6 +151,7 @@ fun VodLinkText(
     overflow: TextOverflow = TextOverflow.Visible,
     fontWeight: FontWeight? = null,
     style: TextStyle = TextStyle.Default,
+    linkColor: Color = MaterialTheme.colorScheme.primary,
     onOpenLink: (VodLinkSpan) -> Unit = {},
 ) {
     val spans = remember(text) { parseVodLinks(text) }
@@ -168,7 +169,6 @@ fun VodLinkText(
         )
         return
     }
-    val linkColor = MaterialTheme.colorScheme.primary
     val annotated = buildAnnotatedString {
         spans.forEach { span ->
             if (!span.isLink) {

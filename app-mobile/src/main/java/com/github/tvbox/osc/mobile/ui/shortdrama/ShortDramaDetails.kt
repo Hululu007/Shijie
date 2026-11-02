@@ -48,6 +48,9 @@ import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.shortdrama.DramaDetail
 import com.github.tvbox.osc.mobile.data.shortdrama.DramaItem
 import com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository
+import com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan
+import com.github.tvbox.osc.mobile.ui.detail.VodLinkText
+import com.github.tvbox.osc.mobile.ui.detail.parseVodLinks
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
@@ -62,6 +65,7 @@ fun ShortDramaDetailScreen(
     detail: DramaDetail,
     onBack: () -> Unit,
     onPlay: (DramaItem) -> Unit,
+    onOpenLink: (VodLinkSpan) -> Unit = {},
 ) {
     val item = detail.item
     var info by remember(item.sourceKey, item.id) { mutableStateOf(detail.info ?: JSONObject()) }
@@ -121,7 +125,7 @@ fun ShortDramaDetailScreen(
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().statusBarsPadding().verticalScroll(rememberScrollState())
                     .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 36.dp)) {
-                    DramaInfoBody(info, refreshing, related, relatedLoading, palette, { actor = it }, { allReviews = true }, playWork)
+                    DramaInfoBody(info, refreshing, related, relatedLoading, palette, { actor = it }, { allReviews = true }, playWork, onOpenLink)
                 }
             }
         } else {
@@ -146,7 +150,7 @@ fun ShortDramaDetailScreen(
                 }
                 item(key = "body") {
                     Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
-                        DramaInfoBody(info, false, related, relatedLoading, palette, { actor = it }, { allReviews = true }, playWork)
+                        DramaInfoBody(info, false, related, relatedLoading, palette, { actor = it }, { allReviews = true }, playWork, onOpenLink)
                         if (info.text("record").isNotEmpty()) { Spacer(Modifier.height(24.dp)); Text("备案号 ${info.text("record")}", color = palette.tertiary, fontSize = 10.5.sp) }
                     }
                 }
@@ -218,10 +222,10 @@ private fun DramaDetailPoster(url: String, modifier: Modifier) {
 
 @Composable
 private fun DramaInfoBody(info: JSONObject, loading: Boolean, related: List<JSONObject>, relatedLoading: Boolean, palette: DramaPalette,
-    onActor: (JSONObject) -> Unit, onReviews: () -> Unit, onPlay: (JSONObject) -> Unit) {
+    onActor: (JSONObject) -> Unit, onReviews: () -> Unit, onPlay: (JSONObject) -> Unit, onOpenLink: (VodLinkSpan) -> Unit) {
     if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = palette.accent, trackColor = palette.fill); Spacer(Modifier.height(18.dp)) }
     if (info.text("intro").isNotEmpty()) {
-        DramaExpandableText("剧情简介", info.text("intro"), 3, palette)
+        DramaExpandableText("剧情简介", info.text("intro"), 3, palette, onOpenLink)
         Spacer(Modifier.height(28.dp))
     }
     val actors = info.rows("celebrities")
@@ -331,8 +335,9 @@ private fun DramaStats(stats: List<JSONObject>) {
 }
 
 @Composable
-private fun DramaExpandableText(title: String, body: String, lines: Int, palette: DramaPalette) {
+private fun DramaExpandableText(title: String, body: String, lines: Int, palette: DramaPalette, onOpenLink: (VodLinkSpan) -> Unit = {}) {
     var expanded by remember(body) { mutableStateOf(false) }
+    val hasLink = remember(body) { parseVodLinks(body).any { it.isLink } }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DramaSectionTitle(title, palette = palette)
@@ -343,8 +348,12 @@ private fun DramaExpandableText(title: String, body: String, lines: Int, palette
             }
         }
         Spacer(Modifier.height(10.dp))
-        SelectionContainer { Text(body, fontSize = 14.sp, lineHeight = 23.sp, color = palette.text.copy(alpha = .78f),
-            maxLines = if (expanded) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis) }
+        val maxLines = if (expanded) Int.MAX_VALUE else lines
+        // 有超链接时不套 SelectionContainer，免得选字吃掉链接点击
+        if (hasLink) VodLinkText(body, fontSize = 14.sp, lineHeight = 23.sp, color = palette.text.copy(alpha = .78f),
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis, linkColor = palette.accent, onOpenLink = onOpenLink)
+        else SelectionContainer { Text(body, fontSize = 14.sp, lineHeight = 23.sp, color = palette.text.copy(alpha = .78f),
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis) }
     }
 }
 

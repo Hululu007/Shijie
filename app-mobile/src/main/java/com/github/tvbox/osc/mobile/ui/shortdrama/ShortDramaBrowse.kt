@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.shortdrama.*
+import com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -485,16 +486,42 @@ internal fun DramaSearchScreen(sourceKey: String, initial: String, onBack: () ->
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DramaFolderScreen(folder: DramaItem, onBack: () -> Unit, onItem: (DramaItem) -> Unit) {
+    DramaResultScreen(
+        title = stripDramaHtml(folder.name),
+        load = { page -> ShortDramaRepository.category(folder.sourceKey, folder.id, page) },
+        onBack = onBack, onItem = onItem,
+    )
+}
+
+/** 简介超链接的分类列表：有分类 id 拉该分类（带筛选），只有名字就退回关键词搜索 */
+@Composable
+internal fun DramaLinkScreen(sourceKey: String, span: VodLinkSpan, onBack: () -> Unit, onItem: (DramaItem) -> Unit) {
+    val name = span.categoryName.ifBlank { span.text }
+    key(sourceKey, span.categoryId, name) {
+        DramaResultScreen(
+            title = name,
+            load = { page ->
+                if (span.categoryId.isBlank()) ShortDramaRepository.search(sourceKey, name, page)
+                else ShortDramaRepository.category(sourceKey, span.categoryId, page, span.filters)
+            },
+            onBack = onBack, onItem = onItem,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DramaResultScreen(title: String, load: suspend (Int) -> DramaPage, onBack: () -> Unit, onItem: (DramaItem) -> Unit) {
     val scope = rememberCoroutineScope()
-    var items by remember(folder.key) { mutableStateOf<List<DramaItem>>(emptyList()) }
-    var loading by remember(folder.key) { mutableStateOf(true) }
-    var more by remember(folder.key) { mutableStateOf(false) }
-    var error by remember(folder.key) { mutableStateOf("") }
-    var page by remember(folder.key) { mutableIntStateOf(0) }
-    var hasMore by remember(folder.key) { mutableStateOf(false) }
+    var items by remember(title) { mutableStateOf<List<DramaItem>>(emptyList()) }
+    var loading by remember(title) { mutableStateOf(true) }
+    var more by remember(title) { mutableStateOf(false) }
+    var error by remember(title) { mutableStateOf("") }
+    var page by remember(title) { mutableIntStateOf(0) }
+    var hasMore by remember(title) { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
     var job by remember { mutableStateOf<Job?>(null) }
-    fun load(append: Boolean = false) {
+    fun loadMore(append: Boolean = false) {
         if (append && (loading || more || !hasMore)) return
         job?.cancel()
         val request = ++generation
@@ -502,7 +529,7 @@ internal fun DramaFolderScreen(folder: DramaItem, onBack: () -> Unit, onItem: (D
         loading = !append; more = append; error = ""
         job = scope.launch {
             try {
-                val result = ShortDramaRepository.category(folder.sourceKey, folder.id, next)
+                val result = load(next)
                 if (generation != request) return@launch
                 items = if (append) (items + result.items).distinctBy { it.key } else result.items
                 page = next
@@ -513,8 +540,8 @@ internal fun DramaFolderScreen(folder: DramaItem, onBack: () -> Unit, onItem: (D
             } finally { if (generation == request) { loading = false; more = false } }
         }
     }
-    LaunchedEffect(folder.key) { load() }
-    DisposableEffect(folder.key) { onDispose { job?.cancel() } }
+    LaunchedEffect(title) { loadMore() }
+    DisposableEffect(title) { onDispose { job?.cancel() } }
     BackHandler(onBack = onBack)
     DramaPageBackdrop {
         val palette = dramaPalette()
@@ -522,16 +549,17 @@ internal fun DramaFolderScreen(folder: DramaItem, onBack: () -> Unit, onItem: (D
             Row(Modifier.fillMaxWidth().height(52.dp).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.size(20.dp), tint = palette.text) }
                 Column(Modifier.weight(1f)) {
-                    Text(stripDramaHtml(folder.name), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = palette.text,
+                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = palette.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (items.isNotEmpty()) Text("${items.size}${if (hasMore) "+" else ""} 部", fontSize = 11.sp, color = palette.tertiary)
                 }
             }
             when {
                 loading -> DramaListSkeleton(palette)
-                error.isNotEmpty() && items.isEmpty() -> DramaEmpty(error, button = "重试", onClick = { load() }, icon = Icons.Rounded.CloudOff)
+                error.isNotEmpty() && items.isEmpty() -> DramaEmpty(error, button = "重试", onClick = { loadMore() }, icon = Icons.Rounded.CloudOff)
+                items.isEmpty() -> DramaEmpty("没有找到相关内容", icon = Icons.Rounded.MovieFilter)
                 else -> DramaItemCollection(items, folderMode = true, bottomInset = 8.dp, loadingMore = more, hasMore = hasMore,
-                    onRefresh = { load() }, onMore = { load(true) }, onItem = onItem)
+                    onRefresh = { loadMore() }, onMore = { loadMore(true) }, onItem = onItem)
             }
         }
     }
