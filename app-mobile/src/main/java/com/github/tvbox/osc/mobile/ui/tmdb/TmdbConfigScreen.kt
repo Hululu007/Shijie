@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Visibility
@@ -77,6 +78,7 @@ fun TmdbConfigScreen(
     var inlinePlay by rememberSaveable { mutableStateOf(TmdbStore.inlinePlaybackEnabled) }
     var style2 by rememberSaveable { mutableStateOf(TmdbStore.style2Enabled) }
     var autoScrape by rememberSaveable { mutableStateOf(TmdbStore.autoScrapeEnabled) }
+    var silentSkip by rememberSaveable { mutableStateOf(TmdbStore.silentSkipEnabled) }
     // 打开集成时自动纠正依赖关系（PeekPro onInit 同款）
     if (!integration && inlinePlay) inlinePlay = false
 
@@ -110,6 +112,7 @@ fun TmdbConfigScreen(
                             TmdbStore.inlinePlaybackEnabled = integration && inlinePlay
                             TmdbStore.style2Enabled = style2
                             TmdbStore.autoScrapeEnabled = autoScrape
+                            TmdbStore.silentSkipEnabled = silentSkip
                             TmdbAutoScraper.reset()
                             Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
                             onBack()
@@ -160,6 +163,15 @@ fun TmdbConfigScreen(
                     autoScrape = value
                     if (value) TmdbAutoScraper.reset() else TmdbAutoScraper.stop()
                 },
+            )
+            SettingsSwitchRow(
+                title = "失败静默跳过",
+                icon = Icons.Rounded.SkipNext,
+                iconColor = SettingsTint.Red,
+                subtitle = if (integration) "TMDB 匹配失败时不弹窗提示，直接打开视频详情页" else "需先启用 TMDB 集成",
+                checked = silentSkip,
+                enabled = integration,
+                onCheckedChange = { silentSkip = it },
             )
             SettingsRow(
                 title = "站源匹配管理",

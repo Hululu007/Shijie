@@ -18,6 +18,7 @@ object TmdbStore {
     private const val KEY_STYLE2 = "tmdbInlinePlaybackStyle2Enabled"
     private const val KEY_SELECTED_SEASONS = "tmdbDetailSelectedSeasons"
     private const val KEY_AUTO_SCRAPE = "tmdbAutoScrapeEnabled"
+    private const val KEY_SILENT_SKIP = "tmdbSilentSkipEnabled"
     private const val KEY_SAVED_MATCHES = "tmdb_saved_matches"
     private const val KEY_SOURCE_MATCH = "t4_tmdb_match_config"
     private const val KEY_SOURCE_MATCH_PROMPT = "t4_tmdb_match_prompt_config"
@@ -80,6 +81,11 @@ object TmdbStore {
     var autoScrapeEnabled: Boolean
         get() = Hawk.get(KEY_AUTO_SCRAPE, false)
         set(value) { Hawk.put(KEY_AUTO_SCRAPE, value) }
+
+    /** 匹配失败静默跳过：不弹「未找到匹配」，直接进 VOD 详情页 */
+    var silentSkipEnabled: Boolean
+        get() = Hawk.get(KEY_SILENT_SKIP, false)
+        set(value) { Hawk.put(KEY_SILENT_SKIP, value) }
 
     /** TMDB 页内选集面板磨砂样式（false=透明） */
     var inlineEpisodePanelFrosted: Boolean

@@ -40,10 +40,10 @@ object TmdbNavigator {
 
         // 2. 自动刮削已判定未匹配：不重复请求
         if (TmdbAutoScraper.enabled && TmdbAutoScraper.isConfirmedUnmatched(sourceKey, vodId)) {
-            return if (TmdbStore.isSourceMatchPromptEnabled(sourceKey)) {
-                TmdbNavAction.MatchFailed(title, sourceKey)
-            } else {
+            return if (TmdbStore.silentSkipEnabled || !TmdbStore.isSourceMatchPromptEnabled(sourceKey)) {
                 TmdbNavAction.OpenVod
+            } else {
+                TmdbNavAction.MatchFailed(title, sourceKey)
             }
         }
 
@@ -54,10 +54,10 @@ object TmdbNavigator {
             return TmdbNavAction.NetworkError(title)
         }
         return if (match == null) {
-            if (TmdbStore.isSourceMatchPromptEnabled(sourceKey)) {
-                TmdbNavAction.MatchFailed(title, sourceKey)
-            } else {
+            if (TmdbStore.silentSkipEnabled || !TmdbStore.isSourceMatchPromptEnabled(sourceKey)) {
                 TmdbNavAction.OpenVod
+            } else {
+                TmdbNavAction.MatchFailed(title, sourceKey)
             }
         } else {
             TmdbNavAction.OpenTmdb(match.id, match.isMovie)
