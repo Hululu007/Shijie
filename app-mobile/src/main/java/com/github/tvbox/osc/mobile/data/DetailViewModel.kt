@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper
 
 /** 详情页：详情走 core 的 getDetail，播放地址走 core 的 getPlay */
 class DetailViewModel : ViewModel() {
@@ -855,7 +856,13 @@ class DetailViewModel : ViewModel() {
             .any(path::endsWith) || path.startsWith("mp3://")
     }
 
-    private fun parseHeaders(json: JSONObject): Map<String, String> = playHeaders(json)
+    private fun parseHeaders(json: JSONObject): Map<String, String> {
+        val headers = playHeaders(json).toMutableMap()
+        // ExoMediaSourceHelper 靠这个内部头识别 HLS/DASH，spider 的 format 转过来
+        val format = json.optString("format").trim()
+        if (format.isNotEmpty()) headers[ExoMediaSourceHelper.HEADER_FORMAT] = format
+        return headers
+    }
 
     /** 站源名，详情页头部标签用 */
     fun sourceNameOf(key: String): String = ApiConfig.get().getSource(key)?.name.orEmpty()

@@ -532,7 +532,10 @@ class TmdbDetailViewModel : ViewModel() {
             if (result.optInt("parse", 0) == 1) return null
             val rawUrl = result.optString("url", "")
             if (rawUrl.isEmpty()) return null
-            val headers = com.github.tvbox.osc.mobile.data.playHeaders(result)
+            val headers = com.github.tvbox.osc.mobile.data.playHeaders(result).toMutableMap()
+            // ExoMediaSourceHelper 靠这个内部头识别 HLS/DASH，spider 的 format 转过来
+            val format = result.optString("format").trim()
+            if (format.isNotEmpty()) headers[xyz.doikki.videoplayer.exo.ExoMediaSourceHelper.HEADER_FORMAT] = format
             val (url, qualities) = parsePlayUrlAndQualities(rawUrl)
             val extra = result.optJSONObject("extra")
             val responseLrc = result.optString("lrc").ifBlank {
