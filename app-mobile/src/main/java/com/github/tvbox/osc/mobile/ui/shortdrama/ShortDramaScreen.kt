@@ -49,6 +49,7 @@ import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.data.action.MobileActionHandler
 import com.github.tvbox.osc.mobile.data.shortdrama.*
 import com.github.tvbox.osc.mobile.node.NodeUiEvents
+import com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
@@ -83,6 +84,7 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
     var player by remember { mutableStateOf<DramaPlayerRoute?>(null) }
     var details by remember { mutableStateOf<DramaDetail?>(null) }
     var comments by remember { mutableStateOf<Pair<DramaDetail, DramaEpisode>?>(null) }
+    var linkTarget by remember { mutableStateOf<Pair<String, VodLinkSpan>?>(null) }
     var opening by remember { mutableStateOf<DramaItem?>(null) }
     var openJob by remember { mutableStateOf<Job?>(null) }
     var openingGeneration by remember { mutableIntStateOf(0) }
@@ -92,7 +94,8 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
     val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     val railInset = if (landscape) DramaRailWidth + com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset() else 0.dp
     val bottomInset = if (landscape) navInset + 8.dp else bottomPadding + 52.dp
-    val overlay = searchOpen || folders.isNotEmpty() || player != null || details != null || comments != null || opening != null
+    val overlay = searchOpen || folders.isNotEmpty() || player != null || details != null || comments != null ||
+        linkTarget != null || opening != null
     val immersive = state.tab == 0 || player != null
     val feedActive = active && resumed && state.tab == 0 && !overlay && !sourcesOpen
 
@@ -205,21 +208,29 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
             key(route.detail.item.key, route.episode, route.source) {
                 ShortDramaPlayer(
                     detail = route.detail, initialEpisode = route.episode, initialSource = route.source,
-                    active = active && details == null && opening == null,
+                    active = active && details == null && opening == null && linkTarget == null,
                     prepare = active,
                     onBack = { player = null },
                     onDetails = { details = it },
                     onComments = { detail, episode -> comments = detail to episode },
+                    onOpenLink = { linkTarget = route.detail.item.sourceKey to it },
                 )
             }
         }
         details?.let { detail ->
             ShortDramaDetailScreen(detail, onBack = { details = null }, onPlay = { item ->
                 if (item.key == player?.detail?.item?.key) details = null else openItem(item)
-            })
+            }, onOpenLink = { linkTarget = detail.item.sourceKey to it })
         }
         comments?.let { (detail, episode) ->
             ShortDramaCommentSheet(detail, episode, onDismiss = { comments = null })
+        }
+        linkTarget?.let { (sourceKey, span) ->
+            DramaLinkScreen(sourceKey, span, onBack = { linkTarget = null }, onItem = { item ->
+                linkTarget = null
+                details = null
+                openItem(item)
+            })
         }
         opening?.let { item ->
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .42f)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {

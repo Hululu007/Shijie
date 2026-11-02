@@ -71,13 +71,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.shortdrama.*
+import com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan
+import com.github.tvbox.osc.mobile.ui.detail.VodLinkText
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.VideoView
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
@@ -101,6 +105,7 @@ fun ShortDramaPlayer(
     onPlaybackError: () -> Unit = {},
     onPlaybackStarted: () -> Unit = {},
     onReadyForPreload: (Boolean) -> Unit = {},
+    onOpenLink: (VodLinkSpan) -> Unit = {},
     resolvePlay: suspend (String, String, String) -> DramaPlay = ShortDramaRepository::play,
 ) {
     val context = LocalContext.current
@@ -131,6 +136,8 @@ fun ShortDramaPlayer(
     var error by remember(detail) { mutableStateOf<String?>(null) }
     var loading by remember(detail) { mutableStateOf(true) }
     var activeDecoder by remember(detail) { mutableStateOf<DramaDecoder?>(null) }
+    // 切集时还没出画的那一小会儿，让上一集继续放，声音不断
+    var handingOff by remember(detail) { mutableStateOf<DramaDecoder?>(null) }
     val decoders = remember(detail) { mutableStateMapOf<Int, DramaDecoder>() }
     val resumePositions = remember(detail) { mutableMapOf<Int, Long>() }
     var travelDirection by remember(detail) { mutableIntStateOf(1) }
@@ -166,6 +173,13 @@ fun ShortDramaPlayer(
             pool.release(decoder)
         }
     }
+    /** 释放除 [keep] 之外预热的解码器；正在交接的上一集要等它放完最后一段 */
+    fun releaseSpeculative(vararg keep: Int) {
+        decoders.keys.filter { it !in keep && decoders[it] !== handingOff }.toList().forEach(::releaseDecoder)
+    }
+    fun stopHandoff() {
+        handingOff?.let { it.activate(false); handingOff = null }
+    }
     fun toggleFavorite() {
         favorite = ShortDramaRepository.toggleFavorite(detail, sourceIndex, currentIndex)
         Toast.makeText(context, if (favorite) "已收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
@@ -179,6 +193,7 @@ fun ShortDramaPlayer(
         saveProgress()
         qualityGeneration++
         decoders.keys.toList().forEach(::releaseDecoder)
+        handingOff = null
         resumePositions.clear()
         activeDecoder = null
         sourceIndex = index
@@ -252,10 +267,10 @@ fun ShortDramaPlayer(
         LaunchedEffect(detail) { delay(3000); controls = false }
         LaunchedEffect(fullscreen, controls, panel) { if (fullscreen && controls && panel.isEmpty()) { delay(4000); controls = false } }
     }
-    LaunchedEffect(active, lifecycleResumed, prepare, pager.isScrollInProgress, panel) {
-        activeDecoder?.activate(activeNow && !pager.isScrollInProgress &&
-            (feedMode || pager.settledPage == currentIndex) && activeDecoder === decoders[currentIndex] &&
-            (!feedMode || panel.isEmpty()), normalSpeed)
+    // 手指还在拖的时候继续放当前这一集，翻到新一集再由它接手，声音不中断
+    LaunchedEffect(active, lifecycleResumed, prepare, pager.isScrollInProgress, panel, handingOff) {
+        activeDecoder?.activate(activeNow && (feedMode || pager.settledPage == currentIndex) &&
+            activeDecoder === decoders[currentIndex] && (!feedMode || panel.isEmpty()), normalSpeed)
         if (!activeNow) saveProgress()
     }
     LaunchedEffect(pager.settledPage, pager.isScrollInProgress, sourceIndex) {
@@ -277,6 +292,7 @@ fun ShortDramaPlayer(
             activeDecoder?.activate(false)
             saveProgress()
             decoders.keys.toList().forEach(::releaseDecoder)
+            handingOff = null
             activeDecoder = null
             loading = false
             return@LaunchedEffect
@@ -284,14 +300,21 @@ fun ShortDramaPlayer(
         val episode = episodes.getOrNull(requestEpisode)
         if (episode == null) { loading = false; error = "暂无可播放的剧集"; return@LaunchedEffect }
         val old = activeDecoder
-        old?.activate(false)
-        loading = true
-        error = null
-        danmaku = emptyList()
-        commentTotal = 0
         try {
             decoders[requestEpisode]?.takeIf { it.released }?.let { resumePositions[requestEpisode] = it.position }
             val reusable = decoders[requestEpisode]?.takeUnless { it.released }
+            if (reusable != null) {
+                // 预热命中：上一集立刻让位，这一集直接接着放
+                if (old !== reusable) old?.activate(false)
+                stopHandoff()
+            } else {
+                // 还没预热好：上一集先继续放，等这一集出画再停
+                old?.let { previous -> if (previous.wanted) handingOff = previous else previous.activate(false) }
+            }
+            loading = reusable == null
+            error = null
+            danmaku = emptyList()
+            commentTotal = 0
             val play = reusable?.play ?: resolvePlay(sourceKey, requestFlag, episode.url)
             coroutineContext.ensureActive()
             if (!stillCurrent()) return@LaunchedEffect
@@ -304,15 +327,27 @@ fun ShortDramaPlayer(
             decoders[requestEpisode] = decoder
             activeDecoder = decoder
             decoder.onComplete = { latestComplete() }
+            val previous = handingOff
+            if (previous != null && previous !== decoder) {
+                decoder.beginHandoff()
+                scope.launch {
+                    withTimeoutOrNull(1500) { snapshotFlow { decoder.frameShown || decoder.error != null }.first { it } }
+                    if (handingOff === previous) {
+                        previous.activate(false)
+                        decoder.endHandoff()
+                        handingOff = null
+                    }
+                }
+            } else decoder.endHandoff()
             decoder.activate(activeNow && !pager.isScrollInProgress && (feedMode || pager.settledPage == requestEpisode) &&
                 (!feedMode || panel.isEmpty()), normalSpeed)
             qualities = play.qualities
             qualityName = play.quality.ifBlank { play.qualities.firstOrNull()?.name.orEmpty() }
             loading = false
-            // Keep the previous prepared frame until the new one renders. The global
-            // pool still enforces the two-decoder ceiling when another item is acquired.
+            // 预热命中时上面那集画面已经在画布上，这里直接接着放，不经过黑屏
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
+            stopHandoff()
             if (!stillCurrent()) return@LaunchedEffect
             loading = false
             error = failure.message ?: "播放失败"
@@ -349,12 +384,14 @@ fun ShortDramaPlayer(
         else -> currentIndex + travelDirection
     }.takeIf { it in episodes.indices && it != currentIndex }
     val latestPredictedIndex by rememberUpdatedState(predictedIndex)
-    LaunchedEffect(currentIndex, sourceIndex, activeDecoder, activeDecoder?.renderReady, predictedIndex, activeNow) {
+    LaunchedEffect(currentIndex, sourceIndex, activeDecoder, activeDecoder?.renderReady, predictedIndex, activeNow, handingOff) {
         if (feedMode) return@LaunchedEffect
         if (!activeNow) {
-            decoders.keys.filter { it != currentIndex }.toList().forEach(::releaseDecoder)
+            releaseSpeculative(currentIndex)
             return@LaunchedEffect
         }
+        // 交接期间池子只有两个位置，先等上一集让出来
+        if (handingOff != null) return@LaunchedEffect
         if (activeDecoder?.renderReady != true) return@LaunchedEffect
         val next = predictedIndex ?: return@LaunchedEffect
         val requestSource = sourceIndex
@@ -362,16 +399,26 @@ fun ShortDramaPlayer(
         val requestDecoder = activeDecoder
         val requestFlag = detail.sources[requestSource].flag
         val episode = episodes.getOrNull(next) ?: return@LaunchedEffect
-        decoders.keys.filter { it != currentIndex && it != next }.toList().forEach(::releaseDecoder)
+        releaseSpeculative(currentIndex, next)
         try {
             if (decoders[next]?.released == false) return@LaunchedEffect
             decoders[next]?.takeIf { it.released }?.let { resumePositions[next] = it.position }
-            val play = resolvePlay(sourceKey, requestFlag, episode.url)
+            // 地址解析失败时再试一次，别让下一集一直没预热
+            var play: DramaPlay? = null
+            var attempt = 0
+            while (play == null && attempt < 2) {
+                play = try { resolvePlay(sourceKey, requestFlag, episode.url) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+                attempt++
+                if (play == null && attempt < 2) delay(600)
+            }
+            val resolved = play ?: return@LaunchedEffect
             coroutineContext.ensureActive()
             if (!activeNow || !preparationIntent || requestSource != sourceIndex || requestCurrent != currentIndex ||
                 requestDecoder !== activeDecoder || requestDecoder?.released != false || latestPredictedIndex != next) return@LaunchedEffect
             pool.acquire(DramaDecoderKey(owner, requestSource, next), foreground = false) {
-                DramaDecoder(context, play, false, resumePositions[next] ?: 0, resolutionId = episode.url)
+                DramaDecoder(context, resolved, false, resumePositions[next] ?: 0, resolutionId = episode.url)
             }?.let { decoders[next] = it }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Current episode remains usable if its successor cannot preload. */ }
@@ -387,6 +434,13 @@ fun ShortDramaPlayer(
         }
         delay(1000)
         if (commentAvailable) episodes.getOrNull(currentIndex + 1)?.let { ShortDramaRepository.commentPreview(detail, it) }
+    }
+    // 把后面两集的播放地址先要到，切集时只剩本机 prepare
+    LaunchedEffect(currentIndex, sourceIndex, active) {
+        if (!active || feedMode) return@LaunchedEffect
+        val flag = detail.sources.getOrNull(sourceIndex)?.flag.orEmpty()
+        val urls = (currentIndex + 1..currentIndex + 2).mapNotNull { episodes.getOrNull(it)?.url?.takeIf(String::isNotBlank) }
+        if (urls.isNotEmpty()) ShortDramaRepository.prefetchPlay(sourceKey, flag, urls)
     }
 
     val decoder = activeDecoder?.takeUnless { it.released }
@@ -483,7 +537,7 @@ fun ShortDramaPlayer(
             favorite = favorite,
             progress = progress,
             bottomInset = bottomInset,
-            showPlay = !connecting && !decoder?.playing.orFalse() && displayedError == null,
+            showPlay = !connecting && decoder?.pausedByUser == true && displayedError == null,
             spinner = spinner,
             error = displayedError,
             gestures = gestures,
@@ -493,6 +547,7 @@ fun ShortDramaPlayer(
             onEpisodes = { panel = "episodes" },
             onOpenPlayer = { onOpenPlayer(detail, 0) },
             onPlayEpisode = { onOpenPlayer(detail, it) },
+            onOpenLink = onOpenLink,
         )
     } else
     Box(Modifier.fillMaxSize().background(Color.Black).then(gestures)) {
@@ -523,8 +578,9 @@ fun ShortDramaPlayer(
         }
         if (spinner) CircularProgressIndicator(Modifier.align(Alignment.Center).size(30.dp), color = Color.White.copy(.7f),
             strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = .12f))
-        if (!connecting && !decoder?.playing.orFalse() && displayedError == null && (controls || feedMode) && !locked) {
-            Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).clickable { decoder?.toggle() }, contentAlignment = Alignment.Center) {
+        // 只有用户自己按了暂停才亮大播放键；切集、起播都不该闪出来
+        if (decoder?.pausedByUser == true && displayedError == null && (controls || feedMode) && !locked) {
+            Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).clickable { decoder.toggle() }, contentAlignment = Alignment.Center) {
                 DramaShadowIcon(Icons.Rounded.PlayArrow, "播放", 68.dp, Color.White.copy(alpha = .78f))
             }
         }
@@ -695,11 +751,14 @@ fun ShortDramaPlayer(
                 if (infoTab == 0 || feedMode) DramaEpisodeGrid(episodes, if (feedMode) -1 else currentIndex, ::selectEpisode)
                 else Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height(8.dp))
-                    listOf("状态" to remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集", "年份" to detail.item.numericYear, "标签" to detail.item.yearTag,
-                        "演员" to detail.item.actor, "导演" to detail.item.director, "简介" to description).filter { it.second.isNotBlank() }.forEach { (name, value) ->
+                    // 各字段都可能带 [a=cr:…] 超链接（演员、导演、简介都有），统一按链接渲染
+                    listOf("状态" to remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集",
+                        "年份" to detail.item.numericYear, "标签" to detail.item.yearTag, "演员" to detail.item.actor,
+                        "导演" to detail.item.director, "简介" to description).filter { it.second.isNotBlank() }.forEach { (name, value) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
                             Text(name, color = video.tertiary, fontSize = 13.5.sp, modifier = Modifier.width(48.dp))
-                            Text(value, color = Color.White.copy(.9f), fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f))
+                            VodLinkText(value, modifier = Modifier.weight(1f), fontSize = 14.sp, lineHeight = 21.sp,
+                                color = Color.White.copy(.9f), linkColor = video.accent, onOpenLink = { link -> panel = ""; onOpenLink(link) })
                         }
                     }
                     Spacer(Modifier.height(24.dp))
@@ -880,8 +939,8 @@ private fun DramaVideoSurface(cover: String, decoder: DramaDecoder?, modifier: M
         if (prepared != null) key(prepared) {
             AndroidView(factory = { (prepared.view.parent as? ViewGroup)?.removeView(prepared.view); prepared.view }, modifier = Modifier.fillMaxSize())
         }
-        // Decoder allocation and STATE_READY are not proof that a frame reached the surface.
-        if (prepared?.firstFrame != true) AsyncImage(
+        // 这块画布还没出过画面时用封面垫着，避免切集瞬间黑一下
+        if (prepared?.frameShown != true) AsyncImage(
             model = rememberPicModel(cover), contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
@@ -914,6 +973,7 @@ private fun DramaFeedLandscape(
     onEpisodes: () -> Unit,
     onOpenPlayer: () -> Unit,
     onPlayEpisode: (Int) -> Unit,
+    onOpenLink: (VodLinkSpan) -> Unit,
 ) {
     val railInset = com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset.current
     // 整块裁剪：推荐流是竖向翻页，相邻两部的内容不能画出自己的格子
@@ -979,7 +1039,8 @@ private fun DramaFeedLandscape(
                 }
                 if (description.isNotBlank()) {
                     Spacer(Modifier.height(18.dp))
-                    Text(description, color = Color.White.copy(.72f), fontSize = 13.5.sp, lineHeight = 21.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                    VodLinkText(description, fontSize = 13.5.sp, lineHeight = 21.sp, color = Color.White.copy(.72f), maxLines = 6,
+                        overflow = TextOverflow.Ellipsis, linkColor = DramaRed, onOpenLink = onOpenLink)
                 }
                 val people = listOfNotNull(
                     detail.item.actor.takeIf { it.isNotBlank() }?.let { "主演  $it" },
@@ -987,7 +1048,8 @@ private fun DramaFeedLandscape(
                 )
                 people.forEach {
                     Spacer(Modifier.height(8.dp))
-                    Text(it, color = Color.White.copy(.5f), fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    VodLinkText(it, fontSize = 12.5.sp, lineHeight = 18.sp, color = Color.White.copy(.5f), maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, linkColor = DramaRed, onOpenLink = onOpenLink)
                 }
                 // 选集：前 18 集直接点进播放页，多了用「全部」打开选集面板
                 val list = detail.sources.firstOrNull()?.episodes.orEmpty()
@@ -1160,7 +1222,6 @@ private fun saveDramaDanmakuOptions(options: DramaDanmakuOptions) {
     Hawk.put("shortDramaDanmakuStroke", options.stroke)
 }
 
-private fun Boolean?.orFalse() = this == true
 private fun dramaTime(ms: Long) = String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60)
 private fun dramaPlayerCount(value: Int): String = when {
     value >= 100000000 -> String.format(Locale.ROOT, "%.1f亿", value / 100000000f).replace(".0亿", "亿")

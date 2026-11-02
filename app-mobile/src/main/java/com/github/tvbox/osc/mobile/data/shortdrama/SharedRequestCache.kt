@@ -62,6 +62,13 @@ internal class SharedRequestCache<K, V>(
         }
     }
 
+    /** 未过期的缓存命中，供后台预热跳过重复请求。 */
+    fun cached(key: K): Boolean = synchronized(lock) {
+        val entry = cached[key]
+        if (entry != null && entry.expiresAt > nowMs()) true
+        else { cached.remove(key); false }
+    }
+
     /** New callers resolve again; existing waiters can still consume their original result. */
     fun invalidate(key: K) = invalidateWhere { it == key }
 

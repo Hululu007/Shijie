@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import android.content.Context
+import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,7 +13,9 @@ import com.github.tvbox.osc.player.ExoPlayer
 import xyz.doikki.videoplayer.player.AbstractPlayer
 import xyz.doikki.videoplayer.player.PlayerFactory
 import xyz.doikki.videoplayer.player.VideoView
-import xyz.doikki.videoplayer.render.TextureRenderViewFactory
+import xyz.doikki.videoplayer.render.IRenderView
+import xyz.doikki.videoplayer.render.RenderViewFactory
+import xyz.doikki.videoplayer.render.TextureRenderView
 
 internal data class DramaDecoderKey(val owner: Any, val source: Int, val episode: Int)
 internal class DramaPlaybackPool {
@@ -69,13 +72,18 @@ internal class DramaDecoder(
     var audioReady by mutableStateOf(false)
         private set
     val renderReady: Boolean get() = firstFrame || audioReady
+    /** 当前这块画布上有没有画出过画面；换画布（TextureView 重新附着）时归零 */
+    var frameShown by mutableStateOf(false)
+        private set
     var released by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
         private set
     var wanted = false
         private set
-    private var userPaused = false
+    var pausedByUser by mutableStateOf(false)
+        private set
+    private var handoffMuted = false
     private var available = false
     private var speed = 1f
     private var activationAt = 0L
@@ -107,7 +115,9 @@ internal class DramaDecoder(
                 }
             }
         })
-        view.setRenderViewFactory(TextureRenderViewFactory.create())
+        view.setRenderViewFactory(object : RenderViewFactory() {
+            override fun createRenderView(context: Context): IRenderView = FrameRenderView(context)
+        })
         view.setScreenScaleType(VideoView.SCREEN_SCALE_DEFAULT)
         view.setProgressManager(null)
         view.setEnableAudioFocus(true)
@@ -151,7 +161,7 @@ internal class DramaDecoder(
         if (released) return
         available = enabled
         speed = rate
-        val nextWanted = enabled && !userPaused
+        val nextWanted = enabled && !pausedByUser
         val becomingActive = nextWanted && !wanted
         wanted = nextWanted
         engine?.setPreloadMode(!wanted)
@@ -162,7 +172,7 @@ internal class DramaDecoder(
                 activationAt = SystemClock.elapsedRealtime()
                 if (firstFrame) reportFirstFrame(true)
             }
-            view.setMute(false)
+            view.setMute(handoffMuted)
             view.start()
             handler.post(ticker)
         } else {
@@ -173,6 +183,19 @@ internal class DramaDecoder(
             playing = false
         }
         view.keepScreenOn = wanted
+    }
+
+    /** 交接：先静音起播，等这一集出画再把声音交过来，避免两路声音重叠 */
+    fun beginHandoff() {
+        if (released) return
+        handoffMuted = true
+        if (wanted) view.setMute(true)
+    }
+
+    fun endHandoff() {
+        if (released) return
+        handoffMuted = false
+        if (wanted) view.setMute(false)
     }
 
     private fun applyVideoSize() {
@@ -192,7 +215,7 @@ internal class DramaDecoder(
         activationAt = 0L
     }
     fun changeSpeed(value: Float) { if (!released) { speed = value; view.setSpeed(value) } }
-    fun toggle() { userPaused = !userPaused; activate(available) }
+    fun toggle() { pausedByUser = !pausedByUser; activate(available) }
     fun seek(ms: Long) { if (!released) { position = ms.coerceAtLeast(0L); view.seekTo(position) } }
     fun release() {
         if (released) return
@@ -207,5 +230,19 @@ internal class DramaDecoder(
         view.release()
         engine = null
         (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    /** 只关心"这块画布上出现过画面"，用来决定封面什么时候让位 */
+    private inner class FrameRenderView(context: Context) : TextureRenderView(context) {
+        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+            super.onSurfaceTextureAvailable(surface, width, height)
+            // 已经出过画的画布重新挂上来时保留上一帧，只有还没出画才需要露封面
+            if (!released && !firstFrame) frameShown = false
+        }
+
+        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+            super.onSurfaceTextureUpdated(surface)
+            if (!released && !frameShown) frameShown = true
+        }
     }
 }

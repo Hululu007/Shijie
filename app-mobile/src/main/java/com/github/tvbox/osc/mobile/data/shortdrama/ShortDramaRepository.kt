@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -47,6 +48,7 @@ object ShortDramaRepository {
     val revision = _revision.asStateFlow()
     private val _sourceRevision = MutableStateFlow(0)
     val sourceRevision = _sourceRevision.asStateFlow()
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private fun scope() = Hawk.get(HawkConfig.API_URL, "").trim().ifEmpty { "__default__" }
     private fun scoped(key: String) = "short_drama_${key}_${NodeJsApiStore.md5(scope())}"
 
@@ -176,6 +178,21 @@ object ShortDramaRepository {
         check(scope() == requestScope) { "接口已切换" }
         check(ApiConfig.get().getSource(sourceKey)?.let(::sourceIdentity) == key.sourceIdentity) { "短剧源已更新，请重试" }
         return result
+    }
+
+    /** 后台把后续剧集的播放地址先要下来，切集时不用再等接口。 */
+    fun prefetchPlay(sourceKey: String, flag: String, ids: List<String>) {
+        val requestScope = scope()
+        val source = ApiConfig.get().getSource(sourceKey) ?: return
+        val identity = sourceIdentity(source)
+        ids.distinct().forEach { id ->
+            prefetchScope.launch {
+                val key = PlayKey(requestScope, sourceKey, identity,
+                    if (ApiConfig.isNodeJsSource(source)) NodeJsSpiderService.serverBaseUrl else "", flag, id)
+                if (playRequests.cached(key)) return@launch
+                runCatching { play(sourceKey, flag, id) }
+            }
+        }
     }
 
     /** Call before retrying a failed/expired media URL; existing consumers retain their request. */
