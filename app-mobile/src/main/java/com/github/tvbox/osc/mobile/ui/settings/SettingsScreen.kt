@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
@@ -74,6 +75,7 @@ fun SettingsScreen(
     onThemeSetting: () -> Unit = {},
     onDanmakuStyleSetting: () -> Unit = {},
     onPlaybackSetting: () -> Unit = {},
+    onChangelog: () -> Unit = {},
     onCacheCleared: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -178,6 +180,10 @@ fun SettingsScreen(
             }
 
             SettingsGroup("其他") {
+                SettingsRow(icon = Icons.Rounded.History, iconColor = SettingsTint.Cyan, title = "更新日志",
+                    value = "v${versionName(context)}",
+                    onClick = onChangelog,
+                )
                 SettingsRow(icon = Icons.Rounded.Gavel, iconColor = SettingsTint.Brown, title = "免责声明", onClick = { showDisclaimer = true })
                 SettingsRow(icon = Icons.Rounded.Info, iconColor = SettingsTint.Blue, title = "关于 Koreplay",
                     value = "v${versionName(context)}",

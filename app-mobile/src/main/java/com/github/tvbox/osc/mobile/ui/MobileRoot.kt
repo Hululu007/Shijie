@@ -157,7 +157,7 @@ private enum class Tab(
     Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, WallpaperSetting, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -828,6 +828,10 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.PlaybackSetting
                                 },
+                                onChangelog = {
+                                    navForward = true
+                                    page = Page.Changelog
+                                },
                             )
                         }
                         }
@@ -998,6 +1002,13 @@ fun MobileRoot() {
 
             Page.PlaybackSetting -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.settings.PlaybackSettingScreen(onBack = {
+                    navForward = false
+                    page = Page.Tabs
+                })
+            }
+
+            Page.Changelog -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.ChangelogScreen(onBack = {
                     navForward = false
                     page = Page.Tabs
                 })
