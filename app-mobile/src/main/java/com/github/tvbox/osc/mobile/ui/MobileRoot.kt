@@ -209,6 +209,8 @@ fun MobileRoot() {
     var personSheet by remember { mutableStateOf<Pair<Int, String?>?>(null) }
     // 简介超链接的分类页（PeekPro navigateToCategory）：站源 + 链接
     var vodLinkCategory by remember { mutableStateOf<Pair<String, com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan>?>(null) }
+    // 从链接列表点进详情：详情盖在列表上，返回先回列表，不退到首页
+    var vodLinkUnderDetail by remember { mutableStateOf(false) }
     // 文件夹浏览页（搜索结果里的文件夹等）：返回时回到来的那页
     var browseOrigin by remember { mutableStateOf(Page.Search) }
 
@@ -302,6 +304,7 @@ fun MobileRoot() {
                 detailVm.cancelOpening() -> true
                 page == Page.Detail -> {
                     detailVm.close()
+                    vodLinkUnderDetail = false
                     page = detailOrigin
                     detailOrigin = Page.Tabs
                     true
@@ -613,14 +616,16 @@ fun MobileRoot() {
         }
         vodLinkVm.open(sourceKey, span)
         vodLinkCategory = sourceKey to span
+        vodLinkUnderDetail = false
     }
 
     // 系统返回：先关剧情面板 → 退 TMDB 栈 → 取消加载 → 退详情页、文件夹，最后回首页 tab
+    LaunchedEffect(page) { if (page != Page.Detail) vodLinkUnderDetail = false }
     BackHandler(
         enabled = vodLinkCategory != null || tmdbPlotPanel != null || tmdbStack.isNotEmpty() || openingItem != null || page != Page.Tabs || homeState.canGoBack || tab != Tab.Home,
     ) {
         when {
-            vodLinkCategory != null -> vodLinkCategory = null
+            vodLinkCategory != null && !vodLinkUnderDetail -> vodLinkCategory = null
             tmdbPlotVisible -> tmdbPlotVisible = false
             tmdbStack.isNotEmpty() -> popTmdb()
             detailVm.cancelOpening() -> Unit
@@ -640,6 +645,7 @@ fun MobileRoot() {
             page == Page.Detail -> {
                 navForward = false
                 detailVm.close()
+                vodLinkUnderDetail = false
                 page = detailOrigin
                 detailOrigin = Page.Tabs
             }
@@ -878,6 +884,7 @@ fun MobileRoot() {
                     onBack = {
                         navForward = false
                         detailVm.close()
+                        vodLinkUnderDetail = false
                         page = detailOrigin
                         detailOrigin = Page.Tabs
                     },
@@ -1364,14 +1371,15 @@ fun MobileRoot() {
     }
 
     // 简介超链接的分类列表（PeekPro navigateToCategory）
-    vodLinkCategory?.let { (sourceKey, span) ->
+    vodLinkCategory?.takeIf { !(vodLinkUnderDetail && page == Page.Detail) }?.let { (sourceKey, span) ->
         com.github.tvbox.osc.mobile.ui.detail.VodLinkCategoryScreen(
             state = vodLinkState,
-            onBack = { vodLinkCategory = null },
+            onBack = { vodLinkCategory = null; vodLinkUnderDetail = false },
             onRetry = vodLinkVm::retry,
             onLoadMore = vodLinkVm::loadMore,
             onOpenItem = { item ->
-                vodLinkCategory = null
+                // 列表留着，详情退出时回到这里
+                vodLinkUnderDetail = true
                 openVodItem(item.copy(sourceKey = item.sourceKey.ifEmpty { sourceKey }))
             },
         )
