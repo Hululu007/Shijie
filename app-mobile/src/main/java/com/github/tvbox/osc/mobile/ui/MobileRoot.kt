@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -179,6 +180,12 @@ fun MobileRoot() {
     val scope = rememberCoroutineScope()
 
     var page by remember { mutableStateOf(Page.Tabs) }
+    // 每页的 rememberSaveable 状态（列表滚动位置等）：切换 page 后是否保留记忆。
+    // 页面用 when(page) 手写栈，返回上一级时 composable 会离开组合再重建，
+    // 没有这个 holder 的话上一页的 rememberLazyListState / rememberScrollState 全部丢失、回到顶部。
+    val pageStateHolder = rememberSaveableStateHolder()
+    // Tab 切换（首页/推荐/设置…）同理：切走再切回要保留该 tab 的滚动位置
+    val tabStateHolder = rememberSaveableStateHolder()
     // 追剧推荐设置开了「启动时显示推荐页」就直接进推荐页（PeekPro recommendStartupTab）
     var tab by remember { mutableStateOf(if (com.github.tvbox.osc.mobile.ui.settings.RecommendStore.startupTab) Tab.Recommend else Tab.Home) }
     var liveFullscreen by remember { mutableStateOf(false) }
@@ -677,6 +684,8 @@ fun MobileRoot() {
             },
             label = "page",
         ) { current ->
+            // 用 SaveableStateProvider 按 page 归档每页状态，返回上一级时滚动位置等自动恢复
+            pageStateHolder.SaveableStateProvider(current) {
             when (current) {
                 // 主壳子包壁纸层（PeekPro mode_shell_pro：hasWallpaper → WallpaperBackground(Scaffold)）
             Page.Tabs -> WallpaperBackground(
@@ -706,6 +715,7 @@ fun MobileRoot() {
                             transitionSpec = { AppMotion.tabSwitch() },
                             label = "tab",
                         ) { current ->
+                        tabStateHolder.SaveableStateProvider(current) {
                         when (current) {
                             Tab.Home -> HomeScreen(
                                 state = homeState,
@@ -834,6 +844,7 @@ fun MobileRoot() {
                                     page = Page.Changelog
                                 },
                             )
+                        }
                         }
                         }
                     }
@@ -1108,6 +1119,7 @@ fun MobileRoot() {
                 )
             }
         }
+            }
         }
 
         // TMDB 全屏覆盖层：栈非空时盖在当前页上面（内层页面不 dispose，
