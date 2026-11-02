@@ -154,6 +154,7 @@ import com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewTab
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
 import com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuTab
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.image.rememberBackdropLightIcons
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -210,11 +211,34 @@ fun DetailScreen(
         else -> emptyList()
     }
     val immersive = ambientUrls.isNotEmpty() && !wallpaperActive
-    // 系统栏图标跟随背景（PeekPro _wrapDetailSystemUi：壁纸=文字模式，沉浸=浅色，普通=主题基调）
+    // 背景 12s 轮换，图标按当前这张取色
+    var ambientIndex by remember(ambientUrls) { mutableIntStateOf(0) }
+    LaunchedEffect(ambientUrls) {
+        if (ambientUrls.size <= 1) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(12_000L)
+            ambientIndex = (ambientIndex + 1) % ambientUrls.size
+        }
+    }
+    val ambientUrl = ambientUrls.getOrElse(ambientIndex) { ambientUrls.firstOrNull().orEmpty() }
+    // 状态栏那一条占背景图高度的比例：图标只叠在背景顶部这一带
+    val screenConfig = LocalConfiguration.current
+    val statusBandFraction = with(LocalDensity.current) {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() /
+            screenConfig.screenHeightDp.dp.toPx().coerceAtLeast(1f)
+    }
+    // 系统栏图标跟随背景（PeekPro _wrapDetailSystemUi）：壁纸=文字模式，沉浸=按顶部亮度取深浅，普通=主题基调
+    val ambientLightIcons = rememberBackdropLightIcons(
+        url = ambientUrl.takeIf { immersive },
+        topFraction = statusBandFraction,
+        screenAspect = screenConfig.screenWidthDp.toFloat() / screenConfig.screenHeightDp.coerceAtLeast(1),
+        fallback = true,
+        resetKey = ambientUrls,
+    )
     SystemBarIconClaim(
         lightIcons = when {
             wallpaperActive -> wallpaper.useLightText
-            immersive -> true
+            immersive -> ambientLightIcons
             else -> scheme.background.isDarkTone()
         },
     )
@@ -510,7 +534,7 @@ fun DetailScreen(
         // 沉浸背景（PeekPro _buildTmdbAmbientBackground）：TMDB 用剧照，开关模式用封面
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
         if (immersive) {
-            AmbientBackground(urls = ambientUrls)
+            AmbientBackground(url = ambientUrl)
         }
         if (!pip) {
             Row(Modifier.fillMaxSize().padding(start = startInset, end = endInset)) {
@@ -2360,31 +2384,22 @@ private fun detailMeta(state: DetailUiState): String {
 /**
  * 沉浸背景，一比一复刻 PeekPro _buildTmdbAmbientBackground：
  * 双层大图（清晰 0.28 + 模糊 24dp 0.74 放大 1.12），
- * 黑色遮罩组（8% 纯色 + 纵向/横向/径向渐变），12s 轮换、1800ms 交叉淡入。
+ * 黑色遮罩组（8% 纯色 + 纵向/横向/径向渐变），换图 1800ms 交叉淡入（轮换在调用方）。
  */
 @Composable
-private fun AmbientBackground(urls: List<String>) {
-    var index by remember { mutableIntStateOf(0) }
-    LaunchedEffect(urls) {
-        // 单图（封面模式）不轮换
-        if (urls.size <= 1) return@LaunchedEffect
-        while (true) {
-            kotlinx.coroutines.delay(12_000L)
-            index = (index + 1) % urls.size
-        }
-    }
+private fun AmbientBackground(url: String) {
     Box(Modifier.fillMaxSize()) {
         Crossfade(
-            targetState = urls.getOrElse(index) { urls.firstOrNull().orEmpty() },
+            targetState = url,
             animationSpec = tween(1800),
             label = "ambient",
-        ) { url ->
+        ) { current ->
             // PeekPro 配方：同一张图两层——底层原图清晰 28%，
             // 上层模糊 24dp 74% 放大 1.12 浮在清晰层上（不是糊在黑底上），
             // 视觉上"看得清又柔和"就是这么来的
             Box(Modifier.fillMaxSize()) {
                 AsyncImage(
-                    model = rememberPicModel(url),
+                    model = rememberPicModel(current),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
@@ -2393,7 +2408,7 @@ private fun AmbientBackground(urls: List<String>) {
                         .alpha(0.28f),
                 )
                 AsyncImage(
-                    model = rememberPicModel(url),
+                    model = rememberPicModel(current),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,

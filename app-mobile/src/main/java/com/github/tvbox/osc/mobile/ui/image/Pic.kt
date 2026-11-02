@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.image
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -7,7 +9,10 @@ import androidx.compose.ui.platform.LocalContext
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
 import coil3.request.crossfade
+import coil3.size.Scale
 import com.google.gson.JsonParser
 
 /** 按域名补 Referer：豆瓣、腾讯、优酷这些图源都有防盗链（PeekPro T4ImageLoader._getAutoReferer） */
@@ -84,4 +89,19 @@ fun rememberPicModel(raw: String?): ImageRequest? {
             .crossfade(180)
             .build()
     }
+}
+
+/** 缩略取样请求：压到 [sidePx] 边长、等比缩放、关硬件位图，要读像素算背景亮度 */
+fun picSampleRequest(context: Context, raw: String?, sidePx: Int): ImageRequest? {
+    if (raw.isNullOrBlank()) return null
+    val (url, headers) = parse(raw)
+    if (url.isEmpty()) return null
+    return ImageRequest.Builder(context)
+        .data(url)
+        .apply { headers?.let { httpHeaders(it) } }
+        .size(sidePx)
+        .scale(Scale.FIT)
+        .allowHardware(false)
+        .bitmapConfig(Bitmap.Config.ARGB_8888)
+        .build()
 }
