@@ -73,6 +73,7 @@ internal fun ModernHomeHeader(
         Modifier.fillMaxWidth().height(height).padding(start = ModernTokens.PagePadding, end = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val hasLogo = logoUrl.isNotBlank()
         Box(
             Modifier
                 .size(30.dp)
@@ -85,17 +86,17 @@ internal fun ModernHomeHeader(
                     onClick = onLogoClick,
                 )
                 .clip(RoundedCornerShape(9.dp))
-                .background(palette.accentSoft),
+                .then(if (hasLogo) Modifier else Modifier.background(palette.accentSoft)),
             contentAlignment = Alignment.Center,
         ) {
             val fallback: @Composable () -> Unit = {
                 Icon(ModernIcons.Tv, contentDescription = "接口配置", tint = palette.accent, modifier = Modifier.size(17.dp))
             }
-            if (logoUrl.isNotBlank()) {
+            if (hasLogo) {
                 SubcomposeAsyncImage(
                     model = rememberPicModel(logoUrl),
                     contentDescription = "接口配置",
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                     loading = { },
                     error = { fallback() },

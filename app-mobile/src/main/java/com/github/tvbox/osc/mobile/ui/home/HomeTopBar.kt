@@ -67,11 +67,12 @@ fun HomeTopBar(
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val hasLogo = logoUrl.isNotBlank()
         Box(
             Modifier
                 .size(32.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(scheme.primaryContainer)
+                .then(if (hasLogo) Modifier else Modifier.background(scheme.primaryContainer))
                 .combinedClickable(
                     onClick = onLogoClick,
                     onLongClick = {
@@ -81,11 +82,11 @@ fun HomeTopBar(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (logoUrl.isNotBlank()) {
+            if (hasLogo) {
                 SubcomposeAsyncImage(
                     model = rememberPicModel(logoUrl),
                     contentDescription = "接口配置",
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                     loading = { },
                     error = {
