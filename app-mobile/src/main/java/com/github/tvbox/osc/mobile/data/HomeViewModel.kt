@@ -446,15 +446,27 @@ class HomeViewModel : ViewModel() {
         if (requestId != listRequestId) return
 
         if (movie == null) {
-            _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "分类内容加载失败") }
+            if (refresh) {
+                _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "分类内容加载失败") }
+            } else {
+                // 补页失败按到底处理，已经出来的条目留着
+                _state.update {
+                    it.copy(
+                        listPhase = if (it.items.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                        pageCount = it.page,
+                    )
+                }
+            }
             return
         }
 
+        val loadedPage = if (movie.page > 0) movie.page else page
+        val videos = movie.videoList.orEmpty()
         val feed = Feed(
-            page = if (movie.page > 0) movie.page else page,
-            pageCount = movie.pagecount,
+            page = loadedPage,
+            pageCount = pageCountOf(movie.pagecount, loadedPage, videos.isEmpty()),
             limit = movie.pagesize,
-            videos = movie.videoList.orEmpty(),
+            videos = videos,
         )
         if (sortData != null && refresh && filters.isEmpty()) categoryCache[cacheKey] = feed
 
@@ -469,18 +481,22 @@ class HomeViewModel : ViewModel() {
                     pageCount = maxOf(feed.pageCount, 1),
                 )
             }
-            // 不满一屏又还有下一页时列表滚不动，主动补一页
-            if (feed.limit > 0 && feed.videos.size < feed.limit && feed.page < feed.pageCount) {
+            // 不满一屏又还有下一页时列表滚不动，主动补一页；limit 是假值时不补
+            if (mapped.isNotEmpty() && feed.limit in 1..MaxTrustedPageSize &&
+                feed.videos.size < feed.limit && feed.page < feed.pageCount
+            ) {
                 loadMoreInternal()
             }
         } else {
-            val merged = mergeItems(_state.value.items, feed.videos.map(::toVodItem))
+            val previous = _state.value.items
+            val merged = mergeItems(previous, feed.videos.map(::toVodItem))
             _state.update {
                 it.copy(
                     listPhase = if (merged.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = merged,
                     page = feed.page,
-                    pageCount = maxOf(feed.pageCount, 1),
+                    // 这一页没带新条目（源忽略 pg）也算到底，别一直翻
+                    pageCount = if (merged.size == previous.size) feed.page else maxOf(feed.pageCount, 1),
                 )
             }
         }
@@ -554,11 +570,13 @@ class HomeViewModel : ViewModel() {
             null
         } ?: return
         if (requestId != listRequestId) return
+        val videos = movie.videoList.orEmpty()
+        val loadedPage = if (movie.page > 0) movie.page else 1
         categoryCache[cacheKey] = Feed(
-            page = if (movie.page > 0) movie.page else 1,
-            pageCount = movie.pagecount,
+            page = loadedPage,
+            pageCount = pageCountOf(movie.pagecount, loadedPage, videos.isEmpty()),
             limit = movie.pagesize,
-            videos = movie.videoList.orEmpty(),
+            videos = videos,
         )
     }
 

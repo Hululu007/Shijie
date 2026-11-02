@@ -145,27 +145,35 @@ class FolderBrowseViewModel : ViewModel() {
         if (movie == null) {
             _state.update {
                 if (refresh) it.copy(loading = false, loadingMore = false, message = "分类内容加载失败")
-                else it.copy(loadingMore = false)
+                // 补页失败按到底处理，已经出来的条目留着
+                else it.copy(loadingMore = false, pageCount = it.page)
             }
             return
         }
 
         val items = movie.videoList.orEmpty().map { toVodItem(it, level.sourceKey) }
+        val loadedPage = if (movie.page > 0) movie.page else page
         val slot = levels.lastOrNull() ?: return
         val merged = if (refresh) items else mergeItems(slot.items, items)
+        val pageCount = when {
+            items.isEmpty() -> loadedPage
+            // 这一页没带新条目（源忽略 pg）也算到底
+            !refresh && merged.size == slot.items.size -> loadedPage
+            else -> pageCountOf(movie.pagecount, loadedPage, false)
+        }
         levels.removeLast()
         levels.addLast(
             slot.copy(
                 items = merged,
-                page = if (movie.page > 0) movie.page else page,
-                pageCount = maxOf(movie.pagecount, 1),
+                page = loadedPage,
+                pageCount = pageCount,
             )
         )
         _state.update {
             it.copy(
                 items = merged,
-                page = if (movie.page > 0) movie.page else page,
-                pageCount = maxOf(movie.pagecount, 1),
+                page = loadedPage,
+                pageCount = pageCount,
                 loading = false,
                 loadingMore = false,
                 message = if (merged.isEmpty()) "这个分类还没有内容" else "",

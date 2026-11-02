@@ -76,17 +76,25 @@ class VodLinkCategoryViewModel : ViewModel() {
         if (movie == null) {
             _state.update {
                 if (refresh) it.copy(loading = false, loaded = true, message = "分类内容加载失败", items = emptyList())
-                else it.copy(loadingMore = false)
+                // 补页失败按到底处理，已经出来的条目留着
+                else it.copy(loadingMore = false, pageCount = it.page)
             }
             return
         }
         val items = movie.videoList.orEmpty().map { toVodItem(it, sourceKey) }
+        val loadedPage = if (movie.page > 0) movie.page else page
         _state.update {
             val merged = if (refresh) items else mergeItems(it.items, items)
+            val pageCount = when {
+                items.isEmpty() -> loadedPage
+                // 这一页没带新条目（源忽略 pg）也算到底
+                !refresh && merged.size == it.items.size -> loadedPage
+                else -> pageCountOf(movie.pagecount, loadedPage, false)
+            }
             it.copy(
                 items = merged,
-                page = if (movie.page > 0) movie.page else page,
-                pageCount = maxOf(movie.pagecount, 1),
+                page = loadedPage,
+                pageCount = pageCount,
                 loading = false,
                 loadingMore = false,
                 loaded = true,
