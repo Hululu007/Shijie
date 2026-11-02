@@ -84,7 +84,8 @@ fun HomeTopBar(
         ) {
             if (hasLogo) {
                 SubcomposeAsyncImage(
-                    model = rememberPicModel(logoUrl),
+                    // 32dp 的容器很小，动图 logo 按 120px 解码，避免被降采样成静态单帧
+                    model = rememberPicModel(logoUrl, sizePx = 120),
                     contentDescription = "接口配置",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),

@@ -42,6 +42,12 @@ class MobileApp : App() {
                     add(KtorNetworkFetcherFactory(httpClient = { HttpClient(Android) }))
                     // assets 里的 SVG（TMDB logo）直接按原文件渲染
                     add(coil3.svg.SvgDecoder.Factory())
+                    // 接口 logo 可能是 GIF，动画播放需要注册 GifDecoder
+                    add(coil3.gif.GifDecoder.Factory())
+                    // Android 9+ 的动图 WebP 用系统解码器
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        add(coil3.gif.AnimatedImageDecoder.Factory())
+                    }
                 }
                 .build()
         }
