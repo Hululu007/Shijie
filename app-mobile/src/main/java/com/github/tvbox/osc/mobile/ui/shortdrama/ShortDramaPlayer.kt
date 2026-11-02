@@ -355,12 +355,16 @@ fun ShortDramaPlayer(
     }
     LaunchedEffect(activeDecoder) {
         danmaku = emptyList()
-        val url = activeDecoder?.play?.danmaku.orEmpty()
-        if (url.isNotBlank() && !feedMode) {
-            try { danmaku = ShortDramaDanmakuCache.load(url) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { danmaku = emptyList() }
+        if (feedMode) return@LaunchedEffect
+        val decoder = activeDecoder ?: return@LaunchedEffect
+        val episode = episodes.getOrNull(currentIndex)
+        val source = decoder.play.danmaku.ifBlank {
+            if (episode == null) "" else ShortDramaRepository.danmaku(sourceKey, listOf(detail.item.id, episode.url))
         }
+        if (source.isBlank()) return@LaunchedEffect
+        try { danmaku = ShortDramaDanmakuCache.load(source) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { danmaku = emptyList() }
     }
     LaunchedEffect(error, activeDecoder?.error, active) {
         if (activeDecoder?.error != null) episodes.getOrNull(currentIndex)?.let {
