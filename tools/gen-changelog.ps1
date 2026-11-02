@@ -3,7 +3,14 @@
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 
-$lines = git log --date=format:'%Y-%m-%d' --pretty=format:'%h|%ad|%s' | Where-Object { $_.Trim() }
+# git 输出是 UTF-8，按 UTF-8 解码，否则中文提交信息会变乱码、换行也会被吃掉
+$prevEncoding = [Console]::OutputEncoding
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+try {
+    $lines = git log --date=format:'%Y-%m-%d' --pretty=format:'%h|%ad|%s' | Where-Object { $_.Trim() }
+} finally {
+    [Console]::OutputEncoding = $prevEncoding
+}
 
 $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine('package com.github.tvbox.osc.mobile.ui.settings')

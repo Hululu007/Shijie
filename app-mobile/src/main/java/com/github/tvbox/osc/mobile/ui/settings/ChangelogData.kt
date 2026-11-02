@@ -1,10 +1,12 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
-// git 提交记录，由 git log 生成，作为更新日志数据
+// git 提交记录，由 tools/gen-changelog.ps1 生成，作为更新日志数据
 object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("9b2d182e", "2026-11-02", "TMDB 配置加失败静默跳过开关：开启后匹配失败不弹窗直接进视频详情页"),
+        Entry("359bef60", "2026-11-02", "设置页加更新日志入口：新增 ChangelogScreen 与数据文件，附 gen-changelog 脚本"),
         Entry("4b484420", "2026-11-02", "测试适配：KoreplayTheme 改用 ThemeConfig，补 genre 归类断言，翻页手势改走输入队列避开播放刷新导致的 idle 等待"),
         Entry("8e99f286", "2026-11-02", "简介链接分类列表点进详情后保留列表：返回先回列表，不退到首页"),
         Entry("39df06b7", "2026-11-02", "详情页播放地址带上 spider 返回的 format：塞进 ExoMediaSourceHelper 的内部头，让 HLS/DASH 走对解析"),
