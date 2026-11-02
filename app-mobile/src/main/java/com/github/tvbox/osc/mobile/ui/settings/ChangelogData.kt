@@ -5,6 +5,9 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("c25b244e", "2026-11-02", "gen-changelog 按 UTF-8 解码 git 输出，重新生成更新日志数据"),
+        Entry("09054947", "2026-11-02", "本地配置包改用系统文件选择器：content:// 解析成真实路径，去掉自绘文件浏览器"),
+        Entry("4ebf64af", "2026-11-02", "首页下拉刷新交给列表状态：ViewModel 自己收尾转圈，精选无分页时单独重拉，请求抛异常不再卡在 Loading"),
         Entry("9b2d182e", "2026-11-02", "TMDB 配置加失败静默跳过开关：开启后匹配失败不弹窗直接进视频详情页"),
         Entry("359bef60", "2026-11-02", "设置页加更新日志入口：新增 ChangelogScreen 与数据文件，附 gen-changelog 脚本"),
         Entry("4b484420", "2026-11-02", "测试适配：KoreplayTheme 改用 ThemeConfig，补 genre 归类断言，翻页手势改走输入队列避开播放刷新导致的 idle 等待"),

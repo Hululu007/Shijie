@@ -638,6 +638,7 @@ fun MobileRoot() {
                 page == Page.LiveConfig ||
                 page == Page.AdvancedConfig || page == Page.RecommendSetting ||
                 page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
+                page == Page.Changelog ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
