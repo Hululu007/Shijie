@@ -5,6 +5,9 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("ff0975c6", "2026-11-02", "JS 源适配补齐壳侧能力：响应补 code/ok/url，补 md5X/desX/base64 与 JSFile（含 buffer:3 流式落盘）、timeout 数组、浏览器基础对象 polyfill，报错统一进 logcat"),
+        Entry("98b4715b", "2026-11-02", "首页顶栏 logo 去掉固定底色：只在无 logo 时铺占位色块，图片改 Fit 不裁边"),
+        Entry("8f28600f", "2026-11-02", "更新日志页补上系统返回键处理，提交数据重新生成"),
         Entry("c25b244e", "2026-11-02", "gen-changelog 按 UTF-8 解码 git 输出，重新生成更新日志数据"),
         Entry("09054947", "2026-11-02", "本地配置包改用系统文件选择器：content:// 解析成真实路径，去掉自绘文件浏览器"),
         Entry("4ebf64af", "2026-11-02", "首页下拉刷新交给列表状态：ViewModel 自己收尾转圈，精选无分页时单独重拉，请求抛异常不再卡在 Loading"),
