@@ -1,4 +1,4 @@
-# 在仓库根目录运行：powershell -File tools\gen-changelog.ps1
+﻿# 在仓库根目录运行：powershell -File tools\gen-changelog.ps1
 # 重新生成 app-mobile 的更新日志数据（git log -> ChangelogData.kt）
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -28,6 +28,6 @@ foreach ($l in $lines) {
 [void]$sb.AppendLine('    )')
 [void]$sb.AppendLine('}')
 
-$out = Join-Path $root 'app-mobile\src\main\java\com\github\tvbox\osc\mobile\ui\settings\ChangelogData.kt'
+$out = Join-Path $root 'app-mobile/src/main/java/com/github/tvbox/osc/mobile/ui/settings/ChangelogData.kt'
 [System.IO.File]::WriteAllText($out, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
 "已生成 $out（$($lines.Count) 条提交）"
