@@ -304,7 +304,7 @@ public class Global {
             Connect.check(url, res);
             return Connect.success(runtime, req, res);
         } catch (Exception e) {
-            JsSpiderDiag.http(url, "请求异常 " + e);
+            JsSpiderDiag.http(url, "请求异常 " + JsSpiderDiag.describe(e));
             return Connect.error(runtime);
         }
     }

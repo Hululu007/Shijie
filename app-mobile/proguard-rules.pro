@@ -271,3 +271,7 @@
 
 # Node 运行时 JNI 符号带包名（Java_com_github_tvbox_osc_mobile_node_NodeRuntime_*），整包保留
 -keep class com.github.tvbox.osc.mobile.node.** { *; }
+
+# JS 源的请求/响应参数靠 Gson 反射填字段，混淆后类被合并会解析失败
+-keep class com.github.catvod.crawler.js.Req { *; }
+-keep class com.github.catvod.crawler.js.Res { *; }

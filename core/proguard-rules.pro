@@ -258,3 +258,6 @@
 #############################################
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class com.github.tvbox.osc.data.** { *; }
+# JS 源的请求/响应参数靠 Gson 反射填字段，混淆后类被合并会解析失败
+-keep class com.github.catvod.crawler.js.Req { *; }
+-keep class com.github.catvod.crawler.js.Res { *; }
