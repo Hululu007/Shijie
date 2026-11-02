@@ -45,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.automirrored.rounded.EventNote
@@ -146,6 +147,7 @@ fun LivePlayerView(
     fullscreen: Boolean,
     pip: Boolean,
     actions: LiveActions,
+    onOpenCast: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var controls by remember { mutableStateOf(true) }
@@ -255,6 +257,7 @@ fun LivePlayerView(
                         controls = true
                     },
                     onPip = { com.github.tvbox.osc.mobile.ui.player.PipController.enter(context) },
+                    onCast = onOpenCast,
                 )
                 AnimatedVisibility(
                     visible = locked && controls,
@@ -288,7 +291,7 @@ fun LivePlayerView(
                     actions = actions,
                 )
             } else {
-                InlineChrome(player, state, controls, actions)
+                InlineChrome(player, state, controls, actions, onCast = onOpenCast)
             }
             NoticePill(state.notice, fullscreen, Modifier.align(Alignment.TopCenter))
         }
@@ -299,7 +302,7 @@ fun LivePlayerView(
 
 /** 竖屏内嵌：频道信息已在播放器下方，这里只留播放器本身的控件 */
 @Composable
-private fun InlineChrome(player: LivePlayer, state: LiveUiState, visible: Boolean, actions: LiveActions) {
+private fun InlineChrome(player: LivePlayer, state: LiveUiState, visible: Boolean, actions: LiveActions, onCast: () -> Unit) {
     AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
         Box(Modifier.fillMaxSize()) {
             Box(
@@ -338,6 +341,7 @@ private fun InlineChrome(player: LivePlayer, state: LiveUiState, visible: Boolea
                     GlassPill("返回直播", icon = Icons.Rounded.LiveTv, onClick = actions.resumeLive)
                     Spacer(Modifier.width(4.dp))
                 }
+                ChromeIcon(Icons.Rounded.Cast, "投屏", onClick = onCast)
                 ChromeIcon(Icons.Rounded.Fullscreen, "全屏", onClick = actions.toggleFullscreen)
             }
         }
@@ -365,6 +369,7 @@ private fun FullscreenChrome(
     onPanel: (FullPanel) -> Unit,
     onLock: () -> Unit,
     onPip: () -> Unit,
+    onCast: () -> Unit,
 ) {
     val side = sideInset()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -437,6 +442,7 @@ private fun FullscreenChrome(
             ) {
                 RailButton(Icons.Rounded.Lock, "锁定", onLock)
                 RailButton(Icons.Rounded.PictureInPictureAlt, "小窗", onPip)
+                RailButton(Icons.Rounded.Cast, "投屏", onCast)
                 RailButton(Icons.Rounded.ScreenRotation, "旋转", actions.rotate)
             }
 

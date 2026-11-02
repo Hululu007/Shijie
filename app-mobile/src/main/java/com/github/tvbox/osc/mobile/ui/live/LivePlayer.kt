@@ -69,6 +69,21 @@ class LivePlayer(context: Context) {
 
     val hasSource: Boolean get() = url.isNotBlank()
 
+    /** 当前播放地址（投屏用） */
+    val currentUrl: String get() = url
+
+    /** 当前请求头（投屏用） */
+    val currentHeaders: Map<String, String> get() = headers
+
+    /**
+     * 构造投屏用的视频信息。直播是实时流，没有进度概念，position 恒为 0。
+     * [title] 用于投屏端展示（频道名等）。
+     */
+    fun castVideo(title: String): com.github.tvbox.osc.dlna.CastVideo? {
+        if (url.isBlank()) return null
+        return com.github.tvbox.osc.dlna.CastVideo(url, title, HashMap(headers), 0L)
+    }
+
     private val stall = Runnable { onStall?.invoke(started) }
     private val ticker = object : Runnable {
         override fun run() {

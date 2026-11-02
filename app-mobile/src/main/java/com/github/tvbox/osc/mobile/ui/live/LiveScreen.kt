@@ -134,6 +134,7 @@ fun LiveScreen(
     // 0 横屏，1 竖屏全屏
     var portraitFull by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(LiveSheet.None) }
+    var showCast by remember { mutableStateOf(false) }
     var unlockGroup by remember { mutableStateOf<Int?>(null) }
     var page by rememberSaveable { mutableIntStateOf(0) }
 
@@ -408,6 +409,7 @@ fun LiveScreen(
                 fullscreen = immersive,
                 pip = pip,
                 actions = actions,
+                onOpenCast = { showCast = true },
                 modifier = when {
                     immersive -> Modifier.fillMaxSize()
                     split -> Modifier
@@ -446,6 +448,19 @@ fun LiveScreen(
             },
             settings = { settingsContent(themePalette()) },
         )
+    }
+    // 投屏面板：与点播统一用 PlayerPanel 外壳（竖屏底部升起 / 横屏右侧抽屉），
+    // 渲染在页面顶层而非播放器容器里，非全屏也是整屏浮层，不会缩在播放器内部
+    if (showCast) {
+        com.github.tvbox.osc.mobile.ui.player.PlayerPanel(
+            title = "投屏",
+            onDismiss = { showCast = false },
+        ) {
+            com.github.tvbox.osc.mobile.ui.player.CastSheetContent(
+                title = state.channel?.name.orEmpty().ifBlank { "直播" },
+                videoProvider = { player.castVideo(state.channel?.name.orEmpty()) },
+            )
+        }
     }
     unlockGroup?.let { index ->
         PasswordDialog(

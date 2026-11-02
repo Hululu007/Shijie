@@ -50,6 +50,21 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun CastSheet(session: PlayerSession) {
+    CastSheetContent(
+        title = session.title,
+        videoProvider = { session.castVideo() },
+    )
+}
+
+/**
+ * 通用投屏面板：标题 + 取视频回调（点设备时才取，避免无谓构造）。
+ * 直播和点播共用，[videoProvider] 返回 null 时提示无播放地址。
+ */
+@Composable
+internal fun CastSheetContent(
+    title: String,
+    videoProvider: () -> com.github.tvbox.osc.dlna.CastVideo?,
+) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -102,7 +117,7 @@ internal fun CastSheet(session: PlayerSession) {
     }
 
     fun castToDevice(device: CastDevice) {
-        val video = session.castVideo()
+        val video = videoProvider()
         if (video == null) {
             Toast.makeText(context, "暂无播放地址，无法投屏", Toast.LENGTH_SHORT).show()
             return
@@ -124,7 +139,7 @@ internal fun CastSheet(session: PlayerSession) {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Text(
-                text = session.title,
+                text = title,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
