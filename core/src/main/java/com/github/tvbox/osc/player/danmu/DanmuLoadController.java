@@ -433,16 +433,31 @@ public class DanmuLoadController {
 
     private void onDanmuSeek(long position) {
         long targetPosition = Math.max(0, position);
+        // WS 实时弹幕只管"现在"，seek 后无需重载任何数据，也不能置 pendingPrepare
+        if (liveMode) {
+            pendingSeekPosition = targetPosition;
+            return;
+        }
+        if (!DanmuHelper.isOpen() || TextUtils.isEmpty(danmuText)) return;
+
+        // 弹幕已经加载好：seek 只需把引擎时钟对齐到新位置，绝不重新下载/解析。
+        // 这里不能动 loadSeq / seekGeneration，否则会误杀仍在分批 push 的 appendRemaining
+        // （那些已 addDanmaku 的条目还在引擎里，seekTo 后引擎按时间自行显示）。
+        if (danmuView != null && danmuView.isPrepared()) {
+            pendingSeekPosition = targetPosition;
+            startedSeq = -1;
+            danmuView.seekTo(targetPosition);
+            if (!danmuView.isPaused()) danmuView.start(targetPosition);
+            return;
+        }
+
+        // 尚未准备（首次加载 / 切集后还没 prepare 完）：才走延迟加载路径
         pendingSeekPosition = targetPosition;
         seekGeneration++;
         loadSeq.incrementAndGet();
         startedSeq = -1;
-        // WS 实时弹幕只管"现在"，seek 后无需重载任何数据，也不能置 pendingPrepare
-        if (liveMode) return;
-        if (DanmuHelper.isOpen() && !TextUtils.isEmpty(danmuText)) {
-            pendingPrepare = true;
-            if (danmuView != null) danmuView.setVisibility(View.GONE);
-        }
+        pendingPrepare = true;
+        if (danmuView != null) danmuView.setVisibility(View.GONE);
     }
 
     private void clearLoadCallback(int seq) {
