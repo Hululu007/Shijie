@@ -105,6 +105,7 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val config by ThemeState.config.collectAsStateWithLifecycle()
+    val detailTitleSize = config.detailTitleSizeSp ?: if (config.uiStyle == UiStyle.MODERN) 19 else 16
     val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val dynamicOn = config.dynamicColor && dynamicSupported
 
@@ -237,6 +238,49 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
                 onCheckedChange = { on -> ThemeState.update { it.copy(navLabels = on) } },
                 divider = false,
             )
+        }
+
+        SettingsGroup("字号与间距微调", footer = "点击 − / + 单步调整，也可拖动滑条；修改立即生效并自动保存。") {
+            SettingsBlock(title = "详情页标题字体大小", hint = "12–36 sp，每步 1 sp；文字片名随全局字号缩放，图片 Logo 不受影响") {
+                SettingsStepper(
+                    title = "详情页标题字体大小",
+                    value = detailTitleSize,
+                    unit = "sp",
+                    range = ThemeConfig.DETAIL_TITLE_SIZE_RANGE,
+                    onValueChange = { value -> ThemeState.update { it.copy(detailTitleSizeSp = value) } },
+                    onReset = { ThemeState.update { it.copy(detailTitleSizeSp = null) } },
+                    canReset = config.detailTitleSizeSp != null,
+                )
+                Text(
+                    "片名预览：长风破浪",
+                    fontSize = detailTitleSize.sp,
+                    lineHeight = (detailTitleSize * 1.3f).sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+            }
+            SettingsBlock(title = "首页分类项间距", hint = "分类栏选项之间的横向间距；0–32 dp，每步 1 dp，默认 8 dp") {
+                SettingsStepper(
+                    title = "首页分类项间距",
+                    value = config.homeCategorySpacingDp,
+                    unit = "dp",
+                    range = ThemeConfig.ITEM_SPACING_RANGE,
+                    onValueChange = { value -> ThemeState.update { it.copy(homeCategorySpacingDp = value) } },
+                    onReset = { ThemeState.update { it.copy(homeCategorySpacingDp = 8) } },
+                    canReset = config.homeCategorySpacingDp != 8,
+                )
+            }
+            SettingsBlock(title = "筛选项间距", hint = "筛选栏每行选项之间的横向间距；0–32 dp，每步 1 dp，默认 8 dp", divider = false) {
+                SettingsStepper(
+                    title = "筛选项间距",
+                    value = config.filterItemSpacingDp,
+                    unit = "dp",
+                    range = ThemeConfig.ITEM_SPACING_RANGE,
+                    onValueChange = { value -> ThemeState.update { it.copy(filterItemSpacingDp = value) } },
+                    onReset = { ThemeState.update { it.copy(filterItemSpacingDp = 8) } },
+                    canReset = config.filterItemSpacingDp != 8,
+                )
+            }
         }
 
         SettingsGroup("动效与反馈") {

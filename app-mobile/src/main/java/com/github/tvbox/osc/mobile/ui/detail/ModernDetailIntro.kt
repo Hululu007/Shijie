@@ -44,6 +44,7 @@ import com.github.tvbox.osc.mobile.ui.modern.SkeletonBox
 import com.github.tvbox.osc.mobile.ui.modern.modernClick
 import com.github.tvbox.osc.mobile.ui.modern.modernPalette
 import com.github.tvbox.osc.mobile.ui.modern.rememberShimmerBrush
+import com.github.tvbox.osc.mobile.ui.theme.detailTitleFontSize
 
 private val PosterW = 100.dp
 private val PosterH = 142.dp
@@ -105,8 +106,8 @@ internal fun ModernIntroCard(
                 Text(
                     info.name,
                     color = palette.label,
-                    fontSize = 19.sp,
-                    lineHeight = 24.sp,
+                    fontSize = detailTitleFontSize(19),
+                    lineHeight = detailTitleFontSize(19) * (24f / 19f),
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -158,7 +159,7 @@ internal fun ModernIntroCard(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (info.sourceName.isNotBlank()) {
                     Box(Modifier.size(6.dp).clip(RoundedCornerShape(999.dp)).background(palette.accent))
                     Text(
@@ -168,10 +169,11 @@ internal fun ModernIntroCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = shade,
-                        modifier = Modifier.weight(1f, fill = false).padding(start = 5.dp),
+                        modifier = Modifier.weight(1f).padding(start = 5.dp, end = 8.dp),
                     )
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
-                Spacer(Modifier.weight(1f))
                 Text("详情", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, style = shade)
                 Icon(ModernIcons.ChevronRight, contentDescription = null, tint = palette.accent, modifier = Modifier.size(13.dp))
             }

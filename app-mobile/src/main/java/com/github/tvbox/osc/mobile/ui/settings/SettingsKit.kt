@@ -29,8 +29,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +64,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +77,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
+import kotlin.math.roundToInt
 
 /*
  * 设置页统一组件：设置主页和所有二级配置页共用一套视觉。
@@ -597,6 +602,62 @@ fun SettingsBlock(
 }
 
 // ---------------------------------------------------------------- 控件
+
+/** 整数微调：滑条快速定位，加减按钮每次只改变一个单位。 */
+@Composable
+fun SettingsStepper(
+    title: String,
+    value: Int,
+    unit: String,
+    range: IntRange,
+    onValueChange: (Int) -> Unit,
+    onReset: () -> Unit,
+    canReset: Boolean,
+) {
+    val haptic = LocalHapticFeedback.current
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$value $unit",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = settingsAccent(),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onReset, enabled = canReset) { Text("恢复默认") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                enabled = value > range.first,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onValueChange((value - 1).coerceIn(range))
+                },
+            ) {
+                Icon(Icons.Rounded.Remove, contentDescription = "$title 减少 1 $unit")
+            }
+            Slider(
+                value = value.toFloat(),
+                onValueChange = { next ->
+                    val rounded = next.roundToInt().coerceIn(range)
+                    if (rounded != value) onValueChange(rounded)
+                },
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                steps = (range.last - range.first - 1).coerceAtLeast(0),
+                modifier = Modifier.weight(1f).semantics { contentDescription = title },
+            )
+            IconButton(
+                enabled = value < range.last,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onValueChange((value + 1).coerceIn(range))
+                },
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "$title 增加 1 $unit")
+            }
+        }
+    }
+}
 
 /** 等宽分段选项（每行 [columns] 个，多了自动换行） */
 @Composable

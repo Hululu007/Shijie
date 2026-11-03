@@ -203,6 +203,14 @@ internal fun PlayerSettingsPanel(
             }
             PanelDivider()
             PanelRow("播放信息", icon = Icons.Rounded.Info) { page = SettingsPage.PlayerInfo }
+            if (session.engine == 2) {
+                PanelDivider()
+                PanelRow("播放与解码") { onDismiss(); onOpen(PlayerSheet.Engine) }
+                if (session.discEditions.isNotEmpty() || session.discChapters.isNotEmpty()) {
+                    PanelDivider()
+                    PanelRow("光盘标题与章节") { onDismiss(); onOpen(PlayerSheet.Disc) }
+                }
+            }
         }
 
         SettingsPage.Sleep -> PlayerPanel("定时关闭", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {

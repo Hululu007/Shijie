@@ -13,6 +13,8 @@ import android.view.Gravity
 import android.view.PixelCopy
 import android.view.View
 import android.widget.FrameLayout
+import androidx.media3.common.MediaChapter
+import androidx.media3.common.MediaEdition
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +77,10 @@ class PlayerSession(context: Context) {
 
     private val danmakuView = MobileDanmakuView(context)
     private val subtitleView = SimpleSubtitleView(context)
+    internal val exoSubtitleView = MobileSubtitleView(context)
+    private var subtitleGeneration = 0
+    private var subtitleColorValue = android.graphics.Color.WHITE
+    private var boundSubtitlePlayer: Any? = null
     private var danmuController: DanmuLoadController? = null
 
     /** WS 实时弹幕（PeekPro T4WsDanmakuService）：弹幕地址为 ws:// 时起连接，逐条推入弹幕层 */
@@ -124,6 +130,16 @@ class PlayerSession(context: Context) {
     var subtitleOn by mutableStateOf(false)
         private set
     var subtitleDelay by mutableLongStateOf(0L)
+        private set
+    var videoDecode by mutableIntStateOf(PlaybackPrefs.videoDecode)
+        private set
+    var audioDecode by mutableIntStateOf(PlaybackPrefs.audioDecode)
+        private set
+    var dolbyVisionOutput by mutableIntStateOf(PlaybackPrefs.dolbyVisionOutput)
+        private set
+    var discChapters by mutableStateOf<List<MediaChapter>>(emptyList())
+        private set
+    var discEditions by mutableStateOf<List<MediaEdition>>(emptyList())
         private set
     var subtitlePosition by mutableIntStateOf(Hawk.get<Int>("mobile_sub_pos", 0))
         private set
@@ -277,6 +293,11 @@ class PlayerSession(context: Context) {
             subtitleView,
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL),
         )
+        exoSubtitleView.visibility = View.GONE
+        host.addView(exoSubtitleView, FrameLayout.LayoutParams(-1, -1))
+        applySubtitlePosition(subtitlePosition)
+        applySubtitleColor(subtitleColor)
+        exoSubtitleView.setSubtitleStyle(subtitleColorValue, subtitleStroke)
         danmuController = DanmuLoadController(
             videoView,
             DanmuStateListener { has -> hasDanmaku = has },
@@ -347,6 +368,9 @@ class PlayerSession(context: Context) {
 
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
+        clearSubtitleOutput()
+        discChapters = emptyList()
+        discEditions = emptyList()
         val previous = this.request
         this.request = request
         if (request.autoplay && previous?.title != request.title) playToken++
@@ -613,6 +637,7 @@ class PlayerSession(context: Context) {
         scale = type
         Hawk.put(HawkConfig.PLAY_SCALE, type)
         videoView.setScreenScaleType(type)
+        syncVideoSize()
     }
 
     /**
@@ -668,7 +693,7 @@ class PlayerSession(context: Context) {
     /** 字幕开关：内挂只切显示，外挂字幕走 SimpleSubtitleView */
     fun showSubtitle(show: Boolean) {
         subtitleOn = show
-        subtitleView.visibility = if (show) View.VISIBLE else View.GONE
+        updateSubtitleVisibility()
         if (show && request?.subtitle.isNullOrBlank()) {
             val internal = tracks(TrackKind.Subtitle)
             if (internal.isNotEmpty() && !beanSelected(internal)) {
@@ -679,6 +704,7 @@ class PlayerSession(context: Context) {
 
     fun setSubtitleTextSize(size: Int) {
         subtitleView.setTextSize(size.toFloat())
+        exoSubtitleView.setSubtitleSize(size)
     }
 
     /** 字幕离底部的距离，0 低 / 1 中 / 2 高 */
@@ -691,6 +717,7 @@ class PlayerSession(context: Context) {
             else -> 280
         }
         subtitleView.setPadding(48, 0, 48, bottom)
+        exoSubtitleView.setSubtitlePosition(subtitlePosition)
     }
 
     /** 字幕颜色，0 白 / 1 黄 / 2 粉 */
@@ -703,12 +730,15 @@ class PlayerSession(context: Context) {
             else -> android.graphics.Color.WHITE
         }
         subtitleView.setTextColor(color)
+        subtitleColorValue = color
+        exoSubtitleView.setSubtitleStyle(color, subtitleStroke)
     }
 
     /** 字幕描边（用阴影近似） */
     fun toggleSubtitleStroke() {
         subtitleStroke = !subtitleStroke
         Hawk.put("mobile_sub_stroke", subtitleStroke)
+        exoSubtitleView.setSubtitleStyle(subtitleColorValue, subtitleStroke)
         if (subtitleStroke) {
             subtitleView.setShadowLayer(3f, 0f, 0f, android.graphics.Color.BLACK)
         } else {
@@ -736,6 +766,7 @@ class PlayerSession(context: Context) {
     fun shiftSubtitle(deltaMs: Long) {
         subtitleDelay = (subtitleDelay + deltaMs).coerceIn(-10_000L, 10_000L)
         subtitleView.setSubtitleDelay(subtitleDelay.toInt())
+        (videoView.mediaPlayer as? ExoPlayer)?.setInternalSubtitleDelay(subtitleDelay.toInt())
     }
 
     fun cycleDanmakuLines() {
@@ -1076,6 +1107,9 @@ class PlayerSession(context: Context) {
      * 不停的话旧剧会一直播到新剧解析完成起播，用户会看到旧剧画面残留。
      */
     fun stopForSwitch() {
+        clearSubtitleOutput()
+        discChapters = emptyList()
+        discEditions = emptyList()
         videoView.release()
         wsDanmaku?.close()
         danmuController?.reset()
@@ -1087,6 +1121,7 @@ class PlayerSession(context: Context) {
     }
 
     fun release() {
+        clearSubtitleOutput()
         backgroundPlayback = false
         BackgroundPlaybackService.disable(appContext, this)
         runCatching { appContext.unregisterReceiver(noisyReceiver) }
@@ -1105,9 +1140,13 @@ class PlayerSession(context: Context) {
 
     private fun bindSubtitle() {
         val player = videoView.mediaPlayer ?: return
+        val firstBind = boundSubtitlePlayer !== player
+        boundSubtitlePlayer = player
         subtitleView.bindToMediaPlayer(player)
         val external = request?.subtitle.orEmpty()
-        if (external.isNotBlank()) {
+        val externalPgs = player is ExoPlayer && isPgsSubtitle(external)
+        if (external.isNotBlank() && !externalPgs) {
+            exoSubtitleView.visibility = View.GONE
             subtitleView.setSubtitlePath(external)
             subtitleOn = true
             subtitleView.visibility = View.VISIBLE
@@ -1124,14 +1163,67 @@ class PlayerSession(context: Context) {
             }
         }
         if (player is ExoPlayer) {
+            val generation = subtitleGeneration
             player.setOnCuesListener { cues ->
-                val body = cues.orEmpty().mapNotNull { it.text?.toString() }.joinToString("\n")
-                subtitleView.post { subtitleView.text = body }
+                exoSubtitleView.post {
+                    if (generation == subtitleGeneration) exoSubtitleView.setCues(cues.orEmpty())
+                }
             }
+            player.setInternalSubtitleDelay(subtitleDelay.toInt())
+            if (externalPgs) player.setExternalPgsSubtitle(external)
         }
         val internal = tracks(TrackKind.Subtitle).isNotEmpty()
-        subtitleOn = internal
-        subtitleView.visibility = if (internal && subtitleOn) View.VISIBLE else View.GONE
+        if (firstBind) subtitleOn = internal || externalPgs
+        updateSubtitleVisibility()
+    }
+
+    private fun isPgsSubtitle(uri: String): Boolean =
+        android.net.Uri.parse(uri).path?.endsWith(".sup", ignoreCase = true) == true
+
+    private fun updateSubtitleVisibility() {
+        val useExo = videoView.mediaPlayer is ExoPlayer &&
+            (request?.subtitle.isNullOrBlank() || isPgsSubtitle(request?.subtitle.orEmpty()))
+        exoSubtitleView.visibility = if (subtitleOn && useExo) View.VISIBLE else View.GONE
+        subtitleView.visibility = if (subtitleOn && !useExo) View.VISIBLE else View.GONE
+    }
+
+    private fun clearSubtitleOutput() {
+        subtitleGeneration++
+        boundSubtitlePlayer = null
+        exoSubtitleView.clear()
+        exoSubtitleView.visibility = View.GONE
+        subtitleView.text = ""
+        subtitleView.visibility = View.GONE
+    }
+
+    fun updateVideoDecode(mode: Int) {
+        PlaybackPrefs.videoDecode = mode
+        videoDecode = PlaybackPrefs.videoDecode
+        (videoView.mediaPlayer as? ExoPlayer)?.setDecodeModes(audioDecode, videoDecode)
+    }
+
+    fun updateAudioDecode(mode: Int) {
+        PlaybackPrefs.audioDecode = mode
+        audioDecode = PlaybackPrefs.audioDecode
+        (videoView.mediaPlayer as? ExoPlayer)?.setDecodeModes(audioDecode, videoDecode)
+    }
+
+    fun updateDolbyVisionOutput(mode: Int) {
+        PlaybackPrefs.dolbyVisionOutput = mode
+        dolbyVisionOutput = PlaybackPrefs.dolbyVisionOutput
+        val current = request ?: return
+        play(current.copy(startPositionMs = videoView.currentPosition, autoplay = videoView.isPlaying))
+        // A decoder-policy restart must retain progress even when history resume is off.
+        resumePosition = request?.startPositionMs?.coerceAtLeast(0L) ?: 0L
+    }
+
+    fun selectDiscChapter(chapter: MediaChapter) {
+        (videoView.mediaPlayer as? ExoPlayer)?.selectDiscChapter(chapter)
+    }
+
+    fun selectDiscEdition(edition: MediaEdition) {
+        exoSubtitleView.clear()
+        (videoView.mediaPlayer as? ExoPlayer)?.selectDiscEdition(edition)
     }
 
     private fun syncVideoSize() {
@@ -1141,6 +1233,7 @@ class PlayerSession(context: Context) {
             if (aspect > 0f) {
                 videoAspect = aspect
                 videoSizeText = "${size[0]}×${size[1]}"
+                exoSubtitleView.setVideoGeometry(size[0], size[1], scale)
             }
         }
     }
@@ -1364,10 +1457,13 @@ class PlayerSession(context: Context) {
             "倍速" to formatSpeedLabel(speed),
             "缓冲" to "$buffered%",
             "地址" to (request?.url.orEmpty()),
-        )
+        ) + (player as? ExoPlayer)?.playbackDiagnostics.orEmpty().map { it.key to it.value }
     }
 
     private fun syncProgress() {
+        val exo = videoView.mediaPlayer as? ExoPlayer
+        discChapters = exo?.discChapters.orEmpty()
+        discEditions = exo?.discEditions.orEmpty()
         syncVideoSize()
         tcpSpeed = videoView.tcpSpeed.coerceAtLeast(0L)
         duration = videoView.duration.coerceAtLeast(0L)

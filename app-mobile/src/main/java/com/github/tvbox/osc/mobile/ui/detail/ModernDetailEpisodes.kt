@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -173,7 +174,8 @@ internal fun ModernEpisodeCell(episode: Episode, index: Int, selected: Boolean, 
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = if (compact) TextAlign.Center else TextAlign.Start,
-            modifier = if (compact) Modifier else Modifier.weight(1f),
+            modifier = (if (compact) Modifier else Modifier.weight(1f))
+                .then(if (selected && !compact) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp) else Modifier),
         )
         if (selected && !compact) EqualizerBars(palette.onAccent, playing = playing())
     }
@@ -219,6 +221,8 @@ internal fun ModernRichEpisodeCell(episode: Episode, fallbackName: String, meta:
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (selected) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp) else Modifier),
             )
             val description = episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() }
             if (description.isNotBlank()) {

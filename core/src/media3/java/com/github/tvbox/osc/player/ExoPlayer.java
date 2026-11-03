@@ -1,43 +1,45 @@
 package com.github.tvbox.osc.player;
 
 import android.content.Context;
-import android.os.Looper;
 import android.util.Pair;
 
 import com.github.tvbox.osc.util.AudioTrackMemory;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import androidx.media3.common.C;
+import androidx.media3.common.DolbyVisionOutputPolicy;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.common.Format;
 import androidx.media3.common.Player;
-import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RenderersFactory;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.TrackGroup;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.exoplayer.source.TrackGroupArray;
 import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
-import androidx.media3.exoplayer.text.TextOutput;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.trackselection.MappingTrackSelector;
 import androidx.media3.common.MimeTypes;
 import com.orhanobut.hawk.Hawk;
 
 import java.util.ArrayList;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 
 import xyz.doikki.videoplayer.exo.ExoMediaPlayer;
 import xyz.doikki.videoplayer.exo.ShortDramaLoadControl;
+import xyz.doikki.videoplayer.exo.MobileDecodeTrackSelector;
 
 public class ExoPlayer extends ExoMediaPlayer {
+
+    public static final String VIDEO_DECODE_KEY = "mobile_exo_video_decode";
+    public static final String AUDIO_DECODE_KEY = "mobile_exo_audio_decode";
+    public static final String DV_OUTPUT_KEY = "mobile_exo_dv_output";
 
     private static AudioTrackMemory memory;
     private volatile long internalSubtitleDelayUs;
@@ -72,7 +74,11 @@ public class ExoPlayer extends ExoMediaPlayer {
 
     @Override
     public void initPlayer() {
+        setDecodeModes(Hawk.get(AUDIO_DECODE_KEY, Hawk.get(HawkConfig.EXO_FFMPEG_AUDIO, false)
+                        ? MobileDecodeTrackSelector.SOFTWARE : MobileDecodeTrackSelector.AUTO),
+                Hawk.get(VIDEO_DECODE_KEY, MobileDecodeTrackSelector.AUTO));
         super.initPlayer();
+        mInternalPlayer.setTextOffsetMs(internalSubtitleDelayUs / 1000);
         mInternalPlayer.addListener(new Player.Listener() {
             @Override
             public void onTracksChanged(Tracks tracks) {
@@ -121,26 +127,10 @@ public class ExoPlayer extends ExoMediaPlayer {
     }
 
     private RenderersFactory buildRenderersFactory(Context context) {
-        // FFmpeg 音频默认只做兜底；打开 EXO_FFMPEG_AUDIO 后优先走 FFmpeg（AC3/EAC3/DTS 无声时用）
-        boolean preferFfmpegAudio = Hawk.get(HawkConfig.EXO_FFMPEG_AUDIO, false);
-        DefaultRenderersFactory factory = new SubtitleOffsetRenderersFactory(context, new SubtitleDelayProvider() {
-            @Override
-            public long getDelayUs() {
-                return internalSubtitleDelayUs;
-            }
-        })
+        return new DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true)
-                .setExtensionRendererMode(preferFfmpegAudio
-                        ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                        : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
-        try {
-            Method method = DefaultRenderersFactory.class.getMethod("forceDisableMediaCodecAsynchronousQueueing");
-            method.invoke(factory);
-            LOG.i("echo-exo-disable-async-codec-queue");
-        } catch (Throwable th) {
-            LOG.i("echo-exo-disable-async-codec-queue-skip:" + th.getClass().getSimpleName());
-        }
-        return factory;
+                .setDolbyVisionOutputPolicy(Hawk.get(DV_OUTPUT_KEY, DolbyVisionOutputPolicy.AUTO))
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
     }
 
     public TrackInfo getTrackInfo() {
@@ -148,16 +138,28 @@ public class ExoPlayer extends ExoMediaPlayer {
         MappingTrackSelector.MappedTrackInfo mappedInfo = trackSelector.getCurrentMappedTrackInfo();
         if (mappedInfo == null) return data;
 
-        for (int rendererIndex = 0; rendererIndex < mappedInfo.getRendererCount(); rendererIndex++) {
+        List<Integer> rendererOrder = new ArrayList<>();
+        for (int i = 0; i < mappedInfo.getRendererCount(); i++) rendererOrder.add(i);
+        MobileDecodeTrackSelector decodeSelector = trackSelector instanceof MobileDecodeTrackSelector
+                ? (MobileDecodeTrackSelector) trackSelector : null;
+        if (decodeSelector != null) rendererOrder.sort((a, b) -> Boolean.compare(
+                decodeSelector.prefersRenderer(mappedInfo.getRendererName(b), mappedInfo.getRendererType(b)),
+                decodeSelector.prefersRenderer(mappedInfo.getRendererName(a), mappedInfo.getRendererType(a))));
+        Set<TrackGroup> seen = new HashSet<>();
+        for (int rendererIndex : rendererOrder) {
             int type = mappedInfo.getRendererType(rendererIndex);
             if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_VIDEO && type != C.TRACK_TYPE_TEXT) continue;
+            if (decodeSelector != null && type != C.TRACK_TYPE_TEXT
+                    && !decodeSelector.allowsRenderer(mappedInfo.getRendererName(rendererIndex), type)) continue;
 
             TrackGroupArray groups = mappedInfo.getTrackGroups(rendererIndex);
             for (int groupIndex = 0; groupIndex < groups.length; groupIndex++) {
                 TrackGroup group = groups.get(groupIndex);
+                if (!seen.add(group)) continue;
                 for (int trackIndex = 0; trackIndex < group.length; trackIndex++) {
                     Format fmt = group.getFormat(trackIndex);
                     if (type == C.TRACK_TYPE_TEXT && isUndeclaredClosedCaptionTrack(fmt)) continue;
+                    if (mappedInfo.getTrackSupport(rendererIndex, groupIndex, trackIndex) < C.FORMAT_EXCEEDS_CAPABILITIES) continue;
                     String language = getLanguage(fmt);
                     String detail = type == C.TRACK_TYPE_VIDEO ? getVideoName(fmt) : getName(fmt);
                     TrackInfoBean bean = new TrackInfoBean();
@@ -213,12 +215,10 @@ public class ExoPlayer extends ExoMediaPlayer {
                 LOG.i("echo-setTrack: Invalid track index - group:" + groupIndex + ", track:" + trackIndex);
                 return;
             }
-            DefaultTrackSelector.SelectionOverride override =
-                    new DefaultTrackSelector.SelectionOverride(groupIndex, trackIndex);
             DefaultTrackSelector.Parameters.Builder builder = trackSelector.buildUponParameters();
             builder.setRendererDisabled(rendererIndex, false);
-            builder.clearSelectionOverrides(rendererIndex);
-            builder.setSelectionOverride(rendererIndex, groups, override);
+            builder.clearSelectionOverrides();
+            builder.setOverrideForType(new TrackSelectionOverride(groups.get(groupIndex), trackIndex));
             trackSelector.setParameters(builder.build());
 
             if (mappedInfo.getRendererType(rendererIndex) == C.TRACK_TYPE_AUDIO && !playKey.isEmpty()) {
@@ -270,16 +270,19 @@ public class ExoPlayer extends ExoMediaPlayer {
 
     public void setInternalSubtitleDelay(int milliseconds) {
         internalSubtitleDelayUs = milliseconds * 1000L;
+        if (mInternalPlayer != null) mInternalPlayer.setTextOffsetMs(milliseconds);
     }
 
     private int findAudioRendererIndex(MappingTrackSelector.MappedTrackInfo mappedInfo) {
         if (mappedInfo == null) return C.INDEX_UNSET;
+        int fallback = C.INDEX_UNSET;
         for (int i = 0; i < mappedInfo.getRendererCount(); i++) {
-            if (mappedInfo.getRendererType(i) == C.TRACK_TYPE_AUDIO) {
-                return i;
+            if (mappedInfo.getRendererType(i) == C.TRACK_TYPE_AUDIO && mappedInfo.getTrackGroups(i).length > 0) {
+                if (fallback == C.INDEX_UNSET) fallback = i;
+                if (mInternalPlayer != null && mInternalPlayer.getCurrentTrackSelections().get(i) != null) return i;
             }
         }
-        return C.INDEX_UNSET;
+        return fallback;
     }
 
     private boolean isTrackIndexValid(TrackGroupArray groups, int groupIndex, int trackIndex) {
@@ -290,7 +293,10 @@ public class ExoPlayer extends ExoMediaPlayer {
 
     private boolean isBitmapSubtitle(Format format) {
         if (format == null || format.sampleMimeType == null) return false;
-        String mimeType = format.sampleMimeType.toLowerCase();
+        String originalMime = MimeTypes.APPLICATION_MEDIA3_CUES.equals(format.sampleMimeType)
+                ? format.codecs : format.sampleMimeType;
+        if (originalMime == null) return false;
+        String mimeType = originalMime.toLowerCase(java.util.Locale.ROOT);
         return mimeType.contains("pgs") || mimeType.contains("dvb") || mimeType.contains("vobsub");
     }
 
@@ -450,55 +456,4 @@ public class ExoPlayer extends ExoMediaPlayer {
         void onCues(List<Cue> cues);
     }
 
-    private interface SubtitleDelayProvider {
-        long getDelayUs();
-    }
-
-    private static final class SubtitleOffsetRenderersFactory extends DefaultRenderersFactory {
-        private final SubtitleDelayProvider subtitleDelayProvider;
-
-        SubtitleOffsetRenderersFactory(Context context, SubtitleDelayProvider subtitleDelayProvider) {
-            super(context);
-            this.subtitleDelayProvider = subtitleDelayProvider;
-        }
-
-        @Override
-        protected void buildTextRenderers(Context context, TextOutput output, Looper outputLooper,
-                                          int extensionRendererMode, ArrayList<Renderer> out) {
-            int firstRendererIndex = out.size();
-            super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out);
-            for (int i = firstRendererIndex; i < out.size(); i++) {
-                Renderer renderer = out.get(i);
-                out.set(i, (Renderer) Proxy.newProxyInstance(Renderer.class.getClassLoader(),
-                        new Class<?>[]{Renderer.class},
-                        new SubtitleOffsetRendererHandler(renderer, subtitleDelayProvider)));
-            }
-        }
-    }
-
-    private static final class SubtitleOffsetRendererHandler implements InvocationHandler {
-        private final Renderer renderer;
-        private final SubtitleDelayProvider subtitleDelayProvider;
-
-        SubtitleOffsetRendererHandler(Renderer renderer, SubtitleDelayProvider subtitleDelayProvider) {
-            this.renderer = renderer;
-            this.subtitleDelayProvider = subtitleDelayProvider;
-        }
-
-        @Override
-        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-            Object[] invokeArgs = args;
-            if ("render".equals(method.getName()) && args != null && args.length > 0
-                    && args[0] instanceof Long) {
-                invokeArgs = args.clone();
-                long positionUs = (Long) invokeArgs[0];
-                invokeArgs[0] = Math.max(0, positionUs - subtitleDelayProvider.getDelayUs());
-            }
-            try {
-                return method.invoke(renderer, invokeArgs);
-            } catch (InvocationTargetException e) {
-                throw e.getCause();
-            }
-        }
-    }
 }

@@ -72,7 +72,25 @@ object PlaybackPrefs {
 
     var ffmpegAudio: Boolean
         get() = Hawk.get(HawkConfig.EXO_FFMPEG_AUDIO, false)
-        set(value) { Hawk.put(HawkConfig.EXO_FFMPEG_AUDIO, value) }
+        set(value) {
+            Hawk.put(HawkConfig.EXO_FFMPEG_AUDIO, value)
+            audioDecode = if (value) 2 else 0
+        }
+
+    var videoDecode: Int
+        get() = Hawk.get(com.github.tvbox.osc.player.ExoPlayer.VIDEO_DECODE_KEY, 0)
+        set(value) { Hawk.put(com.github.tvbox.osc.player.ExoPlayer.VIDEO_DECODE_KEY, value.coerceIn(0, 2)) }
+
+    var audioDecode: Int
+        get() = Hawk.get(com.github.tvbox.osc.player.ExoPlayer.AUDIO_DECODE_KEY, if (ffmpegAudio) 2 else 0)
+        set(value) {
+            Hawk.put(com.github.tvbox.osc.player.ExoPlayer.AUDIO_DECODE_KEY, value.coerceIn(0, 2))
+            Hawk.put(HawkConfig.EXO_FFMPEG_AUDIO, value == 2)
+        }
+
+    var dolbyVisionOutput: Int
+        get() = Hawk.get(com.github.tvbox.osc.player.ExoPlayer.DV_OUTPUT_KEY, 0)
+        set(value) { Hawk.put(com.github.tvbox.osc.player.ExoPlayer.DV_OUTPUT_KEY, value.coerceIn(0, 2)) }
 
     /** 0 标准，1 快速起播，2 流畅优先 */
     var bufferMode: Int
@@ -152,6 +170,9 @@ object PlaybackPrefs {
         set(value) { Hawk.put(KEY_GESTURE_LEVEL, value) }
 
     fun reset() {
+        Hawk.delete(com.github.tvbox.osc.player.ExoPlayer.VIDEO_DECODE_KEY)
+        Hawk.delete(com.github.tvbox.osc.player.ExoPlayer.AUDIO_DECODE_KEY)
+        Hawk.delete(com.github.tvbox.osc.player.ExoPlayer.DV_OUTPUT_KEY)
         listOf(
             HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
             KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,

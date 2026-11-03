@@ -1,5 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.theme.detailTitleFontSize
+import com.github.tvbox.osc.mobile.ui.theme.detailTitleLineHeight
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,7 +146,7 @@ internal fun ColumnScope.ModernIntroSheetContent(info: DetailInfo, loading: Bool
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
     ) {
-        Text(info.name, color = palette.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+        Text(info.name, color = palette.label, fontSize = detailTitleFontSize(18), lineHeight = detailTitleLineHeight(), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
         val meta = listOf(info.type, info.area, info.year.takeIf { it > 0 }?.toString().orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
         if (meta.isNotBlank()) Text(meta, color = palette.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 3.dp))
         listOf(

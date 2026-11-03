@@ -9,6 +9,12 @@ import android.view.SurfaceHolder;
 import androidx.annotation.NonNull;
 
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.MediaChapter;
+import androidx.media3.common.MediaEdition;
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.LoadControl;
@@ -18,6 +24,7 @@ import androidx.media3.common.Player;
 import androidx.media3.exoplayer.RenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.exoplayer.analytics.DefaultAnalyticsCollector;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -31,6 +38,8 @@ import androidx.media3.common.VideoSize;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.Collections;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.VideoViewManager;
@@ -60,6 +69,13 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     protected String currentPlayPath;
     protected Map<String, String> currentHeaders;
     private boolean mRetriedAsHls;
+    private boolean mRetriedVideoSoftware;
+    private int mAudioDecodeMode;
+    private int mVideoDecodeMode;
+    private final MobilePlaybackDiagnostics mDiagnostics = new MobilePlaybackDiagnostics();
+    private String mExternalPgsUri;
+    private boolean mSelectExternalPgs;
+    private boolean mIsIsoSource;
 
     public ExoMediaPlayer(Context context) {
         mAppContext = context.getApplicationContext();
@@ -81,7 +97,11 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                     .setEnableDecoderFallback(true)
                     .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
         }
-        if (mTrackSelector == null) mTrackSelector = new DefaultTrackSelector(mAppContext);
+        if (mTrackSelector == null) {
+            MobileDecodeTrackSelector selector = new MobileDecodeTrackSelector(mAppContext);
+            selector.setDecodeModes(mAudioDecodeMode, mVideoDecodeMode);
+            mTrackSelector = selector;
+        }
         mInternalPlayer = new ExoPlayer.Builder(mAppContext, mRenderersFactory)
                 .setTrackSelector(mTrackSelector)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(mAppContext))
@@ -97,6 +117,34 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
         if(trackSelector == null)trackSelector=(DefaultTrackSelector)mTrackSelector;
         mInternalPlayer.addListener(this);
+        mInternalPlayer.addAnalyticsListener(mDiagnostics);
+    }
+
+    public final void setDecodeModes(int audioMode, int videoMode) {
+        mAudioDecodeMode = audioMode;
+        mVideoDecodeMode = videoMode;
+        mRetriedVideoSoftware = false;
+        if (mTrackSelector instanceof MobileDecodeTrackSelector) {
+            ((MobileDecodeTrackSelector) mTrackSelector).setDecodeModes(audioMode, videoMode);
+        }
+    }
+
+    public final Map<String, String> getPlaybackDiagnostics() { return mDiagnostics.snapshot(); }
+
+    public final List<MediaChapter> getDiscChapters() {
+        return mInternalPlayer == null ? Collections.emptyList() : mInternalPlayer.getCurrentMediaChapters();
+    }
+
+    public final List<MediaEdition> getDiscEditions() {
+        return mInternalPlayer == null ? Collections.emptyList() : mInternalPlayer.getCurrentMediaEditions();
+    }
+
+    public final void selectDiscChapter(MediaChapter chapter) {
+        if (mInternalPlayer != null) mInternalPlayer.selectChapter(chapter);
+    }
+
+    public final void selectDiscEdition(MediaEdition edition) {
+        if (mInternalPlayer != null) mInternalPlayer.selectEdition(edition);
     }
 
     public void setTrackSelector(TrackSelector trackSelector) {
@@ -130,7 +178,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public final boolean isAudioOnlyReady() {
         if (mInternalPlayer == null || mInternalPlayer.getPlaybackState() != Player.STATE_READY) return false;
         Tracks tracks = mInternalPlayer.getCurrentTracks();
-        return tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO);
+        return tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) && !tracks.containsType(C.TRACK_TYPE_VIDEO);
     }
 
     private void resetRenderingState() {
@@ -144,8 +192,13 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         currentPlayPath = path;
         currentHeaders = copyHeaders(headers);
         mRetriedAsHls = false;
+        mRetriedVideoSoftware = false;
+        mDiagnostics.reset();
+        mExternalPgsUri = null;
+        mSelectExternalPgs = false;
         resetRenderingState();
         mMediaSource = mMediaSourceHelper.getMediaSource(path, copyHeaders(currentHeaders));
+        mIsIsoSource = mMediaSource instanceof androidx.media3.exoplayer.source.iso.IsoMediaSource;
     }
 
     @Override
@@ -357,6 +410,19 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void onTracksChanged(Tracks tracks) {
+        if (mSelectExternalPgs && trackSelector != null) {
+            for (Tracks.Group group : tracks.getGroups()) {
+                for (int i = 0; i < group.length; i++) {
+                    if ("外挂 PGS".equals(group.getTrackFormat(i).label)) {
+                        mSelectExternalPgs = false;
+                        trackSelector.setParameters(trackSelector.buildUponParameters()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), i)));
+                        break;
+                    }
+                }
+            }
+        }
         maybeNotifyRenderingStart();
     }
 
@@ -374,12 +440,44 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onPlayerError(PlaybackException error) {
         Log.e("Tvbox-runtime", "echo-Exo player error: " + currentPlayPath, error);
+        if (retryVideoSoftware(error)) return;
         if (retryAsHls(error)) {
             return;
         }
         if (mPlayerEventListener != null) {
             mPlayerEventListener.onError();
         }
+    }
+
+    private boolean retryVideoSoftware(PlaybackException error) {
+        if (mRetriedVideoSoftware || mVideoDecodeMode != MobileDecodeTrackSelector.AUTO
+                || mInternalPlayer == null || !(mTrackSelector instanceof MobileDecodeTrackSelector)
+                || !(error instanceof ExoPlaybackException)) return false;
+        ExoPlaybackException failure = (ExoPlaybackException) error;
+        if (failure.type != ExoPlaybackException.TYPE_RENDERER || failure.rendererFormat == null
+                || !MimeTypes.isVideo(failure.rendererFormat.sampleMimeType)) return false;
+        Format format = failure.rendererFormat != null ? failure.rendererFormat : mDiagnostics.getVideoFormat();
+        if (format == null || format.cryptoType != C.CRYPTO_TYPE_NONE
+                || !FfmpegLibrary.supportsVideoOutput(format)) return false;
+        mRetriedVideoSoftware = true;
+        long position = Math.max(0, mInternalPlayer.getCurrentPosition());
+        ((MobileDecodeTrackSelector) mTrackSelector).setDecodeModes(mAudioDecodeMode, MobileDecodeTrackSelector.SOFTWARE);
+        resetRenderingState();
+        mDiagnostics.onSoftwareRecovery();
+        mInternalPlayer.seekTo(position);
+        mInternalPlayer.prepare();
+        return true;
+    }
+
+    /** Adds a SUP track once; keeps the existing source headers and playback state. */
+    public final void setExternalPgsSubtitle(String uri) {
+        if (uri == null || uri.equals(mExternalPgsUri) || mInternalPlayer == null || mMediaSource == null) return;
+        mExternalPgsUri = uri;
+        mSelectExternalPgs = true;
+        long position = Math.max(0, mInternalPlayer.getCurrentPosition());
+        mMediaSource = mMediaSourceHelper.withPgsSubtitle(mMediaSource, uri, copyHeaders(currentHeaders));
+        mInternalPlayer.setMediaSource(mMediaSource, position);
+        mInternalPlayer.prepare();
     }
 
     private boolean retryAsHls(PlaybackException error) {
@@ -389,9 +487,12 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (!isParsingError(error)) {
             return false;
         }
+        if (mIsIsoSource) return false;
         mRetriedAsHls = true;
         Log.i("Tvbox-runtime", "echo-Exo retry as HLS: " + currentPlayPath);
         mMediaSource = mMediaSourceHelper.getHlsMediaSource(currentPlayPath, copyHeaders(currentHeaders));
+        if (mExternalPgsUri != null) mMediaSource = mMediaSourceHelper.withPgsSubtitle(
+                mMediaSource, mExternalPgsUri, copyHeaders(currentHeaders));
         mIsPreparing = true;
         resetRenderingState();
         mInternalPlayer.setMediaSource(mMediaSource, getStartPosition());

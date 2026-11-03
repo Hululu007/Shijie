@@ -229,6 +229,19 @@ internal object CinemaIcons {
         }
     }
 
+    /** 章节：书签与目录线，区别于选集的播放列表图标。 */
+    val Chapters: ImageVector by lazy {
+        icon("Chapters") {
+            line {
+                moveTo(4f, 4f); lineTo(10f, 4f); lineTo(10f, 15f)
+                lineTo(7f, 12.5f); lineTo(4f, 15f); close()
+                moveTo(14f, 6f); lineTo(20f, 6f)
+                moveTo(14f, 12f); lineTo(20f, 12f)
+                moveTo(4f, 20f); lineTo(20f, 20f)
+            }
+        }
+    }
+
     /** 倍速：仪表盘 + 指针 */
     val Speed: ImageVector by lazy {
         icon("Speed") {

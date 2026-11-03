@@ -389,6 +389,9 @@ internal fun CinemaFullscreenChrome(
                 Spacer(Modifier.width(16.dp))
                 // 右侧操作：图标外缘与进度条右端对齐
                 Row(Modifier.offset(x = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (session.engine == 2 && (session.discChapters.isNotEmpty() || session.discEditions.isNotEmpty())) {
+                        Glyph(CinemaIcons.Chapters, "章节", box = 40.dp, icon = 22.dp) { onOpen(PlayerSheet.Disc) }
+                    }
                     Glyph(CinemaIcons.Episodes, "选集", box = 40.dp, icon = 22.dp) { onOpen(PlayerSheet.Episodes) }
                     if (speedOn) {
                         SpeedText(session.speed) { onOpen(PlayerSheet.Speed) }

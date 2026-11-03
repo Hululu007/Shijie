@@ -79,6 +79,7 @@ enum class PlayerSheet {
     DanmakuDelay,
     Scale,
     Engine,
+    Disc,
     Episodes,
     Settings,
 }
@@ -268,28 +269,52 @@ internal fun PlayerSheets(
             },
         )
 
-        PlayerSheet.Engine -> {
-            // 头部按钮正下方展开：避开状态栏 + 标题两行
-            val statusTop = androidx.compose.foundation.layout.WindowInsets.statusBars
-                .asPaddingValues().calculateTopPadding()
-            ProMenuPopover(
-                alignment = Alignment.TopEnd,
-                offsetY = statusTop + 100.dp,
-                visible = visible,
-                onDismiss = onDismiss,
-                items = PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 }.toList()
-                    .map { (type, name) ->
-                        ProOption(
-                            title = name,
-                            selected = session.engine == type,
-                            onClick = {
-                                session.updateEngine(type)
-                                onDismiss()
-                            },
-                            icon = if (type == 1) Icons.Rounded.SmartDisplay else Icons.Rounded.SurroundSound,
-                        )
-                    },
-            )
+        PlayerSheet.Engine -> PlayerPanel(
+            title = "播放与解码", anchorTop = sheetAnchorTop, visible = visible, onDismiss = onDismiss,
+        ) {
+            PlayerHelper.getPlayersInfo().filterKeys { it == 1 || it == 2 }.forEach { (type, name) ->
+                PanelRow(name, selected = session.engine == type) { session.updateEngine(type) }
+            }
+            if (session.engine == 2) {
+                PanelSection("视频解码")
+                listOf(0 to "自动", 1 to "系统解码", 2 to "FFmpeg 软解").forEach { (mode, label) ->
+                    PanelRow(label, selected = session.videoDecode == mode) { session.updateVideoDecode(mode) }
+                }
+                PanelSection("音频解码")
+                listOf(0 to "自动", 1 to "系统解码", 2 to "FFmpeg 优先").forEach { (mode, label) ->
+                    PanelRow(label, selected = session.audioDecode == mode) { session.updateAudioDecode(mode) }
+                }
+                PanelSection("Dolby Vision 输出")
+                listOf(0 to "自动检测", 2 to "兼容输出").forEach { (mode, label) ->
+                    PanelRow(label, selected = session.dolbyVisionOutput == mode) {
+                        session.updateDolbyVisionOutput(mode)
+                    }
+                }
+            }
+        }
+
+        PlayerSheet.Disc -> PlayerPanel(
+            title = "光盘标题与章节", anchorTop = sheetAnchorTop, visible = visible, onDismiss = onDismiss,
+        ) {
+            if (session.discEditions.isEmpty() && session.discChapters.isEmpty()) {
+                PanelInfo("光盘", "当前媒体没有可用的光盘标题或章节")
+            }
+            if (session.discEditions.isNotEmpty()) {
+                PanelSection("标题 / 播放列表")
+                session.discEditions.forEach { edition ->
+                    PanelRow(edition.label, selected = edition.selected,
+                        detail = discTime(edition.durationUs)) { session.selectDiscEdition(edition) }
+                }
+            }
+            if (session.discChapters.isNotEmpty()) {
+                PanelSection("章节")
+                session.discChapters.forEach { chapter ->
+                    PanelRow(chapter.label, selected = chapter.selected, detail = discTime(chapter.timeUs)) {
+                        session.selectDiscChapter(chapter)
+                        onDismiss()
+                    }
+                }
+            }
         }
 
         PlayerSheet.Episodes -> PlayerPanel(
@@ -326,6 +351,12 @@ internal fun PlayerSheets(
             visible = visible,
         )
     }
+}
+
+private fun discTime(timeUs: Long): String {
+    if (timeUs < 0) return ""
+    val seconds = timeUs / 1_000_000
+    return "%02d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
 @Composable

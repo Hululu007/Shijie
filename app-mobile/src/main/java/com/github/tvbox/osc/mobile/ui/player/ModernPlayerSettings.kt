@@ -123,6 +123,12 @@ internal fun ModernSettingsRoot(
         }
 
         ModernGroup(title = "音视频", background = card, titleInset = 0.dp, modifier = Modifier.padding(top = 14.dp)) {
+            if (session.engine == 2) {
+                ModernCell("播放与解码", { openAfterDismiss(PlayerSheet.Engine) }, icon = Icons.Rounded.VideoSettings, iconTile = T.Orange, chevron = true)
+                if (session.discEditions.isNotEmpty() || session.discChapters.isNotEmpty()) {
+                    ModernCell("光盘标题与章节", { openAfterDismiss(PlayerSheet.Disc) }, icon = Icons.Rounded.VideoSettings, iconTile = T.Orange, chevron = true)
+                }
+            }
             ModernCell("音轨", { openAfterDismiss(PlayerSheet.Audio) }, icon = Icons.Rounded.Audiotrack, iconTile = T.Red, value = "${session.tracks(TrackKind.Audio).size} 条", chevron = true)
             ModernCell("视轨", { openAfterDismiss(PlayerSheet.VideoTrack) }, icon = Icons.Rounded.VideoSettings, iconTile = T.Orange, value = "${session.tracks(TrackKind.Video).size} 条", chevron = true)
             ModernCell("字幕", { openAfterDismiss(PlayerSheet.Subtitle) }, icon = Icons.Rounded.Subtitles, iconTile = T.Green, value = if (session.subtitleOn) "已开启" else "关闭", chevron = true)

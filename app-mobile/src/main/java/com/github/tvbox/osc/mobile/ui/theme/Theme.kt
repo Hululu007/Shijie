@@ -5,6 +5,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -24,6 +25,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 
 /** 当前主题设置，供各模块读取圆角/品牌色/导航文字等开关 */
 val LocalThemeConfig = staticCompositionLocalOf { ThemeConfig() }
@@ -213,6 +216,19 @@ private object NoHaptics : HapticFeedback {
 @Composable
 @ReadOnlyComposable
 fun isModernUi(): Boolean = LocalThemeConfig.current.uiStyle == UiStyle.MODERN
+
+/** 未自定义时保留各个详情布局的原始片名字号。 */
+@Composable
+@ReadOnlyComposable
+fun detailTitleFontSize(defaultSp: Int): TextUnit =
+    (LocalThemeConfig.current.detailTitleSizeSp ?: defaultSp).sp
+
+/** 大标题换行时同步放大行高，默认布局继续继承原来的行高。 */
+@Composable
+@ReadOnlyComposable
+fun detailTitleLineHeight(): TextUnit =
+    LocalThemeConfig.current.detailTitleSizeSp?.let { (it * 1.3f).sp }
+        ?: LocalTextStyle.current.lineHeight
 
 /** 按用户的圆角风格缩放的圆角形状，卡片/海报/底栏用 */
 @Composable

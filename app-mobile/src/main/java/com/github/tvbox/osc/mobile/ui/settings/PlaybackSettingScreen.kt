@@ -101,6 +101,8 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
     val ijkCodec = remember(resetKey) { Pref(PlaybackPrefs.ijkCodec) { PlaybackPrefs.ijkCodec = it } }
     val ffmpeg = remember(resetKey) { Pref(PlaybackPrefs.ffmpegAudio) { PlaybackPrefs.ffmpegAudio = it } }
     val buffer = remember(resetKey) { Pref(PlaybackPrefs.bufferMode) { PlaybackPrefs.bufferMode = it } }
+    val videoDecode = remember(resetKey) { Pref(PlaybackPrefs.videoDecode) { PlaybackPrefs.videoDecode = it } }
+    val dvOutput = remember(resetKey) { Pref(PlaybackPrefs.dolbyVisionOutput) { PlaybackPrefs.dolbyVisionOutput = it } }
     val scale = remember(resetKey) { Pref(PlaybackPrefs.scale) { PlaybackPrefs.scale = it } }
     val autoPip = remember(resetKey) {
         Pref(PlaybackPrefs.autoPip) {
@@ -201,6 +203,12 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
                     SettingsChoices(ijkCodecs.map { it to it }, ijkCodec.value, { ijkCodec.set(it) })
                 }
             } else {
+                SettingsBlock(title = "EXO 视频解码", hint = "自动优先系统解码；遇到可恢复的视频解码错误时尝试 FFmpeg") {
+                    SettingsChoices(listOf(0 to "自动", 1 to "系统", 2 to "FFmpeg 软解"), videoDecode.value, videoDecode::set)
+                }
+                SettingsBlock(title = "Dolby Vision 输出", hint = "兼容输出按影片配置使用兼容基础层或软件映射") {
+                    SettingsChoices(listOf(0 to "自动检测", 2 to "兼容输出"), dvOutput.value, dvOutput::set)
+                }
                 SettingsSwitchRow(
                     title = "FFmpeg 音频解码优先",
                     subtitle = "AC3 / EAC3 / DTS 等音轨没声音时打开",

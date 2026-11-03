@@ -6,6 +6,13 @@ import android.text.TextUtils;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.Format;
+import androidx.media3.exoplayer.source.iso.IsoMediaSource;
+import androidx.media3.exoplayer.source.MergingMediaSource;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.text.SubtitleExtractor;
+import androidx.media3.extractor.text.pgs.PgsParser;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.rtmp.RtmpDataSource;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -27,6 +34,7 @@ import okhttp3.OkHttpClient;
 
 public final class ExoMediaSourceHelper {
     public static final String HEADER_FORMAT = "TVBox-Format";
+    private static final int TYPE_ISO = 100;
 
     private static volatile ExoMediaSourceHelper sInstance;
 
@@ -88,6 +96,9 @@ public final class ExoMediaSourceHelper {
             factory = getDataSourceFactory(headers);
         }
         switch (contentType) {
+            case TYPE_ISO:
+                return new IsoMediaSource.Factory(factory).createMediaSource(
+                        new MediaItem.Builder().setUri(contentUri).setMimeType(MimeTypes.VIDEO_ISO).build());
             case C.TYPE_DASH:
                 return new DashMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(contentUri));
             case C.TYPE_HLS:
@@ -106,6 +117,8 @@ public final class ExoMediaSourceHelper {
             return formatType;
         }
         fileName = fileName.toLowerCase();
+        String path = Uri.parse(fileName).getPath();
+        if (path != null && path.endsWith(".iso")) return TYPE_ISO;
         // 有的爬虫把整份清单塞进 data: URL，只能按 mime 判
         if (fileName.startsWith("data:")) {
             return inferDataUriType(fileName);
@@ -130,14 +143,15 @@ public final class ExoMediaSourceHelper {
     }
 
     private int inferFormatContentType(Map<String, String> headers) {
-        if (headers == null || !headers.containsKey(HEADER_FORMAT)) {
-            return C.TYPE_OTHER;
+        String format = null;
+        if (headers != null) for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (HEADER_FORMAT.equalsIgnoreCase(entry.getKey())) format = entry.getValue();
         }
-        String format = headers.get(HEADER_FORMAT);
         if (format == null) {
             return C.TYPE_OTHER;
         }
         format = format.trim().toLowerCase();
+        if (format.equals("iso") || format.equals(MimeTypes.VIDEO_ISO)) return TYPE_ISO;
         if (format.equals("hls") || format.contains("mpegurl") || format.contains("m3u8")) {
             return C.TYPE_HLS;
         }
@@ -249,5 +263,14 @@ public final class ExoMediaSourceHelper {
 
     public synchronized void setCache(Cache cache) {
         this.mCache = cache;
+    }
+
+    public MediaSource withPgsSubtitle(MediaSource video, String uri, Map<String, String> headers) {
+        Format format = new Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_PGS)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).setLabel("外挂 PGS").build();
+        MediaSource subtitle = new ProgressiveMediaSource.Factory(getDataSourceFactory(headers),
+                () -> new Extractor[] { new SubtitleExtractor(new PgsParser(), format, MimeTypes.APPLICATION_PGS) })
+                .createMediaSource(MediaItem.fromUri(uri));
+        return new MergingMediaSource(video, subtitle);
     }
 }

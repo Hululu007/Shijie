@@ -59,12 +59,10 @@ dependencies {
     legacyApi "com.google.android.exoplayer:exoplayer-rtsp:2.19.1"
     legacyApi "com.google.android.exoplayer:exoplayer-datasource:2.19.1"
     legacyApi "com.google.android.exoplayer:extension-rtmp:2.19.1"
-    def media3Version = '1.11.1'
     ['media3-exoplayer', 'media3-ui', 'media3-exoplayer-dash', 'media3-exoplayer-hls',
      'media3-exoplayer-rtsp', 'media3-datasource', 'media3-datasource-rtmp'].each { module ->
-        media3Api "androidx.media3:${module}:${media3Version}"
+        media3Api project(':mobile-' + module)
     }
-    // Jellyfin supplies the native FFmpeg extension; align its Media3 dependencies above.
-    media3Api 'org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1'
+    media3Api project(':mobile-media3-decoder-ffmpeg')
     api 'xyz.doikki.android.dkplayer:dkplayer-ui:3.3.5'
 }

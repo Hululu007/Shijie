@@ -1,5 +1,11 @@
 Generated test media; no downloaded movies or third-party content.
 
+bitmap-subtitles.sup: authored white/red PGS objects on a 192x108 plane,
+including two objects, reused palette/bitmap, cropped replacement and timed clear.
+chapters-and-editions.iso: generated UDF 2.60 image with 60s and 120s AAC tone
+M2TS clips, two MPLS playlists and chapter marks at 0s / 30s. Regenerate with
+tools/generate-mobile-playback-fixtures.py (pycdlib and FFmpeg required).
+
 audio-{ac3,eac3,dts}.mka: one second of a 440 Hz sine wave, 48 kHz,
 encoded at 192 kbit/s using FFmpeg's ac3, eac3 and dca encoders.
 audio-opus.mka: the same tone encoded by libopus at 96 kbit/s; checks

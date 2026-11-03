@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.home
 
+import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -118,7 +120,7 @@ fun FilterBar(
                             state = rowState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(end = if (canExpand) 40.dp else 0.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(LocalThemeConfig.current.filterItemSpacingDp.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             itemsIndexed(

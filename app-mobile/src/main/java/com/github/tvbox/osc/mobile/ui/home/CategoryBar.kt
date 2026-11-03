@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.CategoryItem
+import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
@@ -130,7 +131,7 @@ fun CategoryBar(
                 state = listState,
                 modifier = Modifier.weight(1f).height(50.dp),
                 contentPadding = PaddingValues(end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(LocalThemeConfig.current.homeCategorySpacingDp.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 站源分类 id 可能重复（node 源多分类同名），key 附索引防崩溃

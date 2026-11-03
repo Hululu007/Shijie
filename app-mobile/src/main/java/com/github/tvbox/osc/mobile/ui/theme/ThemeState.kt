@@ -60,6 +60,10 @@ data class ThemeConfig(
     /** 背景随强调色染色的强度 0..1 */
     val tint: Float = 0f,
     val fontScale: FontScale = FontScale.NORMAL,
+    /** null 保留各布局原有字号；手动设置后所有详情文字片名使用同一字号。 */
+    val detailTitleSizeSp: Int? = null,
+    val homeCategorySpacingDp: Int = 8,
+    val filterItemSpacingDp: Int = 8,
     val corner: CornerStyle = CornerStyle.STANDARD,
     val motion: MotionSpeed = MotionSpeed.NORMAL,
     val haptics: Boolean = true,
@@ -68,7 +72,12 @@ data class ThemeConfig(
     val brandColors: Boolean = true,
     /** 最近用过的自定义颜色，新的在前 */
     val customColors: List<Int> = emptyList(),
-)
+) {
+    companion object {
+        val DETAIL_TITLE_SIZE_RANGE = 12..36
+        val ITEM_SPACING_RANGE = 0..32
+    }
+}
 
 /** 主题设置，JSON 存 Hawk；首次启动从旧的 darkTheme 开关迁移 */
 object ThemeState {
@@ -88,7 +97,13 @@ object ThemeState {
     var appliedFontFactor: Float = 1f
 
     fun update(transform: (ThemeConfig) -> ThemeConfig) {
-        val next = transform(_config.value)
+        val next = transform(_config.value).let {
+            it.copy(
+                detailTitleSizeSp = it.detailTitleSizeSp?.coerceIn(ThemeConfig.DETAIL_TITLE_SIZE_RANGE),
+                homeCategorySpacingDp = it.homeCategorySpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
+                filterItemSpacingDp = it.filterItemSpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
+            )
+        }
         if (next == _config.value) return
         _config.value = next
         Hawk.put(KEY, ThemeCodec.encode(next))
@@ -142,6 +157,9 @@ internal object ThemeCodec {
         addProperty("darkStyle", c.darkStyle.name)
         addProperty("tint", c.tint)
         addProperty("fontScale", c.fontScale.name)
+        c.detailTitleSizeSp?.let { addProperty("detailTitleSizeSp", it) }
+        addProperty("homeCategorySpacingDp", c.homeCategorySpacingDp)
+        addProperty("filterItemSpacingDp", c.filterItemSpacingDp)
         addProperty("corner", c.corner.name)
         addProperty("motion", c.motion.name)
         addProperty("haptics", c.haptics)
@@ -163,6 +181,12 @@ internal object ThemeCodec {
             darkStyle = o.enumOf("darkStyle", d.darkStyle),
             tint = (o.string("tint")?.toFloatOrNull() ?: d.tint).coerceIn(0f, 1f),
             fontScale = o.enumOf("fontScale", d.fontScale),
+            detailTitleSizeSp = o.string("detailTitleSizeSp")?.toIntOrNull()
+                ?.coerceIn(ThemeConfig.DETAIL_TITLE_SIZE_RANGE),
+            homeCategorySpacingDp = (o.string("homeCategorySpacingDp")?.toIntOrNull() ?: d.homeCategorySpacingDp)
+                .coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
+            filterItemSpacingDp = (o.string("filterItemSpacingDp")?.toIntOrNull() ?: d.filterItemSpacingDp)
+                .coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
             corner = o.enumOf("corner", d.corner),
             motion = o.enumOf("motion", d.motion),
             haptics = o.bool("haptics", d.haptics),

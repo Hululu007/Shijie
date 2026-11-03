@@ -1,5 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.theme.detailTitleFontSize
+import com.github.tvbox.osc.mobile.ui.theme.detailTitleLineHeight
+
 import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
 
 import android.app.Activity
@@ -45,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -1616,13 +1620,14 @@ private fun IntroCard(
             Column(
                 Modifier
                     .weight(1f)
-                    .height(140.dp)
+                    .heightIn(min = 140.dp)
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
                 Text(
                     text = info.name,
-                    fontSize = 16.sp,
+                    fontSize = detailTitleFontSize(16),
+                    lineHeight = detailTitleLineHeight(),
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface,
                     maxLines = 1,
@@ -1746,7 +1751,7 @@ private fun IntroCard(
             Column(
                 Modifier
                     .weight(1f)
-                    .height(140.dp)
+                    .heightIn(min = 140.dp)
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
@@ -1783,7 +1788,8 @@ private fun IntroCard(
                 } else {
                     Text(
                         text = info.name,
-                        fontSize = 16.sp,
+                        fontSize = detailTitleFontSize(16),
+                        lineHeight = detailTitleLineHeight(),
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.onSurface,
                         maxLines = 1,
@@ -1947,7 +1953,7 @@ private fun ColumnScope.IntroDetailSheetContent(
                 Modifier.weight(1f).verticalScroll(rememberScrollState())
                     .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 100.dp),
             ) {
-                Text(info.name, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(info.name, fontSize = detailTitleFontSize(16), lineHeight = detailTitleLineHeight(), fontWeight = FontWeight.Medium)
                 Text(
                     listOf(info.type, info.area, info.year.takeIf { it > 0 }?.toString().orEmpty())
                         .filter { it.isNotBlank() }.joinToString(" · "),
@@ -2350,7 +2356,8 @@ private fun LandscapeNowPlaying(state: DetailUiState, immersive: Boolean, modifi
         Text(
             info.name,
             color = primary,
-            fontSize = 17.sp,
+            fontSize = detailTitleFontSize(17),
+            lineHeight = detailTitleLineHeight(),
             fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
