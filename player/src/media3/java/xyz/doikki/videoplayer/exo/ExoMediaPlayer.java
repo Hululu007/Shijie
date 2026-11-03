@@ -77,6 +77,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private String mExternalPgsUri;
     private boolean mSelectExternalPgs;
     private boolean mIsIsoSource;
+    private boolean mRendererDecisionsLogged;
 
     public ExoMediaPlayer(Context context) {
         mAppContext = context.getApplicationContext();
@@ -197,10 +198,16 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         mDiagnostics.reset();
         mExternalPgsUri = null;
         mSelectExternalPgs = false;
+        mRendererDecisionsLogged = false;
         resetRenderingState();
+        if (mTrackSelector instanceof MobileDecodeTrackSelector) {
+            ((MobileDecodeTrackSelector) mTrackSelector).resetDecisionLog();
+        }
         mMediaSource = mMediaSourceHelper.getMediaSource(path, copyHeaders(currentHeaders));
         mIsIsoSource = mMediaSource instanceof androidx.media3.exoplayer.source.iso.IsoMediaSource;
         PlaybackEventLog.log("设置播放源，容器类型 " + (mIsIsoSource ? "ISO/BDMV" : "常规"));
+        // FFmpeg 能力自检：结果进事件流水，远程用户无需 logcat 即可反馈软解故障原因
+        FfmpegSelfCheck.run();
     }
 
     /** 音频解码模式，诊断报告用 */
@@ -433,7 +440,18 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 }
             }
         }
+        logRendererDecisionsOnce();
         maybeNotifyRenderingStart();
+    }
+
+    /** 轨道映射完成后的渲染器判定记录（去重，一次数据源只记一次），诊断报告用 */
+    private void logRendererDecisionsOnce() {
+        if (mRendererDecisionsLogged || !(mTrackSelector instanceof MobileDecodeTrackSelector)) return;
+        mRendererDecisionsLogged = true;
+        String decisions = ((MobileDecodeTrackSelector) mTrackSelector).describeRendererDecisions();
+        if (!decisions.isEmpty()) {
+            PlaybackEventLog.log("渲染器判定 " + decisions);
+        }
     }
 
     private void maybeNotifyRenderingStart() {

@@ -4,8 +4,10 @@ import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Tracks;
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import xyz.doikki.videoplayer.player.PlaybackEventLog;
@@ -84,7 +86,11 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
                             || support == C.FORMAT_UNSUPPORTED_TYPE) unsupportedAudio++;
                     if (audioDetail.length() > 0) audioDetail.append("；");
                     audioDetail.append(describeFormat(format));
-                    if (support < C.FORMAT_HANDLED) audioDetail.append("（设备不支持）");
+                    if (support < C.FORMAT_HANDLED) {
+                        audioDetail.append("（设备不支持").append(supportReason(support)).append('）');
+                    } else if (support == C.FORMAT_EXCEEDS_CAPABILITIES) {
+                        audioDetail.append("（能力受限）");
+                    }
                 } else if (group.getType() == C.TRACK_TYPE_VIDEO) {
                     video++;
                 }
@@ -97,6 +103,16 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
         } else {
             audioTrackInfo = "未识别到音轨";
             PlaybackEventLog.log("警告：媒体中没有任何音轨");
+        }
+    }
+
+    private static String supportReason(@C.FormatSupport int support) {
+        switch (support) {
+            case C.FORMAT_EXCEEDS_CAPABILITIES: return "：超出解码器能力";
+            case C.FORMAT_UNSUPPORTED_DRM: return "：DRM 保护";
+            case C.FORMAT_UNSUPPORTED_SUBTYPE: return "：无解码器（含FFmpeg）";
+            case C.FORMAT_UNSUPPORTED_TYPE: return "：渲染器不处理该类型";
+            default: return "";
         }
     }
 
@@ -145,6 +161,7 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
         info.put("视频解码器", videoDecoder);
         info.put("音频解码器", audioDecoder);
         info.put("音轨信息", audioTrackInfo);
+        info.put("FFmpeg软解", describeFfmpegState());
         if (videoFormat != null) {
             info.put("视频编码", String.valueOf(videoFormat.sampleMimeType));
             if (videoFormat.codecs != null) info.put("编码配置", videoFormat.codecs);
@@ -154,5 +171,22 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
         if (!recovery.isEmpty()) info.put("解码恢复", recovery);
         if (!error.isEmpty()) info.put("最近错误", error);
         return info;
+    }
+
+    private static String describeFfmpegState() {
+        StringBuilder builder = new StringBuilder();
+        boolean available;
+        try {
+            available = FfmpegLibrary.isAvailable();
+        } catch (Throwable throwable) {
+            return "查询失败：" + throwable.getClass().getSimpleName();
+        }
+        if (!available) return "不可用（native 库加载失败，见事件流水 FFmpeg自检）";
+        builder.append("可用 ").append(FfmpegLibrary.getVersion());
+        builder.append("，truehd=").append(FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_TRUEHD) ? "✓" : "✗");
+        builder.append(" ac3=").append(FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_AC3) ? "✓" : "✗");
+        builder.append(" eac3=").append(FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_E_AC3) ? "✓" : "✗");
+        builder.append(" dts=").append(FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_DTS) ? "✓" : "✗");
+        return builder.toString();
     }
 }
