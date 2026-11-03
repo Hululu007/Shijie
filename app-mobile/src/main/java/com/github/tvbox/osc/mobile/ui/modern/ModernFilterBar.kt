@@ -139,7 +139,8 @@ private fun FilterOptionText(name: String, selected: Boolean, onClick: () -> Uni
             .modernClick(pressed = 0.94f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .padding(horizontal = 11.dp),
+            // 未选中项是透明文字，去掉固定留白后，0dp 设置才会真正贴合。
+            .padding(horizontal = if (selected) 11.dp else 0.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

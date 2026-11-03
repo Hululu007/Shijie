@@ -229,7 +229,9 @@ private fun CategoryTab(name: String, selected: Boolean, onClick: () -> Unit) {
             .modernClick(pressed = 0.94f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .padding(horizontal = 13.dp),
+            // 未选中项没有背景，不能再叠加固定左右留白，否则设置为 0 时视觉间距仍很大。
+            // 选中胶囊保留内边距，保证选中态的点击和视觉尺寸。
+            .padding(horizontal = if (selected) 13.dp else 0.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
