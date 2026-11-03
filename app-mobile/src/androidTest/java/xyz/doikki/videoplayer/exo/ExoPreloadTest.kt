@@ -3,12 +3,15 @@ package xyz.doikki.videoplayer.exo
 import android.content.Context
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.android.exoplayer2.C
-import com.google.android.exoplayer2.Timeline
-import com.google.android.exoplayer2.source.MediaPeriodId
-import com.google.android.exoplayer2.source.SilenceMediaSource
-import com.google.android.exoplayer2.upstream.DataSpec
-import com.google.android.exoplayer2.upstream.HttpDataSource
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -95,25 +98,33 @@ class ExoPreloadTest {
     @Test
     fun preloadStopsAtDurationOrBytesAndPromotionCanContinueWithoutResetting() {
         val control = ShortDramaLoadControl()
-        assertTrue(control.shouldContinueLoading(0, 1_900_000, 1f))
-        assertFalse(control.shouldContinueLoading(0, 2_000_000, 1f))
+        val playerId = PlayerId("preload-budget-test")
+        control.onPrepared(playerId)
+        val timeline = SinglePeriodTimeline(30_000_000, true, false, false, null,
+            MediaItem.fromUri("https://fixture.invalid/test.mp4"))
+        fun parameters(bufferedUs: Long) = LoadControl.Parameters(
+            playerId, timeline, MediaPeriodId(timeline.getUidOfPeriod(0)), 0, bufferedUs,
+            1f, false, false, C.TIME_UNSET, C.TIME_UNSET,
+        )
+        assertTrue(control.shouldContinueLoading(parameters(1_900_000)))
+        assertFalse(control.shouldContinueLoading(parameters(2_000_000)))
         control.setPreloadMode(false)
-        assertTrue(control.shouldContinueLoading(0, 2_000_000, 1f))
-        assertFalse(control.shouldContinueLoading(0, 15_000_000, 1f))
+        assertTrue(control.shouldContinueLoading(parameters(2_000_000)))
+        assertFalse(control.shouldContinueLoading(parameters(15_000_000)))
 
         control.setPreloadMode(true)
-        val allocator = control.allocator
+        val allocator = control.getAllocator(playerId)
         val allocations = List(ShortDramaLoadControl.PRELOAD_TARGET_BYTES / C.DEFAULT_BUFFER_SEGMENT_SIZE) { allocator.allocate() }
         try {
-            assertFalse(control.shouldContinueLoading(0, 100_000, 1f))
+            assertFalse(control.shouldContinueLoading(parameters(100_000)))
             // A high-bitrate preload can prepare when its byte cap arrives before 800ms.
-            assertTrue(control.shouldStartPlayback(Timeline.EMPTY, MediaPeriodId("test"), 100_000, 1f, false, C.TIME_UNSET))
+            assertTrue(control.shouldStartPlayback(parameters(100_000)))
             control.setPreloadMode(false)
-            assertTrue(control.shouldContinueLoading(0, 100_000, 1f))
+            assertTrue(control.shouldContinueLoading(parameters(100_000)))
             assertEquals(ShortDramaLoadControl.PRELOAD_TARGET_BYTES, allocator.totalBytesAllocated)
         } finally {
             allocations.forEach(allocator::release)
-            control.onReleased()
+            control.onReleased(playerId)
         }
     }
 

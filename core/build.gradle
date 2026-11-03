@@ -22,8 +22,14 @@ android {
         }
     }
 
-    flavorDimensions "mode"
+    // Engine has priority so API-19 Java flavors cannot lower Media3's API-23 minimum.
+    flavorDimensions "playbackEngine", "mode"
     productFlavors {
+        legacy { dimension "playbackEngine" }
+        media3 {
+            dimension "playbackEngine"
+            minSdk 23
+        }
         java {
             dimension "mode"
             minSdk 19

@@ -9,7 +9,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Base64;
 
-import com.google.android.exoplayer2.util.UriUtil;
+import com.github.tvbox.osc.player.MediaUriResolver;
 import com.github.catvod.crawler.JarLoader;
 import com.github.catvod.crawler.JsLoader;
 import com.github.catvod.crawler.pyLoader;
@@ -2008,8 +2008,8 @@ public class ApiConfig {
                 url = "http://" + url;
             }
             if(url.startsWith("clan://"))url=clanToAddress(url);
-            content = content.replace("../", UriUtil.resolve(url, "../"));
-            content = content.replace("./", UriUtil.resolve(url, "./"));
+            content = content.replace("../", MediaUriResolver.resolve(url, "../"));
+            content = content.replace("./", MediaUriResolver.resolve(url, "./"));
         }
         return content;
     }

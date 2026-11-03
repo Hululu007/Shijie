@@ -7,22 +7,22 @@ import android.util.Pair;
 import com.github.tvbox.osc.util.AudioTrackMemory;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.DefaultLoadControl;
-import com.google.android.exoplayer2.DefaultRenderersFactory;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.Player;
-import com.google.android.exoplayer2.Renderer;
-import com.google.android.exoplayer2.RenderersFactory;
-import com.google.android.exoplayer2.Tracks;
-import com.google.android.exoplayer2.source.TrackGroup;
-import com.google.android.exoplayer2.source.TrackGroupArray;
-import com.google.android.exoplayer2.text.Cue;
-import com.google.android.exoplayer2.text.CueGroup;
-import com.google.android.exoplayer2.text.TextOutput;
-import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
-import com.google.android.exoplayer2.trackselection.MappingTrackSelector;
-import com.google.android.exoplayer2.util.MimeTypes;
+import androidx.media3.common.C;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.common.Format;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.Renderer;
+import androidx.media3.exoplayer.RenderersFactory;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.exoplayer.source.TrackGroupArray;
+import androidx.media3.common.text.Cue;
+import androidx.media3.common.text.CueGroup;
+import androidx.media3.exoplayer.text.TextOutput;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.exoplayer.trackselection.MappingTrackSelector;
+import androidx.media3.common.MimeTypes;
 import com.orhanobut.hawk.Hawk;
 
 import java.util.ArrayList;
@@ -104,7 +104,7 @@ public class ExoPlayer extends ExoMediaPlayer {
         super.setDataSource(path, headers);
     }
 
-    /** 缓冲策略（EXO_BUFFER_MODE）：0 标准（Exo 默认值），1 快速起播，2 流畅优先 */
+    /** 缓冲策略（EXO_BUFFER_MODE）：0 标准，1 快速起播，2 流畅优先 */
     private static DefaultLoadControl buildLoadControl() {
         int mode = Hawk.get(HawkConfig.EXO_BUFFER_MODE, 0);
         DefaultLoadControl.Builder builder = new DefaultLoadControl.Builder();
@@ -114,11 +114,8 @@ public class ExoPlayer extends ExoMediaPlayer {
             builder.setBufferDurationsMs(60_000, 180_000, 3_000, 6_000)
                     .setTargetBufferBytes(64 * 1024 * 1024);
         } else {
-            builder.setBufferDurationsMs(
-                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                    DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                    DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS);
+            // Preserve the previous ExoPlayer 2 thresholds; Media3 changed its defaults.
+            builder.setBufferDurationsMs(50_000, 50_000, 2_500, 5_000);
         }
         return builder.build();
     }

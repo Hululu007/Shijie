@@ -17,6 +17,7 @@ import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.ThemeMode
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import xyz.doikki.videoplayer.player.VideoView
@@ -32,8 +33,22 @@ class ShortDramaPlayerPreloadTest {
     private var active by mutableStateOf(true)
     private lateinit var clip: File
 
+    @Before fun useManualFramesForTheContinuouslyUpdatingPlayer() {
+        // Playback updates progress continuously. Advance frames explicitly so Espresso
+        // does not wait for an idle state that a playing pager never promises.
+        compose.mainClock.autoAdvance = false
+    }
+
+    private fun waitForPlayback(timeoutMs: Long, condition: () -> Boolean) {
+        compose.waitUntil(timeoutMs) {
+            compose.mainClock.advanceTimeByFrame()
+            condition()
+        }
+    }
+
     @After fun cleanUp() {
         compose.runOnUiThread { shown = false }
+        compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         compose.runOnUiThread { pool.clear() }
         ShortDramaRepository.removeHistory(sourceKey, "fixture")
@@ -58,13 +73,23 @@ class ShortDramaPlayerPreloadTest {
 
     /** Playback keeps recomposing the frame, so gestures go through the input queue instead of compose's idle sync. */
     private fun swipeUp() {
-        val x = 540f
-        var y = 1700f
+        var x = 0f
+        var y = 0f
+        var step = 0f
+        instrumentation.runOnMainSync {
+            val root = compose.activity.window.decorView
+            val location = IntArray(2)
+            root.getLocationOnScreen(location)
+            x = location[0] + root.width * .5f
+            y = location[1] + root.height * .85f
+            step = root.height * .7f / 9
+        }
         val start = SystemClock.uptimeMillis()
         instrumentation.sendPointerSync(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x, y, 0))
         repeat(9) {
-            y -= 130f
+            y -= step
             instrumentation.sendPointerSync(MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x, y, 0))
+            compose.mainClock.advanceTimeByFrame()
             Thread.sleep(12)
         }
         instrumentation.sendPointerSync(MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0))
@@ -84,7 +109,7 @@ class ShortDramaPlayerPreloadTest {
             }
         }
         try {
-            compose.waitUntil(15_000) {
+            waitForPlayback(15_000) {
                 val current = players()
                 onMain { current.size == 2 && current.count { it.isPlaying } == 1 && current.all { it.duration > 0 } }
             }
@@ -103,7 +128,7 @@ class ShortDramaPlayerPreloadTest {
         instrumentation.runOnMainSync { warm = initial.first { !it.isPlaying } }
         swipeUp()
         try {
-            compose.waitUntil(10_000) { onMain { warm.isPlaying && warm.currentPosition > 300 } }
+            waitForPlayback(10_000) { onMain { warm.isPlaying && warm.currentPosition > 300 } }
         } catch (failure: Throwable) {
             val current = players()
             var state = ""
@@ -116,15 +141,15 @@ class ShortDramaPlayerPreloadTest {
         }
         assertTrue("The next page recreated its warmed VideoView", players().any { it === warm })
         repeat(2) { swipeUp() }
-        compose.waitUntil(10_000) {
+        waitForPlayback(10_000) {
             val current = players()
             onMain { current.count { it.isPlaying } == 1 && current.any { it.currentPosition > 300 } }
         }
         compose.runOnUiThread { assertEquals(2, pool.peakSize); active = false }
-        compose.waitUntil(5_000) { onMain { pool.size == 0 } }
+        waitForPlayback(5_000) { onMain { pool.size == 0 } }
         assertTrue(players().isEmpty())
         compose.runOnUiThread { active = true }
-        compose.waitUntil(10_000) {
+        waitForPlayback(10_000) {
             val current = players()
             onMain { current.count { it.isPlaying } == 1 && current.any { it.currentPosition > 300 } }
         }

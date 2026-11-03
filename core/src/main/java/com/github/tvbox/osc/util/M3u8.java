@@ -2,7 +2,7 @@ package com.github.tvbox.osc.util;
 
 import static com.github.tvbox.osc.util.RegexUtils.getPattern;
 
-import com.google.android.exoplayer2.util.UriUtil;
+import com.github.tvbox.osc.player.MediaUriResolver;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -741,7 +741,7 @@ public class M3u8 {
         if (url == null) return "";
         String line = url.trim();
         if (line.length() == 0 || line.startsWith("http://") || line.startsWith("https://")) return line;
-        return UriUtil.resolve(base, line);
+        return MediaUriResolver.resolve(base, line);
     }
 
     private static boolean shouldKeepMediaUrl(String absoluteUrl, boolean domainFiltering, String maxTimesPreUrl, HashMap<String, Integer> preUrlMap) {
@@ -759,7 +759,7 @@ public class M3u8 {
     private static String resolveUriLine(String base, String line) {
         Matcher matcher = REGEX_URI.matcher(line);
         String value = matcher.find() ? matcher.group(1) : null;
-        return value == null ? line : line.replace(value, UriUtil.resolve(base, value));
+        return value == null ? line : line.replace(value, MediaUriResolver.resolve(base, value));
     }
 
     private static String normalizeMediaPlaylist(String content) {
@@ -952,7 +952,7 @@ public class M3u8 {
         if (hasUriAttribute(line)) {
             return resolveUriLine(base, line);
         } else {
-            return UriUtil.resolve(base, line);
+            return MediaUriResolver.resolve(base, line);
         }
     }
 }

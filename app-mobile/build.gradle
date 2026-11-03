@@ -15,6 +15,7 @@ android {
     namespace 'com.github.tvbox.osc.mobile'
 
     defaultConfig {
+        missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.koreplay.mobile'
         targetSdk 28
         versionCode 9

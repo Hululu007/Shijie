@@ -7,7 +7,7 @@ import android.util.Log;
 
 import com.chaquo.python.PyObject;
 import com.github.catvod.crawler.Spider;
-import com.google.android.exoplayer2.util.UriUtil;
+import com.github.tvbox.osc.player.MediaUriResolver;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -95,7 +95,7 @@ public class PythonSpider extends Spider {
     private String resolveDependenceUrl(String baseUrl, String api) {
         if (api == null || api.isEmpty()) return "";
         String dep = api.endsWith(".py") ? api : api + ".py";
-        return UriUtil.resolve(baseUrl, dep);
+        return MediaUriResolver.resolve(baseUrl, dep);
     }
 
     public String getName() {
