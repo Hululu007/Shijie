@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.FilterGroup
 import com.github.tvbox.osc.mobile.ui.home.centerLazyItem
+import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import kotlinx.coroutines.flow.first
 
 private const val ExpandThreshold = 5
@@ -78,7 +79,7 @@ internal fun ModernFilterBar(
                         modifier = Modifier.weight(1f).fillMaxHeight().horizontalFadingEdges(start = 8.dp, end = 18.dp),
                         // 起点 18 + 胶囊内边距 11 = 文字在 29，与分类页签文字（16 + 13）左对齐
                         contentPadding = PaddingValues(start = ModernTokens.PagePadding + 2.dp, end = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(LocalThemeConfig.current.filterItemSpacingDp.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         itemsIndexed(group.options, key = { i, o -> "${o.name}\u0000${o.value}#$i" }) { _, option ->

@@ -50,6 +50,7 @@ import com.github.tvbox.osc.mobile.data.ListDisplayStyle
 import com.github.tvbox.osc.mobile.ui.home.centerLazyItem
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.player.CinemaIcons
+import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import kotlinx.coroutines.flow.first
 
 /** 首页头部：接口 logo（点按切接口、长按刷新）+ 大字站源名（点按换源）+ 历史/收藏 + 搜索胶囊 */
@@ -175,7 +176,7 @@ internal fun ModernCategoryBar(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxHeight().horizontalFadingEdges(start = if (canGoBack) 10.dp else 0.dp, end = 24.dp),
             contentPadding = PaddingValues(start = if (canGoBack) 4.dp else ModernTokens.PagePadding, end = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(LocalThemeConfig.current.homeCategorySpacingDp.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 站源分类 id 可能重复，key 附索引防崩溃
