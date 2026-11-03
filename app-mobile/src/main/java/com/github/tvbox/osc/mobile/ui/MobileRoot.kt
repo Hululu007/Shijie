@@ -382,16 +382,37 @@ fun MobileRoot() {
             searchVm.search(item.name)
             page = Page.Search
         } else {
-            detailItem = item
-            enterDetail()
-            detailVm.open(
-                item,
-                detailVm.sourceNameOf(item.sourceKey),
-                onReady = {},
-                onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
-                resumeFlag = resumeFlag,
-                resumeIndex = resumeIndex,
-            )
+            // 旧历史记录可能是空 id 存进去的（详情不带 vod_id 的源），按片名搜一次补回再进详情
+            if (item.id.isBlank() && item.name.isNotBlank()) {
+                scope.launch {
+                    val fixedId = runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                            searchVm.quickSearch(item.name, item.sourceKey).firstOrNull()?.id
+                        }
+                    }.getOrNull().orEmpty()
+                    detailItem = if (fixedId.isNotEmpty()) item.copy(id = fixedId) else item
+                    enterDetail()
+                    detailVm.open(
+                        detailItem ?: item,
+                        detailVm.sourceNameOf(item.sourceKey),
+                        onReady = {},
+                        onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                        resumeFlag = resumeFlag,
+                        resumeIndex = resumeIndex,
+                    )
+                }
+            } else {
+                detailItem = item
+                enterDetail()
+                detailVm.open(
+                    item,
+                    detailVm.sourceNameOf(item.sourceKey),
+                    onReady = {},
+                    onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                    resumeFlag = resumeFlag,
+                    resumeIndex = resumeIndex,
+                )
+            }
         }
     }
 

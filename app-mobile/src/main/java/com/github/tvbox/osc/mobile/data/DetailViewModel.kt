@@ -330,6 +330,9 @@ class DetailViewModel : ViewModel() {
                 lastVodInfo = VodInfo().apply {
                     setVideo(video)
                     this.sourceKey = sourceKey
+                    // 有些源（如 nodejs_wanou）详情不回 vod_id，setVideo 后 id 为 null，
+                    // 历史记录落库就没有 vodId，再从历史点进来就是空 id 详情请求
+                    if (id.isNullOrEmpty()) id = vodId
                 }
                 // 续播定位（对齐 TV DetailActivity.initChecked 的步骤）：优先用调用方传入的
                 // flag/index（历史页），否则读 Room 里的播放记录兜底（收藏页/其它入口进来，
@@ -907,12 +910,15 @@ class DetailViewModel : ViewModel() {
         val info = _state.value.info ?: return
         val current = _state.value.currentSource ?: return
         val vodInfo = lastVodInfo ?: return
+        // 详情不带 vod_id 的源，id 在 fetch 时已用请求参数兜底；这里再兜一层防漏
+        val infoId = info.id.ifBlank { vodInfo.id.orEmpty() }
+        if (infoId.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             val newFlag = current.flag
             val newIndex = _state.value.episodeIndex.coerceAtLeast(0)
             // 同一集的再次起播（含从历史/收藏续播这一集）不能把已存进度冲成 0：
             // 只有切到"另一集/另一线路"才重置进度，否则沿用旧记录，避免"点进去马上退出来进度就丢了"。
-            val existing = runCatching { RoomDataManger.getVodInfo(info.sourceKey, info.id) }.getOrNull()
+            val existing = runCatching { RoomDataManger.getVodInfo(info.sourceKey, infoId) }.getOrNull()
             if (existing != null && existing.playFlag == newFlag && existing.playIndex == newIndex) {
                 vodInfo.playPosition = existing.playPosition.coerceAtLeast(0L)
                 vodInfo.totalDuration = existing.totalDuration.coerceAtLeast(0L)
