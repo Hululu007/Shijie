@@ -106,6 +106,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -519,7 +520,7 @@ fun PlayerHost(
             }
 
             if (!controls && !locked && !pip) {
-                OsdCorners(session = session, fullscreen = fullscreen, statusTop = statusTop)
+                OsdCorners(session = session)
             }
             if (locked && !pip) {
                 val unlock = {
@@ -2447,65 +2448,88 @@ private fun GestureHudView(hud: GestureHud) {
 // ---------------------------------------------------------------- 屏显
 
 @Composable
-private fun OsdCorners(session: PlayerSession, fullscreen: Boolean, statusTop: Dp) {
+private fun OsdCorners(session: PlayerSession) {
     val size = session.osdFontSize.sp
-    // PeekPro OSD：纯白无阴影，四角固定 12dp，时钟带秒
+    // 上下两行各自分配宽度，右侧状态优先占位，长标题不能盖住时钟。
     val clock = rememberClock(withSeconds = true)
     val pad = 12.dp
-    Box(Modifier.fillMaxSize()) {
-        if (session.osdTitle) {
+    Box(Modifier.fillMaxSize().clipToBounds().padding(pad)) {
+        Row(
+            Modifier.fillMaxWidth().align(Alignment.TopCenter),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Column(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = pad, top = pad),
+                Modifier.weight(1f).clipToBounds(),
             ) {
+                if (session.osdTitle) {
+                    Text(
+                        text = osdDisplayTitle(session.title),
+                        color = Color.White,
+                        fontSize = size,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (session.videoSizeText.isNotBlank()) {
+                        Text(
+                            text = session.videoSizeText,
+                            color = Color.White,
+                            fontSize = (session.osdFontSize - 1).coerceAtLeast(8).sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (session.osdTime) {
                 Text(
-                    text = session.title,
+                    text = clock,
                     color = Color.White,
                     fontSize = size,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
                 )
-                if (session.videoSizeText.isNotBlank()) {
-                    Text(
-                        text = session.videoSizeText,
-                        color = Color.White,
-                        fontSize = (session.osdFontSize - 1).coerceAtLeast(8).sp,
-                    )
-                }
             }
         }
-        if (session.osdTime) {
-            Text(
-                text = clock,
-                color = Color.White,
-                fontSize = size,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = pad, top = pad),
-            )
-        }
-        if (session.osdProgress) {
-            Text(
-                text = "${formatTime(session.position)}/${formatTime(session.duration)}",
-                color = Color.White,
-                fontSize = size,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = pad, bottom = pad),
-            )
-        }
-        if (session.osdSpeed) {
-            Text(
-                text = formatOsdSpeed(session.tcpSpeed),
-                color = Color.White,
-                fontSize = size,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = pad, bottom = pad),
-            )
+        Row(
+            Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (session.osdProgress) {
+                Text(
+                    text = "${formatTime(session.position)}/${formatTime(session.duration)}",
+                    color = Color.White,
+                    fontSize = size,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (session.osdSpeed) {
+                Text(
+                    text = formatOsdSpeed(session.tcpSpeed),
+                    color = Color.White,
+                    fontSize = size,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
+}
+
+/** 部分电影源将相同文件名同时作为片名和集名，只在屏显中去掉重复部分。 */
+private fun osdDisplayTitle(title: String): String {
+    val name = title.substringBefore(" · ").trim()
+    val episode = title.substringAfter(" · ", "").trim()
+    return if (episode.equals(name, ignoreCase = true)) name else title.trim()
 }
 
 // ---------------------------------------------------------------- 工具
