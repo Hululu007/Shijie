@@ -60,7 +60,10 @@ if (module == 'decoder_ffmpeg') {
         version '3.22.1'
     }
     android.defaultConfig.externalNativeBuild.cmake {
-        arguments '-DANDROID_STL=c++_shared'
+        // Static libc++: the prebuilt libavcodec/... from FongMi's NDK r29 build do not ship a
+        // matching libc++_shared, and a mismatched one makes dlopen fail on devices
+        // (cannot locate __ndk1 symbols). Statically linking avoids the runtime pairing entirely.
+        arguments '-DANDROID_STL=c++_static'
     }
     def verifyNative = tasks.register('verifyNativeDependencies') {
         inputs.files(fileTree('src/main/jniLibs'), fileTree('src/main/renderer-sdk'))
