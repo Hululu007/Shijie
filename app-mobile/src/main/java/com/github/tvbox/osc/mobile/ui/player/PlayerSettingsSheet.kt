@@ -1,5 +1,10 @@
 package com.github.tvbox.osc.mobile.ui.player
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -36,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 
 internal enum class SettingsPage { Root, Sleep, Url, Repeat, Skip, LongPressSpeed, BottomProgress, PlayerInfo, Engine, Style }
 
@@ -271,6 +277,31 @@ internal fun PlayerSettingsPanel(
 
         SettingsPage.PlayerInfo -> PlayerPanel("播放信息", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             session.playerInfo().forEach { (key, value) -> PanelInfo(key, value) }
+            PanelSection("诊断")
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val context = LocalContext.current
+                PanelChip("复制诊断报告", selected = false) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("诊断报告", session.diagnosticReport()))
+                    Toast.makeText(context, "诊断报告已复制，发给开发者即可", Toast.LENGTH_SHORT).show()
+                }
+                PanelChip("分享诊断报告", selected = false) {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, session.diagnosticReport())
+                    }
+                    context.startActivity(Intent.createChooser(intent, "分享诊断报告"))
+                }
+            }
+            Text(
+                text = "报告只含设备与播放信息，复制后发给开发者",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+            )
         }
 
         SettingsPage.Engine -> PlayerPanel("播放内核", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {

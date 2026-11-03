@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Collections;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
+import xyz.doikki.videoplayer.player.PlaybackEventLog;
 import xyz.doikki.videoplayer.player.VideoViewManager;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 
@@ -199,6 +200,13 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         resetRenderingState();
         mMediaSource = mMediaSourceHelper.getMediaSource(path, copyHeaders(currentHeaders));
         mIsIsoSource = mMediaSource instanceof androidx.media3.exoplayer.source.iso.IsoMediaSource;
+        PlaybackEventLog.log("设置播放源，容器类型 " + (mIsIsoSource ? "ISO/BDMV" : "常规"));
+    }
+
+    /** 音频解码模式，诊断报告用 */
+    public String describeAudioDecodeMode() {
+        return mAudioDecodeMode == MobileDecodeTrackSelector.SOFTWARE ? "软解"
+                : mAudioDecodeMode == MobileDecodeTrackSelector.AUTO ? "自动" : String.valueOf(mAudioDecodeMode);
     }
 
     @Override
@@ -369,6 +377,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void onPlaybackStateChanged(int playbackState) {
+        PlaybackEventLog.log("播放状态 " + playbackStateName(playbackState)
+                + (mIsPreparing ? "（起播中）" : ""));
         if (mIsPreparing) {
             if (playbackState == Player.STATE_READY) {
                 mIsPreparing = false;
@@ -437,9 +447,22 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
     }
 
+    private static String playbackStateName(int state) {
+        switch (state) {
+            case Player.STATE_IDLE: return "IDLE";
+            case Player.STATE_BUFFERING: return "缓冲中";
+            case Player.STATE_READY: return "就绪";
+            case Player.STATE_ENDED: return "播放结束";
+            default: return "未知(" + state + ")";
+        }
+    }
+
     @Override
     public void onPlayerError(PlaybackException error) {
         Log.e("Tvbox-runtime", "echo-Exo player error: " + currentPlayPath, error);
+        PlaybackEventLog.log("进入错误处理："
+                + (retryVideoSoftware(error) ? "转软解重试"
+                : retryAsHls(error) ? "转 HLS 重试" : "无可用恢复，报错给用户"));
         if (retryVideoSoftware(error)) return;
         if (retryAsHls(error)) {
             return;
@@ -490,6 +513,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mIsIsoSource) return false;
         mRetriedAsHls = true;
         Log.i("Tvbox-runtime", "echo-Exo retry as HLS: " + currentPlayPath);
+        mDiagnostics.onHlsRetry();
         mMediaSource = mMediaSourceHelper.getHlsMediaSource(currentPlayPath, copyHeaders(currentHeaders));
         if (mExternalPgsUri != null) mMediaSource = mMediaSourceHelper.withPgsSubtitle(
                 mMediaSource, mExternalPgsUri, copyHeaders(currentHeaders));

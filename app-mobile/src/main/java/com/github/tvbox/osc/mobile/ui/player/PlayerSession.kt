@@ -49,6 +49,7 @@ import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
 import org.json.JSONObject
+import xyz.doikki.videoplayer.player.PlaybackEventLog
 import xyz.doikki.videoplayer.player.ProgressManager
 import xyz.doikki.videoplayer.player.VideoView
 
@@ -1458,6 +1459,61 @@ class PlayerSession(context: Context) {
             "缓冲" to "$buffered%",
             "地址" to (request?.url.orEmpty()),
         ) + (player as? ExoPlayer)?.playbackDiagnostics.orEmpty().map { it.key to it.value }
+    }
+
+    /** 完整诊断报告：设备 + 设置 + 轨道 + 诊断快照 + 事件流水，用户复制/分享给开发者 */
+    fun diagnosticReport(): String {
+        val player = videoView.mediaPlayer
+        val builder = StringBuilder()
+        builder.append("【设备】")
+            .append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL)
+            .append("，Android ").append(android.os.Build.VERSION.RELEASE)
+            .append("（API ").append(android.os.Build.VERSION.SDK_INT).append("）")
+            .append("，芯片 ").append(android.os.Build.HARDWARE).append('\n')
+        builder.append("【应用版本】")
+            .append(try {
+                val pm = com.github.tvbox.osc.base.App.getInstance().packageManager
+                val pkg = com.github.tvbox.osc.base.App.getInstance().packageName
+                pm.getPackageInfo(pkg, 0).let { "${it.versionName} (${it.longVersionCode})" }
+            } catch (e: Exception) { "未知" })
+            .append('\n')
+        builder.append("【播放内核】").append(if (engine == 1) "IJK" else "EXO")
+        when (player) {
+            is ExoPlayer -> builder
+                .append("，音频解码 ").append(player.describeAudioDecodeMode())
+                .append("，视频解码 ")
+                .append(Hawk.get(ExoPlayer.VIDEO_DECODE_KEY, 0).let {
+                    if (it == xyz.doikki.videoplayer.exo.MobileDecodeTrackSelector.SOFTWARE) "软解" else "自动"
+                })
+            is IjkMediaPlayer -> builder.append("（IJK）")
+        }
+        builder.append('\n')
+        builder.append("【影片】").append(title).append('\n')
+        builder.append("【画面】")
+        val size = videoView.videoSize
+        if (size != null && size.size >= 2) builder.append(size[0]).append('x').append(size[1]) else builder.append("未知")
+        builder.append("，倍速 ").append(formatSpeedLabel(speed)).append('\n')
+        for (kind in listOf(TrackKind.Audio, TrackKind.Video, TrackKind.Subtitle)) {
+            val list = tracks(kind)
+            builder.append("【").append(when (kind) {
+                TrackKind.Audio -> "音轨"; TrackKind.Video -> "视轨"; TrackKind.Subtitle -> "字幕"
+            }).append("】")
+            if (list.isEmpty()) builder.append("无")
+            list.forEachIndexed { index, bean ->
+                if (index > 0) builder.append("；")
+                builder.append(bean.label())
+                if (bean.selected) builder.append("（当前选中）")
+            }
+            builder.append('\n')
+        }
+        val diag = when (player) {
+            is ExoPlayer -> player.playbackDiagnostics
+            is IjkMediaPlayer -> mapOf("音轨信息" to player.describeAudioTracks(), "播放内核" to player.describePlayerMeta())            else -> emptyMap()
+        }
+        for ((key, value) in diag) builder.append('【').append(key).append('】').append(value).append('\n')
+        val events = PlaybackEventLog.dump("")
+        if (events.isNotBlank()) builder.append("【事件流水】\n").append(events)
+        return builder.toString()
     }
 
     private fun syncProgress() {
