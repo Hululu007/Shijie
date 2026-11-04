@@ -163,9 +163,8 @@ def publish(args):
     release.mkdir(parents=True, exist_ok=False)
     baseline_dir = dist / "baseline"
     baseline_dir.mkdir(parents=True, exist_ok=True)
-    changed_any = plan_data["hostChanged"] or bool(plan_data["changedPlugins"])
     copied = []
-    if changed_any:
+    if plan_data["hostChanged"]:
         target_apk = host_filename(versions["hostVersion"])
         shutil.copy2(stage / apk_name, release / target_apk)
         for old_apk in baseline_dir.glob("Koreplay-mobile-universal-v*.apk"):

@@ -48,6 +48,7 @@ jobs:
       RELEASE_FLAVOR: universal
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       SOURCE_DATE_EPOCH: '0'
+      PYTHONHASHSEED: '0'
       ANDROID_BUILD_TOOLS: '36.0.0'
       RELEASE_OUTPUT_DIR: ${{ github.workspace }}/build/mobile-release-stage
       GH_TOKEN: ${{ github.token }}

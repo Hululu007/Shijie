@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location("mobile_release", Path(__file__).with_name("mobile-release.py"))
@@ -72,6 +73,49 @@ class MobileReleaseVersionTests(unittest.TestCase):
             mobile_release.restore_state(args)
             self.assertEqual(json.loads((root / "dist/versions.json").read_text(encoding="utf-8")), self.current)
             self.assertEqual(json.loads((root / "dist/baseline/state.json").read_text(encoding="utf-8")), self.baseline)
+
+    def test_plugin_only_publish_does_not_include_host_apk(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dist = root / "dist"
+            stage = root / "stage"
+            stage.mkdir()
+            (stage / "host.apk").write_bytes(b"staged apk")
+            fixture_spec = importlib.util.spec_from_file_location("protection_tests", Path(__file__).with_name("test-protection.py"))
+            fixture_module = importlib.util.module_from_spec(fixture_spec)
+            fixture_spec.loader.exec_module(fixture_module)
+            fixture_module.ProtectionTests.setUpClass()
+            fixture = fixture_module.ProtectionTests()
+            plugin_path = "plugins/python/arm64-v8a/python-arm64-v8a.koreplugin"
+            plugin_file = stage / plugin_path
+            plugin_file.parent.mkdir(parents=True)
+            plugin_file.write_bytes(fixture.plugin_fixture().getvalue())
+            plugins = {"python/arm64-v8a": {"fingerprint": "changed", "path": plugin_path}}
+            (root / "build").mkdir()
+            plan = {
+                "apk": "host.apk",
+                "hostFingerprint": "host-a",
+                "hostChanged": False,
+                "plugins": plugins,
+                "changedPlugins": ["python/arm64-v8a"],
+                "versions": self.current,
+            }
+            mobile_release.write_json(root / "build/mobile-release-plan.json", plan)
+            protection = {"releaseVersion": self.current["hostVersion"], "signerSha256": fixture.pin}
+            args = type("Args", (), {"root": root, "dist": dist, "stage": stage})()
+            with patch.object(mobile_release, "fingerprints", return_value=("host.apk", protection, "host-a", plugins)):
+                mobile_release.publish(args)
+
+            release_dirs = list((dist / "releases").iterdir())
+            self.assertEqual(len(release_dirs), 1)
+            release = release_dirs[0]
+            metadata = json.loads((release / "release.json").read_text(encoding="utf-8"))
+            self.assertFalse(metadata["changedHostContent"])
+            expected_plugin = "plugins/python/arm64-v8a/python-arm64-v8a-v1.0.0.koreplugin"
+            self.assertEqual(metadata["files"], [expected_plugin])
+            self.assertEqual((release / expected_plugin).read_bytes(), plugin_file.read_bytes())
+            self.assertFalse(any(release.rglob("*.apk")))
+            self.assertFalse(any((dist / "baseline").glob("*.apk")))
 
 
 if __name__ == "__main__":
