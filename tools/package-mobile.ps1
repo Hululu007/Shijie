@@ -3,6 +3,7 @@ param(
     [string]$JavaHome = "",
     [string]$PythonExe = "",
     [string]$VerifierPython = "python",
+    [switch]$LocalBaseline,
     [switch]$NoBuild
 )
 
@@ -12,14 +13,25 @@ if (-not (Test-Path -LiteralPath (Join-Path $root "keystore.properties"))) {
     throw "Official release signing configuration is required."
 }
 if (-not $JavaHome) {
-    foreach ($candidate in @($env:JAVA_HOME, (Join-Path $env:USERPROFILE ".jdks\jbr-17.0.14"))) {
+    $jdkCandidates = @(
+        $env:JAVA_HOME,
+        (Get-ChildItem -Path (Join-Path $env:USERPROFILE ".jdks") -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '(^|[-_])21\.0\.13([+._-]|$)' | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName),
+        (Get-ChildItem -Path "C:\Program Files\Eclipse Adoptium" -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '^jdk-21\.0\.13' | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
+    )
+    foreach ($candidate in $jdkCandidates) {
         if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate "bin\java.exe"))) {
             $JavaHome = $candidate
             break
         }
     }
 }
-if (-not $JavaHome) { throw "Specify a JDK with -JavaHome." }
+if (-not $JavaHome) { throw "Temurin JDK 21.0.13+9 is required. Install it or specify -JavaHome." }
+$javaVersion = (& (Join-Path $JavaHome "bin\java.exe") -version 2>&1 | Select-Object -First 1).ToString()
+if ($javaVersion -notmatch 'version "21\.0\.13(?:\+|"|\s)') {
+    throw "Release builds require Temurin-compatible Java 21.0.13 to match GitHub Actions. Found: $javaVersion"
+}
 if (-not $PythonExe) {
     $candidate = Join-Path $env:LOCALAPPDATA "Programs\Python\Python310\python.exe"
     if (Test-Path -LiteralPath $candidate) { $PythonExe = $candidate }
@@ -68,6 +80,37 @@ try {
     $previous["GITHUB_SHA"] = $env:GITHUB_SHA
     $env:GITHUB_SHA = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Cannot read source revision." }
+
+    if (-not $LocalBaseline) {
+        $gh = Get-Command gh -ErrorAction SilentlyContinue
+        if (-not $gh) { throw "GitHub CLI is required to sync the official release baseline. Use -LocalBaseline only for offline diagnostics." }
+        $latestTag = (& gh release list --repo ingriddaleusag-dotcom/Koreplay --limit 1 --json tagName --jq '.[0].tagName // empty').Trim()
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read the latest official release. Use -LocalBaseline only for offline diagnostics." }
+        if ($latestTag) {
+            Write-Host "Restoring component baseline from official release $latestTag"
+            $hasState = (& gh release view $latestTag --repo ingriddaleusag-dotcom/Koreplay --json assets --jq 'any(.assets[]; .name == "mobile-release-state.json")').Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Cannot inspect release assets for $latestTag." }
+            if ($hasState -eq "true") {
+                $remoteState = Join-Path $root "build\mobile-release-state-remote"
+                New-Item -ItemType Directory -Path $remoteState -Force | Out-Null
+                & gh release download $latestTag --repo ingriddaleusag-dotcom/Koreplay --pattern mobile-release-state.json --dir $remoteState --clobber
+                if ($LASTEXITCODE -ne 0) { throw "Cannot download the official release baseline for $latestTag." }
+                & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist --state-file (Join-Path $remoteState "mobile-release-state.json")
+            } else {
+                Write-Host "Latest release has no component state; restoring the checked-in 1.0.0 baseline."
+                & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist
+            }
+            if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official release baseline." }
+        } else {
+            Write-Host "No official release found; restoring the checked-in 1.0.0 baseline."
+            & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist
+            if ($LASTEXITCODE -ne 0) { throw "Cannot restore the initial release baseline." }
+        }
+    }
+    if (-not $NoBuild) {
+        & (Get-Command pwsh -ErrorAction Stop).Source -NoProfile -File (Join-Path $PSScriptRoot "gen-changelog.ps1")
+        if ($LASTEXITCODE -ne 0) { throw "Changelog generation failed: $LASTEXITCODE" }
+    }
 
     function Invoke-MobileReleaseBuild([string]$versionsPath) {
         Clear-MobileStage
