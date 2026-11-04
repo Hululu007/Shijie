@@ -52,6 +52,7 @@ $environment = @{
     JAVA_HOME = $JavaHome
     ANDROID_HOME = $sdk
     ANDROID_BUILD_TOOLS = $buildTools.Name
+    SOURCE_DATE_EPOCH = "0"
     RELEASE_FLAVOR = "universal"
     RELEASE_TAG = "stage-$timestamp"
     RELEASE_OUTPUT_DIR = $stage
