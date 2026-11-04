@@ -74,6 +74,22 @@ class MobileReleaseVersionTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "dist/versions.json").read_text(encoding="utf-8")), self.current)
             self.assertEqual(json.loads((root / "dist/baseline/state.json").read_text(encoding="utf-8")), self.baseline)
 
+    def test_fresh_initialization_starts_at_one_without_fingerprint_baseline(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            versions_file = root / "tools/plugin-api/versions.json"
+            versions_file.parent.mkdir(parents=True)
+            versions_file.write_text(json.dumps(self.current), encoding="utf-8")
+            stale_state = root / "dist/baseline/state.json"
+            stale_state.parent.mkdir(parents=True)
+            stale_state.write_text(json.dumps(self.baseline), encoding="utf-8")
+            args = type("Args", (), {"root": root, "dist": root / "dist"})()
+
+            mobile_release.initialize_state(args)
+
+            self.assertEqual(json.loads((root / "dist/versions.json").read_text(encoding="utf-8")), self.current)
+            self.assertFalse(stale_state.exists())
+
     def test_plugin_only_publish_does_not_include_host_apk(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

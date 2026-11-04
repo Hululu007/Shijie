@@ -137,6 +137,16 @@ def restore_state(args):
     print(f"Restored release baseline from {state_path}")
 
 
+def initialize_state(args):
+    root, dist = args.root.resolve(), args.dist.resolve()
+    versions = read_json(root / "tools/plugin-api/versions.json")
+    write_json(dist / "versions.json", versions)
+    baseline_state = dist / "baseline/state.json"
+    if baseline_state.exists():
+        baseline_state.unlink()
+    print("Initialized fresh component versions without a prior fingerprint baseline")
+
+
 def publish(args):
     root, dist, stage = args.root.resolve(), args.dist.resolve(), args.stage.resolve()
     plan_data = read_json(root / "build/mobile-release-plan.json")
@@ -282,7 +292,7 @@ def migrate_names(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("plan", "publish", "restore-state", "write-notes", "migrate-names"))
+    parser.add_argument("command", choices=("plan", "publish", "restore-state", "initialize-state", "write-notes", "migrate-names"))
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--stage", type=Path, default=Path("build/mobile-release-stage"))
@@ -296,6 +306,8 @@ def main():
         publish(arguments)
     elif arguments.command == "restore-state":
         restore_state(arguments)
+    elif arguments.command == "initialize-state":
+        initialize_state(arguments)
     elif arguments.command == "write-notes":
         write_notes(arguments)
     else:

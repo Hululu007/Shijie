@@ -99,13 +99,13 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw "Cannot download the official release baseline for $latestTag." }
                 & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist --state-file (Join-Path $remoteState "mobile-release-state.json")
             } else {
-                Write-Host "Latest release has no component state; restoring the checked-in 1.0.0 baseline."
-                & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist
+                Write-Host "Latest release has no component state; initializing fresh component versions."
+                & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") initialize-state --root $root --dist $dist
             }
             if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official release baseline." }
         } else {
-            Write-Host "No official release found; restoring the checked-in 1.0.0 baseline."
-            & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist
+            Write-Host "No official release found; initializing fresh 1.0.0 component versions."
+            & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") initialize-state --root $root --dist $dist
             if ($LASTEXITCODE -ne 0) { throw "Cannot restore the initial release baseline." }
         }
     }

@@ -98,11 +98,11 @@ jobs:
               python3 tools/ci/mobile-release.py restore-state --root "$GITHUB_WORKSPACE" \
                 --dist "$GITHUB_WORKSPACE/dist" --state-file "$GITHUB_WORKSPACE/build/mobile-release-state/mobile-release-state.json"
             else
-              echo "Latest release has no component state; using the checked-in 1.0.0 baseline."
-              python3 tools/ci/mobile-release.py restore-state --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist"
+              echo "Latest release has no component state; initializing a fresh 1.0.0 baseline."
+              python3 tools/ci/mobile-release.py initialize-state --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist"
             fi
           else
-            python3 tools/ci/mobile-release.py restore-state --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist"
+            python3 tools/ci/mobile-release.py initialize-state --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist"
           fi
       - name: Restore release signing key
         env:
@@ -119,6 +119,7 @@ jobs:
           chmod +x gradlew
           python3 tools/ci/test-protection.py
           python3 tools/ci/test-mobile-release.py
+          python3 tools/ci/test-release-metadata.py
           ./gradlew ':app-mobile:assembleUniversalRelease' --no-daemon --stacktrace --max-workers=2 \
             "-PmobileReleaseVersionFile=$GITHUB_WORKSPACE/dist/versions.json" \
             "-PpythonExe=$(command -v python3)" \
