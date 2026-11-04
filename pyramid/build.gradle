@@ -6,6 +6,15 @@ plugins {
 // Chaquopy 17 使用 Python 3.10，兼容 ARM32 / ARM64；宿主解释器须匹配。
 def buildPythonExe = project.findProperty('pythonExe') ?: 'python3'
 
+// Chaquopy's bytecode tasks don't track these environment variables themselves.
+// Include them so existing local outputs are rebuilt when reproducibility settings change.
+tasks.configureEach { task ->
+    if (task.name.endsWith('PythonSources') || task.name.endsWith('PythonRequirements')) {
+        inputs.property('sourceDateEpoch', providers.environmentVariable('SOURCE_DATE_EPOCH').orElse('unset'))
+        inputs.property('pythonHashSeed', providers.environmentVariable('PYTHONHASHSEED').orElse('random'))
+    }
+}
+
 android {
     compileSdk 37
     namespace 'com.undcover.freedom.pyramid'
