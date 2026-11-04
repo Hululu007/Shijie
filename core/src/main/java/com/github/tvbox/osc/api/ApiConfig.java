@@ -95,9 +95,24 @@ public class ApiConfig {
 
     private final SourceBean emptyHome = new SourceBean();
 
-    private final JarLoader jarLoader = new JarLoader();
-    private final JsLoader jsLoader = new JsLoader();
-    private final IPyLoader pyLoader =  new pyLoader();
+    private JarLoader jarLoader;
+    private synchronized JarLoader jarLoader() {
+        com.github.tvbox.osc.security.ExecutionGuard.require("java");
+        if (jarLoader == null) jarLoader = new JarLoader();
+        return jarLoader;
+    }
+    private JsLoader jsLoader;
+    private synchronized JsLoader jsLoader() {
+        com.github.tvbox.osc.security.ExecutionGuard.require("quickjs");
+        if (jsLoader == null) jsLoader = new JsLoader();
+        return jsLoader;
+    }
+    private IPyLoader pyLoader;
+    private synchronized IPyLoader pyLoader() {
+        com.github.tvbox.osc.security.ExecutionGuard.require("python");
+        if (pyLoader == null) pyLoader = new pyLoader();
+        return pyLoader;
+    }
     private final Gson gson;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService configLoadExecutor = Executors.newSingleThreadExecutor();
@@ -431,7 +446,7 @@ public class ApiConfig {
             public void run() {
                 boolean success = false;
                 try {
-                    success = file != null && file.exists() && jarLoader.load(file.getAbsolutePath());
+                    success = file != null && file.exists() && jarLoader().load(file.getAbsolutePath());
                 } catch (Throwable th) {
                     LOG.e("echo---jar Loader threw exception: " + th.getMessage());
                 }
@@ -557,7 +572,7 @@ public class ApiConfig {
                     });
                     return;
                 }
-                if (jarLoader.load(cache.getAbsolutePath())) {
+                if (jarLoader().load(cache.getAbsolutePath())) {
                     callback.success();
                 } else {
                     jarLoadWarning(callback, "站源 Jar 加载失败，已继续加载接口");
@@ -1401,7 +1416,7 @@ public class ApiConfig {
                         String jarUrl = livesOBJ.has("jar")?livesOBJ.get("jar").getAsString().trim():"";
                         LOG.i("echo-liveApi1"+api);
                         if(api.contains(".py")){
-                            LOG.i("echo-pyLoader.getSpider");
+                            LOG.i("echo-pyLoader().getSpider");
                             String ext="";
                             if(livesOBJ.has("ext") && (livesOBJ.get("ext").isJsonObject() || livesOBJ.get("ext").isJsonArray())){
                                 ext=livesOBJ.get("ext").toString();
@@ -1411,9 +1426,9 @@ public class ApiConfig {
 
                             currentLivePyKey = MD5.string2MD5(api);
                             currentLiveSpider = api;
-                            pyLoader.getSpider(currentLivePyKey,api,ext);
+                            pyLoader().getSpider(currentLivePyKey,api,ext);
                         } else if (api.contains(".js")) {
-                            LOG.i("echo-jsLoader.getSpider");
+                            LOG.i("echo-jsLoader().getSpider");
                             String ext="";
                             if(livesOBJ.has("ext") && (livesOBJ.get("ext").isJsonObject() || livesOBJ.get("ext").isJsonArray())){
                                 ext=livesOBJ.get("ext").toString();
@@ -1421,15 +1436,15 @@ public class ApiConfig {
                                 ext=DefaultConfig.safeJsonString(livesOBJ, "ext", "");
                             }
                             currentLiveSpider = api;
-                            jsLoader.getSpider(MD5.string2MD5(api), api, ext, jarUrl);
+                            jsLoader().getSpider(MD5.string2MD5(api), api, ext, jarUrl);
                         }
                         if(!jarUrl.isEmpty() && !isLiveSpiderApi(api)){
-                            jarLoader.loadLiveJar(jarUrl);
+                            jarLoader().loadLiveJar(jarUrl);
                             if (TextUtils.isEmpty(currentLiveSpider)) {
                                 currentLiveSpider = jarUrl;
                             }
                         }else if(!liveSpider.isEmpty() && !isLiveSpiderApi(api)){
-                            jarLoader.loadLiveJar(liveSpider);
+                            jarLoader().loadLiveJar(liveSpider);
                             if (TextUtils.isEmpty(currentLiveSpider)) {
                                 currentLiveSpider = liveSpider;
                             }
@@ -1488,13 +1503,13 @@ public class ApiConfig {
     {
         if(liveJar.contains(".py")){
             currentLivePyKey = MD5.string2MD5(liveJar);
-            pyLoader.getSpider(currentLivePyKey, liveJar, "");
-            pyLoader.setRecentPyKey(currentLivePyKey);
+            pyLoader().getSpider(currentLivePyKey, liveJar, "");
+            pyLoader().setRecentPyKey(currentLivePyKey);
         }else if(liveJar.contains(".js")){
-            jsLoader.getSpider(MD5.string2MD5(liveJar), liveJar, "", "");
+            jsLoader().getSpider(MD5.string2MD5(liveJar), liveJar, "", "");
         }else {
             String jarUrl=!liveJar.isEmpty()?liveJar:liveSpider;
-            jarLoader.setRecentJarKey(MD5.string2MD5(jarUrl));
+            jarLoader().setRecentJarKey(MD5.string2MD5(jarUrl));
         }
         currentLiveSpider=liveJar;
     }
@@ -1514,16 +1529,16 @@ public class ApiConfig {
         }
         if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
             currentPyKey = "";
-            return jsLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
+            return jsLoader().getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
         }
         else if (sourceBean.getApi().contains(".py")) {
             currentPyKey = sourceBean.getKey();
-            pyLoader.setRecentPyKey(currentPyKey);
-            return pyLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt());
+            pyLoader().setRecentPyKey(currentPyKey);
+            return pyLoader().getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt());
         }
         else {
             currentPyKey = "";
-            return jarLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
+            return jarLoader().getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
         }
     }
 
@@ -1682,12 +1697,12 @@ public class ApiConfig {
     public Spider getPyCSP(String url) {
         currentLivePyKey = MD5.string2MD5(url);
         currentLiveSpider = url;
-        return pyLoader.getSpider(currentLivePyKey, url, "");
+        return pyLoader().getSpider(currentLivePyKey, url, "");
     }
 
     public Spider getJsCSP(String url) {
         currentLiveSpider = url;
-        return jsLoader.getSpider(MD5.string2MD5(url), url, "", "");
+        return jsLoader().getSpider(MD5.string2MD5(url), url, "", "");
     }
 
     public Spider getLiveCSP(String url) {
@@ -1697,7 +1712,7 @@ public class ApiConfig {
     public void searchDanmuUi(String name, String episode, boolean longClick) {
         danmuSearchExecutor.execute(() -> {
             try {
-                jarLoader.searchDanmuUi(name, episode, longClick);
+                jarLoader().searchDanmuUi(name, episode, longClick);
             } catch (Throwable th) {
                 LOG.e("ApiConfig searchDanmuUi error: " + th.getMessage());
                 th.printStackTrace();
@@ -1706,7 +1721,7 @@ public class ApiConfig {
     }
 
     public boolean hasDanmuSearchUi() {
-        return jarLoader.hasDanmuSearchUi();
+        return jarLoader().hasDanmuSearchUi();
     }
 
     public int getLiveConnectTimeoutSeconds() {
@@ -1749,7 +1764,7 @@ public class ApiConfig {
                 Object[] result = spider.proxy(param);
                 if (result != null) return result;
 
-                result = jarLoader.proxyInvoke(param);
+                result = jarLoader().proxyInvoke(param);
                 if (result != null) return result;
 
                 result = proxyDirect(param);
@@ -1763,30 +1778,30 @@ public class ApiConfig {
         }
 
         if (isJs) {
-            return jsLoader.proxyInvoke(param);
+            return jsLoader().proxyInvoke(param);
         }
 
         if (isLive) {
             String liveApi = currentLiveSpider != null ? currentLiveSpider : "";
 
             if (liveApi.contains(".py")) {
-                return pyLoader.proxyInvoke(param, currentLivePyKey);
+                return pyLoader().proxyInvoke(param, currentLivePyKey);
             }
             if (liveApi.contains(".js")) {
-                return jsLoader.proxyInvoke(param);
+                return jsLoader().proxyInvoke(param);
             }
-            return jarLoader.proxyInvoke(param);
+            return jarLoader().proxyInvoke(param);
         }
 
         if (isPy) {
-            return pyLoader.proxyInvoke(param, getCurrentPyKey());
+            return pyLoader().proxyInvoke(param, getCurrentPyKey());
         }
 
         if (isApiPy) {
-            return pyLoader.proxyInvoke(param, getCurrentPyKey());
+            return pyLoader().proxyInvoke(param, getCurrentPyKey());
         }
 
-        return jarLoader.proxyInvoke(param);
+        return jarLoader().proxyInvoke(param);
     }
 
     private Object[] proxyBySiteKey(SourceBean source, String siteKey, Map<String, String> param) {
@@ -1805,15 +1820,15 @@ public class ApiConfig {
         if (!isLiveSpiderApi(api)) return null;
         try {
             if (api.contains(".py")) {
-                pyLoader.setRecentPyKey(siteKey);
+                pyLoader().setRecentPyKey(siteKey);
                 currentLivePyKey = siteKey;
                 currentLiveSpider = api;
-                pyLoader.getSpider(siteKey, api, ext);
-                return pyLoader.proxyInvoke(param, siteKey);
+                pyLoader().getSpider(siteKey, api, ext);
+                return pyLoader().proxyInvoke(param, siteKey);
             }
             currentLiveSpider = api;
-            jsLoader.getSpider(siteKey, api, ext, jar);
-            return jsLoader.proxyInvoke(param);
+            jsLoader().getSpider(siteKey, api, ext, jar);
+            return jsLoader().proxyInvoke(param);
         } catch (Throwable th) {
             LOG.e("echo-proxy siteKey spider: " + th.getMessage());
         }
@@ -1859,8 +1874,8 @@ public class ApiConfig {
         if (sourceBean.getApi().contains(".py")) {
             if (!sourceBean.getKey().equals(currentPyKey)) {
                 currentPyKey = sourceBean.getKey();
-                pyLoader.getSpider(currentPyKey, sourceBean.getApi(), sourceBean.getExt());
-                pyLoader.setRecentPyKey(currentPyKey);
+                pyLoader().getSpider(currentPyKey, sourceBean.getApi(), sourceBean.getExt());
+                pyLoader().setRecentPyKey(currentPyKey);
             }
             return currentPyKey;
         }
@@ -1868,11 +1883,11 @@ public class ApiConfig {
     }
 
     public JSONObject jsonExt(String key, LinkedHashMap<String, String> jxs, String url) {
-        return jarLoader.jsonExt(key, jxs, url);
+        return jarLoader().jsonExt(key, jxs, url);
     }
 
     public JSONObject jsonExtMix(String flag, String key, String name, LinkedHashMap<String, HashMap<String, String>> jxs, String url) {
-        return jarLoader.jsonExtMix(flag, key, name, jxs, url);
+        return jarLoader().jsonExtMix(flag, key, name, jxs, url);
     }
 
     public interface LoadConfigCallback {
@@ -2033,7 +2048,7 @@ public class ApiConfig {
 
     public void clearJarLoader()
     {
-        jarLoader.clear();
+        if (jarLoader != null) jarLoader.clear();
     }
 
     private void addSuperParse()
@@ -2047,9 +2062,9 @@ public class ApiConfig {
     }
 
     public void clearLoader(){
-        jarLoader.clear();
-        pyLoader.clear();
-        jsLoader.clear();
+        if (jarLoader != null) jarLoader.clear();
+        if (pyLoader != null) pyLoader.clear();
+        if (jsLoader != null) jsLoader.clear();
         synchronized (warmedSearchSpiderKeys) {
             warmedSearchSpiderKeys.clear();
         }

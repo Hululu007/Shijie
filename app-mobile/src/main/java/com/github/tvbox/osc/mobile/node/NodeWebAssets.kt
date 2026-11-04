@@ -18,7 +18,7 @@ object NodeWebAssets {
     fun intercept(context: Context, uri: Uri): WebResourceResponse? {
         if (uri.scheme != "https" || uri.host != "lib.baomitu.com") return null
         val file = assets[uri.path] ?: return null
-        val body = runCatching { context.assets.open("nodejs/web-libs/$file") }.getOrNull() ?: return null
+        val body = runCatching { context.applicationContext.assets.open("nodejs/web-libs/$file") }.getOrNull() ?: return null
         return WebResourceResponse(
             if (file.endsWith(".css")) "text/css" else "application/javascript", "UTF-8",
             200, "OK",

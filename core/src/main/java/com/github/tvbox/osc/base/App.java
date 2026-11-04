@@ -44,8 +44,7 @@ public class App extends MultiDexApplication {
         ControlManager.init(this);
         //初始化数据库
         AppDataManager.init();
-        PlayerHelper.init();
-        QuickJSLoader.init();
+        // Runtimes initialize only when the user invokes their capability.
         FileUtils.cleanPlayerCache();
         onClientCreate();
     }
@@ -77,7 +76,7 @@ public class App extends MultiDexApplication {
     @Override
     public void onTerminate() {
         super.onTerminate();
-        JsLoader.destroy();
+        if (com.github.tvbox.osc.security.ExecutionGuard.available("quickjs")) JsLoader.destroy();
     }
 
 

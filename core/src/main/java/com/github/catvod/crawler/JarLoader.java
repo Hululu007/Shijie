@@ -78,6 +78,7 @@ public class JarLoader {
     }
 
     private boolean load(String key, File file) {
+        com.github.tvbox.osc.security.ExecutionGuard.require("java");
         if (Thread.interrupted()) return false;
         if (!exists(file)) return false;
         if (loaders.containsKey(key)) return true;

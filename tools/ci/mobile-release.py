@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Version changed mobile components and publish only their release artifacts."""
+import argparse
+import hashlib
+import json
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+
+ABIS = ("arm64-v8a", "armeabi-v7a")
+
+
+def host_filename(version):
+    return f"Koreplay-mobile-universal-v{version}.apk"
+
+
+def plugin_filename(identity, abi, version):
+    return f"{identity}-{abi}-v{version}.koreplugin"
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def digest(value):
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def bump(version):
+    major, minor, patch = map(int, version.split("."))
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def fingerprints(stage):
+    apks = sorted(stage.glob("*.apk"))
+    if len(apks) != 1:
+        raise ValueError(f"Expected one staged APK, found {len(apks)}")
+    apk = apks[0]
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("verify_protection", Path(__file__).with_name("verify-protection.py"))
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    with __import__("zipfile").ZipFile(apk) as archive:
+        protection = json.loads(archive.read("assets/koreplay/protection.json"))
+    host_fp = digest({
+        "files": sorted(({key: item[key] for key in ("path", "size", "sha256")} for item in protection["files"]), key=lambda x: x["path"]),
+        "hostApi": protection["pluginSystem"]["hostApi"],
+        "exports": protection["pluginSystem"]["exports"],
+        "imports": protection["pluginSystem"]["imports"],
+        "resources": protection["pluginSystem"]["resources"],
+    })
+    plugins = {}
+    paths = sorted((stage / "plugins").glob("*/*/*.koreplugin"))
+    expected = {(identity, abi) for identity in protection["pluginSystem"]["apis"] for abi in ABIS}
+    found = {(path.parent.parent.name, path.parent.name) for path in paths}
+    if found != expected:
+        raise ValueError(f"Staged plugin inventory mismatch: expected {sorted(expected)}, got {sorted(found)}")
+    for path in paths:
+        plugin = verifier.verify_plugin_package(path, protection["signerSha256"])
+        verifier.match_plugin_catalog(plugin, protection)
+        key = f"{plugin['pluginId']}/{plugin['abis'][0]}"
+        plugins[key] = {
+            "fingerprint": digest({
+                "files": sorted(({key: item[key] for key in ("path", "size", "sha256")} for item in plugin["files"]), key=lambda x: x["path"]),
+                "compatibility": plugin["compatibility"],
+            }),
+            "path": path.relative_to(stage).as_posix(),
+        }
+    return apk.name, protection, host_fp, plugins
+
+
+def calculate_plan(current, baseline, host_fp, plugins, apk_name):
+    versions = json.loads(json.dumps(current))
+    changed_plugins = []
+    host_changed = baseline is None or baseline["hostFingerprint"] != host_fp
+    if host_changed and baseline is not None:
+        versions["hostVersion"] = bump(current["hostVersion"])
+    for key, candidate in plugins.items():
+        old = baseline["plugins"].get(key) if baseline else None
+        if old is None or old["fingerprint"] != candidate["fingerprint"]:
+            identity, abi = key.split("/")
+            if old is not None:
+                versions["plugins"][identity]["versions"][abi] = bump(current["plugins"][identity]["versions"][abi])
+            changed_plugins.append(key)
+    if set(plugins) != (set(baseline["plugins"]) if baseline else set(plugins)):
+        raise ValueError("Plugin inventory changed; add/remove components through an explicit migration")
+    return {
+        "apk": apk_name,
+        "hostFingerprint": host_fp,
+        "hostChanged": host_changed,
+        "plugins": plugins,
+        "changedPlugins": changed_plugins,
+        "versions": versions,
+        "requiresRebuild": versions != current,
+        "initialized": baseline is None,
+    }
+
+
+def plan(args):
+    root = args.root.resolve()
+    dist = args.dist.resolve()
+    stage = args.stage.resolve()
+    seed = read_json(root / "tools/plugin-api/versions.json")
+    current_path = dist / "versions.json"
+    current = read_json(current_path) if current_path.exists() else seed
+    baseline_path = dist / "baseline/state.json"
+    baseline = read_json(baseline_path) if baseline_path.exists() else None
+    apk_name, protection, host_fp, plugins = fingerprints(stage)
+    plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name)
+    write_json(root / "build/mobile-release-plan.json", plan_data)
+    write_json(root / "build/mobile-release-versions.json", plan_data["versions"])
+    print(json.dumps({key: plan_data[key] for key in ("hostChanged", "changedPlugins", "requiresRebuild", "initialized", "versions")}, ensure_ascii=False))
+
+
+def restore_state(args):
+    root, dist = args.root.resolve(), args.dist.resolve()
+    state_path = args.state_file.resolve() if args.state_file else root / "tools/plugin-api/release-baseline.json"
+    if not state_path.is_file():
+        raise ValueError(f"Release baseline is missing: {state_path}")
+    payload = read_json(state_path)
+    if "baseline" in payload and "versions" in payload:
+        baseline, versions = payload["baseline"], payload["versions"]
+    else:
+        baseline = payload
+        versions = read_json(root / "tools/plugin-api/versions.json")
+    write_json(dist / "versions.json", versions)
+    write_json(dist / "baseline/state.json", baseline)
+    print(f"Restored release baseline from {state_path}")
+
+
+def publish(args):
+    root, dist, stage = args.root.resolve(), args.dist.resolve(), args.stage.resolve()
+    plan_data = read_json(root / "build/mobile-release-plan.json")
+    apk_name, protection, host_fp, plugins = fingerprints(stage)
+    if apk_name != plan_data["apk"] or host_fp != plan_data["hostFingerprint"] or plugins != plan_data["plugins"]:
+        raise ValueError("Staged artifacts changed after version planning; rebuild and plan again")
+    versions = plan_data["versions"]
+    if protection.get("releaseVersion") != versions["hostVersion"]:
+        raise ValueError("APK host version does not match release plan")
+    for path in (stage / "plugins").glob("*/*/*.koreplugin"):
+        import sys
+        sys.path.insert(0, str(Path(__file__).parent))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("verify_protection", Path(__file__).with_name("verify-protection.py"))
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        plugin = verifier.verify_plugin_package(path, protection["signerSha256"])
+        identity, abi = plugin["pluginId"], plugin["abis"][0]
+        if plugin["pluginVersion"] != versions["plugins"][identity]["versions"][abi]:
+            raise ValueError(f"Plugin version mismatch: {identity}/{abi}")
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    release = dist / "releases" / stamp
+    release.mkdir(parents=True, exist_ok=False)
+    baseline_dir = dist / "baseline"
+    baseline_dir.mkdir(parents=True, exist_ok=True)
+    changed_any = plan_data["hostChanged"] or bool(plan_data["changedPlugins"])
+    copied = []
+    if changed_any:
+        target_apk = host_filename(versions["hostVersion"])
+        shutil.copy2(stage / apk_name, release / target_apk)
+        for old_apk in baseline_dir.glob("Koreplay-mobile-universal-v*.apk"):
+            if old_apk.name != target_apk:
+                old_apk.unlink()
+        shutil.copy2(stage / apk_name, baseline_dir / target_apk)
+        copied.append(target_apk)
+    for key in plan_data["changedPlugins"]:
+        plugin = plugins[key]
+        source = stage / plugin["path"]
+        identity, abi = key.split("/")
+        version = versions["plugins"][identity]["versions"][abi]
+        destination = release / "plugins" / identity / abi / plugin_filename(identity, abi, version)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        baseline_plugin = baseline_dir / "plugins" / identity / abi / plugin_filename(identity, abi, version)
+        baseline_plugin.parent.mkdir(parents=True, exist_ok=True)
+        for old_plugin in baseline_plugin.parent.glob(f"{identity}-{abi}-v*.koreplugin"):
+            if old_plugin.name != baseline_plugin.name:
+                old_plugin.unlink()
+        shutil.copy2(source, baseline_plugin)
+        copied.append(destination.relative_to(release).as_posix())
+    write_json(dist / "versions.json", versions)
+    state = {
+        "hostFingerprint": host_fp,
+        "hostVersion": versions["hostVersion"],
+        "plugins": {key: {"fingerprint": item["fingerprint"], "version": versions["plugins"][key.split("/")[0]]["versions"][key.split("/")[1]]} for key, item in plugins.items()},
+    }
+    write_json(baseline_dir / "state.json", state)
+    state_asset = release / "mobile-release-state.json"
+    write_json(state_asset, {"versions": versions, "baseline": state})
+    release_meta = {
+        "releaseVersion": versions["hostVersion"],
+        "changedHostContent": plan_data["hostChanged"],
+        "changedPlugins": [{"id": key.split("/")[0], "abi": key.split("/")[1],
+                             "version": versions["plugins"][key.split("/")[0]]["versions"][key.split("/")[1]]} for key in plan_data["changedPlugins"]],
+        "files": copied,
+    }
+    write_json(release / "release.json", release_meta)
+    checksums = []
+    for relative in copied:
+        path = release / relative
+        checksums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {relative}")
+    checksums.append(f"{hashlib.sha256(state_asset.read_bytes()).hexdigest()}  {state_asset.name}")
+    (release / "SHA256SUMS").write_text("\n".join(checksums) + ("\n" if checksums else ""), encoding="utf-8")
+    print(f"RELEASE_DIR={release}")
+    print(f"FILES_CHANGED={len(copied)}")
+
+
+def write_notes(args):
+    release = args.release.resolve()
+    metadata = read_json(release / "release.json")
+    lines = [f"Mobile release `{args.tag}`.\n\n", "Changed installable packages:\n"]
+    if metadata["changedHostContent"]:
+        lines.append(f"- Host APK: `Koreplay-mobile-universal-v{metadata['releaseVersion']}.apk`\n")
+    for plugin in metadata["changedPlugins"]:
+        filename = plugin_filename(plugin["id"], plugin["abi"], plugin["version"])
+        lines.append(f"- `{plugin['id']}` ({plugin['abi']}): `{filename}`\n")
+    if not metadata["changedHostContent"] and not metadata["changedPlugins"]:
+        lines.append("- No host or plugin binaries changed.\n")
+    lines.extend(["\n`mobile-release-state.json` records the fingerprints and versions used as the next build baseline.\n"])
+    (release / "release-notes.md").write_text("".join(lines), encoding="utf-8")
+
+
+def migrate_names(args):
+    dist = args.dist.resolve()
+    versions = read_json(dist / "versions.json")
+    baseline = dist / "baseline"
+    old_host = baseline / "host.apk"
+    new_host = baseline / host_filename(versions["hostVersion"])
+    if old_host.exists():
+        old_host.replace(new_host)
+    for identity, info in versions["plugins"].items():
+        for abi, version in info["versions"].items():
+            folder = baseline / "plugins" / identity / abi
+            old_plugin = folder / f"{identity}-{abi}.koreplugin"
+            new_plugin = folder / plugin_filename(identity, abi, version)
+            if old_plugin.exists():
+                old_plugin.replace(new_plugin)
+    for release in (dist / "releases").iterdir():
+        if not release.is_dir():
+            continue
+        meta_path = release / "release.json"
+        if not meta_path.is_file():
+            continue
+        meta = read_json(meta_path)
+        old_files = meta.get("files", [])
+        new_files = []
+        for relative in old_files:
+            old_path = release / relative
+            if relative.endswith(".apk") and "-stage-" in relative:
+                target_name = host_filename(meta["releaseVersion"])
+                new_path = old_path.with_name(target_name)
+            elif relative.endswith(".koreplugin"):
+                parts = Path(relative).parts
+                identity, abi = parts[-3], parts[-2]
+                version = versions["plugins"][identity]["versions"][abi]
+                expected_name = plugin_filename(identity, abi, version)
+                if old_path.name != expected_name:
+                    new_path = old_path.with_name(expected_name)
+                else:
+                    new_path = old_path
+            else:
+                new_path = old_path
+            if old_path.exists() and new_path != old_path:
+                old_path.replace(new_path)
+            new_files.append(new_path.relative_to(release).as_posix())
+        meta["files"] = new_files
+        write_json(meta_path, meta)
+        (release / "SHA256SUMS").write_text("".join(
+            f"{hashlib.sha256((release / name).read_bytes()).hexdigest()}  {name}\n" for name in new_files
+        ), encoding="utf-8")
+    print(f"Versioned artifact names applied using {dist / 'versions.json'}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("plan", "publish", "restore-state", "write-notes", "migrate-names"))
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--dist", type=Path, default=Path("dist"))
+    parser.add_argument("--stage", type=Path, default=Path("build/mobile-release-stage"))
+    parser.add_argument("--state-file", type=Path)
+    parser.add_argument("--release", type=Path)
+    parser.add_argument("--tag", default="")
+    arguments = parser.parse_args()
+    if arguments.command == "plan":
+        plan(arguments)
+    elif arguments.command == "publish":
+        publish(arguments)
+    elif arguments.command == "restore-state":
+        restore_state(arguments)
+    elif arguments.command == "write-notes":
+        write_notes(arguments)
+    else:
+        migrate_names(arguments)
+
+
+if __name__ == "__main__":
+    main()

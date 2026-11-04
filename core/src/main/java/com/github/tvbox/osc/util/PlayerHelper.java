@@ -49,6 +49,7 @@ public class PlayerHelper {
         IJKCode codec = ApiConfig.get().getIJKCodec(ijkCode);
         PlayerFactory playerFactory;
         if (playerType == 1) {
+            com.github.tvbox.osc.security.ExecutionGuard.require("ijk");
             playerFactory = new PlayerFactory<IjkMediaPlayer>() {
                 @Override
                 public IjkMediaPlayer createPlayer(Context context) {
@@ -70,8 +71,10 @@ public class PlayerHelper {
                 th.printStackTrace();
             }
         } else if (playerType == 2) {
+            com.github.tvbox.osc.security.ExecutionGuard.require("media3");
             playerFactory = ExoMediaPlayerFactory.create();
         } else {
+            com.github.tvbox.osc.security.ExecutionGuard.require("media3");
             playerFactory = ExoMediaPlayerFactory.create();
         }
         RenderViewFactory renderViewFactory = null;
@@ -95,6 +98,7 @@ public class PlayerHelper {
         int playType = Hawk.get(HawkConfig.PLAY_TYPE, 2);
         PlayerFactory playerFactory;
         if (playType == 1) {
+            com.github.tvbox.osc.security.ExecutionGuard.require("ijk");
             playerFactory = new PlayerFactory<IjkMediaPlayer>() {
                 @Override
                 public IjkMediaPlayer createPlayer(Context context) {
@@ -116,8 +120,10 @@ public class PlayerHelper {
                 th.printStackTrace();
             }
         } else if (playType == 2) {
+            com.github.tvbox.osc.security.ExecutionGuard.require("media3");
             playerFactory = ExoMediaPlayerFactory.create();
         } else {
+            com.github.tvbox.osc.security.ExecutionGuard.require("media3");
             playerFactory = ExoMediaPlayerFactory.create();
         }
         int renderType = Hawk.get(HawkConfig.PLAY_RENDER, 0);
@@ -137,6 +143,7 @@ public class PlayerHelper {
 
 
     public static void init() {
+        com.github.tvbox.osc.security.ExecutionGuard.require("ijk");
         try {
             tv.danmaku.ijk.media.player.IjkMediaPlayer.loadLibrariesOnce(new IjkLibLoader() {
                 @Override
@@ -182,8 +189,8 @@ public class PlayerHelper {
     public static HashMap<Integer, Boolean> getPlayersExistInfo() {
         if (mPlayersExistInfo == null) {
             HashMap<Integer, Boolean> playersExist = new HashMap<>();
-            playersExist.put(1, true);
-            playersExist.put(2, true);
+            playersExist.put(1, com.github.tvbox.osc.security.ExecutionGuard.available("ijk"));
+            playersExist.put(2, com.github.tvbox.osc.security.ExecutionGuard.available("media3"));
             playersExist.put(10, MXPlayer.getPackageInfo() != null);
             playersExist.put(11, ReexPlayer.getPackageInfo() != null);
             playersExist.put(12, Kodi.getPackageInfo() != null);

@@ -93,6 +93,7 @@ public class PythonLoader {
     }
 
     public PythonLoader setApplication(Application app) {
+        com.github.tvbox.osc.security.ExecutionGuard.require("python");
         this.app = app;
         setSdk(this.app);
         if (pyInstance == null) {

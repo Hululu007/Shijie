@@ -77,6 +77,7 @@ fun SettingsScreen(
     onPlaybackSetting: () -> Unit = {},
     onChangelog: () -> Unit = {},
     onCacheCleared: () -> Unit = {},
+    onPluginManager: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -90,9 +91,13 @@ fun SettingsScreen(
     var showClearCache by remember { mutableStateOf(false) }
     var showDisclaimer by remember { mutableStateOf(false) }
     val tmdbConfigured = remember { com.github.tvbox.osc.mobile.tmdb.TmdbApi.isConfigured }
+    var installedPluginCount by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) {
         cacheSize = withContext(Dispatchers.IO) { formatSize(dirSize(context.cacheDir)) }
+        installedPluginCount = withContext(Dispatchers.IO) {
+            com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller.installedPlugins(context).size
+        }
     }
 
     val advancedCount = listOf(
@@ -180,6 +185,10 @@ fun SettingsScreen(
             }
 
             SettingsGroup("其他") {
+                SettingsRow(icon = Icons.Rounded.Tune, iconColor = SettingsTint.Green, title = "插件管理",
+                    value = installedPluginCount?.let { "$it 个已安装 · 独立更新" } ?: "读取中…",
+                    onClick = onPluginManager,
+                )
                 SettingsRow(icon = Icons.Rounded.History, iconColor = SettingsTint.Cyan, title = "更新日志",
                     value = "v${versionName(context)}",
                     onClick = onChangelog,

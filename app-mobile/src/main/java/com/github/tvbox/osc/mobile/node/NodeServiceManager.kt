@@ -268,7 +268,7 @@ object NodeServiceManager {
 
     /** 资产只在内容变化时写盘 */
     fun copyAssetIfChanged(context: Context, assetPath: String, target: File) {
-        val bytes = context.assets.open(assetPath).use { it.readBytes() }
+        val bytes = context.applicationContext.assets.open(assetPath).use { it.readBytes() }
         if (target.exists() && target.length() == bytes.size.toLong() && target.readBytes().contentEquals(bytes)) return
         target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.tmp")

@@ -38,6 +38,7 @@ public class IjkMediaPlayer extends IjkPlayer {
 
     public IjkMediaPlayer(Context context, IJKCode codec) {
         super(context);
+        com.github.tvbox.osc.security.ExecutionGuard.require("ijk");
         this.codec = codec;
         memory = AudioTrackMemory.getInstance(context);
     }

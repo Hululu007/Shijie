@@ -12,6 +12,7 @@ object NodeRuntime {
 
     @Synchronized
     private fun ensureLoaded(): Boolean {
+        com.github.tvbox.osc.security.ExecutionGuard.require("node")
         if (loaded) return true
         return try {
             System.loadLibrary("node_bridge")
@@ -30,7 +31,7 @@ object NodeRuntime {
      */
     fun start(args: List<String>): Int {
         if (!ensureLoaded()) return 4
-        return nativeStartNode(args.toTypedArray())
+        return nativeStartNode(args.toTypedArray(), com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.libraryPath("node"))
     }
 
     fun isRunning(): Boolean {
@@ -52,7 +53,7 @@ object NodeRuntime {
         else -> "Node 运行时启动失败（code=$code）"
     }
 
-    private external fun nativeStartNode(args: Array<String>): Int
+    private external fun nativeStartNode(args: Array<String>, libraryPath: String?): Int
     private external fun nativeIsRunning(): Boolean
     private external fun nativeMarkStopped()
 }

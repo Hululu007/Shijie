@@ -4,6 +4,12 @@
 #
 #############################################
 -optimizationpasses 5
+# Plugin boundaries are applied after R8. Cross-boundary inlining and synthetic
+# class merging can make even Application construction depend on absent plugins.
+# Shared binary names must survive independent host/plugin updates.
+# Optional payloads remain encrypted and signed by the release issuer.
+-dontoptimize
+-dontobfuscate
 -dontusemixedcaseclassnames
 -dontskipnonpubliclibraryclasses
 -dontskipnonpubliclibraryclassmembers
@@ -19,13 +25,10 @@
 -renamesourcefileattribute SourceFile
 
 # 重新包装所有重命名的包并放在给定的单一包中
--flattenpackagehierarchy androidx.base
 
 # 将包里的类混淆成n个再重新打包到一个统一的package中  会覆盖flattenpackagehierarchy选项
--repackageclasses androidx.base
 
 # 把混淆类中的方法名也混淆了
--useuniqueclassmembernames
 #############################################
 #
 # Android开发中一些需要保留的公共部分
@@ -271,6 +274,16 @@
 
 # Node 运行时 JNI 符号带包名（Java_com_github_tvbox_osc_mobile_node_NodeRuntime_*），整包保留
 -keep class com.github.tvbox.osc.mobile.node.** { *; }
+
+# Signed capability descriptors and JNI refer to these names across the host boundary.
+-keep class com.github.tvbox.osc.mobile.plugins.BuiltinMobileUiPlugin { public <init>(); public *; }
+-keep class com.github.tvbox.osc.mobile.security.NativeIdentity { *; }
+-keep class com.github.tvbox.osc.mobile.bootstrap.** { *; }
+-keep class com.github.tvbox.osc.mobile.security.** { *; }
+-keep class com.github.tvbox.osc.mobile.MobileApp { *; }
+-keep class com.github.tvbox.osc.mobile.MainActivity { *; }
+-keep class com.github.tvbox.osc.mobile.plugins.MobileUiPlugin { *; }
+-keep class com.github.tvbox.osc.mobile.plugins.MobileUiPlugins { *; }
 
 # JS 源的请求/响应参数靠 Gson 反射填字段，混淆后类被合并会解析失败
 -keep class com.github.catvod.crawler.js.Req { *; }

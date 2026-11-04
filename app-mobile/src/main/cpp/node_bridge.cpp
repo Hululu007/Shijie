@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <cstring>
 #include <atomic>
+#include <mutex>
 #include <thread>
 
 #define LOG_TAG "NodeRuntime"
@@ -15,6 +16,7 @@
 
 static std::atomic<bool> g_running{false};
 static std::atomic<bool> g_started{false};
+static std::mutex g_startMutex;
 static std::thread *g_thread = nullptr;
 // Java-owned strings are marshalled into a heap block that must outlive the
 // node thread: libnode reads argv lazily during startup.
@@ -33,13 +35,18 @@ static void nodeThreadMain(NodeStartFn start) {
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_github_tvbox_osc_mobile_node_NodeRuntime_nativeStartNode(
-        JNIEnv *env, jclass clazz, jobjectArray args) {
+        JNIEnv *env, jclass clazz, jobjectArray args, jstring libraryPath) {
     (void) clazz;
+    // Loading the library and publishing argv must be one operation: warmup
+    // and a user request can arrive together, but node::Start may run only once.
+    std::lock_guard<std::mutex> startLock(g_startMutex);
     if (g_started.load()) {
         LOGI("start requested but runtime already started this process");
         return 1;
     }
-    void *handle = dlopen("libnode.so", RTLD_NOW | RTLD_GLOBAL);
+    const char *absolutePath = libraryPath ? env->GetStringUTFChars(libraryPath, nullptr) : nullptr;
+    void *handle = dlopen(absolutePath ? absolutePath : "libnode.so", RTLD_NOW | RTLD_GLOBAL);
+    if (absolutePath) env->ReleaseStringUTFChars(libraryPath, absolutePath);
     if (!handle) {
         LOGE("dlopen libnode.so failed: %s", dlerror());
         return 2;

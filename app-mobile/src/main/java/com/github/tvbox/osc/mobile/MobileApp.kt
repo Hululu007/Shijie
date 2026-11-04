@@ -13,6 +13,8 @@ import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import com.github.tvbox.osc.mobile.node.NodeSpiderRegistry
 import com.github.tvbox.osc.mobile.node.NodeUiEvents
+import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
+import com.github.tvbox.osc.security.ExecutionGuard
 import com.github.tvbox.osc.server.ControlManager
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
@@ -25,8 +27,34 @@ import kotlinx.coroutines.launch
 
 class MobileApp : App() {
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mainHandler = Handler(Looper.getMainLooper())
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        try {
+            com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.install(this)
+        } catch (error: Exception) {
+            ReleaseIntegrity.rejectUi(error)
+        } catch (error: LinkageError) {
+            ReleaseIntegrity.rejectUi(error)
+        }
+    }
+
+    override fun getAssets(): android.content.res.AssetManager =
+        com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.assets() ?: super.getAssets()
+
+    override fun onCreate() {
+        if (ReleaseIntegrity.failure != null) return
+        if (!ReleaseIntegrity.initialize(this)) return
+        ExecutionGuard.install { ReleaseIntegrity.requireCapability(it) }
+        if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
+            // The installer shares appearance preferences with the optional UI.
+            Hawk.init(this).build()
+            return
+        }
+        super.onCreate()
+    }
+
+    private val appScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     override fun onClientCreate() {
         // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务
@@ -58,7 +86,7 @@ class MobileApp : App() {
         // （短剧自己指定 TextureView，不受影响）
         if (!Hawk.contains(HawkConfig.PLAY_RENDER)) Hawk.put(HawkConfig.PLAY_RENDER, 1)
         // Overlap Node preparation with the rest of Application initialization.
-        setupNodeSpiderBridge()
+        if (com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("node")) setupNodeSpiderBridge()
     }
 
     /**

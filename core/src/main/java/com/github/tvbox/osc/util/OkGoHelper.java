@@ -111,7 +111,9 @@ public class OkGoHelper {
         builder.dns(new CustomDns());
         ItvClient=builder.build();
 
-        ExoMediaSourceHelper.getInstance(App.getInstance()).setOkClient(ItvClient);
+        if (com.github.tvbox.osc.security.ExecutionGuard.available("media3")) {
+            ExoMediaSourceHelper.getInstance(App.getInstance()).setOkClient(ItvClient);
+        }
     }
 
     public static DnsOverHttps dnsOverHttps = null;

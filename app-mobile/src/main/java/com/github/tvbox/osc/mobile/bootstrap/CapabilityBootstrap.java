@@ -1,0 +1,268 @@
+package com.github.tvbox.osc.mobile.bootstrap;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.os.Build;
+import android.os.Process;
+import android.util.Base64;
+
+import com.github.tvbox.osc.mobile.BuildConfig;
+import com.github.tvbox.osc.mobile.security.NativeIdentity;
+import com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller;
+import com.github.tvbox.osc.mobile.plugins.manager.PluginCompatibility;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.*;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.util.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import javax.crypto.Cipher;
+import javax.crypto.CipherInputStream;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import dalvik.system.BaseDexClassLoader;
+import dalvik.system.DexClassLoader;
+
+/** Authenticates independently versioned plugins before initializing business code. */
+public final class CapabilityBootstrap {
+    private static AssetManager assets;
+    private static boolean installed;
+    private static File libraries;
+    private static final Set<String> installedCapabilities = new HashSet<>();
+    private static final Map<String, String> pluginFailures = new LinkedHashMap<>();
+
+    private CapabilityBootstrap() {}
+
+    public static AssetManager assets() { return assets; }
+    public static synchronized boolean hasCapability(String id) {
+        return BuildConfig.DEBUG || installedCapabilities.contains(id);
+    }
+    public static synchronized Set<String> installedCapabilities() {
+        return new HashSet<>(installedCapabilities);
+    }
+    public static synchronized Map<String, String> pluginFailures() { return new LinkedHashMap<>(pluginFailures); }
+    public static String libraryPath(String name) {
+        File file = libraries == null ? null : new File(libraries, System.mapLibraryName(name));
+        return file != null && file.isFile() ? file.getAbsolutePath() : null;
+    }
+
+    public static synchronized void install(Context context) throws Exception {
+        if (BuildConfig.DEBUG || installed) return;
+        if (!NativeIdentity.INSTANCE.verify(context)) throw new SecurityException("Invalid release issuer");
+        byte[] key = NativeIdentity.INSTANCE.payloadKey(context);
+        if (key == null || key.length != 32) throw new SecurityException("Capability key unavailable");
+        ArrayList<File> packages = new ArrayList<>();
+        File root;
+        File nativeDir;
+        try (ZipFile apk = new ZipFile(context.getApplicationInfo().sourceDir)) {
+            byte[] payload = read(apk, "assets/koreplay/protection.json");
+            JSONObject manifest = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+            byte[] encodedCertificate = Base64.decode(manifest.getString("signingCertificate"), Base64.DEFAULT);
+            if (!hex(sha(encodedCertificate)).equals(BuildConfig.RELEASE_CERTIFICATE_SHA256)) throw new SecurityException("Wrong capability issuer");
+            X509Certificate certificate = (X509Certificate) CertificateFactory.getInstance("X.509")
+                    .generateCertificate(new ByteArrayInputStream(encodedCertificate));
+            Signature verifier = Signature.getInstance(certificate.getPublicKey().getAlgorithm().equals("EC") ? "SHA256withECDSA" : "SHA256withRSA");
+            verifier.initVerify(certificate);
+            verifier.update(payload);
+            if (!verifier.verify(read(apk, "assets/koreplay/protection.sig"))) throw new SecurityException("Invalid capability signature");
+            if (manifest.getInt("schema") != 1 || !manifest.getString("applicationId").equals(context.getPackageName()) ||
+                    manifest.getLong("versionCode") != BuildConfig.VERSION_CODE) throw new SecurityException("Wrong capability version");
+            installedCapabilities.clear();
+            pluginFailures.clear();
+            installedCapabilities.add("host");
+            JSONObject system = manifest.getJSONObject("pluginSystem");
+            if (!hex(sha(key)).equals(system.getString("keyId"))) throw new SecurityException("Plugin key version unavailable");
+            root = new File(context.getNoBackupFilesDir(), "capabilities/plugin-v2");
+            nativeDir = new File(root, "lib");
+            if (!nativeDir.isDirectory() && !nativeDir.mkdirs()) throw new IOException("Cannot create capability storage");
+            JSONArray abis = manifest.getJSONArray("abis");
+            Set<String> provided = new HashSet<>();
+            for (int i = 0; i < abis.length(); i++) provided.add(abis.getString(i));
+            String abi = null;
+            for (String supported : Process.is64Bit() ? Build.SUPPORTED_64_BIT_ABIS : Build.SUPPORTED_32_BIT_ABIS) {
+                if (provided.contains(supported)) { abi = supported; break; }
+            }
+            if (abi == null) throw new SecurityException("Unsupported capability ABI");
+            Set<String> nativeNames = new HashSet<>();
+            Map<String, JSONObject> candidates = new LinkedHashMap<>();
+            Map<String, File> pluginFiles = new LinkedHashMap<>();
+            Iterator<String> supportedIds = system.getJSONObject("apis").keys();
+            while (supportedIds.hasNext()) {
+                String id = supportedIds.next();
+                if (!id.matches("[a-z][a-z0-9-]{0,39}")) throw new SecurityException("Invalid capability ID");
+                File installedPlugin = new File(context.getNoBackupFilesDir(), "plugins/" + id + "-" + abi + ".koreplugin");
+                if (installedPlugin.isFile()) {
+                    try {
+                        JSONObject external = PluginPackageInstaller.validate(context, installedPlugin);
+                        if (!id.equals(external.getString("pluginId")) || !abi.equals(external.getJSONArray("abis").getString(0))) {
+                            throw new SecurityException("Installed plugin identity mismatch");
+                        }
+                        candidates.put(id, external);
+                        pluginFiles.put(id, installedPlugin);
+                    } catch (Exception invalidPlugin) {
+                        android.util.Log.e("CapabilityBootstrap", "Rejected installed plugin " + id, invalidPlugin);
+                        pluginFailures.put(id, invalidPlugin.getMessage() == null ? "插件无法验证，请更新此插件。" : invalidPlugin.getMessage());
+                    }
+                }
+            }
+            Set<String> incompatible = new HashSet<>();
+            for (Map.Entry<String, JSONObject> consumer : candidates.entrySet()) {
+                for (Map.Entry<String, JSONObject> provider : candidates.entrySet()) {
+                    if (consumer.getKey().equals(provider.getKey())) continue;
+                    try { PluginCompatibility.checkPair(consumer.getValue(), provider.getValue()); }
+                    catch (Exception error) {
+                        incompatible.add(consumer.getKey());
+                        pluginFailures.put(consumer.getKey(), error.getMessage());
+                    }
+                }
+            }
+            for (String id : incompatible) candidates.remove(id);
+            for (Map.Entry<String, JSONObject> candidate : candidates.entrySet()) {
+                String id = candidate.getKey();
+                JSONObject plugin = candidate.getValue().getJSONObject("payload");
+                byte[] encrypted;
+                try (ZipFile externalZip = new ZipFile(pluginFiles.get(id))) { encrypted = read(externalZip, "payload.kpg"); }
+                if (encrypted.length != plugin.getLong("size") || !hex(sha(encrypted)).equals(plugin.getString("sha256"))) throw new SecurityException("Modified capability pack");
+                String plainHash = plugin.getString("plainSha256");
+                if (!plainHash.matches("[0-9a-f]{64}")) throw new SecurityException("Invalid plugin digest");
+                File pack = new File(root, id + "-" + abi + "-" + plainHash + ".apk");
+                if (!pack.isFile() || !hash(pack).equals(plainHash)) {
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, Base64.decode(plugin.getString("iv"), Base64.DEFAULT)));
+                    cipher.updateAAD((context.getPackageName() + "|plugin-v2|" + id + "|" + abi + "|" + system.getString("keyId")).getBytes(StandardCharsets.UTF_8));
+                    try (InputStream clear = new CipherInputStream(new ByteArrayInputStream(encrypted), cipher)) { atomicWrite(pack, clear); }
+                    if (!hash(pack).equals(plainHash)) throw new SecurityException("Invalid decrypted capability");
+                }
+                packages.add(pack);
+                try (ZipFile bundle = new ZipFile(pack)) {
+                    Enumeration<? extends ZipEntry> entries = bundle.entries();
+                    while (entries.hasMoreElements()) {
+                        ZipEntry entry = entries.nextElement();
+                        String prefix = "lib/" + abi + "/";
+                        if (!entry.getName().startsWith(prefix) || entry.isDirectory()) continue;
+                        String name = entry.getName().substring(prefix.length());
+                        if (!name.matches("lib[A-Za-z0-9_+.-]+\\.so") || !nativeNames.add(name)) throw new SecurityException("Invalid native dependency");
+                        File target = new File(nativeDir, name);
+                        String expected;
+                        try (InputStream stream = bundle.getInputStream(entry)) { expected = digest(stream); }
+                        if (!target.isFile() || !hash(target).equals(expected)) {
+                            try (InputStream stream = bundle.getInputStream(entry)) { atomicWrite(target, stream); }
+                        }
+                    }
+                }
+                installedCapabilities.add(id);
+            }
+            // A removed plugin must not leave loadable native libraries behind.
+            File[] cachedLibraries = nativeDir.listFiles();
+            if (cachedLibraries != null) for (File file : cachedLibraries) {
+                if (!nativeNames.contains(file.getName()) && !file.delete()) throw new IOException("Cannot remove stale native library");
+            }
+        } finally { Arrays.fill(key, (byte) 0); }
+        ClassLoader host = context.getClassLoader();
+        if (!packages.isEmpty()) {
+            StringBuilder paths = new StringBuilder();
+            for (File pack : packages) {
+                if (paths.length() > 0) paths.append(File.pathSeparator);
+                paths.append(pack.getAbsolutePath());
+            }
+            DexClassLoader plugins = new DexClassLoader(paths.toString(), context.getCodeCacheDir().getAbsolutePath(), nativeDir.getAbsolutePath(), host);
+            // ART keeps one defining class loader, preserving existing JNI/Compose/CatVod type identity.
+            Field pathList = BaseDexClassLoader.class.getDeclaredField("pathList");
+            pathList.setAccessible(true);
+            Object hostPaths = pathList.get(host);
+            Object pluginPaths = pathList.get(plugins);
+            append(hostPaths, pluginPaths, "dexElements");
+            append(hostPaths, pluginPaths, "nativeLibraryPathElements");
+        }
+        libraries = nativeDir;
+        // Preload shared FFmpeg dependencies by absolute path. Their callers can remain lazy.
+        // The app's linker namespace already exists because the identity guard was loaded first.
+        for (String name : new String[]{"crypto_python", "ssl_python", "sqlite3_python",
+                "crypto_chaquopy", "ssl_chaquopy", "sqlite3_chaquopy",
+                "avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter", "avdevice"}) {
+            String path = libraryPath(name);
+            if (path != null) System.load(path);
+        }
+        AssetManager merged = AssetManager.class.getDeclaredConstructor().newInstance();
+        java.lang.reflect.Method addPath = AssetManager.class.getMethod("addAssetPath", String.class);
+        if ((Integer) addPath.invoke(merged, context.getApplicationInfo().sourceDir) == 0) throw new IOException("Cannot mount host assets");
+        for (File pack : packages) if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
+        assets = merged;
+        installed = true;
+    }
+
+    private static void append(Object target, Object source, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        Object left = field.get(target), right = field.get(source);
+        int first = Array.getLength(left), second = Array.getLength(right);
+        Object joined = Array.newInstance(left.getClass().getComponentType(), first + second);
+        System.arraycopy(left, 0, joined, 0, first);
+        System.arraycopy(right, 0, joined, first, second);
+        field.set(target, joined);
+    }
+
+    private static boolean sameFiles(JSONArray left, JSONArray right) throws Exception {
+        if (left.length() != right.length()) return false;
+        Map<String, String> inventory = new HashMap<>();
+        for (int index = 0; index < left.length(); index++) {
+            JSONObject file = left.getJSONObject(index);
+            String key = file.getString("path");
+            if (inventory.put(key, file.getLong("size") + ":" + file.getString("sha256")) != null) return false;
+        }
+        for (int index = 0; index < right.length(); index++) {
+            JSONObject file = right.getJSONObject(index);
+            String key = file.getString("path");
+            if (!Objects.equals(inventory.get(key), file.getLong("size") + ":" + file.getString("sha256"))) return false;
+        }
+        return true;
+    }
+
+    private static void atomicWrite(File target, InputStream stream) throws IOException {
+        File temporary = File.createTempFile("install-", ".tmp", target.getParentFile());
+        try {
+            try (FileOutputStream output = new FileOutputStream(temporary)) {
+                byte[] buffer = new byte[65536];
+                int count;
+                while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.getFD().sync();
+            }
+            if (!temporary.setReadOnly()) throw new IOException("Cannot seal capability file");
+            if (!temporary.renameTo(target)) throw new IOException("Cannot commit capability file");
+        } finally { if (temporary.exists()) temporary.delete(); }
+    }
+
+    private static byte[] read(ZipFile zip, String path) throws IOException {
+        ZipEntry entry = zip.getEntry(path);
+        if (entry == null || entry.getSize() < 0 || entry.getSize() > 256L * 1024 * 1024) throw new IOException("Missing or oversized capability payload");
+        try (InputStream stream = zip.getInputStream(entry); ByteArrayOutputStream result = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[65536]; int count;
+            while ((count = stream.read(buffer)) != -1) result.write(buffer, 0, count);
+            return result.toByteArray();
+        }
+    }
+    private static byte[] sha(byte[] data) throws Exception { return MessageDigest.getInstance("SHA-256").digest(data); }
+    private static String hash(File file) throws Exception { try (InputStream stream = new FileInputStream(file)) { return digest(stream); } }
+    private static String digest(InputStream stream) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] buffer = new byte[65536]; int count;
+        while ((count = stream.read(buffer)) != -1) digest.update(buffer, 0, count);
+        return hex(digest.digest());
+    }
+    private static String hex(byte[] data) {
+        StringBuilder result = new StringBuilder(data.length * 2);
+        for (byte value : data) result.append(String.format(Locale.ROOT, "%02x", value & 255));
+        return result.toString();
+    }
+}

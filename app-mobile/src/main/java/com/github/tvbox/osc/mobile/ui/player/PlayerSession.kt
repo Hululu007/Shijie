@@ -69,6 +69,11 @@ enum class RepeatMode(val label: String) {
  */
 class PlayerSession(context: Context) {
 
+    private val media3Available get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")
+    private val ijkAvailable get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ijk")
+    private fun xyz.doikki.videoplayer.player.AbstractPlayer?.installedExo(): ExoPlayer? =
+        if (media3Available) this as? ExoPlayer else null
+
     private val appContext = context.applicationContext
 
     /** 视频 + 弹幕 + 字幕，交给 Compose 的 AndroidView 承载 */
@@ -369,6 +374,12 @@ class PlayerSession(context: Context) {
 
     /** 起播：同一个 videoView 反复换地址，不新建实例 */
     fun play(request: PlayRequest) {
+        val capability = if (engine == 1) "ijk" else "media3"
+        if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability(capability)) {
+            message = "尚未安装 ${if (engine == 1) "IJK" else "Exo"} 插件，请到设置的插件管理中自行安装。"
+            Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+            return
+        }
         clearSubtitleOutput()
         discChapters = emptyList()
         discEditions = emptyList()
@@ -662,9 +673,9 @@ class PlayerSession(context: Context) {
 
     fun tracks(kind: TrackKind): List<TrackInfoBean> {
         val player = videoView.mediaPlayer ?: return emptyList()
-        val info = when (player) {
-            is IjkMediaPlayer -> player.trackInfo
-            is ExoPlayer -> player.trackInfo
+        val info = when {
+            ijkAvailable && player is IjkMediaPlayer -> player.trackInfo
+            media3Available && player is ExoPlayer -> player.trackInfo
             else -> null
         } ?: return emptyList()
         return when (kind) {
@@ -680,9 +691,9 @@ class PlayerSession(context: Context) {
         val at = videoView.currentPosition
         val key = MD5.string2MD5(request?.url.orEmpty())
         player.pause()
-        when (player) {
-            is IjkMediaPlayer -> player.setTrack(bean.trackId, key)
-            is ExoPlayer -> player.setTrack(bean, key)
+        when {
+            ijkAvailable && player is IjkMediaPlayer -> player.setTrack(bean.trackId, key)
+            media3Available && player is ExoPlayer -> player.setTrack(bean, key)
         }
         if (kind == TrackKind.Subtitle) showSubtitle(true)
         main.postDelayed({
@@ -767,7 +778,7 @@ class PlayerSession(context: Context) {
     fun shiftSubtitle(deltaMs: Long) {
         subtitleDelay = (subtitleDelay + deltaMs).coerceIn(-10_000L, 10_000L)
         subtitleView.setSubtitleDelay(subtitleDelay.toInt())
-        (videoView.mediaPlayer as? ExoPlayer)?.setInternalSubtitleDelay(subtitleDelay.toInt())
+        videoView.mediaPlayer.installedExo()?.setInternalSubtitleDelay(subtitleDelay.toInt())
     }
 
     fun cycleDanmakuLines() {
@@ -1145,7 +1156,7 @@ class PlayerSession(context: Context) {
         boundSubtitlePlayer = player
         subtitleView.bindToMediaPlayer(player)
         val external = request?.subtitle.orEmpty()
-        val externalPgs = player is ExoPlayer && isPgsSubtitle(external)
+        val externalPgs = media3Available && player is ExoPlayer && isPgsSubtitle(external)
         if (external.isNotBlank() && !externalPgs) {
             exoSubtitleView.visibility = View.GONE
             subtitleView.setSubtitlePath(external)
@@ -1153,7 +1164,7 @@ class PlayerSession(context: Context) {
             subtitleView.visibility = View.VISIBLE
             return
         }
-        if (player is IjkMediaPlayer) {
+        if (ijkAvailable && player is IjkMediaPlayer) {
             player.setOnTimedTextListener { _, text ->
                 val body = text?.text ?: return@setOnTimedTextListener
                 subtitleView.post {
@@ -1163,7 +1174,7 @@ class PlayerSession(context: Context) {
                 }
             }
         }
-        if (player is ExoPlayer) {
+        if (media3Available && player is ExoPlayer) {
             val generation = subtitleGeneration
             player.setOnCuesListener { cues ->
                 exoSubtitleView.post {
@@ -1182,7 +1193,7 @@ class PlayerSession(context: Context) {
         android.net.Uri.parse(uri).path?.endsWith(".sup", ignoreCase = true) == true
 
     private fun updateSubtitleVisibility() {
-        val useExo = videoView.mediaPlayer is ExoPlayer &&
+        val useExo = media3Available && videoView.mediaPlayer is ExoPlayer &&
             (request?.subtitle.isNullOrBlank() || isPgsSubtitle(request?.subtitle.orEmpty()))
         exoSubtitleView.visibility = if (subtitleOn && useExo) View.VISIBLE else View.GONE
         subtitleView.visibility = if (subtitleOn && !useExo) View.VISIBLE else View.GONE
@@ -1200,13 +1211,13 @@ class PlayerSession(context: Context) {
     fun updateVideoDecode(mode: Int) {
         PlaybackPrefs.videoDecode = mode
         videoDecode = PlaybackPrefs.videoDecode
-        (videoView.mediaPlayer as? ExoPlayer)?.setDecodeModes(audioDecode, videoDecode)
+        videoView.mediaPlayer.installedExo()?.setDecodeModes(audioDecode, videoDecode)
     }
 
     fun updateAudioDecode(mode: Int) {
         PlaybackPrefs.audioDecode = mode
         audioDecode = PlaybackPrefs.audioDecode
-        (videoView.mediaPlayer as? ExoPlayer)?.setDecodeModes(audioDecode, videoDecode)
+        videoView.mediaPlayer.installedExo()?.setDecodeModes(audioDecode, videoDecode)
     }
 
     fun updateDolbyVisionOutput(mode: Int) {
@@ -1219,12 +1230,12 @@ class PlayerSession(context: Context) {
     }
 
     fun selectDiscChapter(chapter: MediaChapter) {
-        (videoView.mediaPlayer as? ExoPlayer)?.selectDiscChapter(chapter)
+        videoView.mediaPlayer.installedExo()?.selectDiscChapter(chapter)
     }
 
     fun selectDiscEdition(edition: MediaEdition) {
         exoSubtitleView.clear()
-        (videoView.mediaPlayer as? ExoPlayer)?.selectDiscEdition(edition)
+        videoView.mediaPlayer.installedExo()?.selectDiscEdition(edition)
     }
 
     private fun syncVideoSize() {
@@ -1458,7 +1469,7 @@ class PlayerSession(context: Context) {
             "倍速" to formatSpeedLabel(speed),
             "缓冲" to "$buffered%",
             "地址" to (request?.url.orEmpty()),
-        ) + (player as? ExoPlayer)?.playbackDiagnostics.orEmpty().map { it.key to it.value }
+        ) + player.installedExo()?.playbackDiagnostics.orEmpty().map { it.key to it.value }
     }
 
     /** 完整诊断报告：设备 + 设置 + 轨道 + 诊断快照 + 事件流水，用户复制/分享给开发者 */
@@ -1478,14 +1489,14 @@ class PlayerSession(context: Context) {
             } catch (e: Exception) { "未知" })
             .append('\n')
         builder.append("【播放内核】").append(if (engine == 1) "IJK" else "EXO")
-        when (player) {
-            is ExoPlayer -> builder
+        when {
+            media3Available && player is ExoPlayer -> builder
                 .append("，音频解码 ").append(player.describeAudioDecodeMode())
                 .append("，视频解码 ")
                 .append(Hawk.get(ExoPlayer.VIDEO_DECODE_KEY, 0).let {
                     if (it == xyz.doikki.videoplayer.exo.MobileDecodeTrackSelector.SOFTWARE) "软解" else "自动"
                 })
-            is IjkMediaPlayer -> builder.append("（IJK）")
+            ijkAvailable && player is IjkMediaPlayer -> builder.append("（IJK）")
         }
         builder.append('\n')
         builder.append("【影片】").append(title).append('\n')
@@ -1506,9 +1517,9 @@ class PlayerSession(context: Context) {
             }
             builder.append('\n')
         }
-        val diag = when (player) {
-            is ExoPlayer -> player.playbackDiagnostics
-            is IjkMediaPlayer -> mapOf("音轨信息" to player.describeAudioTracks(), "播放内核" to player.describePlayerMeta())            else -> emptyMap()
+        val diag = when {
+            media3Available && player is ExoPlayer -> player.playbackDiagnostics
+            ijkAvailable && player is IjkMediaPlayer -> mapOf("音轨信息" to player.describeAudioTracks(), "播放内核" to player.describePlayerMeta())            else -> emptyMap()
         }
         for ((key, value) in diag) builder.append('【').append(key).append('】').append(value).append('\n')
         val events = PlaybackEventLog.dump("")
@@ -1517,7 +1528,7 @@ class PlayerSession(context: Context) {
     }
 
     private fun syncProgress() {
-        val exo = videoView.mediaPlayer as? ExoPlayer
+        val exo = videoView.mediaPlayer.installedExo()
         discChapters = exo?.discChapters.orEmpty()
         discEditions = exo?.discEditions.orEmpty()
         syncVideoSize()

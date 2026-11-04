@@ -1,0 +1,608 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.*
+import org.gradle.work.DisableCachingByDefault
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.Signature
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import java.util.zip.GZIPOutputStream
+import org.jf.dexlib2.iface.instruction.ReferenceInstruction
+import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
+import org.jf.dexlib2.iface.reference.TypeReference
+import org.jf.dexlib2.iface.reference.MethodReference
+import org.jf.dexlib2.iface.reference.FieldReference
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import org.jf.dexlib2.Opcodes
+import org.jf.dexlib2.dexbacked.DexBackedDexFile
+import org.jf.dexlib2.writer.pool.DexPool
+import org.jf.dexlib2.writer.io.MemoryDataStore
+import org.jf.dexlib2.rewriter.DexRewriter
+import org.jf.dexlib2.rewriter.RewriterModule
+import org.jf.dexlib2.rewriter.Rewriters
+import org.jf.dexlib2.rewriter.Rewriter
+import org.jf.dexlib2.Opcode
+import org.jf.dexlib2.immutable.ImmutableClassDef
+import org.jf.dexlib2.immutable.ImmutableMethod
+import org.jf.dexlib2.immutable.ImmutableMethodImplementation
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction21c
+import org.jf.dexlib2.immutable.instruction.ImmutableInstruction10x
+import org.jf.dexlib2.immutable.reference.ImmutableTypeReference
+
+// Signing secrets are read only inside this process and are never written to generated sources.
+def mobileSigningProperties = new Properties()
+def mobileSigningFile = rootProject.file('keystore.properties')
+if (mobileSigningFile.exists()) mobileSigningFile.withInputStream { mobileSigningProperties.load(it) }
+def mobileReleaseCertificate = ''
+// Stable across clean builds and CI machines with the same signing key.
+// This secret is never printed or written to release metadata.
+def mobilePayloadSeed = ''
+def mobilePluginVersionsFile = rootProject.file(providers.gradleProperty('mobileReleaseVersionFile').getOrElse('tools/plugin-api/versions.json'))
+if (mobileSigningFile.exists()) {
+    def storePath = mobileSigningProperties.getProperty('storeFile')
+    if (!storePath || !rootProject.file(storePath).isFile()) throw new GradleException('Mobile release signing keystore is missing')
+    def store = KeyStore.getInstance(KeyStore.getDefaultType())
+    rootProject.file(storePath).withInputStream { store.load(it, mobileSigningProperties.getProperty('storePassword', '').toCharArray()) }
+    def certificate = store.getCertificate(mobileSigningProperties.getProperty('keyAlias'))
+    if (certificate == null) throw new GradleException('Mobile release signing certificate is missing')
+    mobileReleaseCertificate = MessageDigest.getInstance('SHA-256').digest(certificate.encoded).encodeHex().toString()
+    def privateKey = store.getKey(mobileSigningProperties.getProperty('keyAlias'), mobileSigningProperties.getProperty('keyPassword', '').toCharArray())
+    def material = new ByteArrayOutputStream()
+    material.write(privateKey.encoded)
+    material.write('koreplay-independent-plugin-key-v1'.getBytes('UTF-8'))
+    mobilePayloadSeed = MessageDigest.getInstance('SHA-256').digest(material.toByteArray()).encodeHex().toString()
+}
+
+android.defaultConfig {
+    buildConfigField 'String', 'RELEASE_CERTIFICATE_SHA256', '"' + mobileReleaseCertificate + '"'
+    externalNativeBuild.cmake.arguments += ['-DMOBILE_RELEASE_CERTIFICATE_SHA256=' + mobileReleaseCertificate]
+    externalNativeBuild.cmake.arguments += ['-DMOBILE_PAYLOAD_SEED=' + mobilePayloadSeed]
+}
+
+@DisableCachingByDefault(because = 'Creates an authenticated release using private signing material')
+abstract class SealMobileApk extends DefaultTask {
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getInputApks()
+    @OutputDirectory abstract DirectoryProperty getOutputApks()
+    @Input abstract Property<String> getApplicationId()
+    @Input abstract Property<String> getVariantName()
+    @Input abstract Property<String> getExpectedCertificate()
+    @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getApkSignerJar()
+    @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getMappingFile()
+    @Input abstract Property<String> getPayloadSeed()
+    @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getPluginVersionsFile()
+    @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getResourceSymbolsFile()
+    @Internal abstract Property<Object> getTransformationRequest()
+
+    static boolean signatureEntry(String path) {
+        path == 'META-INF/MANIFEST.MF' || (path.startsWith('META-INF/') && path ==~ /(?i).*\.(SF|RSA|DSA|EC)/)
+    }
+
+    static String capability(String path) {
+        if (path ==~ /lib\/[^\/]+\/libandroidx\.graphics\.path\.so/) return 'ui'
+        if (path.startsWith('assets/dexopt/') || path.startsWith('assets/licenses/')) return 'host'
+        if (path.startsWith('assets/chaquopy/') || path ==~ /lib\/[^\/]+\/.*(python|chaquopy).*\.so/) return 'python'
+        if (path.startsWith('assets/nodejs/') || path ==~ /lib\/[^\/]+\/libnode(\.so|_bridge\.so)/) return 'node'
+        if (path.startsWith('assets/js/')) return 'quickjs'
+        if (path ==~ /lib\/[^\/]+\/.*quickjs.*\.so/) return 'quickjs'
+        if (path ==~ /lib\/[^\/]+\/(libav[^\/]*|libsw[^\/]*|libffmpegJNI|librtmp-jni)\.so/) return 'media3'
+        if (path ==~ /lib\/[^\/]+\/(libijk[^\/]*|libplayer)\.so/) return 'ijk'
+        if (path.startsWith('assets/')) return 'ui'
+        return 'host'
+    }
+
+    static String classCapability(String type, Map<String, String> originals) {
+        def name = type.substring(1, type.length() - 1).replace('/', '.')
+        name = originals.get(name, name)
+        // Stable binary names let synthetics follow their owning component.
+        // Moving UI lambdas into the host would couple UI edits to host releases.
+        // Installation must work before the optional business UI is installed.
+        if (name.startsWith('com.github.tvbox.osc.mobile.plugins.manager.') ||
+            name.startsWith('com.github.tvbox.osc.mobile.ui.theme.')) return 'host'
+        if (name.startsWith('com.github.tvbox.osc.mobile.security.') || name.startsWith('com.github.tvbox.osc.mobile.bootstrap.') ||
+            name.startsWith('com.github.tvbox.osc.mobile.MainActivity') || name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
+            name.startsWith('com.github.tvbox.osc.mobile.plugins.MobileUiPlugin') ||
+            name.startsWith('com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller') || name.startsWith('com.github.tvbox.osc.mobile.BuildConfig')) return 'host'
+        if (name.startsWith('com.github.tvbox.osc.mobile.node.NodeJsSpiderService') ||
+            name.startsWith('com.github.tvbox.osc.mobile.node.NodePlugin') ||
+            name.startsWith('com.github.tvbox.osc.mobile.node.NodeServiceState') ||
+            name.startsWith('com.github.tvbox.osc.mobile.node.NodePhase')) return 'host'
+        if (name.startsWith('com.github.tvbox.osc.mobile.node.NodeJsApi') ||
+            name.startsWith('com.github.tvbox.osc.mobile.node.NodeUiEvents') ||
+            name.startsWith('com.github.tvbox.osc.mobile.node.NodeSpiderRegistry') ||
+            name.startsWith('com.github.tvbox.osc.mobile.node.NodeConfigNavigation')) return 'ui'
+        if (name.startsWith('com.github.tvbox.osc.mobile.node.')) return 'node'
+        if (name.startsWith('com.github.tvbox.osc.mobile.data.') || name.startsWith('com.github.tvbox.osc.mobile.model.')) return 'ui'
+        if (name.startsWith('com.github.tvbox.osc.mobile.')) return 'ui'
+        if (name.startsWith('com.chaquo.') || name.startsWith('com.undcover.freedom.pyramid.') || name == 'com.github.catvod.crawler.pyLoader') return 'python'
+        if (name.startsWith('com.whl.quickjs.') || name.startsWith('com.github.catvod.crawler.js.') || name.startsWith('com.github.catvod.crawler.JsLoader')) return 'quickjs'
+        if (name.startsWith('com.github.catvod.crawler.JarLoader') || name.startsWith('com.github.catvod.crawler.ProtectedInitJar')) return 'java'
+        // Shared player contracts and cue models are used by UI with either engine.
+        if (name.startsWith('androidx.media3.common.')) return 'host'
+        if (name.startsWith('androidx.media3.ui.')) return 'ui'
+        if (name.startsWith('androidx.media3.') || name.startsWith('xyz.doikki.videoplayer.exo.') ||
+            name.startsWith('com.github.tvbox.osc.player.Exo')) return 'media3'
+        if (name.startsWith('tv.danmaku.ijk.') || name.startsWith('xyz.doikki.videoplayer.ijk.') || name.startsWith('com.github.tvbox.osc.player.Ijk')) return 'ijk'
+        return 'host'
+    }
+
+    static byte[] dexBytes(List classes) {
+        def pool = new DexPool(Opcodes.forApi(26))
+        classes.each { pool.internClass(it) }
+        def store = new MemoryDataStore()
+        pool.writeTo(store)
+        return store.data
+    }
+
+    static String packSymbols(Collection<String> symbols) {
+        def bytes = new ByteArrayOutputStream()
+        new GZIPOutputStream(bytes).withCloseable { it.write(symbols.sort().join('\n').getBytes('UTF-8')) }
+        return bytes.toByteArray().encodeBase64().toString()
+    }
+
+    // D8 can share a synthetic lambda across unrelated components, including
+    // ProfileInstaller and the optional player. Each component carries the
+    // synthetic closure it actually uses. Content-addressed names let an old
+    // plugin keep its implementation when the host is rebuilt independently.
+    static Map isolateSynthetics(Map types, Map scopes) {
+        def synthetic = types.findAll { name, type -> name.contains('$$ExternalSynthetic') || name.contains('$$InternalSynthetic') }
+        if (synthetic.isEmpty()) return [types: types, scopes: scopes, copies: [:]]
+        def fingerprint = MessageDigest.getInstance('SHA-256').digest(dexBytes(synthetic.sort().values().toList())).encodeHex().toString()
+        def renamed = synthetic.collectEntries { name, type -> [(name): name.substring(0, name.length() - 1) + '$kp$' + fingerprint + ';'] }
+        def module = new RewriterModule() {
+            @Override Rewriter<String> getTypeRewriter(Rewriters rewriters) {
+                return { String type ->
+                    int dimensions = 0
+                    while (type.charAt(dimensions) == '[') dimensions++
+                    def element = type.substring(dimensions)
+                    return type.substring(0, dimensions) + (renamed.containsKey(element) ? renamed[element] : element)
+                } as Rewriter<String>
+            }
+        }
+        def rewriter = new DexRewriter(module)
+        def rewritten = [:], rewrittenScopes = [:], copies = [:]
+        types.each { name, type ->
+            def rewrittenType = ImmutableClassDef.of(rewriter.classDefRewriter.rewrite(type))
+            rewritten[rewrittenType.type] = rewrittenType
+            rewrittenScopes[rewrittenType.type] = synthetic.containsKey(name) ? 'shared' : scopes[name]
+        }
+        def shared = renamed.values().toSet()
+        def references = { List classes ->
+            def result = new HashSet<String>()
+            classes.collate(1000).each { chunk ->
+                def dex = new DexBackedDexFile(Opcodes.forApi(26), dexBytes(chunk))
+                result.addAll(dex.typeReferences.collect { it.type.replaceFirst(/^\[+/, '') }.findAll { shared.contains(it) })
+            }
+            return result
+        }
+        def graph = shared.collectEntries { name -> [(name): references([rewritten[name]])] }
+        rewritten.findAll { name, type -> rewrittenScopes[name] != 'shared' }.values().groupBy { rewrittenScopes[it.type] }.each { scope, classes ->
+            def needed = references(classes)
+            def pending = new ArrayDeque(needed)
+            while (!pending.isEmpty()) {
+                graph[pending.removeFirst()].each { dependency ->
+                    if (needed.add(dependency)) pending.addLast(dependency)
+                }
+            }
+            copies[scope] = needed
+        }
+        return [types: rewritten, scopes: rewrittenScopes, copies: copies]
+    }
+
+    // Record actual binary imports/exports. New methods are compatible; missing
+    // required methods are rejected before class loading can crash the process.
+    static Map binaryContracts(Map types, Map scopes, Map resources, Map syntheticCopies = [:]) {
+        def exports = [:].withDefault { new TreeSet<String>() }
+        def imports = [:].withDefault { [:].withDefault { new TreeSet<String>() } }
+        def resourceImports = [:].withDefault { new TreeSet<String>() }
+        def classes = [:], methods = [:], fields = [:]
+        types.each { name, type ->
+            def scope = scopes[name]
+            def symbol = 'C|' + name + '|' + (type.accessFlags & 0x761f) + '|' + type.superclass + '|' + type.interfaces.toList().sort().join(',')
+            classes[name] = symbol
+            exports[scope].add(symbol)
+            type.methods.each { method ->
+                def key = method.toString()
+                def value = 'M|' + key + '|' + (method.accessFlags & 0x041f)
+                methods[key] = value
+                exports[scope].add(value)
+            }
+            type.fields.each { field ->
+                def key = field.toString()
+                def value = 'F|' + key + '|' + (field.accessFlags & 0x001f)
+                fields[key] = value
+                exports[scope].add(value)
+            }
+        }
+        def needType = { String consumer, String name ->
+            while (name.startsWith('[')) name = name.substring(1)
+            if (scopes[name] == 'shared') {
+                if (!syntheticCopies[consumer]?.contains(name)) throw new GradleException('Missing local synthetic in ' + consumer + ': ' + name)
+            } else if (classes[name] != null && scopes[name] != consumer) imports[consumer][scopes[name]].add(classes[name])
+        }
+        def resolve
+        resolve = { String owner, String suffix, Map table, Set visited ->
+            if (!visited.add(owner)) return null
+            def key = owner + suffix
+            if (table[key] != null) return [scope: scopes[owner], symbol: table[key]]
+            def type = types[owner]
+            if (type == null) return null
+            for (String parent : ([type.superclass] + type.interfaces).findAll { it != null }) {
+                def found = resolve(parent, suffix, table, visited)
+                if (found != null) return found
+            }
+            return null
+        }
+        def consumers = scopes.values().findAll { it != 'shared' }.toSet()
+        consumers.each { scope ->
+          def localTypes = types.findAll { name, type -> scopes[name] == scope || syntheticCopies[scope]?.contains(name) }
+          localTypes.each { name, type ->
+            ([type.superclass] + type.interfaces).findAll { it != null }.each { needType(scope, it) }
+            type.fields.each { needType(scope, it.type) }
+            type.methods.each { method ->
+                needType(scope, method.returnType)
+                method.parameterTypes.each { needType(scope, it.toString()) }
+                method.implementation?.tryBlocks?.each { block -> block.exceptionHandlers.each { handler ->
+                    if (handler.exceptionType != null) needType(scope, handler.exceptionType)
+                } }
+                method.implementation?.instructions?.each { instruction ->
+                    if (instruction instanceof NarrowLiteralInstruction && resources.containsKey(instruction.narrowLiteral)) {
+                        resourceImports[scope].addAll(resources[instruction.narrowLiteral])
+                    }
+                    if (!(instruction instanceof ReferenceInstruction)) return
+                    def reference = instruction.reference
+                    if (reference instanceof TypeReference) needType(scope, reference.type)
+                    if (reference instanceof MethodReference || reference instanceof FieldReference) {
+                        needType(scope, reference.definingClass)
+                        def suffix = reference.toString().substring(reference.definingClass.length())
+                        def found = resolve(reference.definingClass, suffix, reference instanceof MethodReference ? methods : fields, new HashSet())
+                        if (found != null && found.scope != scope && found.scope != 'shared') imports[scope][found.scope].add(found.symbol)
+                    }
+                }
+            }
+          }
+        }
+        return [resources: resourceImports.collectEntries { scope, symbols -> [(scope): packSymbols(symbols)] },
+            exports: exports.collectEntries { scope, symbols -> [(scope): packSymbols(symbols)] },
+            imports: imports.collectEntries { scope, dependencies -> [(scope): dependencies.collectEntries { provider, symbols -> [(provider): packSymbols(symbols)] }] }]
+    }
+
+    @TaskAction void seal() {
+        def properties = new Properties()
+        def signingFile = project.rootProject.file('keystore.properties')
+        if (!signingFile.isFile()) throw new GradleException('Protected mobile releases require keystore.properties; debug signing is not allowed')
+        signingFile.withInputStream { properties.load(it) }
+        def store = KeyStore.getInstance(KeyStore.getDefaultType())
+        project.rootProject.file(properties.getProperty('storeFile')).withInputStream {
+            store.load(it, properties.getProperty('storePassword').toCharArray())
+        }
+        def alias = properties.getProperty('keyAlias')
+        def key = store.getKey(alias, properties.getProperty('keyPassword').toCharArray())
+        def certificate = store.getCertificate(alias)
+        def digest = MessageDigest.getInstance('SHA-256').digest(certificate.encoded).encodeHex().toString()
+        if (digest != expectedCertificate.get()) throw new GradleException('Release certificate changed during build')
+        def algorithm = key.algorithm == 'EC' ? 'SHA256withECDSA' : 'SHA256withRSA'
+        def versions = new JsonSlurper().parse(pluginVersionsFile.get().asFile)
+        def resourceSymbols = new TreeSet<String>()
+        def resourceIds = [:].withDefault { new TreeSet<String>() }
+        resourceSymbolsFile.get().asFile.eachLine { line ->
+            def match = (line =~ /^int (\S+) (\S+) (0x[0-9a-fA-F]+)$/)
+            if (match.matches()) {
+                def symbol = match[0][1] + '/' + match[0][2] + '=' + match[0][3]
+                resourceSymbols.add(symbol)
+                resourceIds[Long.decode(match[0][3]).intValue()].add(symbol)
+            }
+        }
+        if (!(key.algorithm in ['RSA', 'EC'])) throw new GradleException('Unsupported mobile release signing key type')
+        def output = outputApks.get().asFile
+        project.delete(output)
+        output.mkdirs()
+        def pluginOutput = new File(project.buildDir, 'outputs/mobile-plugins/' + variantName.get())
+        project.delete(pluginOutput)
+        pluginOutput.mkdirs()
+        def input = inputApks.get().asFile
+        def metadata = new JsonSlurper().parse(new File(input, 'output-metadata.json'))
+        def originals = [:]
+        mappingFile.get().asFile.eachLine { line ->
+            def match = (line =~ /^([^\s].*) -> ([^\s]+):$/)
+            if (match.matches()) originals[match[0][2]] = match[0][1]
+        }
+        metadata.elements.each { element ->
+            def source = new File(input, element.outputFile)
+            def unsigned = new File(temporaryDir, element.outputFile + '.unsigned')
+            unsigned.parentFile.mkdirs()
+            def files = []
+            def abis = new TreeSet<String>()
+            new ZipFile(source).withCloseable { zip ->
+                def replacements = [:]
+                def removed = new HashSet<String>()
+                def bundleEntries = [:].withDefault { [:] }
+                def bundleDexCounts = [:].withDefault { 0 }
+                def hasPythonRuntime = zip.getEntry('assets/chaquopy/build.json') != null
+                def types = [:], scopes = [:], dexTypes = [:]
+                zip.entries().each { entry ->
+                    if (entry.name ==~ /classes\d*\.dex/) {
+                        def dex = new DexBackedDexFile(Opcodes.forApi(26), zip.getInputStream(entry).withCloseable { it.readAllBytes() })
+                        dexTypes[entry.name] = dex.classes.collect { it.type }
+                        dex.classes.each { type ->
+                            types[type.type] = type
+                            def scope = classCapability(type.type, originals)
+                            scopes[type.type] = scope == 'python' && !hasPythonRuntime ? 'host' : scope
+                        }
+                    }
+                }
+                def isolated = isolateSynthetics(types, scopes)
+                types = isolated.types
+                scopes = isolated.scopes
+                def contracts = binaryContracts(types, scopes, resourceIds, isolated.copies)
+                // Map original types to rewritten definitions by the preserved
+                // insertion order; references and definitions were rewritten together.
+                def rewrittenByOriginal = [:]
+                def rewrittenDefinitions = types.values().toList()
+                dexTypes.values().flatten().eachWithIndex { name, index -> rewrittenByOriginal[name] = rewrittenDefinitions[index] }
+                zip.entries().each { entry ->
+                    if (entry.name ==~ /classes\d*\.dex/) {
+                        def groups = dexTypes[entry.name].collect { rewrittenByOriginal[it] }.findAll { scopes[it.type] != 'shared' }.groupBy { scopes[it.type] }
+                        // Keep host-required synthetic classes inside their original
+                        // dex slot, so the host's dex inventory remains contiguous.
+                        def sharedHere = dexTypes[entry.name].collect { rewrittenByOriginal[it] }.findAll { scopes[it.type] == 'shared' && isolated.copies.host?.contains(it.type) }
+                        if (!sharedHere.isEmpty()) groups.host = (groups.host ?: []) + sharedHere
+                        groups.each { scope, classes ->
+                            byte[] content = dexBytes(classes)
+                            if (scope == 'host') replacements[entry.name] = content
+                            else {
+                                int dexIndex = bundleDexCounts[scope]++
+                                bundleEntries[scope][dexIndex == 0 ? 'classes.dex' : 'classes' + (dexIndex + 1) + '.dex'] = content
+                            }
+                        }
+                        if (!groups.containsKey('host')) replacements[entry.name] = dexBytes([])
+                    } else {
+                        def scope = capability(entry.name)
+                        if (!entry.directory && ((entry.name.startsWith('assets/') && scope != 'host') || entry.name.startsWith('lib/')) &&
+                            !(entry.name ==~ /lib\/[^\/]+\/(libmobile_guard|libc\+\+_shared|libconceal)\.so/)) {
+                            // Other native dependencies travel with their owning runtime rather than loose in APK/lib.
+                            if (scope == 'host') scope = 'java'
+                            bundleEntries[scope][entry.name] = zip.getInputStream(entry).withCloseable { it.readAllBytes() }
+                            removed.add(entry.name)
+                        }
+                    }
+                }
+                isolated.copies.each { scope, names ->
+                    if (scope != 'host' && !names.isEmpty()) {
+                        int dexIndex = bundleDexCounts[scope]++
+                        bundleEntries[scope][dexIndex == 0 ? 'classes.dex' : 'classes' + (dexIndex + 1) + '.dex'] = dexBytes(names.sort().collect { types[it] })
+                    }
+                }
+                def pluginDescriptors = []
+                byte[] encryptionKey = MessageDigest.getInstance('SHA-256').digest((payloadSeed.get() + digest).getBytes('UTF-8'))
+                def keyId = MessageDigest.getInstance('SHA-256').digest(encryptionKey).encodeHex().toString()
+                def pluginAbis = new TreeSet<String>()
+                zip.entries().each { entry ->
+                    def abiMatch = (entry.name =~ /(?:^|[\/-])(armeabi-v7a|arm64-v8a)(?:\/|\.imy$)/)
+                    if (abiMatch.find()) pluginAbis.add(abiMatch.group(1))
+                }
+                bundleEntries.values().each { entries ->
+                    entries.keySet().each { path ->
+                        def abiMatch = (path =~ /(?:^|[\/-])(armeabi-v7a|arm64-v8a)(?:\/|\.imy$)/)
+                        if (abiMatch.find()) pluginAbis.add(abiMatch.group(1))
+                    }
+                }
+                if (pluginAbis.isEmpty()) throw new GradleException('No supported plugin ABIs were found')
+                bundleEntries.each { scope, entries ->
+                    pluginAbis.each { abi ->
+                        def abiEntries = entries.findAll { path, data ->
+                            if (path.startsWith('lib/')) return path.startsWith('lib/' + abi + '/')
+                            def pathAbis = (path =~ /(?:^|[\/-])(armeabi-v7a|arm64-v8a)(?:\/|\.imy$)/).collect { it[1] }.toSet()
+                            return pathAbis.isEmpty() || pathAbis.contains(abi)
+                        }
+                        if (abiEntries.isEmpty()) return
+                        def bytes = new ByteArrayOutputStream()
+                        new ZipOutputStream(bytes).withCloseable { bundle ->
+                            abiEntries.sort().each { path, data ->
+                                def entry = new ZipEntry(path)
+                                entry.time = 0
+                                bundle.putNextEntry(entry)
+                                bundle.write(data)
+                                bundle.closeEntry()
+                            }
+                        }
+                        byte[] plain = bytes.toByteArray()
+                        byte[] iv = new byte[12]
+                        new java.security.SecureRandom().nextBytes(iv)
+                        def cipher = Cipher.getInstance('AES/GCM/NoPadding')
+                        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(encryptionKey, 'AES'), new GCMParameterSpec(128, iv))
+                        cipher.updateAAD((applicationId.get() + '|plugin-v2|' + scope + '|' + abi + '|' + keyId).getBytes('UTF-8'))
+                        def payloadPath = 'assets/koreplay/plugins/' + scope + '-' + abi + '.kpg'
+                        byte[] encrypted = cipher.doFinal(plain)
+                        def descriptor = [id: scope, abi: abi, path: payloadPath, size: encrypted.length,
+                            sha256: MessageDigest.getInstance('SHA-256').digest(encrypted).encodeHex().toString(),
+                            plainSha256: MessageDigest.getInstance('SHA-256').digest(plain).encodeHex().toString(), iv: iv.encodeBase64().toString(),
+                            files: abiEntries.collect { itemPath, data -> [path: itemPath, size: data.length,
+                                sha256: MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString()] }]
+                        pluginDescriptors.add(descriptor)
+                        def fileManifest = abiEntries.collect { itemPath, data -> [path: itemPath, size: data.length,
+                            sha256: MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString()] }.sort { it.path }
+                        def externalManifest = [schema: 2, applicationId: applicationId.get(),
+                            builtWithHostVersion: element.versionCode,
+                            variant: variantName.get().replaceFirst(/(?i)release$/, ''), pluginId: scope, pluginVersion: versions.plugins[scope].versions[abi],
+                            compatibility: [hostApiMin: versions.hostApi, hostApiMax: versions.hostApi,
+                                pluginApi: versions.plugins[scope].api, keyId: keyId,
+                                exports: contracts.exports[scope], imports: contracts.imports[scope] ?: [:]],
+                            signerSha256: digest, signingCertificate: certificate.encoded.encodeBase64().toString(),
+                            payload: [path: 'payload.kpg', size: encrypted.length,
+                                sha256: descriptor.sha256, plainSha256: descriptor.plainSha256, iv: descriptor.iv],
+                            abis: [abi], files: fileManifest]
+                        externalManifest.compatibility.resources = contracts.resources[scope] ?: packSymbols([])
+                        byte[] externalManifestBytes = JsonOutput.toJson(externalManifest).getBytes('UTF-8')
+                        def externalSignature = Signature.getInstance(algorithm)
+                        externalSignature.initSign(key)
+                        externalSignature.update(externalManifestBytes)
+                        byte[] externalSignatureBytes = externalSignature.sign()
+                        def pluginDirectory = new File(pluginOutput, scope + '/' + abi)
+                        pluginDirectory.mkdirs()
+                        def artifact = new File(pluginDirectory, scope + '-' + abi + '.koreplugin')
+                        new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(artifact))).withCloseable { target ->
+                            [[name: 'plugin.json', data: externalManifestBytes],
+                             [name: 'plugin.sig', data: externalSignatureBytes],
+                             [name: 'payload.kpg', data: encrypted]].each { item ->
+                                def entry = new ZipEntry(item.name)
+                                entry.time = 0
+                                target.putNextEntry(entry)
+                                target.write(item.data)
+                                target.closeEntry()
+                            }
+                        }
+                    }
+                }
+                def names = new HashSet<String>()
+                zip.entries().each { entry ->
+                    if (!names.add(entry.name)) throw new GradleException('Duplicate APK entry: ' + entry.name)
+                    if (!entry.directory && !signatureEntry(entry.name) && !removed.contains(entry.name)) {
+                        if (entry.name.startsWith('assets/koreplay/protection.')) throw new GradleException('Protection metadata must be generated, not supplied as assets')
+                        def hash = MessageDigest.getInstance('SHA-256')
+                        (replacements.containsKey(entry.name) ? new ByteArrayInputStream(replacements[entry.name]) : zip.getInputStream(entry)).withCloseable { stream ->
+                            byte[] buffer = new byte[65536]
+                            int count
+                            while ((count = stream.read(buffer)) != -1) hash.update(buffer, 0, count)
+                        }
+                        files.add([path: entry.name, size: replacements.containsKey(entry.name) ? replacements[entry.name].length : entry.size,
+                            sha256: hash.digest().encodeHex().toString(), capability: capability(entry.name)])
+                        if (entry.name.startsWith('lib/')) abis.add(entry.name.split('/')[1])
+                    }
+                }
+                def capabilities = ['host']
+                def manifest = [schema: 1, applicationId: applicationId.get(), releaseVersion: versions.hostVersion, versionCode: element.versionCode,
+                    versionName: element.versionName, variant: variantName.get(), signerSha256: digest,
+                    signingCertificate: certificate.encoded.encodeBase64().toString(),
+                    abis: abis, capabilities: capabilities, plugins: pluginDescriptors,
+                    pluginSystem: [schema: 2, hostApi: versions.hostApi, keyId: keyId,
+                        apis: versions.plugins.collectEntries { id, info -> [(id): info.api] },
+                        exports: contracts.exports.host, imports: contracts.imports.host ?: [:]],
+                    pythonVersion: hasPythonRuntime ? new JsonSlurper().parse(zip.getInputStream(zip.getEntry('assets/chaquopy/build.json'))).python_version : null,
+                    uiEntry: 'com.github.tvbox.osc.mobile.plugins.BuiltinMobileUiPlugin',
+                    files: files.sort { it.path }]
+                manifest.pluginSystem.resources = packSymbols(resourceSymbols)
+                byte[] manifestBytes = JsonOutput.toJson(manifest).getBytes('UTF-8')
+                def signature = Signature.getInstance(algorithm)
+                signature.initSign(key)
+                signature.update(manifestBytes)
+                byte[] signatureBytes = signature.sign()
+                new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(unsigned))).withCloseable { target ->
+                    zip.entries().each { entry ->
+                        if (!entry.directory && !signatureEntry(entry.name) && !removed.contains(entry.name)) {
+                            def copy = new ZipEntry(entry.name)
+                            copy.time = 0
+                            // Preserve storage/alignment requirements of resources and native libraries.
+                            copy.method = replacements.containsKey(entry.name) ? ZipEntry.DEFLATED : entry.method
+                            if (copy.method == ZipEntry.STORED) { copy.size = entry.size; copy.crc = entry.crc }
+                            target.putNextEntry(copy)
+                            (replacements.containsKey(entry.name) ? new ByteArrayInputStream(replacements[entry.name]) : zip.getInputStream(entry)).withCloseable { it.transferTo(target) }
+                            target.closeEntry()
+                        }
+                    }
+                    ['assets/koreplay/protection.json': manifestBytes, 'assets/koreplay/protection.sig': signatureBytes].each { path, bytes ->
+                        def entry = new ZipEntry(path)
+                        entry.time = 0
+                        target.putNextEntry(entry)
+                        target.write(bytes)
+                        target.closeEntry()
+                    }
+                }
+            }
+            def aligned = new File(temporaryDir, element.outputFile + '.aligned')
+            def buildTools = apkSignerJar.get().asFile.parentFile.parentFile
+            def aligner = new File(buildTools, System.getProperty('os.name').toLowerCase().contains('windows') ? 'zipalign.exe' : 'zipalign')
+            def alignProcess = new ProcessBuilder(aligner.absolutePath, '-f', '-P', '16', '4', unsigned.absolutePath, aligned.absolutePath).redirectErrorStream(true).start()
+            def alignLog = alignProcess.inputStream.getText('UTF-8')
+            if (alignProcess.waitFor() != 0) throw new GradleException('Protected APK alignment failed: ' + alignLog)
+            def java = new File(System.getProperty('java.home'), 'bin/' + (System.getProperty('os.name').toLowerCase().contains('windows') ? 'java.exe' : 'java'))
+            def process = new ProcessBuilder(java.absolutePath, '-jar', apkSignerJar.get().asFile.absolutePath, 'sign',
+                '--ks', project.rootProject.file(properties.getProperty('storeFile')).absolutePath,
+                '--ks-key-alias', alias, '--ks-pass', 'env:KOREPLAY_SIGN_STORE_PASS', '--key-pass', 'env:KOREPLAY_SIGN_KEY_PASS',
+                '--v4-signing-enabled', 'false', '--out', new File(output, element.outputFile).absolutePath, aligned.absolutePath)
+            process.environment().put('KOREPLAY_SIGN_STORE_PASS', properties.getProperty('storePassword'))
+            process.environment().put('KOREPLAY_SIGN_KEY_PASS', properties.getProperty('keyPassword'))
+            def child = process.redirectErrorStream(true).start()
+            def log = child.inputStream.getText('UTF-8')
+            if (child.waitFor() != 0) throw new GradleException('Protected APK signing failed: ' + log)
+        }
+        transformationRequest.get().submit(this, { artifact -> new File(output, new File(artifact.outputFile).name) })
+    }
+}
+
+tasks.register('testIndependentPluginBoundary') {
+    group = 'verification'
+    description = 'Checks shared D8 code isolation and independent-build contracts using real DEX fixtures'
+    doLast {
+        def fixture = { String name, List references, boolean changed = false ->
+            def instructions = references.collect { new ImmutableInstruction21c(Opcode.CONST_CLASS, 0, new ImmutableTypeReference(it)) }
+            if (changed) instructions.add(new ImmutableInstruction10x(Opcode.NOP))
+            instructions.add(new ImmutableInstruction10x(Opcode.RETURN_VOID))
+            def method = new ImmutableMethod(name, 'run', [], 'V', 9, Collections.emptySet(), Collections.emptySet(),
+                new ImmutableMethodImplementation(1, instructions, [], []))
+            new ImmutableClassDef(name, 1, 'Ljava/lang/Object;', [], null, [], [], [method])
+        }
+        def first = 'Lplayer/Downloader$$ExternalSyntheticLambda1;'
+        def second = 'Lplayer/Downloader$$ExternalSyntheticLambda2;'
+        def unused = 'Lui/Screen$$ExternalSyntheticLambda0;'
+        def types = [fixture('Lhost/ProfileInstaller;', [first]), fixture('Lhost/Helper;', []),
+            fixture('Lui/Screen;', [first, unused]), fixture(first, ['[' + second]),
+            fixture(second, ['Lhost/Helper;']), fixture(unused, ['Lui/Screen;'])].collectEntries { [(it.type): it] }
+        def scopes = ['Lhost/ProfileInstaller;': 'host', 'Lhost/Helper;': 'host', 'Lui/Screen;': 'ui',
+            (first): 'media3', (second): 'media3', (unused): 'ui']
+        def a = SealMobileApk.isolateSynthetics(types, scopes)
+        assert a.copies.host.size() == 2 : 'Host must include the transitive shared code without requiring Media3'
+        assert a.copies.ui.size() == 3 : 'UI must retain its own shared-code closure'
+        assert a.copies.host.every { !it.startsWith('Lui/') } : 'Unused UI code must remain optional'
+        def contractsA = SealMobileApk.binaryContracts(a.types, a.scopes, [:], a.copies)
+        assert !(contractsA.imports.host ?: [:]).containsKey('media3') && !(contractsA.imports.host ?: [:]).containsKey('ui')
+        assert !contractsA.imports.ui.containsKey('shared') && contractsA.imports.ui.containsKey('host') : 'Real host dependencies must still be validated'
+        def dex = new DexBackedDexFile(Opcodes.forApi(26), SealMobileApk.dexBytes(a.types.values().toList()))
+        assert !dex.typeReferences.any { it.type.replaceFirst(/^\[+/, '') in [first, second, unused] } : 'Rewrite arrays and all original synthetic references'
+        def b = SealMobileApk.isolateSynthetics(types + [(first): fixture(first, ['[' + second], true)], scopes)
+        assert Collections.disjoint(a.copies.host, b.copies.host) : 'Changed shared implementations must coexist with old plugin copies'
+        def contractsB = SealMobileApk.binaryContracts(b.types, b.scopes, [:], b.copies)
+        assert contractsA.imports.ui == contractsB.imports.ui : 'Shared implementation changes must not invalidate old plugins'
+        assert contractsA.exports.host == contractsB.exports.host : 'Host binary contract must remain stable'
+        assert a.types.values().findAll { a.scopes[it.type] == 'ui' || a.copies.ui.contains(it.type) }.size() == 4
+        logger.lifecycle('Independent plugin boundary: shared closure, optional UI, rewritten references, coexistence and stable contracts passed')
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+    def capitalized = variant.name.capitalize()
+    def sealTask = tasks.register('seal' + capitalized + 'Capabilities', SealMobileApk) {
+        applicationId.set(variant.applicationId)
+        variantName.set(variant.name)
+        expectedCertificate.set(mobileReleaseCertificate)
+        payloadSeed.set(mobilePayloadSeed)
+        pluginVersionsFile.set(mobilePluginVersionsFile)
+        resourceSymbolsFile.set(layout.buildDirectory.file('intermediates/runtime_symbol_list/' + variant.name + '/process' + capitalized + 'Resources/R.txt'))
+        apkSignerJar.set(androidComponents.sdkComponents.sdkDirectory.map {
+            it.file('build-tools/' + android.buildToolsVersion + '/lib/apksigner.jar')
+        })
+        outputApks.set(layout.buildDirectory.dir('outputs/protected-apk/' + variant.name))
+    }
+    def apkArtifact = project.plugins.getPlugin('com.android.application').class.classLoader
+        .loadClass('com.android.build.api.artifact.SingleArtifact$APK').getField('INSTANCE').get(null)
+    def request = variant.artifacts.use(sealTask).wiredWithDirectories({ it.inputApks }, { it.outputApks }).toTransformMany(apkArtifact)
+    sealTask.configure { transformationRequest.set(request) }
+    def mappingArtifact = project.plugins.getPlugin('com.android.application').class.classLoader
+        .loadClass('com.android.build.api.artifact.SingleArtifact$OBFUSCATION_MAPPING_FILE').getField('INSTANCE').get(null)
+    sealTask.configure { mappingFile.set(variant.artifacts.get(mappingArtifact)) }
+    tasks.configureEach { task ->
+        if (task.name == 'pre' + capitalized + 'Build') task.doFirst {
+            if (!mobileReleaseCertificate) throw new GradleException('Protected mobile releases require the official signing keystore; debug signing fallback is disabled')
+        }
+    }
+}
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'org.smali:dexlib2:2.5.2' }
+}

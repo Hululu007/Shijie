@@ -1,0 +1,168 @@
+package com.github.tvbox.osc.mobile.plugins
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Process
+import android.util.Base64
+import com.github.tvbox.osc.mobile.BuildConfig
+import com.github.tvbox.osc.mobile.security.NativeIdentity
+import com.github.tvbox.osc.mobile.plugins.manager.PluginCompatibility
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.zip.ZipFile
+
+object PluginPackageInstaller {
+    data class InstalledPlugin(val id: String, val abi: String, val version: String, val file: File)
+
+    fun installedPlugins(context: Context): List<InstalledPlugin> = File(context.noBackupFilesDir, "plugins")
+        .listFiles { file -> file.isFile && file.name.endsWith(".koreplugin") }
+        ?.mapNotNull { file ->
+            runCatching {
+                val manifest = validate(context, file)
+                val id = manifest.getString("pluginId")
+                val abi = manifest.getJSONArray("abis").getString(0)
+                require(file.name == "$id-$abi.koreplugin")
+                InstalledPlugin(id, abi, manifest.optString("pluginVersion", "未知"), file)
+            }.getOrNull()
+        }
+        ?.sortedBy { it.id } ?: emptyList()
+
+    fun installedIds(context: Context): Set<String> = installedPlugins(context).mapTo(mutableSetOf()) { it.id }
+
+    fun uninstall(context: Context, id: String): Boolean {
+        require(id.matches(Regex("[a-z][a-z0-9-]{0,39}"))) { "插件编号无效" }
+        val files = File(context.noBackupFilesDir, "plugins").listFiles { file ->
+            file.isFile && file.name.startsWith("$id-") && file.name.endsWith(".koreplugin")
+        } ?: return true
+        return files.all { it.delete() }
+    }
+
+    fun install(context: Context, uri: Uri): InstalledPlugin {
+        check(!BuildConfig.DEBUG) { "发行插件只能安装到官方发行版" }
+        check(NativeIdentity.verify(context)) { "本体发行签名校验失败" }
+        val root = File(context.noBackupFilesDir, "plugins")
+        check(root.isDirectory || root.mkdirs()) { "无法创建插件目录" }
+        val temporary = File.createTempFile("incoming-", ".koreplugin", root)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(temporary).use { output ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= MAX_PACKAGE_SIZE) { "插件文件过大" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                }
+            } ?: error("无法读取插件文件")
+
+            val manifest = validate(context, temporary)
+            // Updating one plugin must not silently break another installed plugin.
+            root.listFiles { candidate -> candidate.isFile && candidate.name.endsWith(".koreplugin") && candidate != temporary }
+                ?.forEach { candidate ->
+                    val existing = runCatching { validate(context, candidate) }.getOrNull() ?: return@forEach
+                    if (existing.getString("pluginId") != manifest.getString("pluginId")) {
+                        PluginCompatibility.checkPair(manifest, existing)
+                        PluginCompatibility.checkPair(existing, manifest)
+                    }
+                }
+            val id = manifest.getString("pluginId")
+            val abi = manifest.getJSONArray("abis").getString(0)
+            val destination = File(root, "$id-$abi.koreplugin")
+            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            android.util.Log.i("PluginInstaller", "Installed $id ($abi)")
+            return InstalledPlugin(id, abi, manifest.optString("pluginVersion", "未知"), destination)
+        } finally {
+            if (temporary.exists()) temporary.delete()
+        }
+    }
+
+    @JvmStatic
+    fun validate(context: Context, file: File): JSONObject {
+        ZipFile(file).use { zip ->
+            val entries = zip.entries().asSequence().filterNot { it.isDirectory }.toList()
+            val names = entries.map { it.name }
+            require(names.size == names.toSet().size) { "插件包含有重复文件" }
+            require(names.toSet() == setOf("plugin.json", "plugin.sig", "payload.kpg")) { "插件包结构无效" }
+            require(zip.getEntry("plugin.json").size in 1..MAX_MANIFEST_SIZE.toLong()) { "插件清单过大" }
+            require(zip.getEntry("plugin.sig").size in 1..MAX_SIGNATURE_SIZE.toLong()) { "插件签名大小无效" }
+            require(zip.getEntry("payload.kpg").size in 1..MAX_PACKAGE_SIZE) { "插件载荷大小无效" }
+            val manifestBytes = zip.getInputStream(zip.getEntry("plugin.json")).use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= MAX_MANIFEST_SIZE) { "插件清单过大" }
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            require(manifestBytes.size <= MAX_MANIFEST_SIZE) { "插件清单过大" }
+            val manifest = JSONObject(String(manifestBytes, Charsets.UTF_8))
+            require(manifest.getInt("schema") in 1..2) { "不支持的插件格式" }
+            require(manifest.getString("applicationId") == BuildConfig.APPLICATION_ID) { "插件不适用于此软件" }
+            require(manifest.getString("variant") == BuildConfig.FLAVOR) { "插件与本体版本不匹配" }
+            val id = manifest.getString("pluginId")
+            require(id.matches(Regex("[a-z][a-z0-9-]{0,39}"))) { "插件编号无效" }
+            require(manifest.optString("pluginVersion").matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+|[0-9]+"))) { "插件版本无效" }
+
+            val encodedCertificate = Base64.decode(manifest.getString("signingCertificate"), Base64.DEFAULT)
+            val certificateHash = hex(sha(encodedCertificate))
+            require(certificateHash == BuildConfig.RELEASE_CERTIFICATE_SHA256) { "插件不是官方发行版本" }
+            require(manifest.getString("signerSha256") == certificateHash) { "插件签发者信息无效" }
+            val certificate = CertificateFactory.getInstance("X.509")
+                .generateCertificate(encodedCertificate.inputStream()) as X509Certificate
+            val verifier = Signature.getInstance(if (certificate.publicKey.algorithm == "EC") "SHA256withECDSA" else "SHA256withRSA")
+            verifier.initVerify(certificate)
+            verifier.update(manifestBytes)
+            val signature = zip.getInputStream(zip.getEntry("plugin.sig")).use { it.readBytes() }
+            require(verifier.verify(signature)) { "插件签名无效" }
+
+            val payloadInfo = manifest.getJSONObject("payload")
+            require(payloadInfo.getString("path") == "payload.kpg") { "插件载荷路径无效" }
+            val payload = zip.getInputStream(zip.getEntry("payload.kpg")).use { it.readBytes() }
+            require(payload.size.toLong() == payloadInfo.getLong("size") && hex(sha(payload)) == payloadInfo.getString("sha256")) {
+                "插件文件已损坏或被修改"
+            }
+            require(Base64.decode(payloadInfo.getString("iv"), Base64.DEFAULT).size == 12) { "插件加密信息无效" }
+            val supportedAbis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
+            val pluginAbis = manifest.getJSONArray("abis").let { array -> (0 until array.length()).map { array.getString(it) } }
+            require(pluginAbis.size == 1 && pluginAbis.single() in supportedAbis) { "请选择与设备匹配的插件版本" }
+            val files = manifest.getJSONArray("files")
+            require(files.length() > 0) { "插件没有可安装内容" }
+            val paths = HashSet<String>()
+            for (index in 0 until files.length()) {
+                val file = files.getJSONObject(index)
+                val path = file.getString("path")
+                require(!path.startsWith('/') && path.split('/').none { it == ".." } && paths.add(path)) { "插件文件清单无效" }
+                require(file.getLong("size") >= 0 && file.getString("sha256").matches(Regex("[0-9a-f]{64}"))) { "插件文件摘要无效" }
+            }
+            ZipFile(context.applicationInfo.sourceDir).use { host ->
+                val catalog = JSONObject(host.getInputStream(host.getEntry("assets/koreplay/protection.json")).use { String(it.readBytes(), Charsets.UTF_8) })
+                PluginCompatibility.check(manifest, catalog)
+            }
+            return manifest
+        }
+    }
+
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    internal const val MAX_PACKAGE_SIZE = 256L * 1024 * 1024
+    private const val MAX_MANIFEST_SIZE = 8 * 1024 * 1024
+    private const val MAX_SIGNATURE_SIZE = 64 * 1024
+}

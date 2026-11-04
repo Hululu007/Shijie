@@ -5,17 +5,33 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerScreen
+import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerViewModel
+import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserScreen
+import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserViewModel
+import com.github.tvbox.osc.mobile.plugins.manager.files.BrowserFile
+import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ThemeState
+import com.github.tvbox.osc.mobile.ui.theme.isDark
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.base.MediaInfoProvider
-import com.github.tvbox.osc.mobile.ui.KoreplayApp
-import com.github.tvbox.osc.mobile.ui.theme.ThemeState
+import com.github.tvbox.osc.mobile.plugins.MobileUiPlugin
+import com.github.tvbox.osc.mobile.plugins.MobileUiPlugins
+import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
 import com.github.tvbox.osc.util.AppManager
 import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,6 +44,18 @@ import kotlinx.coroutines.flow.asSharedFlow
  * 上下文、永远返回空。
  */
 class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize.internal.CancelAdapt {
+
+    private var uiPlugin: MobileUiPlugin? = null
+    private var registeredWithAppManager = false
+    private val pluginManager by viewModels<PluginManagerViewModel>()
+    private val fileBrowser by viewModels<FileBrowserViewModel>()
+    private var showingHostManager = false
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) fileBrowser.chooseTree(uri)
+    }
+    private val pluginPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) installPlugin(uri)
+    }
 
     companion object {
         private val _externalScriptUris = MutableSharedFlow<List<Uri>>(
@@ -50,8 +78,15 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
      */
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
-        val factor = ThemeState.config.value.fontScale.factor
-        ThemeState.appliedFontFactor = factor
+        if (ReleaseIntegrity.failure != null) return
+        val plugin = try { MobileUiPlugins.load() } catch (error: Exception) {
+            ReleaseIntegrity.rejectUi(error)
+            return
+        } catch (error: LinkageError) {
+            ReleaseIntegrity.rejectUi(error)
+            return
+        }
+        val factor = plugin?.fontScale() ?: ThemeState.config.value.fontScale.factor.also { ThemeState.appliedFontFactor = it }
         if (factor != 1f) {
             applyOverrideConfiguration(
                 Configuration().apply { fontScale = newBase.resources.configuration.fontScale * factor },
@@ -65,7 +100,22 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        ReleaseIntegrity.failure?.let { message ->
+            setContentView(android.widget.TextView(this).apply {
+                text = message
+                textSize = 18f
+                gravity = android.view.Gravity.CENTER
+                setPadding(32, 32, 32, 32)
+            })
+            return
+        }
+        if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
+            if (savedInstanceState?.getBoolean("host-manager") == true) showPluginManager() else showFileBrowser()
+            installPluginFromIntent(intent)
+            return
+        }
         publishExternalScriptIntent(intent)
+        if (installPluginFromIntent(intent)) return
         // Compose installs its own callbacks after this one. This callback is the
         // fallback for a back press at the root screen, where finishing is valid.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -75,16 +125,131 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         })
         // /media 等本地代理回调靠 AppManager.currentActivity() 找到宿主 Activity
         AppManager.getInstance().addActivity(this)
-        com.github.tvbox.osc.mobile.ui.player.PipController.attach(this)
-        setContent {
-            KoreplayApp(onDecline = { finishFromUserBack() })
-        }
+        registeredWithAppManager = true
+        uiPlugin = MobileUiPlugins.load()?.also { it.mount(this) }
+        if (uiPlugin == null) showFileBrowser()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("host-manager", showingHostManager)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         publishExternalScriptIntent(intent)
+        installPluginFromIntent(intent)
+    }
+
+    private fun installPluginFromIntent(intent: Intent): Boolean {
+        val candidates = buildList {
+            intent.data?.let(::add)
+            @Suppress("DEPRECATION")
+            (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let(::add)
+            intent.clipData?.let { clip ->
+                for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(::add)
+            }
+        }.distinct()
+        val uri = candidates.firstOrNull { isPluginDocument(it, intent.type) } ?: return false
+        installPlugin(uri)
+        return true
+    }
+
+    private fun isPluginDocument(uri: Uri, mimeType: String?): Boolean {
+        if (mimeType == "application/vnd.koreplay.plugin") return true
+        val displayName = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor: Cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return displayName?.endsWith(".koreplugin", ignoreCase = true) == true ||
+            uri.lastPathSegment?.endsWith(".koreplugin", ignoreCase = true) == true
+    }
+
+    private fun showPluginManager() {
+        showingHostManager = true
+        pluginManager.refresh()
+        setContent {
+            val state by pluginManager.state.collectAsStateWithLifecycle()
+            val config by ThemeState.config.collectAsStateWithLifecycle()
+            val dark = config.isDark()
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                    else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            KoreplayTheme(config) {
+                PluginManagerScreen(
+                    state = state,
+                    canReturn = true,
+                    onBack = { if (uiPlugin != null) recreate() else showFileBrowser() },
+                    onChooseFile = { pluginPicker.launch(arrayOf("application/vnd.koreplay.plugin", "application/octet-stream", "*/*")) },
+                    onDownload = pluginManager::download,
+                    onCancel = pluginManager::cancelDownload,
+                    onRemove = pluginManager::remove,
+                    onClose = { android.os.Process.killProcess(android.os.Process.myPid()) },
+                )
+            }
+        }
+    }
+
+    private fun showFileBrowser() {
+        showingHostManager = false
+        setContent {
+            val state by fileBrowser.state.collectAsStateWithLifecycle()
+            val config by ThemeState.config.collectAsStateWithLifecycle()
+            val dark = config.isDark()
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                    else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            KoreplayTheme(config) {
+                FileBrowserScreen(
+                    state = state,
+                    onChooseFolder = { folderPicker.launch(null) },
+                    onUp = { fileBrowser.up() },
+                    onRefresh = fileBrowser::refresh,
+                    onOpen = { file -> if (file.directory) fileBrowser.enter(file) else openLocalFile(file) },
+                    onCreateFolder = fileBrowser::createFolder,
+                    onOpenExtensions = ::showPluginManager,
+                    onExit = ::finishFromUserBack,
+                )
+            }
+        }
+    }
+
+    private fun openLocalFile(file: BrowserFile) {
+        if (file.name.endsWith(".koreplugin", ignoreCase = true)) {
+            installPlugin(file.uri)
+            return
+        }
+        try {
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, file.mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Exclude this host's script/plugin import filters from ordinary file opening.
+            @Suppress("DEPRECATION")
+            val targets = packageManager.queryIntentActivities(view, 0)
+                .filter { it.activityInfo.packageName != packageName }
+                .map { info -> Intent(view).setClassName(info.activityInfo.packageName, info.activityInfo.name) }
+            if (targets.isEmpty()) fileBrowser.report("没有找到可打开此类文件的应用")
+            else startActivity(Intent.createChooser(targets.first(), "打开文件").apply {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, targets.drop(1).toTypedArray())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (error: Exception) {
+            fileBrowser.report("无法打开文件，请检查文件访问权限")
+        }
+    }
+
+    internal fun openPluginManager() {
+        showPluginManager()
+    }
+
+    private fun installPlugin(uri: Uri) {
+        showPluginManager()
+        pluginManager.install(uri)
     }
 
     private fun publishExternalScriptIntent(intent: Intent) {
@@ -113,18 +278,19 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     /** 自动画中画（Android 12 以下）：回桌面、切应用时进入小窗 */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        com.github.tvbox.osc.mobile.ui.player.PipController.onUserLeaveHint(this)
+        uiPlugin?.onUserLeave(this)
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        com.github.tvbox.osc.mobile.ui.player.PipController.onModeChanged(isInPictureInPictureMode)
+        uiPlugin?.onPictureInPicture(isInPictureInPictureMode)
     }
 
     override fun onDestroy() {
         onSpiderFinish = null
-        com.github.tvbox.osc.mobile.ui.player.PipController.detach(this)
-        AppManager.getInstance().finishActivity(this)
+        uiPlugin?.unmount(this)
+        uiPlugin = null
+        if (registeredWithAppManager) AppManager.getInstance().finishActivity(this)
         super.onDestroy()
     }
 

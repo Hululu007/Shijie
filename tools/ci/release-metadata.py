@@ -26,7 +26,7 @@ def main():
             raise SystemExit(f"Unable to check existing tags: GitHub HTTP {error.code}") from None
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"tag={tag}\n")
-    print(f"Building app-mobile (java32, java64, python32, python64) for {tag}")
+    print(f"Building one universal mobile host APK with separately installable runtime plugins for {tag}")
 
 
 if __name__ == "__main__":

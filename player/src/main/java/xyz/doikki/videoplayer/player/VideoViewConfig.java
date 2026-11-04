@@ -43,7 +43,11 @@ public class VideoViewConfig {
         mScreenScaleType = builder.mScreenScaleType;
         if (builder.mPlayerFactory == null) {
             //默认为ExoMediaPlayer
-            mPlayerFactory = ExoMediaPlayerFactory.create();
+            mPlayerFactory = new PlayerFactory<AbstractPlayer>() {
+                @Override public AbstractPlayer createPlayer(android.content.Context context) {
+                    return ExoMediaPlayerFactory.create().createPlayer(context);
+                }
+            };
         } else {
             mPlayerFactory = builder.mPlayerFactory;
         }

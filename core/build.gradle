@@ -30,6 +30,14 @@ android {
             dimension "playbackEngine"
             minSdk 23
         }
+        universal {
+            dimension "mode"
+            minSdk 24
+            ndk {
+                // Build Python and native runtime plugins for both ARM ABIs.
+                abiFilters 'armeabi-v7a', 'arm64-v8a'
+            }
+        }
         java {
             dimension "mode"
             minSdk 19
@@ -88,6 +96,9 @@ android {
         }
         java64 {
             java.srcDirs += 'src/normal/java'
+        }
+        universal {
+            java.srcDirs += 'src/python/java'
         }
         python32 {
             java.srcDirs += 'src/python/java'
@@ -162,4 +173,5 @@ dependencies {
     pythonImplementation project(":pyramid")
     python32Implementation project(":pyramid")
     python64Implementation project(":pyramid")
+    universalImplementation project(":pyramid")
 }

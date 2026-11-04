@@ -114,6 +114,8 @@ public class JsLoader {
     }
 
     public synchronized Spider getSpider(String key, String api, String ext, String jar) {
+        com.github.tvbox.osc.security.ExecutionGuard.require("quickjs");
+        com.whl.quickjs.android.QuickJSLoader.init();
         recentKey = key;
         if (spiders.containsKey(key)){
             Log.i("JSLoader", "echo-getSpider cached "+key);
