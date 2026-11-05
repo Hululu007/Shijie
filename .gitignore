@@ -105,6 +105,11 @@ output-metadata.json
 .py/
 .local/
 /dist/
+/website/data/latest.json
+/website/downloads/*.apk
+/website/downloads/*.koreplugin
+/website/downloads/SHA256SUMS
+/.playwright-cli/
 .kotlin/
 __pycache__/
 
