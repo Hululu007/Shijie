@@ -181,31 +181,28 @@ jobs:
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
 
   publish-site:
-    name: Publish public download site
+    name: Update public site with private download links
     needs: [prepare, release]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     permissions:
       contents: read
-      pages: write
-      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      PUBLIC_SITE_REPOSITORY: ingriddaleusag-dotcom/Koreplay-site
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - name: Assemble current public downloads from incremental releases
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY }}
+      - name: Trust GitHub SSH host
+        run: mkdir -p ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
+      - name: Assemble public version catalog with private asset links
         run: python3 tools/ci/prepare-site.py --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --site-root website
       - name: Verify generated download catalog
         run: python3 tools/ci/test-site-release.py
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: website
-      - name: Deploy GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Publish website files and metadata only
+        run: python3 tools/ci/sync-site.py --public-repo "$PUBLIC_SITE_REPOSITORY" --site-root website --tag "$RELEASE_TAG"
       - name: Add site URL to run summary
-        env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-        run: 'echo "Official download site: $PAGE_URL" >> "$GITHUB_STEP_SUMMARY"'
+        run: 'echo "Official site: https://ingriddaleusag-dotcom.github.io/Koreplay-site/" >> "$GITHUB_STEP_SUMMARY"'

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Assemble a public, complete download catalog from incremental GitHub releases."""
+"""Assemble public version metadata with package links to private releases."""
 import argparse
-import hashlib
 import json
 import os
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
 
 ABIS = ("arm64-v8a", "armeabi-v7a")
@@ -23,7 +23,7 @@ def asset_index(releases):
     index = {}
     for release in releases:
         for asset in release.get("assets", []):
-            index.setdefault(asset["name"], release["tag_name"])
+            index.setdefault(asset["name"], {"tag": release["tag_name"], **asset})
     return index
 
 
@@ -44,14 +44,6 @@ def required_packages(versions):
     return packages
 
 
-def sha256(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def download_release_asset(repo, tag, name, directory):
     subprocess.run(
         ["gh", "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", str(directory)],
@@ -70,12 +62,7 @@ def assemble(repo, tag, site_root):
         raise ValueError(f"Release not found: {tag}")
     assets = asset_index(releases)
     data_dir = site_root / "data"
-    downloads_dir = site_root / "downloads"
     data_dir.mkdir(parents=True, exist_ok=True)
-    downloads_dir.mkdir(parents=True, exist_ok=True)
-    for old_file in downloads_dir.iterdir():
-        if old_file.is_file() and (old_file.suffix in (".apk", ".koreplugin") or old_file.name == "SHA256SUMS"):
-            old_file.unlink()
 
     with tempfile.TemporaryDirectory(prefix="koreplay-site-") as temporary:
         state_file = download_release_asset(repo, tag, "mobile-release-state.json", Path(temporary))
@@ -86,19 +73,24 @@ def assemble(repo, tag, site_root):
         checksum_lines = []
 
         for identity, abi, version, name in packages:
-            asset_tag = assets.get(name)
-            if not asset_tag:
+            asset = assets.get(name)
+            if not asset:
                 raise ValueError(f"No published release contains required current package: {name}")
-            downloaded = download_release_asset(repo, asset_tag, name, downloads_dir)
-            digest = sha256(downloaded)
+            digest = (asset.get("digest") or "").removeprefix("sha256:")
+            if not digest:
+                raise ValueError(f"GitHub did not provide a SHA-256 digest for {name}")
+            asset_url = asset.get("browser_download_url") or (
+                f"https://github.com/{repo}/releases/download/{quote(asset['tag'], safe='')}/{quote(name)}"
+            )
             checksum_lines.append(f"{digest}  {name}")
             manifest_packages.append({
                 "id": identity,
                 "abi": abi,
                 "version": version,
                 "file": name,
-                "url": f"./downloads/{name}",
-                "size": downloaded.stat().st_size,
+                "url": asset_url,
+                "releaseTag": asset["tag"],
+                "size": asset["size"],
                 "sha256": digest,
             })
 
@@ -110,10 +102,10 @@ def assemble(repo, tag, site_root):
         "hostVersion": versions["hostVersion"],
         "hostApi": versions["hostApi"],
         "packages": manifest_packages,
-        "checksums": "./downloads/SHA256SUMS",
+        "checksums": "./data/SHA256SUMS",
     }
     (data_dir / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (downloads_dir / "SHA256SUMS").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
+    (data_dir / "SHA256SUMS").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
     return manifest
 
 
