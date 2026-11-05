@@ -1,0 +1,57 @@
+name: Deploy latest Koreplay website
+run-name: Deploy latest Koreplay website by @${{ github.actor }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.repository }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Find latest stable release
+        id: release
+        run: |
+          tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,isDraft,isPrerelease,publishedAt \
+            --jq '[.[] | select(.isDraft == false and .isPrerelease == false)] | sort_by(.publishedAt) | last | .tagName')"
+          if [[ -z "$tag" || "$tag" == null ]]; then
+            echo "No stable release is available to publish." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Assemble current public downloads
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: python3 tools/ci/prepare-site.py --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --site-root website
+      - name: Verify generated download catalog
+        run: python3 tools/ci/test-site-release.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Add site URL to run summary
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: 'echo "Official download site: $PAGE_URL" >> "$GITHUB_STEP_SUMMARY"'
