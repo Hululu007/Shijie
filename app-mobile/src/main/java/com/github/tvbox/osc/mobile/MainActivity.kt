@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                     onDownload = pluginManager::download,
                     onCancel = pluginManager::cancelDownload,
                     onRemove = pluginManager::remove,
+                    onDismissMessage = pluginManager::dismissMessage,
                     onClose = { android.os.Process.killProcess(android.os.Process.myPid()) },
                 )
             }
@@ -210,9 +211,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                     state = state,
                     onChooseFolder = { folderPicker.launch(null) },
                     onUp = { fileBrowser.up() },
+                    onJump = fileBrowser::jumpTo,
                     onRefresh = fileBrowser::refresh,
                     onOpen = { file -> if (file.directory) fileBrowser.enter(file) else openLocalFile(file) },
                     onCreateFolder = fileBrowser::createFolder,
+                    onDismissMessage = { fileBrowser.report(null) },
                     onOpenExtensions = ::showPluginManager,
                     onExit = ::finishFromUserBack,
                 )

@@ -28,13 +28,17 @@ internal data class BrowserFile(
 
 internal data class FileBrowserState(
     val folder: Uri? = null,
-    val name: String = "本地文件",
-    val depth: Int = 0,
+    /** Display names from the granted root down to the current folder; blank until read. */
+    val path: List<String> = emptyList(),
     val files: List<BrowserFile> = emptyList(),
     val loading: Boolean = false,
+    val failed: Boolean = false,
     val canCreate: Boolean = false,
     val message: String? = null,
-)
+) {
+    val name: String get() = path.lastOrNull()?.takeIf { it.isNotBlank() } ?: "本地文件"
+    val depth: Int get() = (path.size - 1).coerceAtLeast(0)
+}
 
 /** Uses only the folder the user explicitly grants through the system picker. */
 internal class FileBrowserViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
@@ -50,6 +54,8 @@ internal class FileBrowserViewModel(application: Application, private val saved:
                 .getOrNull()?.let { add(it.toString()) }
         }
     }
+    private var names = saved.get<ArrayList<String>>("names")?.takeIf { it.size == folders.size }
+        ?: ArrayList(List(folders.size) { "" })
 
     init { refresh() }
 
@@ -63,6 +69,7 @@ internal class FileBrowserViewModel(application: Application, private val saved:
             }
             val document = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
             folders = arrayListOf(document.toString())
+            names = arrayListOf("")
             rememberFolders()
             preferences.edit().putString("tree", uri.toString()).apply()
             // Keep only this browser's previous grant; other app permissions are untouched.
@@ -80,15 +87,23 @@ internal class FileBrowserViewModel(application: Application, private val saved:
     fun enter(file: BrowserFile) {
         if (!file.directory) return
         folders = ArrayList(folders).apply { add(file.uri.toString()) }
+        names = ArrayList(names).apply { add(file.name) }
+        rememberFolders()
+        refresh()
+    }
+
+    /** Returns to an ancestor shown in the breadcrumb; [depth] 0 is the granted root. */
+    fun jumpTo(depth: Int) {
+        if (depth < 0 || depth >= folders.size - 1) return
+        folders = ArrayList(folders.take(depth + 1))
+        names = ArrayList(names.take(depth + 1))
         rememberFolders()
         refresh()
     }
 
     fun up(): Boolean {
         if (folders.size <= 1) return false
-        folders = ArrayList(folders.dropLast(1))
-        rememberFolders()
-        refresh()
+        jumpTo(folders.size - 2)
         return true
     }
 
@@ -102,7 +117,10 @@ internal class FileBrowserViewModel(application: Application, private val saved:
             mutableState.value = FileBrowserState()
             return
         }
-        mutableState.value = FileBrowserState(folder = folder, depth = folders.size - 1, loading = true)
+        val current = mutableState.value
+        // A refresh of the same folder keeps the old list on screen until the new one arrives.
+        mutableState.value = FileBrowserState(folder = folder, path = names.toList(), loading = true,
+            files = if (current.folder == folder) current.files else emptyList(), canCreate = current.canCreate && current.folder == folder)
         loadingJob = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -120,16 +138,19 @@ internal class FileBrowserViewModel(application: Application, private val saved:
                             )
                         }
                     }
-                    FileBrowserState(folder, parent.name, folders.size - 1,
-                        entries.sortedWith(compareBy<BrowserFile> { !it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }),
+                    parent to entries.sortedWith(compareBy<BrowserFile> { !it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                }
+                if (version == generation) {
+                    val (parent, entries) = result
+                    names = ArrayList(names).apply { this[lastIndex] = parent.name }
+                    rememberFolders()
+                    mutableState.value = FileBrowserState(folder, names.toList(), entries,
                         canCreate = parent.flags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE != 0)
                 }
-                if (version == generation) mutableState.value = result
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (version == generation) mutableState.value = FileBrowserState(folder, depth = folders.size - 1,
-                    message = "无法读取文件夹，请重新选择并授权访问")
+                if (version == generation) mutableState.value = FileBrowserState(folder, names.toList(), failed = true)
             }
         }
     }
@@ -152,7 +173,10 @@ internal class FileBrowserViewModel(application: Application, private val saved:
         }
     }
 
-    private fun rememberFolders() { saved["folders"] = ArrayList(folders) }
+    private fun rememberFolders() {
+        saved["folders"] = ArrayList(folders)
+        saved["names"] = ArrayList(names)
+    }
 
     private fun readDocument(uri: Uri): BrowserFile {
         return resolver.query(uri, columns, null, null, null)?.use {

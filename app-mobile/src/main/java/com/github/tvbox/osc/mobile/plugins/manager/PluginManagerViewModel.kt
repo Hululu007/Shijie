@@ -80,6 +80,10 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
         }
     }
 
+    fun dismissMessage() {
+        mutableState.update { it.copy(message = null, error = false) }
+    }
+
     fun cancelDownload() {
         if (mutableState.value.operation == PluginOperation.DOWNLOADING) operationJob?.cancel()
     }
