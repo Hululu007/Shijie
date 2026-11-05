@@ -30,6 +30,8 @@ import org.jf.dexlib2.rewriter.Rewriters
 import org.jf.dexlib2.rewriter.Rewriter
 import org.jf.dexlib2.Opcode
 import org.jf.dexlib2.immutable.ImmutableClassDef
+import org.jf.dexlib2.builder.MutableMethodImplementation
+import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.immutable.ImmutableMethod
 import org.jf.dexlib2.immutable.ImmutableMethodImplementation
 import org.jf.dexlib2.immutable.instruction.ImmutableInstruction21c
@@ -146,29 +148,166 @@ abstract class SealMobileApk extends DefaultTask {
         return bytes.toByteArray().encodeBase64().toString()
     }
 
+    /** Packs classes in name order, so a component's DEX bytes depend only on its own class set. */
+    static List<byte[]> packDex(List classes) {
+        def result = []
+        def pool = new DexPool(Opcodes.forApi(26))
+        int count = 0
+        classes.sort(false) { it.type }.collect { withoutJumboStrings(it) }.each { type ->
+            pool.mark()
+            pool.internClass(type)
+            if (pool.hasOverflowed()) {
+                pool.reset()
+                if (count == 0) throw new GradleException('Class does not fit in one DEX file: ' + type.type)
+                def store = new MemoryDataStore()
+                pool.writeTo(store)
+                result.add(store.data)
+                pool = new DexPool(Opcodes.forApi(26))
+                pool.internClass(type)
+                count = 0
+            }
+            count++
+        }
+        def store = new MemoryDataStore()
+        pool.writeTo(store)
+        result.add(store.data)
+        return result
+    }
+
+    static ImmutableClassDef rewriteTypes(type, Closure<String> rename) {
+        def module = new RewriterModule() {
+            @Override Rewriter<String> getTypeRewriter(Rewriters rewriters) {
+                return { String value ->
+                    int dimensions = 0
+                    while (value.charAt(dimensions) == '[') dimensions++
+                    return value.substring(0, dimensions) + rename(value.substring(dimensions))
+                } as Rewriter<String>
+            }
+        }
+        return ImmutableClassDef.of(new DexRewriter(module).classDefRewriter.rewrite(type))
+    }
+
+    static String sha256(byte[] data) { MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString() }
+
+    static boolean isSynthetic(String type) { type.contains('$$ExternalSynthetic') || type.contains('$$InternalSynthetic') }
+
+    /** Which other synthetic classes each synthetic class refers to. */
+    static Map<String, Set<String>> syntheticGraph(Map synthetic) {
+        synthetic.collectEntries { name, type ->
+            def dex = new DexBackedDexFile(Opcodes.forApi(26), dexBytes([type]))
+            [(name): dex.typeReferences.collect { it.type.replaceFirst(/^\[+/, '') }.findAll { it != name && synthetic.containsKey(it) }.toSet()]
+        }
+    }
+
+    /**
+     * Release comparison digest of one plugin: every class with synthetic names re-derived from content,
+     * plus every non-DEX file. It ignores DEX layout and how a build happened to name synthetics, so it
+     * also matches plugins sealed by older builds whose content is the same.
+     */
+    static Map<String, String> classDigests(Collection classes) {
+        def synthetic = classes.findAll { isSynthetic(it.type) }.collectEntries { [(it.type): it] }
+        def renamed = synthetic.isEmpty() ? [:] : syntheticNames(synthetic, syntheticGraph(synthetic))
+        def rename = { String type -> renamed[type] ?: type }
+        def entries = new TreeMap<String, String>()
+        classes.each { type ->
+            def canonical = withoutJumboStrings(rewriteTypes(type, rename))
+            entries['class:' + canonical.type] = sha256(dexBytes([canonical]))
+        }
+        return entries
+    }
+
+    /**
+     * const-string/jumbo only says the string index passed 65535 in the DEX file the class sat in, which
+     * depends on its neighbours. Comparison treats it as plain const-string; the writer picks again anyway.
+     */
+    static def withoutJumboStrings(type) {
+        def jumbo = type.methods.any { m -> m.implementation?.instructions?.any { it.opcode == Opcode.CONST_STRING_JUMBO } }
+        if (!jumbo) return type
+        def methods = type.methods.collect { method ->
+            if (!method.implementation?.instructions?.any { it.opcode == Opcode.CONST_STRING_JUMBO }) return method
+            def code = new MutableMethodImplementation(method.implementation)
+            code.instructions.toList().eachWithIndex { instruction, position ->
+                if (instruction.opcode == Opcode.CONST_STRING_JUMBO) {
+                    code.replaceInstruction(position, new BuilderInstruction21c(Opcode.CONST_STRING, instruction.registerA, instruction.reference))
+                }
+            }
+            new ImmutableMethod(method.definingClass, method.name, method.parameters, method.returnType, method.accessFlags,
+                method.annotations, method.hiddenApiRestrictions, code)
+        }
+        return new ImmutableClassDef(type.type, type.accessFlags, type.superclass, type.interfaces, type.sourceFile,
+            type.annotations, type.fields, methods)
+    }
+
+    static String contentDigest(Map<String, String> classes, Map<String, byte[]> files) {
+        def entries = new TreeMap<String, String>(classes)
+        files.each { path, data -> if (!(path ==~ /classes\d*\.dex/)) entries['file:' + path] = sha256(data) }
+        return sha256(entries.collect { key, value -> key + '=' + value }.join('\n').getBytes('UTF-8'))
+    }
+
+    /**
+     * Names each synthetic class by its own content plus the names of the synthetics it uses (a Merkle
+     * hash; mutually dependent classes are hashed as one group). The package is kept for package-private
+     * access, while D8's per-context counter and context class are dropped: adding a lambda anywhere
+     * must not rename unrelated synthetics, or every plugin that carries one would change.
+     */
+    static Map<String, String> syntheticNames(Map synthetic, Map<String, Set<String>> graph) {
+        def index = [:], low = [:], stack = [], onStack = new HashSet<String>(), components = []
+        int counter = 0
+        def connect
+        connect = { String node ->
+            index[node] = counter; low[node] = counter; counter++
+            stack.add(node); onStack.add(node)
+            graph[node].each { next ->
+                if (!index.containsKey(next)) { connect(next); low[node] = Math.min(low[node], low[next]) }
+                else if (onStack.contains(next)) low[node] = Math.min(low[node], index[next])
+            }
+            if (low[node] == index[node]) {
+                def component = []
+                while (true) {
+                    def member = stack.remove(stack.size() - 1)
+                    onStack.remove(member)
+                    component.add(member)
+                    if (member == node) break
+                }
+                components.add(component)
+            }
+        }
+        synthetic.keySet().sort().each { if (!index.containsKey(it)) connect(it) }
+        // Tarjan emits components after everything they depend on, so referenced names are final here.
+        def names = [:]
+        components.each { component ->
+            def members = component.toSet()
+            def placeholder = { String type -> members.contains(type) ? 'Lkp/Self;' : (names[type] ?: type) }
+            def local = component.collectEntries { member -> [(member): sha256(dexBytes([rewriteTypes(synthetic[member], placeholder)]))] }
+            def group = sha256(local.values().sort().join(',').getBytes('UTF-8'))
+            // Symmetric members of one cycle hash alike; the original name only breaks that tie.
+            component.sort { a, b -> local[a] <=> local[b] ?: a <=> b }.eachWithIndex { member, position ->
+                def prefix = member.substring(0, member.lastIndexOf('/') + 1) ?: 'L'
+                def kind = (member =~ /\$\$((?:External|Internal)Synthetic)/)[0][1]
+                def seed = component.size() == 1 ? local[member] : group + ':' + local[member] + ':' + position
+                names[member] = prefix + '$$' + kind + '$kp$' + sha256((prefix + '|' + seed).getBytes('UTF-8')).substring(0, 32) + ';'
+            }
+        }
+        return names
+    }
+
     // D8 can share a synthetic lambda across unrelated components, including
     // ProfileInstaller and the optional player. Each component carries the
     // synthetic closure it actually uses. Content-addressed names let an old
     // plugin keep its implementation when the host is rebuilt independently.
     static Map isolateSynthetics(Map types, Map scopes) {
-        def synthetic = types.findAll { name, type -> name.contains('$$ExternalSynthetic') || name.contains('$$InternalSynthetic') }
+        def synthetic = types.findAll { name, type -> isSynthetic(name) }
         if (synthetic.isEmpty()) return [types: types, scopes: scopes, copies: [:]]
-        def fingerprint = MessageDigest.getInstance('SHA-256').digest(dexBytes(synthetic.sort().values().toList())).encodeHex().toString()
-        def renamed = synthetic.collectEntries { name, type -> [(name): name.substring(0, name.length() - 1) + '$kp$' + fingerprint + ';'] }
-        def module = new RewriterModule() {
-            @Override Rewriter<String> getTypeRewriter(Rewriters rewriters) {
-                return { String type ->
-                    int dimensions = 0
-                    while (type.charAt(dimensions) == '[') dimensions++
-                    def element = type.substring(dimensions)
-                    return type.substring(0, dimensions) + (renamed.containsKey(element) ? renamed[element] : element)
-                } as Rewriter<String>
-            }
-        }
-        def rewriter = new DexRewriter(module)
+        def renamed = syntheticNames(synthetic, syntheticGraph(synthetic))
+        def rename = { String type -> renamed[type] ?: type }
         def rewritten = [:], rewrittenScopes = [:], copies = [:]
         types.each { name, type ->
-            def rewrittenType = ImmutableClassDef.of(rewriter.classDefRewriter.rewrite(type))
+            def rewrittenType = rewriteTypes(type, rename)
+            // Identical synthetics collapse to one name; their rewritten bytes are identical too.
+            def existing = rewritten[rewrittenType.type]
+            if (existing != null && !Arrays.equals(dexBytes([existing]), dexBytes([rewrittenType]))) {
+                throw new GradleException('Synthetic name collision with different content: ' + rewrittenType.type)
+            }
             rewritten[rewrittenType.type] = rewrittenType
             rewrittenScopes[rewrittenType.type] = synthetic.containsKey(name) ? 'shared' : scopes[name]
         }
@@ -323,7 +462,6 @@ abstract class SealMobileApk extends DefaultTask {
                 def replacements = [:]
                 def removed = new HashSet<String>()
                 def bundleEntries = [:].withDefault { [:] }
-                def bundleDexCounts = [:].withDefault { 0 }
                 def hasPythonRuntime = zip.getEntry('assets/chaquopy/build.json') != null
                 def types = [:], scopes = [:], dexTypes = [:]
                 zip.entries().each { entry ->
@@ -341,27 +479,30 @@ abstract class SealMobileApk extends DefaultTask {
                 types = isolated.types
                 scopes = isolated.scopes
                 def contracts = binaryContracts(types, scopes, resourceIds, isolated.copies)
-                // Map original types to rewritten definitions by the preserved
-                // insertion order; references and definitions were rewritten together.
-                def rewrittenByOriginal = [:]
-                def rewrittenDefinitions = types.values().toList()
-                dexTypes.values().flatten().eachWithIndex { name, index -> rewrittenByOriginal[name] = rewrittenDefinitions[index] }
+                // Each component's DEX files are rebuilt from its own classes sorted by name. Keeping
+                // R8's slot layout would let unrelated code moving between slots change every component.
+                def componentClasses = [:].withDefault { new TreeMap<String, Object>() }
+                types.each { name, type -> if (scopes[name] != 'shared') componentClasses[scopes[name]][name] = type }
+                isolated.copies.each { scope, names -> names.each { componentClasses[scope][it] = types[it] } }
+                def dexName = { int index -> index == 0 ? 'classes.dex' : 'classes' + (index + 1) + '.dex' }
+                def hostDex = packDex(componentClasses.containsKey('host') ? componentClasses.host.values().toList() : [])
+                def apkDex = dexTypes.keySet()
+                if (apkDex != (0..<apkDex.size()).collect { dexName(it) }.toSet()) throw new GradleException('APK DEX files are not contiguous')
+                def extraEntries = [:]
+                hostDex.eachWithIndex { content, index ->
+                    if (index < apkDex.size()) replacements[dexName(index)] = content else extraEntries[dexName(index)] = content
+                }
+                (hostDex.size()..<Math.max(hostDex.size(), apkDex.size())).each { removed.add(dexName(it)) }
+                componentClasses.each { scope, classes ->
+                    if (scope != 'host') packDex(classes.values().toList()).eachWithIndex { content, index -> bundleEntries[scope][dexName(index)] = content }
+                }
                 zip.entries().each { entry ->
                     if (entry.name ==~ /classes\d*\.dex/) {
-                        def groups = dexTypes[entry.name].collect { rewrittenByOriginal[it] }.findAll { scopes[it.type] != 'shared' }.groupBy { scopes[it.type] }
-                        // Keep host-required synthetic classes inside their original
-                        // dex slot, so the host's dex inventory remains contiguous.
-                        def sharedHere = dexTypes[entry.name].collect { rewrittenByOriginal[it] }.findAll { scopes[it.type] == 'shared' && isolated.copies.host?.contains(it.type) }
-                        if (!sharedHere.isEmpty()) groups.host = (groups.host ?: []) + sharedHere
-                        groups.each { scope, classes ->
-                            byte[] content = dexBytes(classes)
-                            if (scope == 'host') replacements[entry.name] = content
-                            else {
-                                int dexIndex = bundleDexCounts[scope]++
-                                bundleEntries[scope][dexIndex == 0 ? 'classes.dex' : 'classes' + (dexIndex + 1) + '.dex'] = content
-                            }
-                        }
-                        if (!groups.containsKey('host')) replacements[entry.name] = dexBytes([])
+                        // Replaced, added or removed above.
+                    } else if (entry.name.startsWith('assets/dexopt/')) {
+                        // The baseline profile describes R8's DEX layout and checksums, which no longer exist
+                        // after repacking; ART would ignore it, and it changes whenever any class moves.
+                        removed.add(entry.name)
                     } else {
                         def scope = capability(entry.name)
                         if (!entry.directory && ((entry.name.startsWith('assets/') && scope != 'host') || entry.name.startsWith('lib/')) &&
@@ -373,13 +514,8 @@ abstract class SealMobileApk extends DefaultTask {
                         }
                     }
                 }
-                isolated.copies.each { scope, names ->
-                    if (scope != 'host' && !names.isEmpty()) {
-                        int dexIndex = bundleDexCounts[scope]++
-                        bundleEntries[scope][dexIndex == 0 ? 'classes.dex' : 'classes' + (dexIndex + 1) + '.dex'] = dexBytes(names.sort().collect { types[it] })
-                    }
-                }
                 def pluginDescriptors = []
+                def componentDigests = [:]
                 byte[] encryptionKey = MessageDigest.getInstance('SHA-256').digest((payloadSeed.get() + digest).getBytes('UTF-8'))
                 def keyId = MessageDigest.getInstance('SHA-256').digest(encryptionKey).encodeHex().toString()
                 def pluginAbis = new TreeSet<String>()
@@ -429,6 +565,7 @@ abstract class SealMobileApk extends DefaultTask {
                         def fileManifest = abiEntries.collect { itemPath, data -> [path: itemPath, size: data.length,
                             sha256: MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString()] }.sort { it.path }
                         def externalManifest = [schema: 2, applicationId: applicationId.get(),
+                            contentSha256: contentDigest(componentDigests.computeIfAbsent(scope) { classDigests(componentClasses[it].values()) }, abiEntries),
                             builtWithHostVersion: element.versionCode,
                             variant: variantName.get().replaceFirst(/(?i)release$/, ''), pluginId: scope, pluginVersion: versions.plugins[scope].versions[abi],
                             compatibility: [hostApiMin: versions.hostApi, hostApiMax: versions.hostApi,
@@ -476,6 +613,9 @@ abstract class SealMobileApk extends DefaultTask {
                         if (entry.name.startsWith('lib/')) abis.add(entry.name.split('/')[1])
                     }
                 }
+                extraEntries.each { path, bytes ->
+                    files.add([path: path, size: bytes.length, sha256: sha256(bytes), capability: capability(path)])
+                }
                 def capabilities = ['host']
                 def manifest = [schema: 1, applicationId: applicationId.get(), releaseVersion: versions.hostVersion, versionCode: element.versionCode,
                     versionName: element.versionName, variant: variantName.get(), signerSha256: digest,
@@ -506,6 +646,13 @@ abstract class SealMobileApk extends DefaultTask {
                             target.closeEntry()
                         }
                     }
+                    extraEntries.each { path, bytes ->
+                        def entry = new ZipEntry(path)
+                        entry.time = 0
+                        target.putNextEntry(entry)
+                        target.write(bytes)
+                        target.closeEntry()
+                    }
                     ['assets/koreplay/protection.json': manifestBytes, 'assets/koreplay/protection.sig': signatureBytes].each { path, bytes ->
                         def entry = new ZipEntry(path)
                         entry.time = 0
@@ -533,6 +680,52 @@ abstract class SealMobileApk extends DefaultTask {
             if (child.waitFor() != 0) throw new GradleException('Protected APK signing failed: ' + log)
         }
         transformationRequest.get().submit(this, { artifact -> new File(output, new File(artifact.outputFile).name) })
+    }
+}
+
+// Prints the release comparison digest of sealed plugins, e.g. published ones from an older release:
+// gradlew :app-mobile:pluginContentDigests -PpluginDir=<folder with .koreplugin files> [-PdigestOutput=<json>]
+// -PclassListOutput=<json> also writes per-class digests, to see which classes made two plugins differ.
+tasks.register('pluginContentDigests') {
+    group = 'verification'
+    description = 'Decrypts sealed plugins with the release key and prints their content digests'
+    doLast {
+        if (!mobilePayloadSeed) throw new GradleException('The official signing keystore is required to read plugin payloads')
+        def folder = file(providers.gradleProperty('pluginDir').get())
+        def key = MessageDigest.getInstance('SHA-256').digest((mobilePayloadSeed + mobileReleaseCertificate).getBytes('UTF-8'))
+        def keyId = MessageDigest.getInstance('SHA-256').digest(key).encodeHex().toString()
+        def result = new TreeMap<String, String>()
+        def classLists = new TreeMap()
+        fileTree(folder) { include '**/*.koreplugin' }.files.sort { it.name }.each { plugin ->
+            new ZipFile(plugin).withCloseable { archive ->
+                def manifest = new JsonSlurper().parse(archive.getInputStream(archive.getEntry('plugin.json')))
+                def encrypted = archive.getInputStream(archive.getEntry('payload.kpg')).withCloseable { it.readAllBytes() }
+                def abi = manifest.abis[0]
+                if (manifest.compatibility.keyId != keyId || manifest.signerSha256 != mobileReleaseCertificate) {
+                    throw new GradleException('Plugin was not sealed with this release key: ' + plugin.name)
+                }
+                def cipher = Cipher.getInstance('AES/GCM/NoPadding')
+                cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, 'AES'), new GCMParameterSpec(128, manifest.payload.iv.decodeBase64()))
+                cipher.updateAAD((manifest.applicationId + '|plugin-v2|' + manifest.pluginId + '|' + abi + '|' + keyId).getBytes('UTF-8'))
+                def files = [:], classes = []
+                new java.util.zip.ZipInputStream(new ByteArrayInputStream(cipher.doFinal(encrypted))).withCloseable { bundle ->
+                    for (def entry = bundle.nextEntry; entry != null; entry = bundle.nextEntry) {
+                        def data = bundle.readAllBytes()
+                        files[entry.name] = data
+                        if (entry.name ==~ /classes\d*\.dex/) classes.addAll(new DexBackedDexFile(Opcodes.forApi(26), data).classes)
+                    }
+                }
+                def digests = SealMobileApk.classDigests(classes)
+                classLists[manifest.pluginId + '/' + abi] = digests + files.findAll { !(it.key ==~ /classes\d*\.dex/) }.collectEntries { k, v -> [('file:' + k): SealMobileApk.sha256(v)] }
+                result[manifest.pluginId + '/' + abi] = SealMobileApk.contentDigest(digests, files)
+            }
+        }
+        result.each { id, value -> logger.lifecycle(id + ' ' + value) }
+        if (providers.gradleProperty('classListOutput').isPresent()) file(providers.gradleProperty('classListOutput').get()).text = JsonOutput.toJson(classLists)
+        if (providers.gradleProperty('digestOutput').isPresent()) {
+            file(providers.gradleProperty('digestOutput').get()).text =
+                JsonOutput.prettyPrint(JsonOutput.toJson([signerSha256: mobileReleaseCertificate, plugins: result]))
+        }
     }
 }
 
@@ -566,12 +759,40 @@ tasks.register('testIndependentPluginBoundary') {
         def dex = new DexBackedDexFile(Opcodes.forApi(26), SealMobileApk.dexBytes(a.types.values().toList()))
         assert !dex.typeReferences.any { it.type.replaceFirst(/^\[+/, '') in [first, second, unused] } : 'Rewrite arrays and all original synthetic references'
         def b = SealMobileApk.isolateSynthetics(types + [(first): fixture(first, ['[' + second], true)], scopes)
-        assert Collections.disjoint(a.copies.host, b.copies.host) : 'Changed shared implementations must coexist with old plugin copies'
+        assert (a.copies.host - b.copies.host).size() == 1 && (a.copies.host.intersect(b.copies.host)).size() == 1 :
+            'A changed shared implementation gets a new name beside the old copy; its unchanged dependency keeps its name'
         def contractsB = SealMobileApk.binaryContracts(b.types, b.scopes, [:], b.copies)
         assert contractsA.imports.ui == contractsB.imports.ui : 'Shared implementation changes must not invalidate old plugins'
         assert contractsA.exports.host == contractsB.exports.host : 'Host binary contract must remain stable'
         assert a.types.values().findAll { a.scopes[it.type] == 'ui' || a.copies.ui.contains(it.type) }.size() == 4
-        logger.lifecycle('Independent plugin boundary: shared closure, optional UI, rewritten references, coexistence and stable contracts passed')
+
+        // Unrelated synthetic churn (a new UI lambda, D8 renumbering) must leave other components byte-identical.
+        def componentDex = { result, String scope ->
+            def classes = result.types.values().findAll { result.scopes[it.type] == scope || result.copies[scope]?.contains(it.type) }
+            SealMobileApk.packDex(classes.toList()).collect { it.encodeHex().toString() }
+        }
+        def added = 'Lui/Screen$$ExternalSyntheticLambda1;'
+        def renumbered = 'Lplayer/Downloader$$ExternalSyntheticLambda7;'
+        def churnTypes = [fixture('Lhost/ProfileInstaller;', [renumbered]), fixture('Lhost/Helper;', []),
+            fixture('Lui/Screen;', [renumbered, unused, added]), fixture(renumbered, ['[' + second]),
+            fixture(second, ['Lhost/Helper;']), fixture(unused, ['Lui/Screen;']), fixture(added, ['Lhost/Helper;', 'Lui/Screen;'], true)]
+            .collectEntries { [(it.type): it] }
+        def churnScopes = ['Lhost/ProfileInstaller;': 'host', 'Lhost/Helper;': 'host', 'Lui/Screen;': 'ui',
+            (renumbered): 'media3', (second): 'media3', (unused): 'ui', (added): 'ui']
+        def c = SealMobileApk.isolateSynthetics(churnTypes, churnScopes)
+        assert c.copies.host == a.copies.host : 'Renumbered or newly added synthetics must not rename unrelated ones'
+        assert componentDex(c, 'host') == componentDex(a, 'host') : 'Host DEX bytes must not depend on unrelated UI synthetics'
+        assert componentDex(c, 'ui') != componentDex(a, 'ui') : 'The component that really changed must still differ'
+
+        // Mutually dependent synthetics are named as one group, deterministically.
+        def loopA = 'Lloop/A$$ExternalSyntheticLambda0;'
+        def loopB = 'Lloop/A$$ExternalSyntheticLambda1;'
+        def loopTypes = [fixture('Lloop/A;', [loopA]), fixture(loopA, [loopB]), fixture(loopB, [loopA])].collectEntries { [(it.type): it] }
+        def loopScopes = ['Lloop/A;': 'ui', (loopA): 'ui', (loopB): 'ui']
+        def d1 = SealMobileApk.isolateSynthetics(loopTypes, loopScopes)
+        def d2 = SealMobileApk.isolateSynthetics(loopTypes.collectEntries { k, v -> [(k): v] }.sort { -it.key.length() }, loopScopes)
+        assert d1.copies.ui == d2.copies.ui && d1.copies.ui.size() == 2 : 'Cyclic synthetics must get stable distinct names'
+        logger.lifecycle('Independent plugin boundary: shared closure, optional UI, rewritten references, coexistence, stable contracts and stable synthetic names passed')
     }
 }
 
