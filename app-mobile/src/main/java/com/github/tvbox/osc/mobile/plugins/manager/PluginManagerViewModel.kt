@@ -66,6 +66,51 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
         installPackage(uri)
     }
 
+    /**
+     * Installs several picked packages. Plugins updated together may need each other's new interfaces,
+     * so a package rejected while an older companion is still installed is retried after the others.
+     */
+    fun installAll(uris: List<Uri>) {
+        val unique = uris.distinct()
+        if (unique.size <= 1) { unique.firstOrNull()?.let(::install); return }
+        perform(PluginOperation.INSTALLING) {
+            var pending = unique
+            val done = mutableListOf<String>()
+            var errors = emptyMap<Uri, String>()
+            while (pending.isNotEmpty()) {
+                val failed = linkedMapOf<Uri, String>()
+                for ((index, uri) in pending.withIndex()) {
+                    mutableState.update { it.copy(progress = PluginDownloadProgress((done.size + index + 1).toLong(), unique.size.toLong())) }
+                    try {
+                        val installed = withContext(Dispatchers.IO) { PluginPackageInstaller.install(context, uri) }
+                        done += installed.id
+                        mutableState.update { it.copy(failures = it.failures - installed.id) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        failed[uri] = installFailure(error)
+                    }
+                }
+                errors = failed
+                // Stop once a pass installs nothing new; retrying again cannot change the outcome.
+                if (failed.size == pending.size) break
+                pending = failed.keys.toList()
+            }
+            mutableState.update {
+                val summary = buildString {
+                    if (done.isNotEmpty()) append("已安装 ").append(done.distinct().joinToString("、") { id -> pluginTitle(id) })
+                    if (errors.isNotEmpty()) {
+                        if (isNotEmpty()) append("；")
+                        append(errors.size).append(" 个未安装：").append(errors.values.distinct().joinToString("；"))
+                    }
+                    if (done.isNotEmpty()) append("。重新打开应用后生效")
+                }
+                it.copy(message = summary, error = done.isEmpty(), restartRequired = it.restartRequired || done.isNotEmpty())
+            }
+            refreshInstalled()
+        }
+    }
+
     fun download(address: String) = perform(PluginOperation.DOWNLOADING) {
         var file: File? = null
         try {
@@ -119,19 +164,20 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
                 mutableState.update { it.copy(message = "已取消下载", error = false) }
                 throw cancelled
             } catch (error: Exception) {
-                val message = when (error) {
-                    is UnknownHostException -> "无法连接下载地址，请检查链接和网络"
-                    is SocketTimeoutException -> "下载超时，请重试"
-                    is SSLHandshakeException -> "下载地址的证书校验失败"
-                    is ZipException -> "文件不是有效的插件包，请检查文件或下载链接"
-                    else -> error.message ?: "操作失败，请重试"
-                }
-                mutableState.update { it.copy(message = message, error = true) }
+                mutableState.update { it.copy(message = installFailure(error), error = true) }
             } finally {
                 mutableState.update { it.copy(operation = PluginOperation.IDLE, progress = null) }
             }
         }
     }
+}
+
+private fun installFailure(error: Exception): String = when (error) {
+    is UnknownHostException -> "无法连接下载地址，请检查链接和网络"
+    is SocketTimeoutException -> "下载超时，请重试"
+    is SSLHandshakeException -> "下载地址的证书校验失败"
+    is ZipException -> "文件不是有效的插件包，请检查文件或下载链接"
+    else -> error.message ?: "操作失败，请重试"
 }
 
 internal fun pluginTitle(id: String): String = when (id) {

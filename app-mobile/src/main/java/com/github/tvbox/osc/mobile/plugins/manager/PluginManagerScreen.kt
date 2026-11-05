@@ -328,7 +328,7 @@ private fun InstallCard(
                     OutlinedTextField(
                         value = address, onValueChange = { address = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("粘贴 .koreplugin 下载链接") },
+                        placeholder = { Text("粘贴插件下载链接", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { Icon(Icons.Rounded.Link, null) },
                         trailingIcon = {
                             if (address.isEmpty()) IconButton(onClick = paste) { Icon(Icons.Rounded.ContentPaste, "粘贴链接") }
@@ -346,7 +346,7 @@ private fun InstallCard(
                         ) {
                             Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("本地文件", maxLines = 1)
+                            Text("本地文件", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Button(
                             onClick = startDownload, enabled = address.isNotBlank(),
@@ -355,12 +355,12 @@ private fun InstallCard(
                         ) {
                             Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("下载安装", maxLines = 1)
+                            Text("下载安装", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "支持 HTTP / HTTPS 直链和 .koreplugin 文件，请选择与设备位数一致的版本。兼容的插件在本体更新后继续可用。",
+                        "支持 HTTP / HTTPS 直链和 .koreplugin 文件，本地文件可一次多选。请选择与设备位数一致的版本，兼容的插件在本体更新后继续可用。",
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                     )
                 }
@@ -373,12 +373,14 @@ private fun InstallCard(
 private fun ColumnScope.OperationProgress(state: PluginManagerState, onCancel: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val progress = state.progress
+    // Downloads report bytes; batch installs report packages done out of the total.
     val fraction = progress?.total?.takeIf { it > 0 }?.let { (progress.received.toFloat() / it).coerceIn(0f, 1f) }
-        ?.takeIf { state.operation == PluginOperation.DOWNLOADING }
+        ?.takeIf { state.operation == PluginOperation.DOWNLOADING || state.operation == PluginOperation.INSTALLING }
     val animated by animateFloatAsState(fraction ?: 0f, label = "download")
     val (icon, title) = when (state.operation) {
         PluginOperation.DOWNLOADING -> Icons.Rounded.CloudDownload to (if (progress == null) "正在连接…" else "正在下载")
-        PluginOperation.INSTALLING -> Icons.Rounded.VerifiedUser to "正在校验并安装…"
+        PluginOperation.INSTALLING -> Icons.Rounded.VerifiedUser to
+            (progress?.total?.takeIf { it > 1 }?.let { "正在校验并安装 ${progress.received} / $it" } ?: "正在校验并安装…")
         else -> Icons.Rounded.DeleteOutline to "正在移除插件…"
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -389,7 +391,7 @@ private fun ColumnScope.OperationProgress(state: PluginManagerState, onCancel: (
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                if (fraction != null) {
+                if (fraction != null && state.operation == PluginOperation.DOWNLOADING) {
                     Text("${(fraction * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = scheme.primary)
                 }
             }

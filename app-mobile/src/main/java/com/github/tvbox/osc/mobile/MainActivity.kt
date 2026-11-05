@@ -53,8 +53,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) fileBrowser.chooseTree(uri)
     }
-    private val pluginPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) installPlugin(uri)
+    private val pluginPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            showPluginManager()
+            pluginManager.installAll(uris)
+        }
     }
 
     companion object {
