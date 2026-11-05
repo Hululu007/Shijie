@@ -27,7 +27,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 import javax.crypto.Cipher;
-import javax.crypto.CipherInputStream;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -141,7 +140,11 @@ public final class CapabilityBootstrap {
                     Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                     cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, Base64.decode(plugin.getString("iv"), Base64.DEFAULT)));
                     cipher.updateAAD((context.getPackageName() + "|plugin-v2|" + id + "|" + abi + "|" + system.getString("keyId")).getBytes(StandardCharsets.UTF_8));
-                    try (InputStream clear = new CipherInputStream(new ByteArrayInputStream(encrypted), cipher)) { atomicWrite(pack, clear); }
+                    // GCM releases plaintext only after the tag is checked. Newer CipherInputStream sizes each
+                    // 512-byte read by getOutputSize(), which for GCM grows with everything buffered so far,
+                    // so a large plugin reallocates a buffer the size of the whole payload on every read and
+                    // startup never finishes. The payload is already in memory; decrypt it in one call.
+                    atomicWrite(pack, new ByteArrayInputStream(cipher.doFinal(encrypted)));
                     if (!hash(pack).equals(plainHash)) throw new SecurityException("Invalid decrypted capability");
                 }
                 packages.add(pack);
