@@ -98,6 +98,21 @@ try {
                 & gh release download $latestTag --repo ingriddaleusag-dotcom/Koreplay --pattern mobile-release-state.json --dir $remoteState --clobber
                 if ($LASTEXITCODE -ne 0) { throw "Cannot download the official release baseline for $latestTag." }
                 & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist --state-file (Join-Path $remoteState "mobile-release-state.json")
+                if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official release baseline." }
+                $restored = Get-Content -LiteralPath (Join-Path $dist "baseline\state.json") -Raw | ConvertFrom-Json
+                if ($restored.fingerprintScheme -ne "content-v1") {
+                    # Older baselines compared raw DEX files; recompute them from the published plugins.
+                    $published = Join-Path $root "build\mobile-release-published"
+                    if (Test-Path -LiteralPath $published) { Remove-Item -LiteralPath $published -Recurse -Force }
+                    New-Item -ItemType Directory -Path $published -Force | Out-Null
+                    & gh release download $latestTag --repo ingriddaleusag-dotcom/Koreplay --pattern '*.koreplugin' --dir $published
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot download published plugins for $latestTag." }
+                    $digests = Join-Path $root "build\mobile-release-published-digests.json"
+                    & (Join-Path $root "gradlew.bat") ':app-mobile:pluginContentDigests' '--console=plain' "-PpluginDir=$published" "-PdigestOutput=$digests"
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot compute published plugin digests." }
+                    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-fingerprints --root $root --dist $dist --digests $digests --published $published
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot migrate the release baseline." }
+                }
             } else {
                 Write-Host "Latest release has no component state; initializing fresh component versions."
                 & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") initialize-state --root $root --dist $dist

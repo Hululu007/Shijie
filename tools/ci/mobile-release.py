@@ -68,11 +68,12 @@ def fingerprints(stage):
         plugin = verifier.verify_plugin_package(path, protection["signerSha256"])
         verifier.match_plugin_catalog(plugin, protection)
         key = f"{plugin['pluginId']}/{plugin['abis'][0]}"
+        content = plugin.get("contentSha256")
+        if not isinstance(content, str) or len(content) != 64:
+            raise ValueError(f"Plugin {key} has no content digest; rebuild with the current sealing task")
         plugins[key] = {
-            "fingerprint": digest({
-                "files": sorted(({key: item[key] for key in ("path", "size", "sha256")} for item in plugin["files"]), key=lambda x: x["path"]),
-                "compatibility": plugin["compatibility"],
-            }),
+            # DEX layout and generated class names vary with unrelated code; compare what the plugin runs.
+            "fingerprint": digest({"content": content, "compatibility": plugin["compatibility"]}),
             "path": path.relative_to(stage).as_posix(),
         }
     return apk.name, protection, host_fp, plugins
@@ -199,6 +200,7 @@ def publish(args):
         copied.append(destination.relative_to(release).as_posix())
     write_json(dist / "versions.json", versions)
     state = {
+        "fingerprintScheme": "content-v1",
         "hostFingerprint": host_fp,
         "hostVersion": versions["hostVersion"],
         "plugins": {key: {"fingerprint": item["fingerprint"], "version": versions["plugins"][key.split("/")[0]]["versions"][key.split("/")[1]]} for key, item in plugins.items()},
@@ -290,15 +292,60 @@ def migrate_names(args):
     print(f"Versioned artifact names applied using {dist / 'versions.json'}")
 
 
+def migrate_fingerprints(args):
+    """Rewrite a restored baseline from file-level to content-level plugin fingerprints.
+
+    Baselines published before content digests existed compared raw DEX files. The digests passed in
+    come from the published packages themselves (pluginContentDigests), so versions stay as released
+    and only plugins whose content really differs from the baseline get a new version.
+    """
+    dist = args.dist.resolve()
+    state_path = dist / "baseline/state.json"
+    if not state_path.is_file():
+        print("No restored baseline; nothing to migrate")
+        return
+    state = read_json(state_path)
+    if state.get("fingerprintScheme") == "content-v1":
+        print("Baseline already uses content fingerprints")
+        return
+    # Written by pluginContentDigests, which decrypts each payload with the release key; the signer it
+    # reports comes from the local keystore, not from the packages being checked.
+    report = read_json(args.digests.resolve())
+    contents, signer = report["plugins"], report["signerSha256"].lower()
+    published = args.published.resolve()
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("verify_protection", Path(__file__).with_name("verify-protection.py"))
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    seen = set()
+    for path in sorted(published.glob("*.koreplugin")):
+        plugin = verifier.verify_plugin_package(path, signer)
+        key = f"{plugin['pluginId']}/{plugin['abis'][0]}"
+        entry = state["plugins"].get(key)
+        if entry is None or plugin["pluginVersion"] != entry["version"]:
+            raise ValueError(f"Published {path.name} does not match the baseline entry for {key}")
+        if key not in contents:
+            raise ValueError(f"No content digest supplied for {key}")
+        entry["fingerprint"] = digest({"content": contents[key], "compatibility": plugin["compatibility"]})
+        seen.add(key)
+    if seen != set(state["plugins"]):
+        raise ValueError(f"Published plugins do not cover the baseline: missing {sorted(set(state['plugins']) - seen)}")
+    state["fingerprintScheme"] = "content-v1"
+    write_json(state_path, state)
+    print(f"Migrated {len(seen)} plugin fingerprints to content digests")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("plan", "publish", "restore-state", "initialize-state", "write-notes", "migrate-names"))
+    parser.add_argument("command", choices=("plan", "publish", "restore-state", "initialize-state", "write-notes", "migrate-names", "migrate-fingerprints"))
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--stage", type=Path, default=Path("build/mobile-release-stage"))
     parser.add_argument("--state-file", type=Path)
     parser.add_argument("--release", type=Path)
     parser.add_argument("--tag", default="")
+    parser.add_argument("--digests", type=Path)
+    parser.add_argument("--published", type=Path)
     arguments = parser.parse_args()
     if arguments.command == "plan":
         plan(arguments)
@@ -310,6 +357,8 @@ def main():
         initialize_state(arguments)
     elif arguments.command == "write-notes":
         write_notes(arguments)
+    elif arguments.command == "migrate-fingerprints":
+        migrate_fingerprints(arguments)
     else:
         migrate_names(arguments)
 

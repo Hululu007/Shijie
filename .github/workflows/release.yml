@@ -113,6 +113,20 @@ jobs:
         run: python3 tools/ci/prepare-signing.py
       - name: Sync changelog from git log
         run: pwsh -NoProfile -File tools/gen-changelog.ps1
+      - name: Migrate baseline to content fingerprints
+        run: |
+          state=dist/baseline/state.json
+          if [[ -f "$state" ]] && ! python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("fingerprintScheme") != "content-v1")' "$state"; then
+            latest_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+            published="$RUNNER_TEMP/published-plugins"
+            mkdir -p "$published"
+            gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" --pattern '*.koreplugin' --dir "$published"
+            chmod +x gradlew
+            ./gradlew ':app-mobile:pluginContentDigests' --no-daemon --stacktrace \
+              "-PpluginDir=$published" "-PdigestOutput=$RUNNER_TEMP/published-digests.json"
+            python3 tools/ci/mobile-release.py migrate-fingerprints --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist" \
+              --digests "$RUNNER_TEMP/published-digests.json" --published "$published"
+          fi
       - name: Build, compare, version and publish changed packages
         id: publish
         run: |

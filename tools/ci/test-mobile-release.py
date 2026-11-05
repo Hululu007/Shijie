@@ -132,6 +132,36 @@ class MobileReleaseVersionTests(unittest.TestCase):
             self.assertEqual((release / expected_plugin).read_bytes(), plugin_file.read_bytes())
             self.assertFalse(any(release.rglob("*.apk")))
             self.assertFalse(any((dist / "baseline").glob("*.apk")))
+    def test_migrate_fingerprints_keeps_versions_and_uses_content(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fixture_spec = importlib.util.spec_from_file_location("protection_tests", Path(__file__).with_name("test-protection.py"))
+            fixture_module = importlib.util.module_from_spec(fixture_spec)
+            fixture_spec.loader.exec_module(fixture_module)
+            fixture_module.ProtectionTests.setUpClass()
+            fixture = fixture_module.ProtectionTests()
+            published = root / "published"
+            published.mkdir()
+            (published / "python-arm64-v8a-v1.0.0.koreplugin").write_bytes(
+                fixture.plugin_fixture(changes={"compatibility": {"hostApiMin": 1, "hostApiMax": 1, "pluginApi": 1}}).getvalue())
+            verifier_spec = importlib.util.spec_from_file_location("verify_protection", Path(__file__).with_name("verify-protection.py"))
+            verifier = importlib.util.module_from_spec(verifier_spec)
+            verifier_spec.loader.exec_module(verifier)
+            manifest = verifier.verify_plugin_package(published / "python-arm64-v8a-v1.0.0.koreplugin", fixture.pin)
+            state = {"hostFingerprint": "host-a", "hostVersion": "1.0.0",
+                     "plugins": {"python/arm64-v8a": {"fingerprint": "file-level", "version": manifest["pluginVersion"]}}}
+            mobile_release.write_json(root / "dist/baseline/state.json", state)
+            digests = root / "digests.json"
+            mobile_release.write_json(digests, {"signerSha256": fixture.pin, "plugins": {"python/arm64-v8a": "c" * 64}})
+            args = type("Args", (), {"dist": root / "dist", "digests": digests, "published": published})()
+
+            mobile_release.migrate_fingerprints(args)
+
+            migrated = json.loads((root / "dist/baseline/state.json").read_text(encoding="utf-8"))
+            entry = migrated["plugins"]["python/arm64-v8a"]
+            self.assertEqual(migrated["fingerprintScheme"], "content-v1")
+            self.assertEqual(entry["version"], manifest["pluginVersion"])
+            self.assertEqual(entry["fingerprint"], mobile_release.digest({"content": "c" * 64, "compatibility": manifest["compatibility"]}))
 
 
 if __name__ == "__main__":
