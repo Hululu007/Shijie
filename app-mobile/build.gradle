@@ -104,6 +104,8 @@ android {
         }
         release {
             minifyEnabled true
+            // The commit hash in META-INF would make every release look like a host change.
+            vcsInfo.include = false
             // Previously installed UI plugins may still use these resources.
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
