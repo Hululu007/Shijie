@@ -57,6 +57,8 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             for name in ("index.html", "styles.css", "app.js"):
                 (site / name).write_text(name, encoding="utf-8")
             (site / "assets" / "icon.png").write_bytes(b"icon")
+            (site / "themes" / "studio").mkdir(parents=True)
+            (site / "themes" / "studio" / "index.js").write_text("export default {}", encoding="utf-8")
             (site / "data" / "latest.json").write_text("{}", encoding="utf-8")
             (site / "data" / "SHA256SUMS").write_text("hash  private.apk\n", encoding="utf-8")
             (site / "downloads" / "private.apk").write_bytes(b"must stay private")
@@ -65,6 +67,7 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             files = subprocess.check_output(["git", f"--git-dir={bare}", "ls-tree", "-r", "--name-only", "main"], text=True).splitlines()
             self.assertIn("data/latest.json", files)
             self.assertIn("assets/icon.png", files)
+            self.assertIn("themes/studio/index.js", files)
             self.assertNotIn("downloads/private.apk", files)
 
 

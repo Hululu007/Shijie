@@ -16,8 +16,9 @@ def sync(public_repo, site_root, tag, remote_url=None):
     if "/" not in public_repo or public_repo.startswith("/") or public_repo.endswith("/"):
         raise ValueError("Public site repository must be in owner/name form")
     site_root = site_root.resolve()
-    required = ("index.html", "styles.css", "app.js", "data/latest.json", "data/SHA256SUMS", "assets")
-    missing = [name for name in required if not (site_root / name).exists()]
+    files = ("index.html", "styles.css", "app.js", "data/latest.json", "data/SHA256SUMS")
+    directories = ("assets", "themes")
+    missing = [name for name in files + directories if not (site_root / name).exists()]
     if missing:
         raise ValueError(f"Generated website files are missing: {', '.join(missing)}")
     with tempfile.TemporaryDirectory(prefix="koreplay-public-site-") as temporary:
@@ -25,14 +26,15 @@ def sync(public_repo, site_root, tag, remote_url=None):
         remote = remote_url or f"git@github.com:{public_repo}.git"
         run(["git", "clone", "--depth", "1", "--branch", "main", remote, str(checkout)])
 
-        for name in required[:-1]:
+        for name in files:
             source, target = site_root / name, checkout / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-        assets_source, assets_target = site_root / "assets", checkout / "assets"
-        if assets_target.exists():
-            shutil.rmtree(assets_target)
-        shutil.copytree(assets_source, assets_target)
+        for name in directories:
+            source, target = site_root / name, checkout / name
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(source, target)
 
         # The public mirror contains only site code and metadata, never install packages.
         downloads = checkout / "downloads"
@@ -40,7 +42,7 @@ def sync(public_repo, site_root, tag, remote_url=None):
             shutil.rmtree(downloads)
         (checkout / ".nojekyll").write_text("", encoding="utf-8")
 
-        run(["git", "add", "--", ".nojekyll", "index.html", "styles.css", "app.js", "assets", "data"], cwd=checkout)
+        run(["git", "add", "--", ".nojekyll", "index.html", "styles.css", "app.js", "assets", "themes", "data"], cwd=checkout)
         changed = run(["git", "diff", "--cached", "--quiet"], cwd=checkout, check=False).returncode != 0
         if not changed:
             print("Public website is already current")
