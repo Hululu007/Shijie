@@ -106,6 +106,7 @@ output-metadata.json
 .local/
 /dist/
 /website/data/latest.json
+/website/data/SHA256SUMS
 /website/downloads/*.apk
 /website/downloads/*.koreplugin
 /website/downloads/SHA256SUMS
