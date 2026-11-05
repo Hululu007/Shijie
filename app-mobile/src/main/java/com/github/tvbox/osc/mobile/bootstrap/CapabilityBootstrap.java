@@ -58,6 +58,7 @@ public final class CapabilityBootstrap {
 
     public static synchronized void install(Context context) throws Exception {
         if (BuildConfig.DEBUG || installed) return;
+        long started = android.os.SystemClock.elapsedRealtime();
         if (!NativeIdentity.INSTANCE.verify(context)) throw new SecurityException("Invalid release issuer");
         byte[] key = NativeIdentity.INSTANCE.payloadKey(context);
         if (key == null || key.length != 32) throw new SecurityException("Capability key unavailable");
@@ -115,6 +116,7 @@ public final class CapabilityBootstrap {
                     }
                 }
             }
+            long validated = android.os.SystemClock.elapsedRealtime();
             Set<String> incompatible = new HashSet<>();
             for (Map.Entry<String, JSONObject> consumer : candidates.entrySet()) {
                 for (Map.Entry<String, JSONObject> provider : candidates.entrySet()) {
@@ -127,16 +129,20 @@ public final class CapabilityBootstrap {
                 }
             }
             for (String id : incompatible) candidates.remove(id);
+            android.util.Log.i("CapabilityBootstrap", "Validated " + candidates.size() + " plugins in "
+                    + (validated - started) + " ms, pair checks " + (android.os.SystemClock.elapsedRealtime() - validated) + " ms");
             for (Map.Entry<String, JSONObject> candidate : candidates.entrySet()) {
                 String id = candidate.getKey();
                 JSONObject plugin = candidate.getValue().getJSONObject("payload");
-                byte[] encrypted;
-                try (ZipFile externalZip = new ZipFile(pluginFiles.get(id))) { encrypted = read(externalZip, "payload.kpg"); }
-                if (encrypted.length != plugin.getLong("size") || !hex(sha(encrypted)).equals(plugin.getString("sha256"))) throw new SecurityException("Modified capability pack");
                 String plainHash = plugin.getString("plainSha256");
                 if (!plainHash.matches("[0-9a-f]{64}")) throw new SecurityException("Invalid plugin digest");
                 File pack = new File(root, id + "-" + abi + "-" + plainHash + ".apk");
                 if (!pack.isFile() || !hash(pack).equals(plainHash)) {
+                    // validate() has already checked this payload against the signed manifest; re-check the
+                    // bytes actually being decrypted, but only when a decrypt is needed.
+                    byte[] encrypted;
+                    try (ZipFile externalZip = new ZipFile(pluginFiles.get(id))) { encrypted = read(externalZip, "payload.kpg"); }
+                    if (encrypted.length != plugin.getLong("size") || !hex(sha(encrypted)).equals(plugin.getString("sha256"))) throw new SecurityException("Modified capability pack");
                     Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                     cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, Base64.decode(plugin.getString("iv"), Base64.DEFAULT)));
                     cipher.updateAAD((context.getPackageName() + "|plugin-v2|" + id + "|" + abi + "|" + system.getString("keyId")).getBytes(StandardCharsets.UTF_8));
@@ -148,6 +154,14 @@ public final class CapabilityBootstrap {
                     if (!hash(pack).equals(plainHash)) throw new SecurityException("Invalid decrypted capability");
                 }
                 packages.add(pack);
+                // The signed manifest lists every bundle file's digest, and the pack was just matched to
+                // plainSha256, so libraries need not be decompressed only to learn what they should hash to.
+                Map<String, String> signedDigests = new HashMap<>();
+                JSONArray signedFiles = candidate.getValue().getJSONArray("files");
+                for (int index = 0; index < signedFiles.length(); index++) {
+                    JSONObject file = signedFiles.getJSONObject(index);
+                    signedDigests.put(file.getString("path"), file.getString("sha256"));
+                }
                 try (ZipFile bundle = new ZipFile(pack)) {
                     Enumeration<? extends ZipEntry> entries = bundle.entries();
                     while (entries.hasMoreElements()) {
@@ -157,10 +171,11 @@ public final class CapabilityBootstrap {
                         String name = entry.getName().substring(prefix.length());
                         if (!name.matches("lib[A-Za-z0-9_+.-]+\\.so") || !nativeNames.add(name)) throw new SecurityException("Invalid native dependency");
                         File target = new File(nativeDir, name);
-                        String expected;
-                        try (InputStream stream = bundle.getInputStream(entry)) { expected = digest(stream); }
+                        String expected = signedDigests.get(entry.getName());
+                        if (expected == null) throw new SecurityException("Unlisted native dependency");
                         if (!target.isFile() || !hash(target).equals(expected)) {
                             try (InputStream stream = bundle.getInputStream(entry)) { atomicWrite(target, stream); }
+                            if (!hash(target).equals(expected)) throw new SecurityException("Invalid native dependency");
                         }
                     }
                 }
@@ -203,6 +218,8 @@ public final class CapabilityBootstrap {
         for (File pack : packages) if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
         assets = merged;
         installed = true;
+        android.util.Log.i("CapabilityBootstrap", "Loaded " + installedCapabilities + " in "
+                + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
     }
 
     private static void append(Object target, Object source, String name) throws Exception {

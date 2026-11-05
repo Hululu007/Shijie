@@ -40,7 +40,15 @@ object PluginCompatibility {
         require(symbols(provided).containsAll(symbols(required))) { message }
     }
 
-    private fun symbols(encoded: String): Set<String> {
+    // Startup checks every installed plugin against the host and each other, so the same ~30k-symbol
+    // sets would otherwise be decompressed again for every pair. Keyed by the encoded string itself.
+    private val decoded = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Set<String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>?) = size > 32
+    })
+
+    private fun symbols(encoded: String): Set<String> = decoded[encoded] ?: decode(encoded).also { decoded[encoded] = it }
+
+    private fun decode(encoded: String): Set<String> {
         require(encoded.length <= 8 * 1024 * 1024) { "插件接口信息过大" }
         val result = HashSet<String>()
         var total = 0L

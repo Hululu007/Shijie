@@ -134,8 +134,19 @@ object PluginPackageInstaller {
 
             val payloadInfo = manifest.getJSONObject("payload")
             require(payloadInfo.getString("path") == "payload.kpg") { "插件载荷路径无效" }
-            val payload = zip.getInputStream(zip.getEntry("payload.kpg")).use { it.readBytes() }
-            require(payload.size.toLong() == payloadInfo.getLong("size") && hex(sha(payload)) == payloadInfo.getString("sha256")) {
+            // Streamed: payloads reach tens of MB and this runs for every plugin on each launch.
+            val payloadDigest = MessageDigest.getInstance("SHA-256")
+            var payloadSize = 0L
+            zip.getInputStream(zip.getEntry("payload.kpg")).use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    payloadSize += count
+                    payloadDigest.update(buffer, 0, count)
+                }
+            }
+            require(payloadSize == payloadInfo.getLong("size") && hex(payloadDigest.digest()) == payloadInfo.getString("sha256")) {
                 "插件文件已损坏或被修改"
             }
             require(Base64.decode(payloadInfo.getString("iv"), Base64.DEFAULT).size == 12) { "插件加密信息无效" }
@@ -151,12 +162,24 @@ object PluginPackageInstaller {
                 require(!path.startsWith('/') && path.split('/').none { it == ".." } && paths.add(path)) { "插件文件清单无效" }
                 require(file.getLong("size") >= 0 && file.getString("sha256").matches(Regex("[0-9a-f]{64}"))) { "插件文件摘要无效" }
             }
-            ZipFile(context.applicationInfo.sourceDir).use { host ->
-                val catalog = JSONObject(host.getInputStream(host.getEntry("assets/koreplay/protection.json")).use { String(it.readBytes(), Charsets.UTF_8) })
-                PluginCompatibility.check(manifest, catalog)
-            }
+            hostCatalog(context).let { catalog -> PluginCompatibility.check(manifest, catalog) }
             return manifest
         }
+    }
+
+    private var cachedCatalog: Pair<String, JSONObject>? = null
+
+    /** The host catalog (~2 MB of JSON) only changes with the installed APK; parse it once per APK. */
+    @Synchronized
+    private fun hostCatalog(context: Context): JSONObject {
+        val apk = File(context.applicationInfo.sourceDir)
+        val identity = apk.path + ':' + apk.length() + ':' + apk.lastModified()
+        cachedCatalog?.let { (key, catalog) -> if (key == identity) return catalog }
+        val catalog = ZipFile(apk).use { host ->
+            JSONObject(host.getInputStream(host.getEntry("assets/koreplay/protection.json")).use { String(it.readBytes(), Charsets.UTF_8) })
+        }
+        cachedCatalog = identity to catalog
+        return catalog
     }
 
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
