@@ -1,15 +1,40 @@
 #!/usr/bin/env python3
 """Copy generated public site files to the dedicated public website repository."""
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
 
 def run(command, cwd=None, check=True):
     return subprocess.run(command, cwd=cwd, check=check)
+
+
+def stamp_build(site_dir, tag):
+    """Version asset URLs so a browser never combines cached files from different deploys."""
+    digest = hashlib.sha256()
+    sources = sorted(
+        path for path in site_dir.rglob("*")
+        if path.is_file() and ".git" not in path.parts and path.suffix in {".html", ".css", ".js"}
+    )
+    for path in sources:
+        digest.update(path.relative_to(site_dir).as_posix().encode("utf-8"))
+        digest.update(path.read_bytes())
+    version = quote(f"{tag}-{digest.hexdigest()[:10]}", safe="")
+
+    index = site_dir / "index.html"
+    html = index.read_text(encoding="utf-8")
+    for asset in ("./styles.css", "./app.js", "./themes/kit.js"):
+        html = html.replace(f'"{asset}"', f'"{asset}?v={version}"')
+    # Theme modules import the shared kit by a relative path; the import map points them at the same versioned URL.
+    import_map = f'<script type="importmap">{{"imports": {{"./themes/kit.js": "./themes/kit.js?v={version}"}}}}</script>\n  '
+    html = html.replace('<link rel="modulepreload"', import_map + '<link rel="modulepreload"', 1)
+    index.write_text(html, encoding="utf-8")
+    return version
 
 
 def sync(public_repo, site_root, tag, remote_url=None):
@@ -41,6 +66,7 @@ def sync(public_repo, site_root, tag, remote_url=None):
         if downloads.exists():
             shutil.rmtree(downloads)
         (checkout / ".nojekyll").write_text("", encoding="utf-8")
+        version = stamp_build(checkout, tag)
 
         run(["git", "add", "--", ".nojekyll", "index.html", "styles.css", "app.js", "assets", "themes", "data"], cwd=checkout)
         changed = run(["git", "diff", "--cached", "--quiet"], cwd=checkout, check=False).returncode != 0
@@ -52,7 +78,7 @@ def sync(public_repo, site_root, tag, remote_url=None):
         run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], cwd=checkout)
         run(["git", "commit", "-m", f"Update Koreplay site for {tag}"], cwd=checkout)
         run(["git", "push", "origin", "HEAD:main"], cwd=checkout)
-        print(f"Published public website metadata for {tag}")
+        print(f"Published public website metadata for {tag} (build {version})")
 
 
 def main():

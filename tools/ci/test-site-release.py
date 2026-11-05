@@ -70,6 +70,25 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             self.assertIn("themes/studio/index.js", files)
             self.assertNotIn("downloads/private.apk", files)
 
+    def test_stamp_build_versions_every_entry_asset(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            (site / "themes").mkdir()
+            (site / "themes" / "kit.js").write_text("export const a = 1;", encoding="utf-8")
+            (site / "index.html").write_text(
+                '<link rel="modulepreload" href="./themes/kit.js">\n'
+                '<link rel="stylesheet" href="./styles.css">\n'
+                '<script type="module" src="./app.js"></script>\n',
+                encoding="utf-8",
+            )
+            version = sync_site.stamp_build(site, "v1.0.0")
+            html = (site / "index.html").read_text(encoding="utf-8")
+            self.assertIn(f'href="./themes/kit.js?v={version}"', html)
+            self.assertIn(f'href="./styles.css?v={version}"', html)
+            self.assertIn(f'src="./app.js?v={version}"', html)
+            self.assertLess(html.index('type="importmap"'), html.index('rel="modulepreload"'))
+            self.assertTrue(version.startswith("v1.0.0-"))
+
 
 if __name__ == "__main__":
     unittest.main()
