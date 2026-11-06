@@ -7,6 +7,24 @@ Copyright (C) 2026 劈卡
 本项目包含来自 TVBoxOS 的代码：
   TVBoxOS  https://github.com/q215613905/TVBoxOS
   版权归 jun 及各贡献者所有，以 GNU Affero General Public License v3.0 授权。
+  其中 core/src/main/java/com/github/tvbox/osc/util/M3u8.java 随 TVBoxOS 基线
+  引入，文件头标注作者 asdfgh、FongMi，基于 https://github.com/FongMi/TV。
+
+移动端 Media3 播放内核（third_party/media3）不属于本项目原创，由以下来源组成：
+  AndroidX Media3 1.11.1  https://github.com/androidx/media/tree/1.11.1
+    版权归 The Android Open Source Project 所有，以 Apache License 2.0 授权。
+  FongMi/media  https://github.com/FongMi/media
+    固定于提交 3c2cbe8ac742c2fe15eff52f03eeb3b1b648848d。androidx/media 的分支，
+    以 Apache License 2.0 授权。FFmpeg 解码、杜比视界输出、ISO 光盘播放、
+    PGS 与 ASS 字幕增强及新增格式解析等功能来自该分支。
+  FFmpeg、libplacebo 预编译库取自 https://github.com/FongMi/mpv-android 构建产物：
+    FFmpeg     https://github.com/FongMi/FFmpeg      GPL v3 或更高版本
+    libplacebo https://github.com/FongMi/libplacebo  LGPL 2.1 或更高版本
+    dav1d      https://github.com/videolan/dav1d     BSD 2-Clause
+  本项目对上述源码的修改见 tools/media3-import/local-adaptations.patch，
+  逐文件来源哈希见 third_party/media3/upstream-manifest.json，原生库来源与哈希见
+  third_party/media3/libraries/decoder_ffmpeg/src/main/assets/licenses/mobile-media3/。
+  分发时须保留上述许可证文本，并按 GPL / LGPL 要求提供对应源码与构建材料。
 
 PeekPro 为本项目作者的 Flutter 客户端，作为移动端的设计基准；
 其源码不在本仓库内，也不在本项目的授权范围内。

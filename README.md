@@ -15,7 +15,7 @@
 
 ## 项目概述
 
-Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack Compose 从零实现，界面、导航、播放控制及插件系统均为本项目原创。客户端通过共享的 `core` 模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的配置协议与站源生态，现有 TVBox 配置无需改动即可使用。
+Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack Compose 从零实现，界面、导航、播放控制界面及插件系统均为本项目原创。Media3 播放内核基于 Google 官方源码与 FongMi 维护的 Media3 分支，不属于本项目原创，详见[移动端播放内核来源](#移动端播放内核来源)。客户端通过共享的 `core` 模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的配置协议与站源生态，现有 TVBox 配置无需改动即可使用。
 
 在兼容既有生态的基础上，Koreplay 提供以下扩展能力：
 
@@ -141,6 +141,7 @@ flowchart TB
 | [app-mobile/](app-mobile) | 移动端本体、Compose 界面、插件管理及 Node.js 集成 |
 | [core/](core) | 配置解析、站源调用、数据模型等共享逻辑 |
 | [player/](player) | 播放器抽象层及 ExoPlayer / IJK 实现 |
+| [third_party/media3/](third_party/media3) | 移动端 Media3 播放内核源码，来源见[移动端播放内核来源](#移动端播放内核来源) |
 | [quickjs/](quickjs) | QuickJS 封装与脚本桥接 |
 | [pyramid/](pyramid) | Python（Chaquopy）集成 |
 | [tools/](tools) | 构建、插件校验、版本管理、测试及发布脚本 |
@@ -183,13 +184,56 @@ flowchart TB
 
 ## 来源与许可
 
-移动端（`app-mobile`）由本项目独立开发。`core`、`player` 等共享模块及 `app-tv` 源自 [TVBoxOS](https://github.com/q215613905/TVBoxOS)，涵盖配置协议、数据模型、扩展机制与播放实现，版权归上游作者 jun 及其他贡献者所有；本项目为满足移动端需求，对 `core` 进行了适配修改。移动端的内容组织与交互设计参考了作者开发的 Flutter 客户端 PeekPro；PeekPro 源码不包含在本仓库中，亦不在本仓库的授权范围之内。
+移动端（`app-mobile`）由本项目独立开发，其中 Media3 播放内核的来源见下节。`core`、`player` 等共享模块及 `app-tv` 源自 [TVBoxOS](https://github.com/q215613905/TVBoxOS)，涵盖配置协议、数据模型、扩展机制与播放实现，版权归上游作者 jun 及其他贡献者所有；本项目为满足移动端需求，对 `core` 进行了适配修改。`core` 中的 `M3u8.java` 随 TVBoxOS 基线引入，文件头保留了原有的 FongMi/TV 署名。移动端的内容组织与交互设计参考了作者开发的 Flutter 客户端 PeekPro；PeekPro 源码不包含在本仓库中，亦不在本仓库的授权范围之内。
 
+### 移动端播放内核来源
+
+移动端的 Media3（ExoPlayer）播放内核位于 [third_party/media3/](third_party/media3)，由三部分源码组成：Google 官方 [AndroidX Media3](https://github.com/androidx/media) 1.11.1，FongMi 维护的 Media3 分支 [FongMi/media](https://github.com/FongMi/media)（固定于提交 [`3c2cbe8`](https://github.com/FongMi/media/tree/3c2cbe8ac742c2fe15eff52f03eeb3b1b648848d)），以及本项目的少量适配。FongMi/media 是 androidx/media 的分支，采用 Apache License 2.0。播放内核中的格式支持、解码与字幕增强均来自 FongMi/media，不属于本项目原创。
+
+导入方式：以官方 1.11.1 源码为基线，以 1.11.0 为共同祖先，通过三方合并引入 FongMi/media 的改动，再应用本项目的适配补丁。导入脚本为 [tools/vendor_mobile_media3.py](tools/vendor_mobile_media3.py)，比较输入、源码清单与本地补丁存放于 [tools/media3-import/](tools/media3-import)。每个导入文件的 SHA-256 记录在 [upstream-manifest.json](third_party/media3/upstream-manifest.json) 中，可逐一核对。
+
+`third_party/media3` 共纳入 1594 个文件，按来源划分如下（各类互不重叠）：
+
+| 来源 | 文件 | 内容 |
+| --- | --- | --- |
+| AndroidX Media3 官方，未改动 | 1108 个 | 官方源码与资源。其中 222 个资源及构建规则文件取自 FongMi/media 提交，FongMi 未修改其内容 |
+| FongMi/media 新增 | 275 个 | 123 个 Java 源文件、60 个 JNI C/C++ 与 CMake 文件、14 个预编译原生库、73 个渲染 SDK 头文件与静态库，以及少量资源 |
+| FongMi/media 修改的官方文件 | 153 个 | 其中 144 个为 Java 源文件。13 个文件同时包含 1.11.1 的官方修复，经三方合并得到 |
+| 本项目适配 | 25 个 | 7 个为对上述文件的修改，18 个为新增文件，详见下文 |
+| 构建脚本与说明 | 33 个 | Gradle 构建脚本、来源清单与导入说明，由本项目编写 |
+
+**来自 FongMi/media 的功能：**
+
+- FFmpeg 音视频软件解码（`decoder_ffmpeg`），通过 libplacebo 以 GLES 输出视频；解码失败时可自动改用软件解码；
+- 杜比视界规格识别、输出能力判断及兼容输出策略；
+- ISO 光盘镜像播放，涵盖 UDF、BDMV / MPLS、DVD IFO 与 SACD，并支持标题与章节选择；
+- PGS 图形字幕的多对象、裁切与调色板处理，以及增强的 ASS / SSA 字幕解析与样式渲染；
+- 新增格式解析：ASF、RealMedia、DSF / DFF、MMT / TLV、M2TS，以及 TrueHD、DTS、LPCM、VC-1、AV3A 等码流读取；
+- SMB 与 ISO 数据源、HLS 广告片段解析、磁盘预加载及播放调试视图。
+
+上述代码随分支一并引入，并非全部由客户端启用。客户端实际调用的包括 FFmpeg 解码、杜比视界输出策略、ISO 播放与章节/标题选择、PGS 与 ASS 字幕。
+
+**预编译原生库：** FFmpeg 共享库与 libplacebo 静态库直接使用 [FongMi/mpv-android](https://github.com/FongMi/mpv-android) 构建产物（提交 `99a60ad`），本项目未重新编译。FFmpeg 源码为 [FongMi/FFmpeg](https://github.com/FongMi/FFmpeg)（提交 `04482c8`），以 `--enable-gpl --enable-version3` 构建，按 GPL v3 或更高版本授权；libplacebo 源码为 [FongMi/libplacebo](https://github.com/FongMi/libplacebo)（提交 `04b3a09`），按 LGPL 2.1 或更高版本授权；dav1d 来自 [videolan/dav1d](https://github.com/videolan/dav1d) 官方仓库。完整构建来源与文件哈希记录在 [native-dependencies.properties](third_party/media3/libraries/decoder_ffmpeg/src/main/assets/licenses/mobile-media3/native-dependencies.properties) 中，相应许可证文本随 APK 一并分发。
+
+**本项目的适配**（[local-adaptations.patch](tools/media3-import/local-adaptations.patch)）中，代码改动仅涉及 5 个 Java 源文件与 1 个布局文件：
+
+- `PlayerView` 与 `exo_player_view.xml`：移除分支内置的弹幕模块耦合，改用客户端自有的弹幕实现；
+- `SubtitleView`：新增 `clearCues`，用于切换或停止媒体时立即清除字幕；
+- `MergingMediaSource` 与 `ExoPlayerImpl`：加载外挂字幕后仍可查询 ISO 的标题与章节；
+- `MediaCodecAudioRenderer`：解决合并冲突，保留官方 1.11.1 的缓冲区保护，同时合入分支的音频时间偏移。
+
+其余适配为新增的各模块 `AndroidManifest.xml`、许可证与来源说明文件，以及对 `NOTICE.libplacebo` 中提交号的更正。
+
+**客户端播放层：** 播放内核之上的封装与界面由本项目编写，未复制 FongMi 的代码。[player/src/media3/](player/src/media3) 共 8 个文件：`ExoMediaPlayer`、`ExoMediaSourceHelper`、`OkHttpDataSource`、`HlsErrorHandlingPolicy` 源自 TVBoxOS，并已迁移至 Media3 API；`MobileDecodeTrackSelector`、`MobilePlaybackDiagnostics`、`FfmpegSelfCheck`、`ShortDramaLoadControl` 为本项目新增。移动端播放界面（`app-mobile/.../ui/player`）由本项目从零编写。本项目将上述文件与 FongMi 的 TV 客户端 [FongMi/TV](https://github.com/FongMi/TV) 的播放相关源码进行了逐行比对（提交 `305dff2`，共 93 个文件），未发现复制的代码段。重合部分仅为 `isPlaying()`、遍历 `tracks.getGroups()` 等 Media3 API 的通用写法。`MobileDecodeTrackSelector` 与分支中 `DecodeTrackSelector` 的实现相似度约为 5%。
+
+TV 端（`app-tv`）仍使用 ExoPlayer 2.19.1，不包含上述 Media3 代码。
+
+### 许可与分发
 本项目采用 [GNU Affero General Public License v3.0](LICENSE) 授权，来源与版权声明见 [NOTICE](NOTICE)。分发编译后的 APK、更名版本或其他衍生作品，或以网络服务形式向他人提供上述作品时，应当：
 
-- 保留 LICENSE、NOTICE 及源码中的版权与来源声明，包括上游 TVBoxOS 的相关声明；
+- 保留 LICENSE、NOTICE 及源码中的版权与来源声明，包括上游 TVBoxOS 与 FongMi/media 的相关声明；
 - 提供与所分发版本对应的完整源码（含全部修改），并明确标注改动内容；
-- 遵守 ExoPlayer、IjkPlayer、doikki、QuickJS、Chaquopy、Node.js 等第三方组件各自的许可条款。
+- 遵守 AndroidX Media3、FongMi/media、FFmpeg、libplacebo、dav1d、IjkPlayer、doikki、QuickJS、Chaquopy、Node.js 等第三方组件各自的许可条款；分发 FFmpeg 与 libplacebo 二进制时，须按其许可证提供对应源码与构建材料。
 
 修改版本不得使用 Koreplay 名称、图标或官方发布渠道，以免造成其为官方版本的误解。官方版本以本仓库关联的发布渠道为准。上述内容仅为提示，不能替代对许可证原文的审阅。
 
