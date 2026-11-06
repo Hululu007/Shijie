@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 import importlib.util
+import hashlib
+import json
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location("prepare_site", Path(__file__).with_name("prepare-site.py"))
@@ -19,13 +23,80 @@ class PublicDownloadCatalogTests(unittest.TestCase):
         versions = {
             "hostVersion": "1.0.0",
             "plugins": {"python": {"versions": {"arm64-v8a": "1.2.0", "armeabi-v7a": "1.1.0"}}},
+            "extensions": {"zhuiju": {"versions": {"arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0"}}},
         }
         packages = prepare_site.required_packages(versions)
         self.assertEqual(packages, [
-            ("host", "all", "1.0.0", "Koreplay-mobile-universal-v1.0.0.apk"),
-            ("python", "arm64-v8a", "1.2.0", "python-arm64-v8a-v1.2.0.koreplugin"),
-            ("python", "armeabi-v7a", "1.1.0", "python-armeabi-v7a-v1.1.0.koreplugin"),
+            ("host", "all", "1.0.0", "Koreplay-mobile-universal-v1.0.0.apk", "host"),
+            ("python", "arm64-v8a", "1.2.0", "python-arm64-v8a-v1.2.0.koreplugin", "plugin"),
+            ("python", "armeabi-v7a", "1.1.0", "python-armeabi-v7a-v1.1.0.koreplugin", "plugin"),
+            ("zhuiju", "arm64-v8a", "1.0.0", "zhuiju-arm64-v8a-v1.0.0.koreplugin", "extension"),
+            ("zhuiju", "armeabi-v7a", "1.0.0", "zhuiju-armeabi-v7a-v1.0.0.koreplugin", "extension"),
         ])
+
+    def test_extension_metadata_is_discovered_from_package_and_validated(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary) / "extension.koreplugin"
+            manifest = {
+                "pluginId": "calendarx", "pluginVersion": "2.3.0", "kind": "extension",
+                "abis": ["arm64-v8a"], "title": "日历扩展", "description": "提供日历功能",
+            }
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("plugin.json", json.dumps(manifest, ensure_ascii=False))
+            self.assertEqual(prepare_site.extension_metadata(package, "calendarx", "arm64-v8a", "2.3.0"), {
+                "name": "日历扩展", "description": "提供日历功能", "kind": "extension",
+                "mark": "CA", "en": "calendarx",
+            })
+            with self.assertRaisesRegex(ValueError, "pluginId"):
+                prepare_site.extension_metadata(package, "other", "arm64-v8a", "2.3.0")
+
+    def test_catalog_reads_new_extension_from_its_original_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            versions = {
+                "hostVersion": "1.0.1", "hostApi": 1, "plugins": {},
+                "extensions": {"calendarx": {"versions": {abi: "2.3.0" for abi in prepare_site.ABIS}}},
+            }
+            state_file = root / "mobile-release-state.json"
+            state_file.write_text(json.dumps({"versions": versions}), encoding="utf-8")
+            releases = [
+                {"tag_name": "v-new", "assets": []},
+                {"tag_name": "v-old", "assets": []},
+            ]
+            downloads = {("v-new", state_file.name): state_file}
+            for identity, abi, version, name, kind in prepare_site.required_packages(versions):
+                payload = root / name
+                if kind == "extension":
+                    manifest = {
+                        "pluginId": identity, "pluginVersion": version, "kind": kind,
+                        "abis": [abi], "title": "日历扩展", "description": "提供日历功能",
+                    }
+                    with zipfile.ZipFile(payload, "w") as archive:
+                        archive.writestr("plugin.json", json.dumps(manifest))
+                    downloads[("v-old", name)] = payload
+                else:
+                    payload.write_bytes(b"host")
+                releases[1]["assets"].append({
+                    "name": name, "size": payload.stat().st_size,
+                    "digest": "sha256:" + hashlib.sha256(payload.read_bytes()).hexdigest(),
+                })
+
+            with patch.object(prepare_site, "list_releases", return_value=releases), patch.object(
+                prepare_site, "download_release_asset",
+                side_effect=lambda repo, tag, name, directory: downloads[(tag, name)],
+            ) as download:
+                catalog = prepare_site.assemble("owner/repo", "v-new", root / "site")
+                extensions = [pkg for pkg in catalog["packages"] if pkg["id"] == "calendarx"]
+                self.assertEqual(len(extensions), 2)
+                self.assertTrue(all(pkg["name"] == "日历扩展" for pkg in extensions))
+                self.assertTrue(all(pkg["kind"] == "extension" for pkg in extensions))
+                self.assertTrue(all(pkg["releaseTag"] == "v-old" for pkg in extensions))
+                self.assertEqual(download.call_count, 3)
+                saved = json.loads((root / "site/data/latest.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved, catalog)
+                releases[1]["assets"][1]["digest"] = "sha256:" + "0" * 64
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    prepare_site.assemble("owner/repo", "v-new", root / "bad-site")
 
     def test_asset_index_prefers_newest_release_order(self):
         releases = [

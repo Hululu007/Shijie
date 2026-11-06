@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Assemble public version metadata with package links to private releases."""
 import argparse
+import hashlib
 import json
 import os
 import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
+from zipfile import ZipFile
 
 
 ABIS = ("arm64-v8a", "armeabi-v7a")
@@ -36,12 +38,29 @@ def plugin_filename(identity, abi, version):
 
 
 def required_packages(versions):
-    packages = [("host", "all", versions["hostVersion"], host_filename(versions["hostVersion"]))]
-    for identity, plugin in sorted(versions["plugins"].items()):
-        for abi in ABIS:
-            version = plugin["versions"][abi]
-            packages.append((identity, abi, version, plugin_filename(identity, abi, version)))
+    packages = [("host", "all", versions["hostVersion"], host_filename(versions["hostVersion"]), "host")]
+    for section, kind in (("plugins", "plugin"), ("extensions", "extension")):
+        for identity, plugin in sorted(versions.get(section, {}).items()):
+            for abi in ABIS:
+                version = plugin["versions"][abi]
+                packages.append((identity, abi, version, plugin_filename(identity, abi, version), kind))
     return packages
+
+
+def extension_metadata(path, identity, abi, version):
+    with ZipFile(path) as archive:
+        manifest = json.loads(archive.read("plugin.json"))
+    expected = {"pluginId": identity, "pluginVersion": version, "kind": "extension", "abis": [abi]}
+    mismatched = [key for key, value in expected.items() if manifest.get(key) != value]
+    if mismatched:
+        raise ValueError(f"Extension package metadata mismatch for {identity}/{abi}: {', '.join(mismatched)}")
+    return {
+        "name": manifest.get("title") or identity,
+        "description": manifest.get("description") or "独立安装的扩展插件。",
+        "kind": "extension",
+        "mark": identity[:2].upper(),
+        "en": identity,
+    }
 
 
 def download_release_asset(repo, tag, name, directory):
@@ -72,13 +91,20 @@ def assemble(repo, tag, site_root):
         manifest_packages = []
         checksum_lines = []
 
-        for identity, abi, version, name in packages:
+        for identity, abi, version, name, kind in packages:
             asset = assets.get(name)
             if not asset:
                 raise ValueError(f"No published release contains required current package: {name}")
             digest = (asset.get("digest") or "").removeprefix("sha256:")
             if not digest:
                 raise ValueError(f"GitHub did not provide a SHA-256 digest for {name}")
+            metadata = {}
+            if kind == "extension":
+                extension_file = download_release_asset(repo, asset["tag"], name, Path(temporary))
+                actual_digest = hashlib.sha256(extension_file.read_bytes()).hexdigest()
+                if actual_digest != digest:
+                    raise ValueError(f"GitHub digest mismatch for extension package: {name}")
+                metadata = extension_metadata(extension_file, identity, abi, version)
             asset_url = asset.get("browser_download_url") or (
                 f"https://github.com/{repo}/releases/download/{quote(asset['tag'], safe='')}/{quote(name)}"
             )
@@ -87,6 +113,7 @@ def assemble(repo, tag, site_root):
                 "id": identity,
                 "abi": abi,
                 "version": version,
+                **metadata,
                 "file": name,
                 "url": asset_url,
                 "releaseTag": asset["tag"],
