@@ -48,14 +48,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Recommend
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Recommend
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.LiveTv
@@ -145,20 +141,39 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
-private enum class Tab(
+/**
+ * 底部/侧边导航的一项。本体自带的用伴生常量，扩展插件登记的 [NavTab] 包成 [extension]；
+ * 按 [key] 比较，状态保存（rememberSaveable）也按 key。
+ */
+private class Tab private constructor(
+    val key: String,
     val label: String,
     val icon: ImageVector,
     val activeIcon: ImageVector,
+    val order: Int,
+    val extension: com.github.tvbox.osc.mobile.extension.NavTab? = null,
 ) {
-    Home("首页", Icons.Outlined.Home, Icons.Rounded.Home),
-    Recommend("推荐", Icons.Outlined.Recommend, Icons.Rounded.Recommend),
-    Weekly("周历", Icons.Outlined.CalendarMonth, Icons.Rounded.CalendarMonth),
-    Channel("频道", Icons.Outlined.LiveTv, Icons.Rounded.LiveTv),
-    ShortDrama("短剧", Icons.Outlined.Movie, Icons.Rounded.Movie),
-    Settings("设置", Icons.Outlined.Settings, Icons.Rounded.Settings),
+    override fun equals(other: Any?) = other is Tab && other.key == key
+    override fun hashCode() = key.hashCode()
+
+    companion object {
+        val Home = Tab("home", "首页", Icons.Outlined.Home, Icons.Rounded.Home, 0)
+        val Channel = Tab("channel", "频道", Icons.Outlined.LiveTv, Icons.Rounded.LiveTv, 30)
+        val ShortDrama = Tab("shortDrama", "短剧", Icons.Outlined.Movie, Icons.Rounded.Movie, 40)
+        val Settings = Tab("settings", "设置", Icons.Outlined.Settings, Icons.Rounded.Settings, 100)
+        private val builtins = listOf(Home, Channel, ShortDrama, Settings)
+
+        fun of(tab: com.github.tvbox.osc.mobile.extension.NavTab) =
+            Tab("ext:" + tab.id, tab.label, tab.icon, tab.activeIcon, tab.order, tab)
+
+        /** 本体自带 + 已装扩展的全部 tab，按 order 排 */
+        val all: List<Tab> by lazy {
+            (builtins + com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.navTabs.map(::of)).sortedBy { it.order }
+        }
+    }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, AdvancedConfig, RecommendSetting, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -186,8 +201,14 @@ fun MobileRoot() {
     val pageStateHolder = rememberSaveableStateHolder()
     // Tab 切换（首页/推荐/设置…）同理：切走再切回要保留该 tab 的滚动位置
     val tabStateHolder = rememberSaveableStateHolder()
-    // 追剧推荐设置开了「启动时显示推荐页」就直接进推荐页（PeekPro recommendStartupTab）
-    var tab by remember { mutableStateOf(if (com.github.tvbox.osc.mobile.ui.settings.RecommendStore.startupTab) Tab.Recommend else Tab.Home) }
+    // 扩展 tab 可以要求启动时直接进入（追剧推荐「启动时显示推荐页」，PeekPro recommendStartupTab）
+    var tab by remember {
+        mutableStateOf(
+            Tab.all.firstOrNull { t -> t.extension?.let { it.visible() && it.openAtStartup() } == true } ?: Tab.Home,
+        )
+    }
+    // 扩展登记的整页（设置项打开的配置页等）
+    var extensionPage by remember { mutableStateOf<String?>(null) }
     var liveFullscreen by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showApiPicker by remember { mutableStateOf(false) }
@@ -424,6 +445,7 @@ fun MobileRoot() {
     // 绑定站源快搜多结果选择弹窗（PeekPro _showSearchResultsDialog）
     var boundSearchResults by remember { mutableStateOf<List<VodItem>?>(null) }
     var boundSearchTitle by remember { mutableStateOf("") }
+    var boundSearchSourceName by remember { mutableStateOf("") }
     var boundSearchMeta by remember { mutableStateOf<TmdbPlayMeta?>(null) }
 
     /** 播放选中的绑定源结果：跳该源 VOD 详情页（带 TMDB 信息，PeekPro _playSearchResult） */
@@ -456,48 +478,62 @@ fun MobileRoot() {
         }
     }
 
-    /** 追更周历「继续看」（PeekPro zhuijuResume）：绑定的源还在就直接开详情，否则跳搜索自动搜 */
-    val resumeZhuiju: (com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollow) -> Unit = { follow ->
-        val target = follow.lastPlay ?: follow.bindings.firstOrNull()?.let {
-            com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuPlayRecord(
-                vodId = it.vodId,
-                vodName = it.vodName,
-                vodPic = follow.poster,
-                episodeIndex = null,
-                playedAt = it.lastSeenAt,
-                source = it.source,
-            )
-        }
-        val sourceKey = target?.source?.sourceKey
-        val sourceMissing = target == null || sourceKey.isNullOrEmpty() ||
-            target.vodId.isEmpty() ||
-            com.github.tvbox.osc.api.ApiConfig.get().getSource(sourceKey) == null
-        if (sourceMissing) {
-            searchVm.onInput(follow.title)
-            searchVm.search(follow.title)
-            navForward = true
-            page = Page.Search
-        } else {
-            val item = VodItem(
-                id = target.vodId,
-                name = target.vodName.ifEmpty { follow.title },
-                pic = follow.poster,
-                note = "",
-                year = 0,
-                type = "",
-                area = "",
-                sourceKey = sourceKey,
-                tag = "",
-                action = null,
-            )
-            detailItem = item
-            enterDetail()
-            detailVm.open(
-                item,
-                detailVm.sourceNameOf(item.sourceKey),
-                onReady = {},
-                onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
-            )
+    // 扩展插件拿到的跳转能力：只暴露这几个动作，界面插件内部结构不对扩展公开
+    val extensionNavigator = remember {
+        object : com.github.tvbox.osc.mobile.extension.ExtensionNavigator {
+            override fun openPage(id: String) {
+                if (com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.page(id) == null) return
+                extensionPage = id
+                navForward = true
+                page = Page.Extension
+            }
+
+            override fun back() {
+                if (page == Page.Extension) {
+                    navForward = false
+                    page = Page.Tabs
+                }
+            }
+
+            override fun openSearch(keyword: String) {
+                searchVm.onInput(keyword)
+                searchVm.search(keyword)
+                navForward = true
+                tmdbStack = emptyList()
+                page = Page.Search
+            }
+
+            override fun openTmdbDetail(tmdbId: Int, isMovie: Boolean) {
+                navForward = true
+                tmdbStack = tmdbStack + TmdbRoute.Detail(tmdbId, isMovie, null)
+            }
+
+            override fun openVod(sourceKey: String, vodId: String, name: String, pic: String) {
+                val item = VodItem(
+                    id = vodId,
+                    name = name,
+                    pic = pic,
+                    note = "",
+                    year = 0,
+                    type = "",
+                    area = "",
+                    sourceKey = sourceKey,
+                    tag = "",
+                    action = null,
+                )
+                searchVm.pauseSearch()
+                detailItem = item
+                tmdbStack = emptyList()
+                if (page != Page.Detail) detailOrigin = page
+                navForward = true
+                page = Page.Detail
+                detailVm.open(
+                    item,
+                    detailVm.sourceNameOf(item.sourceKey),
+                    onReady = {},
+                    onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                )
+            }
         }
     }
 
@@ -664,7 +700,7 @@ fun MobileRoot() {
             page == Page.NodeWebview -> closeNodeWebview()
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
-                page == Page.AdvancedConfig || page == Page.RecommendSetting ||
+                page == Page.Extension ||
                 page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
                 page == Page.Changelog ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
@@ -690,6 +726,9 @@ fun MobileRoot() {
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.github.tvbox.osc.mobile.extension.LocalExtensionNavigator provides extensionNavigator,
+    ) {
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = page,
@@ -736,7 +775,7 @@ fun MobileRoot() {
                             transitionSpec = { AppMotion.tabSwitch() },
                             label = "tab",
                         ) { current ->
-                        tabStateHolder.SaveableStateProvider(current) {
+                        tabStateHolder.SaveableStateProvider(current.key) {
                         when (current) {
                             Tab.Home -> HomeScreen(
                                 state = homeState,
@@ -781,19 +820,6 @@ fun MobileRoot() {
                                 },
                             )
 
-                            Tab.Recommend -> com.github.tvbox.osc.mobile.ui.recommend.RecommendScreen(
-                                onOpenTmdbDetail = { tmdbId, isMovie ->
-                                    openTmdbDetail(tmdbId, isMovie, null)
-                                },
-                                onOpenSearch = { keyword ->
-                                    searchVm.onInput(keyword)
-                                    searchVm.search(keyword)
-                                    navForward = true
-                                    page = Page.Search
-                                },
-                                bottomInset = androidx.compose.foundation.layout.PaddingValues(bottom = 48.dp),
-                            )
-
                             Tab.Channel -> LiveScreen(
                                 onFullscreenChanged = { liveFullscreen = it },
                                 onOpenConfig = {
@@ -806,11 +832,6 @@ fun MobileRoot() {
                                 active = tab == Tab.ShortDrama && page == Page.Tabs && !showApiPicker && tmdbStack.isEmpty(),
                                 onExit = { tab = Tab.Home },
                                 onOpenApi = { showApiPicker = true },
-                            )
-
-                            Tab.Weekly -> com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuWeekScreen(
-                                onResume = resumeZhuiju,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 48.dp),
                             )
 
                             Tab.Settings -> SettingsScreen(
@@ -833,14 +854,7 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.TmdbConfig
                                 },
-                                onAdvancedConfig = {
-                                    navForward = true
-                                    page = Page.AdvancedConfig
-                                },
-                                onRecommendSetting = {
-                                    navForward = true
-                                    page = Page.RecommendSetting
-                                },
+                                onExtensionEntry = { entry -> entry.onClick(extensionNavigator) },
                                 onWallpaperSetting = {
                                     navForward = true
                                     page = Page.WallpaperSetting
@@ -866,6 +880,9 @@ fun MobileRoot() {
                                     page = Page.Changelog
                                 },
                             )
+
+                            // 扩展插件登记的 tab
+                            else -> current.extension?.content?.invoke(48.dp)
                         }
                         }
                         }
@@ -1001,18 +1018,17 @@ fun MobileRoot() {
                 })
             }
 
-            Page.RecommendSetting -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.settings.RecommendSettingScreen(onBack = {
+            Page.Extension -> {
+                val extension = extensionPage?.let { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.page(it) }
+                val close: () -> Unit = {
                     navForward = false
                     page = Page.Tabs
-                })
-            }
-
-            Page.AdvancedConfig -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.settings.AdvancedConfigScreen(onBack = {
-                    navForward = false
-                    page = Page.Tabs
-                })
+                }
+                when {
+                    extension == null -> LaunchedEffect(Unit) { close() }
+                    extension.wallpaper -> WallpaperBackground(Modifier.fillMaxSize()) { extension.content(close) }
+                    else -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { extension.content(close) }
+                }
             }
 
             Page.ShortDramaSources -> WallpaperBackground(Modifier.fillMaxSize()) {
@@ -1232,8 +1248,9 @@ fun MobileRoot() {
                             // 无关联站源（PeekPro _searchWithBoundSourceOrFallback）：
                             // 有绑定站源→只在该源快搜，1 个结果直接进 VOD 详情播放、多个弹窗选、
                             // 0 个/失败跳多站源搜索自动搜；无绑定站源→直接跳搜索页自动搜
-                            val boundKey = com.github.tvbox.osc.mobile.ui.settings.RecommendStore.boundSourceKey
-                            val boundName = com.github.tvbox.osc.mobile.ui.settings.RecommendStore.boundSourceName
+                            val preferred = com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.preferredPlaySource()
+                            val boundKey = preferred?.sourceKey.orEmpty()
+                            val boundName = preferred?.sourceName.orEmpty()
                             fun goSearch() {
                                 searchVm.onInput(meta.title)
                                 searchVm.search(meta.title)
@@ -1253,6 +1270,7 @@ fun MobileRoot() {
                                         results.size == 1 -> playBoundResult(results.first(), meta)
                                         else -> {
                                             boundSearchTitle = meta.title
+                                            boundSearchSourceName = boundName
                                             boundSearchMeta = meta
                                             boundSearchResults = results
                                         }
@@ -1435,7 +1453,7 @@ fun MobileRoot() {
     boundSearchResults?.let { results ->
         BoundSourceResultSheet(
             results = results,
-            sourceName = com.github.tvbox.osc.mobile.ui.settings.RecommendStore.boundSourceName,
+            sourceName = boundSearchSourceName,
             onDismiss = { boundSearchResults = null },
             onPlay = { item ->
                 boundSearchResults = null
@@ -1453,6 +1471,7 @@ fun MobileRoot() {
     }
 
     com.github.tvbox.osc.mobile.ui.action.ActionDialogHost()
+    } // LocalExtensionNavigator
 }
 
 /** TMDB 栈渲染：栈顶页面 + 内联播放覆盖层 */
@@ -2058,7 +2077,7 @@ private fun BottomNavBar(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 推荐/周历 Tab 按设置与可用性显示（PeekPro _isRecommendEnabled/_isWeeklyEnabled 的展示条件）
+                // 扩展 tab 按扩展自己的条件显示（追剧推荐的 PeekPro _isRecommendEnabled/_isWeeklyEnabled）
                 val navEntries = visibleTabs(shortDramaAvailable)
                 navEntries.forEach { entry ->
                     val selected = entry == current
@@ -2175,11 +2194,10 @@ private fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f
 /** 横屏侧边导航宽度（不含左侧安全区） */
 private val NavRailWidth = 76.dp
 
-/** 底栏/侧栏共用的可见 Tab：推荐/周历/短剧按设置与可用性显示 */
-private fun visibleTabs(shortDramaAvailable: Boolean): List<Tab> = Tab.entries.filter {
-    (it != Tab.Weekly || com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.zhuijuAvailable) &&
-        (it != Tab.Recommend || com.github.tvbox.osc.mobile.ui.settings.RecommendStore.enabled) &&
-        (it != Tab.ShortDrama || shortDramaAvailable)
+/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示 */
+private fun visibleTabs(shortDramaAvailable: Boolean): List<Tab> = Tab.all.filter {
+    (it != Tab.ShortDrama || shortDramaAvailable) &&
+        (it.extension?.let { ext -> runCatching { ext.visible() }.getOrDefault(false) } ?: true)
 }
 
 /**

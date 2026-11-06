@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.ui.recommend
+package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -67,12 +67,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.github.tvbox.osc.mobile.data.recommend.DoubanHotApi
-import com.github.tvbox.osc.mobile.data.recommend.DoubanHotMapper
-import com.github.tvbox.osc.mobile.data.recommend.DoubanHotSectionDef
-import com.github.tvbox.osc.mobile.data.recommend.RecommendItem
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.DoubanHotApi
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.DoubanHotMapper
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.DoubanHotSectionDef
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
-import com.github.tvbox.osc.mobile.ui.settings.RecommendStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.settings.RecommendStore
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

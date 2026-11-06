@@ -1,7 +1,7 @@
-package com.github.tvbox.osc.mobile.data.doubanreview
+package com.github.tvbox.osc.mobile.ext.zhuiju.review
 
 import android.util.Log
-import com.github.tvbox.osc.mobile.ui.settings.ServiceConfig
+import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ServiceConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

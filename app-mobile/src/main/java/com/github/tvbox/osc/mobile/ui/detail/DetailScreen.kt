@@ -154,9 +154,7 @@ import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.VodItem
-import com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewTab
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
-import com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuTab
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.image.rememberBackdropLightIcons
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
@@ -167,7 +165,8 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.secondaryTextColor
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.launch
 
-private val DetailBaseTabs = listOf("简介", "追更", "剧评", "推荐", "快搜")
+/** 扩展插件登记的详情页签：插在「简介/剧情」和「推荐/快搜」之间 */
+private val extensionDetailTabs by lazy { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.detailTabs }
 
 /** 详情页：播放框和页签固定，只有页签里的内容各自滚动 */
 @Composable
@@ -248,19 +247,18 @@ fun DetailScreen(
     )
     // 有 TMDB 匹配时在「简介」后插入「剧情」（PeekPro 详情页 Tab 结构）
     val tabs = remember(state.tmdb) {
-        if (state.tmdb != null) listOf("简介", "剧情", "追更", "剧评", "推荐", "快搜")
-        else DetailBaseTabs
+        listOfNotNull("简介", if (state.tmdb != null) "剧情" else null) +
+            extensionDetailTabs.map { it.title } + listOf("推荐", "快搜")
     }
     val plotTabIndex = if (state.tmdb != null) 1 else -1
+    val extensionTabStart = if (state.tmdb != null) 2 else 1
     val recommendTabIndex = tabs.indexOf("推荐")
     val quickSearchTabIndex = tabs.indexOf("快搜")
-    val zhuijuTabIndex = tabs.indexOf("追更")
-    val doubanReviewTabIndex = tabs.indexOf("剧评")
     var tab by remember(tabs) { mutableIntStateOf(0) }
     var posterOpen by remember { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
-    // 单篇剧评详情（PeekPro DoubanReviewDetailPage 整页推入）
-    var openReview by remember { mutableStateOf<com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewItem?>(null) }
+    // 扩展页签推入的整页（例如单篇剧评详情，PeekPro DoubanReviewDetailPage 整页推入）
+    var extensionOverlay by remember { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
     // 画中画：进出由播放器回调，pip 中整页只留视频
     var pip by remember { mutableStateOf(false) }
     // 播放器弹层：提升到这里，详情页 bar 的弹幕搜索按钮也能打开
@@ -283,41 +281,26 @@ fun DetailScreen(
             com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
         }
     }
-    // 追更进度同步（PeekPro _saveZhuijuFollowProgress）：已追更的剧把播放进度写进追更条目，周历里能接着看
-    val lastZhuijuSync = remember { java.util.concurrent.atomic.AtomicLong(0) }
+    // 播放进度交给扩展插件（例如追更进度同步，周历里能接着看）
     session.onHistoryProgress = { position, duration ->
         onHistoryProgress(position, duration)
         val info = state.info
         if (info != null && position > 0) {
-            val now = System.currentTimeMillis()
-            // 节流：10 秒最多写一次
-            if (now - lastZhuijuSync.get() >= 10_000) {
-                lastZhuijuSync.set(now)
-                val follow = com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore.find(
-                    tmdbId = state.tmdb?.tmdbId?.toString(),
-                    title = info.name,
-                    sourceKey = info.sourceKey,
-                    vodId = info.id,
-                )
-                if (follow != null) {
-                    com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore.recordPlay(
-                        follow.key,
-                        com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuPlayRecord(
-                            vodId = info.id,
-                            vodName = info.name,
-                            vodPic = info.pic,
-                            episodeName = state.currentEpisode?.name,
-                            episodeIndex = state.episodeIndex.takeIf { it >= 0 },
-                            playPosition = position,
-                            totalDuration = duration,
-                            source = com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuSourceSnapshot(
-                                sourceName = info.sourceName,
-                                sourceKey = info.sourceKey,
-                            ),
-                            playedAt = now,
-                        ),
-                    )
-                }
+            val progress = com.github.tvbox.osc.mobile.extension.PlaybackProgress(
+                tmdbId = state.tmdb?.tmdbId?.toString(),
+                title = info.name,
+                sourceKey = info.sourceKey,
+                sourceName = info.sourceName,
+                vodId = info.id,
+                pic = info.pic,
+                episodeName = state.currentEpisode?.name,
+                episodeIndex = state.episodeIndex.takeIf { it >= 0 },
+                position = position,
+                duration = duration,
+            )
+            com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.playbackListeners.forEach { listener ->
+                runCatching { listener.onProgress(progress) }
+                    .onFailure { android.util.Log.e("DetailScreen", "Playback listener failed", it) }
             }
         }
     }
@@ -686,26 +669,22 @@ fun DetailScreen(
                             onOpenItem = onOpenItem,
                         )
 
-                        zhuijuTabIndex -> ZhuijuTab(
-                            title = state.info?.name.orEmpty(),
-                            vodId = state.info?.id.orEmpty(),
-                            year = state.info?.year?.takeIf { it > 0 }?.toString().orEmpty(),
-                            sourceKey = state.info?.sourceKey,
-                            isMovieHint = state.tmdb?.isMovie,
-                            tmdbId = state.tmdb?.tmdbId?.toString(),
-                            dark = immersive,
-                            showKey = showKey,
-                        )
-
-                        doubanReviewTabIndex -> DoubanReviewTab(
-                            title = state.info?.name.orEmpty(),
-                            vodId = state.info?.id.orEmpty(),
-                            year = state.info?.year?.takeIf { it > 0 }?.toString().orEmpty(),
-                            sourceKey = state.info?.sourceKey,
-                            isMovieHint = state.tmdb?.isMovie,
-                            showKey = showKey,
-                            onOpenReview = { openReview = it },
-                        )
+                        in extensionTabStart until extensionTabStart + extensionDetailTabs.size -> {
+                            val extensionTab = extensionDetailTabs[current - extensionTabStart]
+                            extensionTab.content(
+                                com.github.tvbox.osc.mobile.extension.DetailTabContext(
+                                    title = state.info?.name.orEmpty(),
+                                    vodId = state.info?.id.orEmpty(),
+                                    year = state.info?.year?.takeIf { it > 0 }?.toString().orEmpty(),
+                                    sourceKey = state.info?.sourceKey,
+                                    isMovieHint = state.tmdb?.isMovie,
+                                    tmdbId = state.tmdb?.tmdbId?.toString(),
+                                    dark = immersive,
+                                    showKey = showKey,
+                                    showOverlay = { content -> extensionOverlay = content },
+                                ),
+                            )
+                        }
 
                         else -> EmptyTab(tabs.getOrElse(current) { "" })
                         }
@@ -854,22 +833,16 @@ fun DetailScreen(
         }
     }
 
-    // 单篇剧评详情：整页覆盖（PeekPro Get.to 推入 DoubanReviewDetailPage，统一页面推入动画）
-    androidx.activity.compose.BackHandler(enabled = openReview != null) { openReview = null }
+    // 扩展页签推入的整页覆盖（PeekPro Get.to 推入，统一页面推入动画）
+    androidx.activity.compose.BackHandler(enabled = extensionOverlay != null) { extensionOverlay = null }
     AnimatedContent(
-        targetState = openReview,
+        targetState = extensionOverlay,
         transitionSpec = {
             if (targetState != null) AppMotion.pageForward() else AppMotion.pageBackward()
         },
-        label = "reviewPush",
-    ) { review ->
-        if (review != null) {
-            com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewDetailScreen(
-                reviewId = review.id,
-                preview = review,
-                onBack = { openReview = null },
-            )
-        }
+        label = "extensionPush",
+    ) { overlay ->
+        overlay?.invoke { extensionOverlay = null }
     }
 }
 

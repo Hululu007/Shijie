@@ -42,9 +42,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ViewList
@@ -112,8 +110,8 @@ internal fun TmdbLandscapeLayout(
     onPlay: () -> Unit,
     onEditMatch: () -> Unit,
     onEpisodes: () -> Unit,
-    onZhuiju: () -> Unit,
-    onDouban: () -> Unit,
+    actions: List<com.github.tvbox.osc.mobile.extension.TmdbAction>,
+    onAction: (com.github.tvbox.osc.mobile.extension.TmdbAction) -> Unit,
     onRefreshArtwork: () -> Unit,
     onOpenPerson: (Int) -> Unit,
     onOpenSeason: (Int, Int) -> Unit,
@@ -167,8 +165,8 @@ internal fun TmdbLandscapeLayout(
                     canShowEpisodes = canShowEpisodes,
                     onPlay = onPlay,
                     onEpisodes = onEpisodes,
-                    onZhuiju = onZhuiju,
-                    onDouban = onDouban,
+                    actions = actions,
+                    onAction = onAction,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .windowInsetsPadding(cutout)
@@ -275,8 +273,8 @@ private fun HeroInfo(
     canShowEpisodes: Boolean,
     onPlay: () -> Unit,
     onEpisodes: () -> Unit,
-    onZhuiju: () -> Unit,
-    onDouban: () -> Unit,
+    actions: List<com.github.tvbox.osc.mobile.extension.TmdbAction>,
+    onAction: (com.github.tvbox.osc.mobile.extension.TmdbAction) -> Unit,
     modifier: Modifier,
 ) {
     Column(modifier) {
@@ -319,8 +317,7 @@ private fun HeroInfo(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PlayButton(title = if (hasVod) "播放" else "搜索播放", subtitle = playSubtitle(state, isMovie), onClick = onPlay)
             if (canShowEpisodes) GlassAction(Icons.Rounded.ViewList, "选集", onEpisodes)
-            GlassAction(Icons.Rounded.EventAvailable, "追更", onZhuiju)
-            GlassAction(Icons.Rounded.RateReview, "剧评", onDouban)
+            actions.forEach { action -> GlassAction(action.icon, action.label) { onAction(action) } }
         }
     }
 }

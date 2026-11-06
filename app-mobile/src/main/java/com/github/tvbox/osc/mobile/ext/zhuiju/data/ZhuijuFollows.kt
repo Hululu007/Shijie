@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.data.zhuiju
+package com.github.tvbox.osc.mobile.ext.zhuiju.data
 
 import android.util.Log
 import com.orhanobut.hawk.Hawk

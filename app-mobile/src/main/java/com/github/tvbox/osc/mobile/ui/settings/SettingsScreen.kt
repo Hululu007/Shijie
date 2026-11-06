@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.Recommend
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -68,8 +67,7 @@ fun SettingsScreen(
     onLiveConfig: () -> Unit = {},
     onAbout: () -> Unit,
     onTmdbConfig: () -> Unit = {},
-    onAdvancedConfig: () -> Unit = {},
-    onRecommendSetting: () -> Unit = {},
+    onExtensionEntry: (com.github.tvbox.osc.mobile.extension.SettingsEntry) -> Unit = {},
     onWallpaperSetting: () -> Unit = {},
     onShortDramaSources: () -> Unit = {},
     onThemeSetting: () -> Unit = {},
@@ -100,11 +98,27 @@ fun SettingsScreen(
         }
     }
 
-    val advancedCount = listOf(
-        ServiceConfig.danmakuShellAvailable,
-        ServiceConfig.zhuijuAvailable,
-        ServiceConfig.doubanReviewAvailable,
-    ).count { it }
+    // 扩展插件登记的设置项：order < 0 排在该组本体行前面，其余排在后面；
+    // 不认识的分组标题各自成组，放在「其他」前面
+    val extensionEntries = remember { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.settingsEntries }
+    val knownGroups = setOf("内容源", "播放", "个性化", "服务与存储", "其他")
+    fun extensionRows(group: String, before: Boolean) = extensionEntries.filter { it.group == group && (it.order < 0) == before }
+    /** 本体最后一行后面还有扩展行时，它要画分隔线 */
+    fun hasTrailing(group: String) = extensionRows(group, before = false).isNotEmpty()
+    @Composable
+    fun ExtensionRows(group: String, before: Boolean) {
+        val entries = extensionRows(group, before)
+        entries.forEachIndexed { index, entry ->
+            SettingsRow(
+                icon = entry.icon,
+                iconColor = entry.iconColor,
+                title = entry.title,
+                value = entry.value(),
+                onClick = { onExtensionEntry(entry) },
+                divider = before || index < entries.lastIndex,
+            )
+        }
+    }
 
     val layout = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
     // 宽屏（横屏/平板/折叠屏展开）分组排成左右两栏，竖屏保持单列
@@ -135,41 +149,41 @@ fun SettingsScreen(
 
         val contentGroups: @Composable () -> Unit = {
             SettingsGroup("内容源") {
+                ExtensionRows("内容源", before = true)
                 SettingsRow(icon = Icons.Rounded.Link, iconColor = SettingsTint.Blue, title = "接口配置", onClick = onEditApi)
                 SettingsRow(icon = Icons.Rounded.LiveTv, iconColor = SettingsTint.Red, title = "直播配置", onClick = onLiveConfig)
                 SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "短剧源归类", onClick = onShortDramaSources)
                 SettingsRow(icon = Icons.Rounded.Movie, iconColor = SettingsTint.Teal, title = "TMDB 配置",
                     value = if (tmdbConfigured) "已配置" else "未配置",
                     onClick = onTmdbConfig,
-                    divider = false,
+                    divider = hasTrailing("内容源"),
                 )
+                ExtensionRows("内容源", before = false)
             }
 
             SettingsGroup("播放") {
+                ExtensionRows("播放", before = true)
                 SettingsRow(icon = Icons.Rounded.SmartDisplay, iconColor = SettingsTint.Green, title = "播放设置", value = playbackSubtitle(), onClick = onPlaybackSetting)
                 SettingsRow(icon = Icons.Rounded.Subtitles, iconColor = SettingsTint.Pink, title = "弹幕外观",
                     value = remember(danmakuStyleVersion) { com.github.tvbox.osc.mobile.ui.danmaku.danmakuStyleSubtitle() },
                     onClick = onDanmakuStyleSetting,
-                    divider = false,
+                    divider = hasTrailing("播放"),
                 )
+                ExtensionRows("播放", before = false)
             }
         }
         val otherGroups: @Composable () -> Unit = {
             SettingsGroup("个性化") {
+                ExtensionRows("个性化", before = true)
                 SettingsRow(icon = Icons.Rounded.Palette, iconColor = SettingsTint.Purple, title = "主题与外观", value = themeSubtitle(themeConfig), onClick = onThemeSetting)
-                SettingsRow(icon = Icons.Rounded.Wallpaper, iconColor = SettingsTint.Indigo, title = "壁纸背景", value = wallpaperSubtitle(wallpaperState), onClick = onWallpaperSetting)
-                SettingsRow(icon = Icons.Rounded.Recommend, iconColor = SettingsTint.Amber, title = "追剧推荐",
-                    value = if (RecommendStore.enabled) "已启用" else "未启用",
-                    onClick = onRecommendSetting,
-                    divider = false,
+                SettingsRow(icon = Icons.Rounded.Wallpaper, iconColor = SettingsTint.Indigo, title = "壁纸背景", value = wallpaperSubtitle(wallpaperState), onClick = onWallpaperSetting,
+                    divider = hasTrailing("个性化"),
                 )
+                ExtensionRows("个性化", before = false)
             }
 
             SettingsGroup("服务与存储") {
-                SettingsRow(icon = Icons.Rounded.Tune, iconColor = SettingsTint.Slate, title = "高级配置",
-                    value = if (advancedCount == 0) "未配置" else "已配置 $advancedCount 项",
-                    onClick = onAdvancedConfig,
-                )
+                ExtensionRows("服务与存储", before = true)
                 SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Gray, title = "清除缓存",
                     value = cacheSize ?: "计算中…",
                     onClick = {
@@ -180,11 +194,29 @@ fun SettingsScreen(
                             showClearCache = true
                         }
                     },
-                    divider = false,
+                    divider = hasTrailing("服务与存储"),
                 )
+                ExtensionRows("服务与存储", before = false)
+            }
+
+            extensionEntries.map { it.group }.distinct().filter { it !in knownGroups }.forEach { group ->
+                SettingsGroup(group) {
+                    val entries = extensionEntries.filter { it.group == group }
+                    entries.forEachIndexed { index, entry ->
+                        SettingsRow(
+                            icon = entry.icon,
+                            iconColor = entry.iconColor,
+                            title = entry.title,
+                            value = entry.value(),
+                            onClick = { onExtensionEntry(entry) },
+                            divider = index < entries.lastIndex,
+                        )
+                    }
+                }
             }
 
             SettingsGroup("其他") {
+                ExtensionRows("其他", before = true)
                 SettingsRow(icon = Icons.Rounded.Tune, iconColor = SettingsTint.Green, title = "插件管理",
                     value = installedPluginCount?.let { "$it 个已安装 · 独立更新" } ?: "读取中…",
                     onClick = onPluginManager,
@@ -197,8 +229,9 @@ fun SettingsScreen(
                 SettingsRow(icon = Icons.Rounded.Info, iconColor = SettingsTint.Blue, title = "关于 Koreplay",
                     value = "v${versionName(context)}",
                     onClick = onAbout,
-                    divider = false,
+                    divider = hasTrailing("其他"),
                 )
+                ExtensionRows("其他", before = false)
             }
         }
 

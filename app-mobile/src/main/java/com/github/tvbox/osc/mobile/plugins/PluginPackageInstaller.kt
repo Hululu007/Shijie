@@ -20,7 +20,16 @@ import java.nio.file.StandardCopyOption
 import java.util.zip.ZipFile
 
 object PluginPackageInstaller {
-    data class InstalledPlugin(val id: String, val abi: String, val version: String, val file: File)
+    /** [extension]: a feature plugin outside the host's fixed list; [title]/[description] come from its signed manifest. */
+    data class InstalledPlugin(
+        val id: String,
+        val abi: String,
+        val version: String,
+        val file: File,
+        val extension: Boolean = false,
+        val title: String = id,
+        val description: String = "",
+    )
 
     fun installedPlugins(context: Context): List<InstalledPlugin> = File(context.noBackupFilesDir, "plugins")
         .listFiles { file -> file.isFile && file.name.endsWith(".koreplugin") }
@@ -30,7 +39,12 @@ object PluginPackageInstaller {
                 val id = manifest.getString("pluginId")
                 val abi = manifest.getJSONArray("abis").getString(0)
                 require(file.name == "$id-$abi.koreplugin")
-                InstalledPlugin(id, abi, manifest.optString("pluginVersion", "未知"), file)
+                InstalledPlugin(
+                    id, abi, manifest.optString("pluginVersion", "未知"), file,
+                    extension = manifest.optString("kind") == "extension",
+                    title = manifest.optString("title").ifBlank { id },
+                    description = manifest.optString("description"),
+                )
             }.getOrNull()
         }
         ?.sortedBy { it.id } ?: emptyList()
@@ -82,7 +96,12 @@ object PluginPackageInstaller {
             val destination = File(root, "$id-$abi.koreplugin")
             Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
             android.util.Log.i("PluginInstaller", "Installed $id ($abi)")
-            return InstalledPlugin(id, abi, manifest.optString("pluginVersion", "未知"), destination)
+            return InstalledPlugin(
+                id, abi, manifest.optString("pluginVersion", "未知"), destination,
+                extension = manifest.optString("kind") == "extension",
+                title = manifest.optString("title").ifBlank { id },
+                description = manifest.optString("description"),
+            )
         } finally {
             if (temporary.exists()) temporary.delete()
         }
@@ -119,6 +138,8 @@ object PluginPackageInstaller {
             val id = manifest.getString("pluginId")
             require(id.matches(Regex("[a-z][a-z0-9-]{0,39}"))) { "插件编号无效" }
             require(manifest.optString("pluginVersion").matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+|[0-9]+"))) { "插件版本无效" }
+            require(manifest.optString("kind", "builtin") in setOf("builtin", "extension")) { "不支持的插件类型" }
+            require(manifest.optString("title").length <= 40 && manifest.optString("description").length <= 200) { "插件说明过长" }
 
             val encodedCertificate = Base64.decode(manifest.getString("signingCertificate"), Base64.DEFAULT)
             val certificateHash = hex(sha(encodedCertificate))

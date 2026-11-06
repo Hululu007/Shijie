@@ -1,7 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import android.widget.Toast
-import com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewTab
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -36,13 +35,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewList
@@ -126,10 +123,10 @@ fun TmdbDetailScreen(
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val style2 = TmdbStore.style2Enabled
 
-    // 追更/剧评玻璃面板（PeekPro _showZhuijuPanel 的 showModalBottomSheet）
-    var zhuijuPanelOpen by remember { mutableStateOf(false) }
-    var doubanPanelOpen by remember { mutableStateOf(false) }
-    var panelReview by remember { mutableStateOf<com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewItem?>(null) }
+    // 扩展插件的玻璃面板（例如追更/剧评，PeekPro _showZhuijuPanel 的 showModalBottomSheet）
+    val tmdbActions = remember { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.tmdbActions }
+    var openAction by remember { mutableStateOf<com.github.tvbox.osc.mobile.extension.TmdbAction?>(null) }
+    var panelOverlay by remember { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
 
     val posterUrl = TmdbApi.getImageUrl(state.posterPath, "w780")
     val bgUrl = TmdbApi.getImageUrl(state.backdropPath ?: state.posterPath, "w1280")
@@ -193,8 +190,8 @@ fun TmdbDetailScreen(
                 onPlay = onPlay,
                 onEditMatch = onOpenEditMatch,
                 onEpisodes = onInlineEpisodeClick,
-                onZhuiju = { zhuijuPanelOpen = true },
-                onDouban = { doubanPanelOpen = true },
+                actions = tmdbActions,
+                onAction = { openAction = it },
                 onRefreshArtwork = {
                     val msg = vm.refreshArtwork(false, false)
                     Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
@@ -303,8 +300,8 @@ fun TmdbDetailScreen(
                         onPlay = onPlay,
                         onEditMatch = onOpenEditMatch,
                         onEpisodes = onInlineEpisodeClick,
-                        onZhuiju = { zhuijuPanelOpen = true },
-                        onDouban = { doubanPanelOpen = true },
+                        actions = tmdbActions,
+                        onAction = { openAction = it },
                         onRefreshArtwork = {
                             val msg = vm.refreshArtwork(isPortraitScreen, true)
                             Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
@@ -341,7 +338,7 @@ fun TmdbDetailScreen(
                     Spacer(Modifier.height(40.dp))
                 } else {
                     Spacer(Modifier.height(16.dp))
-                    // 播放按钮行：内联模式右侧带「选集」「追更」「剧评」玻璃按钮（PeekPro _buildInlineEpisodeButton/_buildInlineZhuijuButton）
+                    // 播放按钮行：内联模式右侧带「选集」和扩展插件的玻璃按钮（PeekPro _buildInlineEpisodeButton/_buildInlineZhuijuButton）
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             FrostedPlayButton(
@@ -365,10 +362,10 @@ fun TmdbDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                                     InlineEpisodeButton(onClick = onInlineEpisodeClick)
-                                    Spacer(Modifier.width(8.dp))
-                                    InlineGlassButton(Icons.Rounded.EventAvailable, "追更") { zhuijuPanelOpen = true }
-                                    Spacer(Modifier.width(8.dp))
-                                    InlineGlassButton(Icons.Rounded.RateReview, "剧评") { doubanPanelOpen = true }
+                                    tmdbActions.forEach { action ->
+                                        Spacer(Modifier.width(8.dp))
+                                        InlineGlassButton(action.icon, action.label) { openAction = action }
+                                    }
                                 }
                             }
                         }
@@ -441,77 +438,29 @@ fun TmdbDetailScreen(
         }
         } // 竖屏版式
 
-        // 追更面板（PeekPro TmdbZhuijuPanel：无遮罩悬浮磨砂玻璃，竖屏 50% 高）
-        if (zhuijuPanelOpen) {
-            TmdbGlassPanelSheet(
-                onDismiss = { zhuijuPanelOpen = false },
-            ) {
-                TmdbZhuijuPanelContent(
-                    title = state.title,
-                    vodId = vodRef?.vodId.orEmpty(),
-                    tmdbId = tmdbId.toString(),
-                    sourceKey = vodRef?.sourceKey,
-                    year = state.date?.take(4).orEmpty(),
-                    isMovie = isMovie,
-                    onDismiss = { zhuijuPanelOpen = false },
+        // 扩展面板（PeekPro TmdbZhuijuPanel：无遮罩悬浮磨砂玻璃，竖屏 50% 高）
+        openAction?.let { action ->
+            TmdbGlassPanelSheet(onDismiss = { openAction = null }) {
+                action.panel(
+                    com.github.tvbox.osc.mobile.extension.TmdbPanelContext(
+                        title = state.title,
+                        vodId = vodRef?.vodId,
+                        sourceKey = vodRef?.sourceKey,
+                        tmdbId = tmdbId,
+                        year = state.date?.take(4).orEmpty(),
+                        isMovie = isMovie,
+                        dismiss = { openAction = null },
+                        showOverlay = { content -> panelOverlay = content },
+                    ),
                 )
             }
         }
 
-        // 剧评面板：同壳，内容复用详情页剧评 tab（深色透明配色配白玻璃）
-        if (doubanPanelOpen) {
-            TmdbGlassPanelSheet(
-                onDismiss = { doubanPanelOpen = false },
-            ) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, top = 10.dp, end = 8.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("剧评", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xEBFFFFFF))
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { doubanPanelOpen = false }) {
-                            Icon(Icons.Rounded.Close, "关闭", tint = Color(0x8AFFFFFF), modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    androidx.compose.material3.MaterialTheme(
-                        colorScheme = androidx.compose.material3.darkColorScheme(
-                            background = Color.Transparent,
-                            surface = Color.Transparent,
-                            surfaceContainer = Color.Black.copy(alpha = 0.18f),
-                            surfaceContainerHighest = Color.Black.copy(alpha = 0.24f),
-                            surfaceContainerLow = Color.Black.copy(alpha = 0.12f),
-                            onSurface = Color.White,
-                            onSurfaceVariant = Color.White.copy(alpha = 0.66f),
-                            outlineVariant = Color.White.copy(alpha = 0.18f),
-                            primary = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark,
-                        ),
-                    ) {
-                        DoubanReviewTab(
-                            title = state.title,
-                            vodId = vodRef?.vodId ?: "tmdb_$tmdbId",
-                            year = state.date?.take(4).orEmpty(),
-                            sourceKey = vodRef?.sourceKey,
-                            isMovieHint = isMovie,
-                            showKey = "tmdb_panel_$tmdbId",
-                            onOpenReview = { panelReview = it },
-                        )
-                    }
-                }
-            }
-        }
-
-        // 面板里点开的单篇剧评：整页覆盖
-        panelReview?.let { review ->
-            androidx.activity.compose.BackHandler { panelReview = null }
+        // 面板里推入的整页（例如单篇剧评）：整页覆盖
+        panelOverlay?.let { overlay ->
+            androidx.activity.compose.BackHandler { panelOverlay = null }
             Box(Modifier.fillMaxSize().zIndex(3f)) {
-                com.github.tvbox.osc.mobile.ui.doubanreview.DoubanReviewDetailScreen(
-                    reviewId = review.id,
-                    preview = review,
-                    onBack = { panelReview = null },
-                )
+                overlay { panelOverlay = null }
             }
         }
     }
@@ -791,7 +740,7 @@ private fun InlineEpisodeButton(onClick: () -> Unit) {
     InlineGlassButton(Icons.Rounded.ViewList, "选集", onClick)
 }
 
-/** 追更/剧评同款玻璃按钮（PeekPro _buildInlineZhuijuButton：event_available 18dp + 16sp 白 85%） */
+/** 选集与扩展按钮同款玻璃按钮（PeekPro _buildInlineZhuijuButton：event_available 18dp + 16sp 白 85%） */
 @Composable
 private fun InlineGlassButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -830,8 +779,8 @@ private fun Style2ActionBar(
     onPlay: () -> Unit,
     onEditMatch: () -> Unit,
     onEpisodes: () -> Unit,
-    onZhuiju: () -> Unit = {},
-    onDouban: () -> Unit = {},
+    actions: List<com.github.tvbox.osc.mobile.extension.TmdbAction> = emptyList(),
+    onAction: (com.github.tvbox.osc.mobile.extension.TmdbAction) -> Unit = {},
     onRefreshArtwork: () -> Unit,
 ) {
     val season = state.featuredSeason
@@ -882,8 +831,7 @@ private fun Style2ActionBar(
                 if (hasVod) CircleIconButton(Icons.Rounded.Search, "编辑匹配", onEditMatch)
                 if (canShowEpisodes) {
                     CircleIconButton(Icons.Rounded.MoreHoriz, "选集", onEpisodes)
-                    CircleIconButton(Icons.Rounded.EventAvailable, "追更", onZhuiju)
-                    CircleIconButton(Icons.Rounded.RateReview, "剧评", onDouban)
+                    actions.forEach { action -> CircleIconButton(action.icon, action.label) { onAction(action) } }
                 }
                 CircleIconButton(Icons.Rounded.Refresh, "切换海报", onRefreshArtwork)
             }

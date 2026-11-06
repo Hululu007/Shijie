@@ -1,10 +1,43 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuStyleEditor
 import com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 
-/** 设置 → 弹幕外观：配色、色池、渐变、字体；正在播放的弹幕下次重绘时生效 */
+/** 设置 → 弹幕外观：配色、色池、渐变、字体；正在播放的弹幕下次重绘时生效。下方是壳子弹幕服务地址 */
 @Composable
 fun DanmakuStyleSettingScreen(onBack: () -> Unit) {
     val state = rememberDanmakuStyleState()
@@ -19,5 +52,85 @@ fun DanmakuStyleSettingScreen(onBack: () -> Unit) {
                 DanmakuStyleEditor(state, showReset = false)
             }
         }
+        DanmakuShellGroup()
+    }
+}
+
+/** 壳子弹幕地址：离开页面时自动保存，「测试连接」前也先保存 */
+@Composable
+private fun DanmakuShellGroup() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    var value by rememberSaveable { mutableStateOf(DanmakuServiceConfig.danmakuShellBase) }
+    var testing by remember { mutableStateOf(false) }
+    val latest by rememberUpdatedState(value)
+
+    fun save(): Boolean {
+        val text = latest.trim()
+        if (text.isNotEmpty() && !text.startsWith("http://") && !text.startsWith("https://")) {
+            Toast.makeText(context, "服务地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        DanmakuServiceConfig.danmakuShellBase = text
+        return true
+    }
+    DisposableEffect(Unit) { onDispose { save() } }
+
+    SettingsGroup("壳子弹幕", footer = "弹幕搜索与加载（/search /detail /dm），留空表示不用壳子弹幕。") {
+        SettingsRow(
+            title = "壳子弹幕地址",
+            icon = Icons.Rounded.Subtitles,
+            iconColor = SettingsTint.Pink,
+            trailing = {
+                if (value.isNotBlank()) SettingsBadge("已填写") else SettingsBadge("未配置", color = scheme.onSurfaceVariant)
+            },
+        )
+        SettingsBlock(divider = false) {
+            SettingsTextField(
+                value = value,
+                onValueChange = { value = it },
+                placeholder = "http://",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = settingsAccent())
+                    Spacer(Modifier.width(8.dp))
+                    Text("测试中…", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                } else {
+                    SettingsTopAction("测试连接", enabled = value.isNotBlank(), onClick = {
+                        if (save()) {
+                            testing = true
+                            scope.launch {
+                                val ok = pingShell(DanmakuServiceConfig.danmakuShellBase)
+                                testing = false
+                                Toast.makeText(context, if (ok) "壳子弹幕服务连接正常" else "壳子弹幕服务连接失败", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    })
+                }
+            }
+        }
+    }
+}
+
+/** 壳子弹幕没有 /health，直接探测一次搜索请求，HTTP 通即算可用 */
+private suspend fun pingShell(base: String): Boolean = withContext(Dispatchers.IO) {
+    if (base.isBlank()) return@withContext false
+    try {
+        val connection = URL("${base.trimEnd('/')}/search?source=爱&key=test").openConnection() as HttpURLConnection
+        connection.connectTimeout = 5000
+        connection.readTimeout = 5000
+        connection.requestMethod = "GET"
+        val ok = connection.responseCode in 200..499
+        connection.disconnect()
+        ok
+    } catch (e: Exception) {
+        false
     }
 }

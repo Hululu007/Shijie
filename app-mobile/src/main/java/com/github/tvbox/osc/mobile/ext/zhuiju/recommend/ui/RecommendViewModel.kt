@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.ui.recommend
+package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -6,9 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.github.tvbox.osc.mobile.data.recommend.DoubanHotApi
-import com.github.tvbox.osc.mobile.data.recommend.DoubanHotMapper
-import com.github.tvbox.osc.mobile.data.recommend.RecommendItem
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.DoubanHotApi
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.DoubanHotMapper
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 

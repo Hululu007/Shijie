@@ -64,6 +64,37 @@ class MobileReleaseVersionTests(unittest.TestCase):
         self.assertFalse(result["requiresRebuild"])
         self.assertEqual(result["changedPlugins"], [])
 
+    def with_extension(self):
+        candidate = copy.deepcopy(self.plugins)
+        for abi in mobile_release.ABIS:
+            candidate[f"zhuiju/{abi}"] = {"fingerprint": f"zhuiju-{abi}", "path": f"plugins/zhuiju/{abi}/zhuiju-{abi}.koreplugin"}
+        return candidate
+
+    def test_new_extension_starts_at_one_without_migration(self):
+        result = mobile_release.calculate_plan(self.current, self.baseline, "host-a", self.with_extension(), "host.apk")
+        self.assertEqual(result["versions"]["extensions"]["zhuiju"]["versions"],
+                         {abi: "1.0.0" for abi in mobile_release.ABIS})
+        self.assertEqual(sorted(result["changedPlugins"]), [f"zhuiju/{abi}" for abi in sorted(mobile_release.ABIS)])
+        self.assertEqual(result["versions"]["plugins"], self.current["plugins"])
+
+    def test_changed_extension_bumps_only_itself(self):
+        candidate = self.with_extension()
+        baseline = copy.deepcopy(self.baseline)
+        baseline["plugins"].update({key: {"fingerprint": item["fingerprint"]} for key, item in candidate.items() if key.startswith("zhuiju/")})
+        current = copy.deepcopy(self.current)
+        current["extensionApi"] = 1
+        current["extensions"] = {"zhuiju": {"versions": {abi: "1.0.0" for abi in mobile_release.ABIS}}}
+        candidate["zhuiju/arm64-v8a"]["fingerprint"] = "changed"
+        result = mobile_release.calculate_plan(current, baseline, "host-a", candidate, "host.apk")
+        self.assertEqual(result["changedPlugins"], ["zhuiju/arm64-v8a"])
+        self.assertEqual(result["versions"]["extensions"]["zhuiju"]["versions"]["arm64-v8a"], "1.0.1")
+        self.assertEqual(result["versions"]["plugins"], current["plugins"])
+
+    def test_removed_builtin_plugin_still_requires_migration(self):
+        candidate = {key: item for key, item in self.plugins.items() if not key.startswith("ijk/")}
+        with self.assertRaises(ValueError):
+            mobile_release.calculate_plan(self.current, self.baseline, "host-a", candidate, "host.apk")
+
     def test_restore_release_state_restores_versions_and_fingerprints(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

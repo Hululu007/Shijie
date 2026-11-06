@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.ui.doubanreview
+package com.github.tvbox.osc.mobile.ext.zhuiju.review.ui
 
 import android.content.Intent
 import android.net.Uri
@@ -58,13 +58,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewComment
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewMatchStore
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewItem
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewService
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewSubject
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanShortComment
-import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuCleanTitle
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewComment
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewMatchStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewItem
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewService
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewSubject
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanShortComment
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCleanTitle
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import kotlinx.coroutines.launch
 

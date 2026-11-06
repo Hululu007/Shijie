@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.ui.zhuiju
+package com.github.tvbox.osc.mobile.ext.zhuiju.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -52,16 +52,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCalendar
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCalendarService
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCandidate
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollow
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuMatchStore
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuPlatform
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuUpcoming
-import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuCleanTitle
-import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuFollowKey
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCalendar
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCalendarService
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCandidate
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollow
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollowStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuMatchStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuPlatform
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuUpcoming
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCleanTitle
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuFollowKey
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
@@ -279,11 +279,11 @@ fun ZhuijuTab(
         val now = System.currentTimeMillis()
         val bindings = if (vodId.isNotEmpty() && !sourceKey.isNullOrEmpty()) {
             listOf(
-                com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuBinding(
+                com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuBinding(
                     sourceKey = sourceKey,
                     vodId = vodId,
                     vodName = cal.name,
-                    source = com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuSourceSnapshot(
+                    source = com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuSourceSnapshot(
                         sourceName = null,
                         sourceKey = sourceKey,
                     ),

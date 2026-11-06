@@ -1,5 +1,6 @@
-package com.github.tvbox.osc.mobile.ui.settings
+package com.github.tvbox.osc.mobile.ext.zhuiju.settings
 
+import com.github.tvbox.osc.mobile.ui.settings.*
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row

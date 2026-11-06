@@ -1,9 +1,9 @@
-package com.github.tvbox.osc.mobile.data.recommend
+package com.github.tvbox.osc.mobile.ext.zhuiju.recommend
 
 import android.util.Log
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbItem
-import com.github.tvbox.osc.mobile.ui.settings.ServiceConfig
+import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ServiceConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

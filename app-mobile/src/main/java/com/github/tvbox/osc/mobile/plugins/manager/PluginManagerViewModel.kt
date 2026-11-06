@@ -55,6 +55,7 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
         val version = refreshVersion.incrementAndGet()
         try {
             val installed = withContext(Dispatchers.IO) { PluginPackageInstaller.installedPlugins(context) }
+            rememberTitles(installed)
             mutableState.update { if (version == refreshVersion.get()) it.copy(installed = installed, loading = false) else it }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
@@ -83,6 +84,7 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
                     mutableState.update { it.copy(progress = PluginDownloadProgress((done.size + index + 1).toLong(), unique.size.toLong())) }
                     try {
                         val installed = withContext(Dispatchers.IO) { PluginPackageInstaller.install(context, uri) }
+                        rememberTitles(listOf(installed))
                         done += installed.id
                         mutableState.update { it.copy(failures = it.failures - installed.id) }
                     } catch (cancelled: CancellationException) {
@@ -144,6 +146,7 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
 
     private suspend fun installPackage(uri: Uri) {
         val installed = withContext(Dispatchers.IO) { PluginPackageInstaller.install(context, uri) }
+        rememberTitles(listOf(installed))
         mutableState.update {
             it.copy(
                 message = "${pluginTitle(installed.id)}已安装，重新打开应用后生效",
@@ -188,5 +191,12 @@ internal fun pluginTitle(id: String): String = when (id) {
     "quickjs" -> "QuickJS"
     "media3" -> "Exo / Media3"
     "ijk" -> "IJK"
-    else -> id
+    else -> extensionTitles[id] ?: id
+}
+
+/** 扩展插件的显示名来自它自己的签名清单，读到已安装列表时登记 */
+private val extensionTitles = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+private fun rememberTitles(plugins: List<PluginPackageInstaller.InstalledPlugin>) {
+    plugins.filter { it.extension }.forEach { extensionTitles[it.id] = it.title }
 }

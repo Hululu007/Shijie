@@ -25,3 +25,15 @@
 验证重点：先安装旧构建本体和所需插件，记录插件摘要；只覆盖安装新本体，检查摘要完全不变、插件仍加载，再执行各运行时并进入设置页。之后只更新一个插件，确认其余插件摘要不变。
 
 边界回归：gradlew.bat :app-mobile:testIndependentPluginBoundary --offline。该任务用真实 DEX 验证共享类的传递依赖、空本体不依赖可选 UI、类型引用重写、不同实现共存，以及接口声明不受内部生成类变化影响。
+
+扩展插件（插件市场的基础）
+
+14. 扩展插件是本体清单之外的功能插件，例如「追剧」。代码放在 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/`，`<id>` 只用小写字母和数字。打包时这个包自动成为插件 `<id>`，gradle 和发布脚本都不用改。
+15. 每个扩展目录必须有：`PluginEntry.kt`（类名固定 `com.github.tvbox.osc.mobile.ext.<id>.PluginEntry`，无参构造，实现 `MobileExtension`）和 `plugin.properties`（`title`、`description`，写进插件签名清单，插件管理页显示）。首次发布前在 `versions.json` 的 `extensions` 里加一行该扩展的版本。
+16. 扩展通过 `ExtensionRegistry` 登记入口：设置项（`settingsEntry`）、整页（`page`）、底部/侧边导航（`navTab`）、站源详情页签（`detailTab`）、TMDB 影片页玻璃按钮和面板（`tmdbAction`）、播放进度（`playbackListener`）、无站源时的优先搜索源（`playSource`）。界面插件只读这个登记表，不写死任何扩展的名字；没装扩展，对应入口不存在。
+17. 本体和界面插件、其他插件都不能引用扩展里的类，否则打包会失败（"must not reference extension"）。扩展可以引用本体和界面插件的公开类，这些引用会记进扩展的 imports，界面插件删掉或改签名时扩展会被判为不兼容、启动时跳过，不会闪退。
+18. `com.github.tvbox.osc.mobile.extension` 是本体与所有扩展之间的接口：只能新增，不能删除、改名或改签名。需要不兼容修改时提升 `versions.json` 的 `extensionApi`，所有扩展需要重新发布。
+19. 正式包启动时，本体扫描已安装插件目录里不在本体清单中的 `.koreplugin` 文件，签名清单 `kind` 为 `extension` 的作为扩展加载；本体 APK 里不出现任何扩展的 id。扩展依赖的插件（通常是界面插件）没装时，它会被跳过，并在插件管理页显示原因。
+20. debug 包不拆插件：`BuildConfig.DEBUG_EXTENSIONS` 由构建脚本按 `ext/` 下的目录生成，源码里的扩展全部加载。
+21. 新增扩展的首个版本从 1.0.0 开始，发布脚本不要求迁移；删除或新增内置插件仍需显式迁移。
+22. 目前扩展仍须用官方发行证书签名并用发行密钥加密，第三方开发者写的插件需要经官方打包签发后才能安装。

@@ -80,7 +80,24 @@ abstract class SealMobileApk extends DefaultTask {
     @Input abstract Property<String> getPayloadSeed()
     @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getPluginVersionsFile()
     @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getResourceSymbolsFile()
+    @InputDirectory @Optional @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getExtensionSources()
     @Internal abstract Property<Object> getTransformationRequest()
+
+    /** id → [title, description] from ext/<id>/plugin.properties; every ext package must have one. */
+    Map<String, Map<String, String>> extensionInfo() {
+        def root = extensionSources.isPresent() ? extensionSources.get().asFile : null
+        def result = [:]
+        root?.listFiles()?.findAll { it.isDirectory() }?.each { folder ->
+            def file = new File(folder, 'plugin.properties')
+            if (!file.isFile()) throw new GradleException('Extension ' + folder.name + ' needs plugin.properties with title and description')
+            def properties = new Properties()
+            file.withReader('UTF-8') { properties.load(it) }
+            def title = properties.getProperty('title', '').trim()
+            if (!title) throw new GradleException('Extension ' + folder.name + ' has no title')
+            result[folder.name] = [title: title, description: properties.getProperty('description', '').trim()]
+        }
+        return result
+    }
 
     static boolean signatureEntry(String path) {
         path == 'META-INF/MANIFEST.MF' || (path.startsWith('META-INF/') && path ==~ /(?i).*\.(SF|RSA|DSA|EC)/)
@@ -107,6 +124,8 @@ abstract class SealMobileApk extends DefaultTask {
         // Installation must work before the optional business UI is installed.
         if (name.startsWith('com.github.tvbox.osc.mobile.plugins.manager.') ||
             name.startsWith('com.github.tvbox.osc.mobile.ui.theme.')) return 'host'
+        // Extension contract: the UI and every extension compile against it, so it must not move with either.
+        if (name.startsWith('com.github.tvbox.osc.mobile.extension.')) return 'host'
         if (name.startsWith('com.github.tvbox.osc.mobile.security.') || name.startsWith('com.github.tvbox.osc.mobile.bootstrap.') ||
             name.startsWith('com.github.tvbox.osc.mobile.MainActivity') || name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
             name.startsWith('com.github.tvbox.osc.mobile.plugins.MobileUiPlugin') ||
@@ -120,6 +139,9 @@ abstract class SealMobileApk extends DefaultTask {
             name.startsWith('com.github.tvbox.osc.mobile.node.NodeSpiderRegistry') ||
             name.startsWith('com.github.tvbox.osc.mobile.node.NodeConfigNavigation')) return 'ui'
         if (name.startsWith('com.github.tvbox.osc.mobile.node.')) return 'node'
+        // Extension plugins: com.github.tvbox.osc.mobile.ext.<id>.* becomes plugin <id>, nothing else to configure.
+        def extension = (name =~ /^com\.github\.tvbox\.osc\.mobile\.ext\.([a-z][a-z0-9]{0,39})\./)
+        if (extension.find()) return extension.group(1)
         if (name.startsWith('com.github.tvbox.osc.mobile.data.') || name.startsWith('com.github.tvbox.osc.mobile.model.')) return 'ui'
         if (name.startsWith('com.github.tvbox.osc.mobile.')) return 'ui'
         if (name.startsWith('com.chaquo.') || name.startsWith('com.undcover.freedom.pyramid.') || name == 'com.github.catvod.crawler.pyLoader') return 'python'
@@ -428,6 +450,17 @@ abstract class SealMobileApk extends DefaultTask {
         if (digest != expectedCertificate.get()) throw new GradleException('Release certificate changed during build')
         def algorithm = key.algorithm == 'EC' ? 'SHA256withECDSA' : 'SHA256withRSA'
         def versions = new JsonSlurper().parse(pluginVersionsFile.get().asFile)
+        // Release state restored from an older release predates extensions; take them from the seed.
+        def seedVersions = new JsonSlurper().parse(project.rootProject.file('tools/plugin-api/versions.json'))
+        if (versions.extensionApi == null) versions.extensionApi = seedVersions.extensionApi
+        if (versions.extensions == null) versions.extensions = [:]
+        (seedVersions.extensions ?: [:]).each { id, info -> if (!versions.extensions.containsKey(id)) versions.extensions[id] = info }
+        def extensions = extensionInfo()
+        extensions.keySet().each { id ->
+            if (versions.plugins.containsKey(id)) throw new GradleException('Extension id ' + id + ' collides with a built-in plugin')
+            if (versions.extensions[id] == null) throw new GradleException('Add extension ' + id + ' to tools/plugin-api/versions.json "extensions"')
+        }
+        def component = { String scope -> versions.plugins[scope] ?: versions.extensions[scope] }
         def resourceSymbols = new TreeSet<String>()
         def resourceIds = [:].withDefault { new TreeSet<String>() }
         resourceSymbolsFile.get().asFile.eachLine { line ->
@@ -479,6 +512,17 @@ abstract class SealMobileApk extends DefaultTask {
                 types = isolated.types
                 scopes = isolated.scopes
                 def contracts = binaryContracts(types, scopes, resourceIds, isolated.copies)
+                // An extension is optional: only the extension itself may call into it. If the host, the UI or
+                // another plugin referenced it, its code would no longer be separable and its absence would crash.
+                def scopeSet = scopes.values().toSet()
+                scopeSet.findAll { it != 'shared' && !extensions.containsKey(it) && component(it) == null && it != 'host' }.each {
+                    throw new GradleException('Classes were assigned to unknown plugin ' + it + '; extensions need ext/' + it + '/plugin.properties')
+                }
+                contracts.imports.each { consumer, providers ->
+                    providers.keySet().findAll { extensions.containsKey(it) && it != consumer }.each { provider ->
+                        throw new GradleException(consumer + ' must not reference extension ' + provider + '; use the extension registry instead')
+                    }
+                }
                 // Each component's DEX files are rebuilt from its own classes sorted by name. Keeping
                 // R8's slot layout would let unrelated code moving between slots change every component.
                 def componentClasses = [:].withDefault { new TreeMap<String, Object>() }
@@ -561,20 +605,26 @@ abstract class SealMobileApk extends DefaultTask {
                             plainSha256: MessageDigest.getInstance('SHA-256').digest(plain).encodeHex().toString(), iv: iv.encodeBase64().toString(),
                             files: abiEntries.collect { itemPath, data -> [path: itemPath, size: data.length,
                                 sha256: MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString()] }]
-                        pluginDescriptors.add(descriptor)
+                        // The host catalog lists only built-in plugins; extensions are not named in the host APK.
+                        if (!extensions.containsKey(scope)) pluginDescriptors.add(descriptor)
                         def fileManifest = abiEntries.collect { itemPath, data -> [path: itemPath, size: data.length,
                             sha256: MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString()] }.sort { it.path }
                         def externalManifest = [schema: 2, applicationId: applicationId.get(),
                             contentSha256: contentDigest(componentDigests.computeIfAbsent(scope) { classDigests(componentClasses[it].values()) }, abiEntries),
                             builtWithHostVersion: element.versionCode,
-                            variant: variantName.get().replaceFirst(/(?i)release$/, ''), pluginId: scope, pluginVersion: versions.plugins[scope].versions[abi],
+                            variant: variantName.get().replaceFirst(/(?i)release$/, ''), pluginId: scope, pluginVersion: component(scope).versions[abi],
                             compatibility: [hostApiMin: versions.hostApi, hostApiMax: versions.hostApi,
-                                pluginApi: versions.plugins[scope].api, keyId: keyId,
+                                pluginApi: extensions.containsKey(scope) ? versions.extensionApi : component(scope).api, keyId: keyId,
                                 exports: contracts.exports[scope], imports: contracts.imports[scope] ?: [:]],
                             signerSha256: digest, signingCertificate: certificate.encoded.encodeBase64().toString(),
                             payload: [path: 'payload.kpg', size: encrypted.length,
                                 sha256: descriptor.sha256, plainSha256: descriptor.plainSha256, iv: descriptor.iv],
                             abis: [abi], files: fileManifest]
+                        if (extensions.containsKey(scope)) {
+                            externalManifest.kind = 'extension'
+                            externalManifest.title = extensions[scope].title
+                            externalManifest.description = extensions[scope].description
+                        }
                         externalManifest.compatibility.resources = contracts.resources[scope] ?: packSymbols([])
                         byte[] externalManifestBytes = JsonOutput.toJson(externalManifest).getBytes('UTF-8')
                         def externalSignature = Signature.getInstance(algorithm)
@@ -623,7 +673,8 @@ abstract class SealMobileApk extends DefaultTask {
                     abis: abis, capabilities: capabilities, plugins: pluginDescriptors,
                     pluginSystem: [schema: 2, hostApi: versions.hostApi, keyId: keyId,
                         apis: versions.plugins.collectEntries { id, info -> [(id): info.api] },
-                        exports: contracts.exports.host, imports: contracts.imports.host ?: [:]],
+                        extensionApi: versions.extensionApi,
+                        exports: contracts.exports.host, imports: (contracts.imports.host ?: [:]).findAll { !extensions.containsKey(it.key) }],
                     pythonVersion: hasPythonRuntime ? new JsonSlurper().parse(zip.getInputStream(zip.getEntry('assets/chaquopy/build.json'))).python_version : null,
                     uiEntry: 'com.github.tvbox.osc.mobile.plugins.BuiltinMobileUiPlugin',
                     files: files.sort { it.path }]
@@ -805,6 +856,8 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
         payloadSeed.set(mobilePayloadSeed)
         pluginVersionsFile.set(mobilePluginVersionsFile)
         resourceSymbolsFile.set(layout.buildDirectory.file('intermediates/runtime_symbol_list/' + variant.name + '/process' + capitalized + 'Resources/R.txt'))
+        def extensionRoot = file('src/main/java/com/github/tvbox/osc/mobile/ext')
+        if (extensionRoot.isDirectory()) extensionSources.set(extensionRoot)
         apkSignerJar.set(androidComponents.sdkComponents.sdkDirectory.map {
             it.file('build-tools/' + android.buildToolsVersion + '/lib/apksigner.jar')
         })

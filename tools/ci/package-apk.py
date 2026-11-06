@@ -128,6 +128,9 @@ def main():
     expected_plugins = {"ui", "java", "quickjs", "node", "media3", "ijk"}
     if flavor.startswith("python") or flavor == "universal":
         expected_plugins.add("python")
+    # Extension plugins: one per app-mobile/src/main/java/.../mobile/ext/<id> source package.
+    extension_root = Path(module, "src/main/java/com/github/tvbox/osc/mobile/ext")
+    expected_plugins |= {path.name for path in extension_root.iterdir() if path.is_dir()} if extension_root.is_dir() else set()
     if {(path.parent.parent.name, path.parent.name) for path in plugin_paths} != {
         (identity, abi) for identity in expected_plugins for abi in FLAVOR_ABIS[flavor]
     }:
@@ -143,7 +146,13 @@ def main():
     plugin_reports = []
     for plugin_path in plugin_paths:
         plugin = _protection_module.verify_plugin_package(plugin_path, signing_certificate_sha256)
-        _protection_module.match_plugin_catalog(plugin, protection)
+        if plugin["pluginId"] in protection["pluginSystem"]["apis"]:
+            _protection_module.match_plugin_catalog(plugin, protection)
+        else:
+            # Extensions are deliberately absent from the host catalog; check their contract instead.
+            if plugin.get("kind") != "extension":
+                raise SystemExit(f"Plugin {plugin['pluginId']} is neither built in nor an extension")
+            _protection_module.check_plugin_compatibility(plugin, protection)
         if plugin["applicationId"] != expected_id or plugin["variant"] != flavor:
             raise SystemExit("Standalone plugin does not match the APK flavor")
         if int(plugin.get("builtWithHostVersion", plugin.get("hostVersionCode"))) != int(elements[0]["versionCode"]):

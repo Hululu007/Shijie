@@ -60,13 +60,21 @@ def fingerprints(stage):
     })
     plugins = {}
     paths = sorted((stage / "plugins").glob("*/*/*.koreplugin"))
-    expected = {(identity, abi) for identity in protection["pluginSystem"]["apis"] for abi in ABIS}
+    builtin = {(identity, abi) for identity in protection["pluginSystem"]["apis"] for abi in ABIS}
     found = {(path.parent.parent.name, path.parent.name) for path in paths}
+    # Extensions are not named in the host catalog; each one must still ship for every ABI.
+    extension_ids = {identity for identity, _ in found} - set(protection["pluginSystem"]["apis"])
+    expected = builtin | {(identity, abi) for identity in extension_ids for abi in ABIS}
     if found != expected:
         raise ValueError(f"Staged plugin inventory mismatch: expected {sorted(expected)}, got {sorted(found)}")
     for path in paths:
         plugin = verifier.verify_plugin_package(path, protection["signerSha256"])
-        verifier.match_plugin_catalog(plugin, protection)
+        if plugin["pluginId"] in extension_ids:
+            if plugin.get("kind") != "extension":
+                raise ValueError(f"Plugin {plugin['pluginId']} is not in the host catalog and is not an extension")
+            verifier.check_plugin_compatibility(plugin, protection)
+        else:
+            verifier.match_plugin_catalog(plugin, protection)
         key = f"{plugin['pluginId']}/{plugin['abis'][0]}"
         content = plugin.get("contentSha256")
         if not isinstance(content, str) or len(content) != 64:
@@ -79,7 +87,28 @@ def fingerprints(stage):
     return apk.name, protection, host_fp, plugins
 
 
+def component_versions(versions, identity):
+    """Built-in plugins and extensions are versioned in separate tables of versions.json."""
+    if identity in versions["plugins"]:
+        return versions["plugins"][identity]["versions"]
+    return versions.setdefault("extensions", {})[identity]["versions"]
+
+
+def with_new_extensions(current, plugins):
+    """A newly added extension starts at 1.0.0 without a migration; built-in plugins still need one."""
+    versions = json.loads(json.dumps(current))
+    new = [key.split("/") for key in plugins if key.split("/")[0] not in versions["plugins"]]
+    if not new:
+        return versions
+    extensions = versions.setdefault("extensions", {})
+    versions.setdefault("extensionApi", 1)
+    for identity, abi in new:
+        extensions.setdefault(identity, {"versions": {}})["versions"].setdefault(abi, "1.0.0")
+    return versions
+
+
 def calculate_plan(current, baseline, host_fp, plugins, apk_name):
+    current = with_new_extensions(current, plugins)
     versions = json.loads(json.dumps(current))
     changed_plugins = []
     host_changed = baseline is None or baseline["hostFingerprint"] != host_fp
@@ -90,10 +119,12 @@ def calculate_plan(current, baseline, host_fp, plugins, apk_name):
         if old is None or old["fingerprint"] != candidate["fingerprint"]:
             identity, abi = key.split("/")
             if old is not None:
-                versions["plugins"][identity]["versions"][abi] = bump(current["plugins"][identity]["versions"][abi])
+                component_versions(versions, identity)[abi] = bump(component_versions(current, identity)[abi])
             changed_plugins.append(key)
-    if set(plugins) != (set(baseline["plugins"]) if baseline else set(plugins)):
-        raise ValueError("Plugin inventory changed; add/remove components through an explicit migration")
+    if baseline:
+        builtin = lambda keys: {key for key in keys if key.split("/")[0] in current["plugins"]}
+        if builtin(plugins) != builtin(baseline["plugins"]):
+            raise ValueError("Plugin inventory changed; add/remove components through an explicit migration")
     return {
         "apk": apk_name,
         "hostFingerprint": host_fp,
@@ -166,7 +197,7 @@ def publish(args):
         spec.loader.exec_module(verifier)
         plugin = verifier.verify_plugin_package(path, protection["signerSha256"])
         identity, abi = plugin["pluginId"], plugin["abis"][0]
-        if plugin["pluginVersion"] != versions["plugins"][identity]["versions"][abi]:
+        if plugin["pluginVersion"] != component_versions(versions, identity)[abi]:
             raise ValueError(f"Plugin version mismatch: {identity}/{abi}")
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -187,7 +218,7 @@ def publish(args):
         plugin = plugins[key]
         source = stage / plugin["path"]
         identity, abi = key.split("/")
-        version = versions["plugins"][identity]["versions"][abi]
+        version = component_versions(versions, identity)[abi]
         destination = release / "plugins" / identity / abi / plugin_filename(identity, abi, version)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
@@ -203,7 +234,7 @@ def publish(args):
         "fingerprintScheme": "content-v1",
         "hostFingerprint": host_fp,
         "hostVersion": versions["hostVersion"],
-        "plugins": {key: {"fingerprint": item["fingerprint"], "version": versions["plugins"][key.split("/")[0]]["versions"][key.split("/")[1]]} for key, item in plugins.items()},
+        "plugins": {key: {"fingerprint": item["fingerprint"], "version": component_versions(versions, key.split("/")[0])[key.split("/")[1]]} for key, item in plugins.items()},
     }
     write_json(baseline_dir / "state.json", state)
     state_asset = release / "mobile-release-state.json"
@@ -212,7 +243,7 @@ def publish(args):
         "releaseVersion": versions["hostVersion"],
         "changedHostContent": plan_data["hostChanged"],
         "changedPlugins": [{"id": key.split("/")[0], "abi": key.split("/")[1],
-                             "version": versions["plugins"][key.split("/")[0]]["versions"][key.split("/")[1]]} for key in plan_data["changedPlugins"]],
+                             "version": component_versions(versions, key.split("/")[0])[key.split("/")[1]]} for key in plan_data["changedPlugins"]],
         "files": copied,
     }
     write_json(release / "release.json", release_meta)

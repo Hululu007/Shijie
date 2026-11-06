@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.ui.doubanreview
+package com.github.tvbox.osc.mobile.ext.zhuiju.review.ui
 
 import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
@@ -49,9 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewComment
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewItem
-import com.github.tvbox.osc.mobile.data.doubanreview.DoubanReviewService
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewComment
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewItem
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewService
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.launch

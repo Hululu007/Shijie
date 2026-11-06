@@ -234,6 +234,39 @@ class ProtectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verification.check_plugin_compatibility(plugin, catalog)
 
+    def extension_pair(self):
+        plugin, catalog = self.independent_pair()
+        plugin["pluginId"] = "zhuiju"
+        plugin["kind"] = "extension"
+        catalog["pluginSystem"]["extensionApi"] = 1
+        return plugin, catalog
+
+    def test_extension_outside_host_catalog_accepted(self):
+        plugin, catalog = self.extension_pair()
+        verification.check_plugin_compatibility(plugin, catalog)
+
+    def test_extension_needs_matching_extension_api(self):
+        for value in (None, 2):
+            plugin, catalog = self.extension_pair()
+            if value is None:
+                del catalog["pluginSystem"]["extensionApi"]
+            else:
+                catalog["pluginSystem"]["extensionApi"] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                verification.check_plugin_compatibility(plugin, catalog)
+
+    def test_extension_cannot_take_a_builtin_id(self):
+        plugin, catalog = self.extension_pair()
+        plugin["pluginId"] = "python"
+        with self.assertRaises(ValueError):
+            verification.check_plugin_compatibility(plugin, catalog)
+
+    def test_unlisted_plugin_without_extension_kind_rejected(self):
+        plugin, catalog = self.extension_pair()
+        del plugin["kind"]
+        with self.assertRaises(ValueError):
+            verification.check_plugin_compatibility(plugin, catalog)
+
 
 if __name__ == "__main__":
     unittest.main()

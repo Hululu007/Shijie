@@ -39,6 +39,7 @@ public final class CapabilityBootstrap {
     private static boolean installed;
     private static File libraries;
     private static final Set<String> installedCapabilities = new HashSet<>();
+    private static final Set<String> extensionIds = new HashSet<>();
     private static final Map<String, String> pluginFailures = new LinkedHashMap<>();
 
     private CapabilityBootstrap() {}
@@ -50,6 +51,8 @@ public final class CapabilityBootstrap {
     public static synchronized Set<String> installedCapabilities() {
         return new HashSet<>(installedCapabilities);
     }
+    /** Loaded extension plugins. The host catalog never names them; they are found by scanning installed files. */
+    public static synchronized Set<String> extensionIds() { return new HashSet<>(extensionIds); }
     public static synchronized Map<String, String> pluginFailures() { return new LinkedHashMap<>(pluginFailures); }
     public static String libraryPath(String name) {
         File file = libraries == null ? null : new File(libraries, System.mapLibraryName(name));
@@ -79,6 +82,7 @@ public final class CapabilityBootstrap {
             if (manifest.getInt("schema") != 1 || !manifest.getString("applicationId").equals(context.getPackageName()) ||
                     manifest.getLong("versionCode") != BuildConfig.VERSION_CODE) throw new SecurityException("Wrong capability version");
             installedCapabilities.clear();
+            extensionIds.clear();
             pluginFailures.clear();
             installedCapabilities.add("host");
             JSONObject system = manifest.getJSONObject("pluginSystem");
@@ -116,6 +120,33 @@ public final class CapabilityBootstrap {
                     }
                 }
             }
+            // Extension plugins: any other installed file for this ABI whose signed manifest says it is one.
+            Set<String> extensions = new HashSet<>();
+            JSONObject builtinIds = system.getJSONObject("apis");
+            String suffix = "-" + abi + ".koreplugin";
+            File[] installedFiles = new File(context.getNoBackupFilesDir(), "plugins").listFiles();
+            if (installedFiles != null) {
+                Arrays.sort(installedFiles);
+                for (File file : installedFiles) {
+                    String name = file.getName();
+                    if (!file.isFile() || !name.endsWith(suffix)) continue;
+                    String id = name.substring(0, name.length() - suffix.length());
+                    if (builtinIds.has(id) || !id.matches("[a-z][a-z0-9]{0,39}")) continue;
+                    try {
+                        JSONObject external = PluginPackageInstaller.validate(context, file);
+                        if (!"extension".equals(external.optString("kind")) || !id.equals(external.getString("pluginId")) ||
+                                !abi.equals(external.getJSONArray("abis").getString(0))) {
+                            throw new SecurityException("Installed plugin identity mismatch");
+                        }
+                        candidates.put(id, external);
+                        pluginFiles.put(id, file);
+                        extensions.add(id);
+                    } catch (Exception invalidPlugin) {
+                        android.util.Log.e("CapabilityBootstrap", "Rejected installed extension " + id, invalidPlugin);
+                        pluginFailures.put(id, invalidPlugin.getMessage() == null ? "插件无法验证，请更新此插件。" : invalidPlugin.getMessage());
+                    }
+                }
+            }
             long validated = android.os.SystemClock.elapsedRealtime();
             Set<String> incompatible = new HashSet<>();
             for (Map.Entry<String, JSONObject> consumer : candidates.entrySet()) {
@@ -129,6 +160,24 @@ public final class CapabilityBootstrap {
                 }
             }
             for (String id : incompatible) candidates.remove(id);
+            // An extension calls into the plugins it was built against (usually the UI); without them it cannot run.
+            boolean dropped = true;
+            while (dropped) {
+                dropped = false;
+                for (String id : new ArrayList<>(extensions)) {
+                    if (!candidates.containsKey(id)) continue;
+                    JSONObject imports = candidates.get(id).getJSONObject("compatibility").getJSONObject("imports");
+                    Iterator<String> providers = imports.keys();
+                    while (providers.hasNext()) {
+                        String provider = providers.next();
+                        if (provider.equals("host") || imports.optString(provider).isEmpty() || candidates.containsKey(provider)) continue;
+                        candidates.remove(id);
+                        pluginFailures.put(id, "需要先安装" + ("ui".equals(provider) ? "界面插件" : " " + provider + " 插件"));
+                        dropped = true;
+                        break;
+                    }
+                }
+            }
             android.util.Log.i("CapabilityBootstrap", "Validated " + candidates.size() + " plugins in "
                     + (validated - started) + " ms, pair checks " + (android.os.SystemClock.elapsedRealtime() - validated) + " ms");
             for (Map.Entry<String, JSONObject> candidate : candidates.entrySet()) {
@@ -180,6 +229,7 @@ public final class CapabilityBootstrap {
                     }
                 }
                 installedCapabilities.add(id);
+                if (extensions.contains(id)) extensionIds.add(id);
             }
             // A removed plugin must not leave loadable native libraries behind.
             File[] cachedLibraries = nativeDir.listFiles();

@@ -80,7 +80,13 @@ def check_plugin_compatibility(plugin, catalog):
         raise ValueError("Plugin platform mismatch")
     if not 0 < compatibility["hostApiMin"] <= system["hostApi"] <= compatibility["hostApiMax"]:
         raise ValueError("Incompatible host API")
-    if system["apis"].get(plugin["pluginId"]) != compatibility["pluginApi"]:
+    if plugin.get("kind") == "extension":
+        # Extensions are found by scanning installed files, never listed in the host catalog.
+        if plugin["pluginId"] in system["apis"] or not re.fullmatch(r"[a-z][a-z0-9]{0,39}", plugin["pluginId"]):
+            raise ValueError("Invalid extension plugin ID")
+        if system.get("extensionApi") != compatibility["pluginApi"]:
+            raise ValueError("Incompatible extension API")
+    elif system["apis"].get(plugin["pluginId"]) != compatibility["pluginApi"]:
         raise ValueError("Incompatible plugin API")
     if system["keyId"] != compatibility["keyId"]:
         raise ValueError("Incompatible plugin key version")

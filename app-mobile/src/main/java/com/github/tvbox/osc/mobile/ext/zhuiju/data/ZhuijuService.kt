@@ -1,7 +1,7 @@
-package com.github.tvbox.osc.mobile.data.zhuiju
+package com.github.tvbox.osc.mobile.ext.zhuiju.data
 
 import android.util.Log
-import com.github.tvbox.osc.mobile.ui.settings.ServiceConfig
+import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ServiceConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient

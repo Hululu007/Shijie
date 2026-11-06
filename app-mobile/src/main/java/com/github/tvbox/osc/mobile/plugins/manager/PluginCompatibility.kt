@@ -19,8 +19,16 @@ object PluginCompatibility {
             "插件接口与本体不兼容，请更新本体或此插件"
         }
         val id = plugin.getString("pluginId")
-        require(system.getJSONObject("apis").optInt(id, -1) == compatibility.getInt("pluginApi")) {
-            "此插件接口版本不受本体支持"
+        if (plugin.optString("kind") == "extension") {
+            // Extensions are not listed in the host catalog; they share one extension interface version.
+            require(!system.getJSONObject("apis").has(id) && id.matches(Regex("[a-z][a-z0-9]{0,39}"))) { "扩展插件编号无效" }
+            require(system.optInt("extensionApi", -1) == compatibility.getInt("pluginApi")) {
+                "此扩展插件需要更新本体后才能使用"
+            }
+        } else {
+            require(system.getJSONObject("apis").optInt(id, -1) == compatibility.getInt("pluginApi")) {
+                "此插件接口版本不受本体支持"
+            }
         }
         require(compatibility.getString("keyId") == system.getString("keyId")) { "此插件使用了不受支持的加密密钥版本" }
         checkSymbols(compatibility.getJSONObject("imports").optString("host"), system.getString("exports"), "插件需要的本体接口不可用，请更新此插件或本体")

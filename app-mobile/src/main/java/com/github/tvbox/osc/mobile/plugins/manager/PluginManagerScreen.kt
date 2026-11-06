@@ -109,6 +109,16 @@ internal fun PluginManagerScreen(
             pluginGroups.forEach { group ->
                 PluginGroupCard(group, state, statusOf, highlighted, onRemove = { removing = it })
             }
+            // 扩展插件不在本体清单里：有装才列出，名字和说明来自插件自己的签名清单
+            val extensionIds = (state.installed.filter { it.extension }.map { it.id } +
+                state.failures.keys.filter { id -> allPlugins.none { it.id == id } }).distinct().sorted()
+            if (extensionIds.isNotEmpty()) {
+                val extensionGroup = PluginGroup("扩展功能", "装上后对应入口才会出现", extensionIds.map { id ->
+                    val installed = state.installed.firstOrNull { it.id == id }
+                    PluginSpec(id, installed?.description?.ifBlank { null } ?: "扩展插件", Icons.Rounded.Extension)
+                })
+                PluginGroupCard(extensionGroup, state, statusOf, highlighted, onRemove = { removing = it })
+            }
             Text(
                 "安装和移除均由你决定，应用不会自动补装插件。",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,

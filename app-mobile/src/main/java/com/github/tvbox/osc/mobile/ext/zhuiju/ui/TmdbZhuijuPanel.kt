@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.ui.tmdb
+package com.github.tvbox.osc.mobile.ext.zhuiju.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -52,16 +52,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCalendar
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCalendarService
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCandidate
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollow
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuMatchStore
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuUpcoming
-import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuCleanTitle
-import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuFollowKey
-import com.github.tvbox.osc.mobile.ui.zhuiju.ZhuijuImage
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCalendar
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCalendarService
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCandidate
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollow
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollowStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuMatchStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuUpcoming
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCleanTitle
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuFollowKey
 import kotlinx.coroutines.launch
 
 // PeekPro TmdbZhuijuPanel 的固定配色：白玻璃上白字 + 强调色（深底取值）
@@ -75,44 +74,6 @@ private val PanelAccent: Color
     @Composable
     @androidx.compose.runtime.ReadOnlyComposable
     get() = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark
-
-/**
- * TMDB 详情页的悬浮磨砂玻璃面板壳（PeekPro _showZhuijuPanel 的 showModalBottomSheet：
- * 无遮罩、竖屏 50% / 横屏 66% 高、圆角 28 白玻璃浮在页面上，点外部关闭）。
- */
-@Composable
-fun TmdbGlassPanelSheet(
-    onDismiss: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val config = LocalConfiguration.current
-    val landscape = config.screenWidthDp > config.screenHeightDp
-    val sheetHeight = config.screenHeightDp.dp * if (landscape) 0.66f else 0.5f
-    val panelShape = RoundedCornerShape(28.dp)
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .clickable(onClick = onDismiss),
-    ) {
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                .fillMaxWidth()
-                .height(sheetHeight)
-                .shadow(elevation = 20.dp, shape = panelShape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.16f))
-                .clip(panelShape)
-                // 实底深色玻璃（与剧情侧板 0xFF16181D 一致）：磨砂白玻璃在亮图上会看不清字
-                .background(Color(0xF214181D))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), panelShape)
-                // 面板空白处的点击不落到遮罩上
-                .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {},
-        ) {
-            content()
-        }
-    }
-}
 
 /**
  * TMDB 详情页专用追更面板，一比一移植 PeekPro TmdbZhuijuPanel：

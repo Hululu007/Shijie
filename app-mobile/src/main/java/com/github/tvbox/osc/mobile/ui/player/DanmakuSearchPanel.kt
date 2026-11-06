@@ -146,7 +146,7 @@ internal data class ShellDanmakuItem(
         typeDescription = "",
         episodeCount = episodeCount,
         apiName = "壳子源",
-        apiUrl = com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellBase,
+        apiUrl = com.github.tvbox.osc.mobile.ui.settings.DanmakuServiceConfig.danmakuShellBase,
     )
 }
 
@@ -183,7 +183,7 @@ internal object ShellDanmakuApi {
         }
     }
 
-    private fun base() = com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellBase
+    private fun base() = com.github.tvbox.osc.mobile.ui.settings.DanmakuServiceConfig.danmakuShellBase
 
     private fun enc(text: String) = java.net.URLEncoder.encode(text, "UTF-8")
 
@@ -440,7 +440,7 @@ internal fun DanmakuSearchSheet(
     }
 
     // 壳子源（PeekPro hasShellSourceTab）：服务地址配了才有这个 tab，tab/单字源/结果走记忆态
-    val shellAvailable = com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellAvailable
+    val shellAvailable = com.github.tvbox.osc.mobile.ui.settings.DanmakuServiceConfig.danmakuShellAvailable
     var apiTab by remember { mutableStateOf(apiAvailable && DanmakuSearchMemory.apiTab) }
     var shellTab by remember {
         mutableStateOf(!apiTab && shellAvailable && DanmakuSearchMemory.shellTab)
@@ -625,7 +625,7 @@ internal fun DanmakuSearchSheet(
                 // PeekPro 会把弹幕地址存进设置（t4DanmakuUrl）
                 Hawk.put(
                     "t4_danmaku_url",
-                    "${com.github.tvbox.osc.mobile.ui.settings.ServiceConfig.danmakuShellBase}/dm?url=" +
+                    "${com.github.tvbox.osc.mobile.ui.settings.DanmakuServiceConfig.danmakuShellBase}/dm?url=" +
                         java.net.URLEncoder.encode(episode.url, "UTF-8") + "&format=xml",
                 )
                 session.loadDanmakuXml(xml)

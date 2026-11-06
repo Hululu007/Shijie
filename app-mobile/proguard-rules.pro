@@ -284,6 +284,9 @@
 -keep class com.github.tvbox.osc.mobile.MainActivity { *; }
 -keep class com.github.tvbox.osc.mobile.plugins.MobileUiPlugin { *; }
 -keep class com.github.tvbox.osc.mobile.plugins.MobileUiPlugins { *; }
+# 扩展插件：入口按名字反射加载，接入接口是本体与已发布扩展之间的稳定接口
+-keep class com.github.tvbox.osc.mobile.ext.*.PluginEntry { public <init>(); public *; }
+-keep class com.github.tvbox.osc.mobile.extension.** { *; }
 
 # JS 源的请求/响应参数靠 Gson 反射填字段，混淆后类被合并会解析失败
 -keep class com.github.catvod.crawler.js.Req { *; }

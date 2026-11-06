@@ -1,4 +1,4 @@
-package com.github.tvbox.osc.mobile.ui.zhuiju
+package com.github.tvbox.osc.mobile.ext.zhuiju.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -60,15 +60,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.rememberCoroutineScope
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuCalendarService
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollow
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuFollowStore
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuWeek
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuWeekDay
-import com.github.tvbox.osc.mobile.data.zhuiju.ZhuijuWeekEntry
-import com.github.tvbox.osc.mobile.data.zhuiju.buildZhuijuWeek
-import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuFollowsWithoutSchedule
-import com.github.tvbox.osc.mobile.data.zhuiju.zhuijuWeekStart
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCalendarService
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollow
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollowStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuWeek
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuWeekDay
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuWeekEntry
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.buildZhuijuWeek
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuFollowsWithoutSchedule
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuWeekStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
