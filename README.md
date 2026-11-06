@@ -15,7 +15,7 @@
 
 ## 项目概述
 
-Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack Compose 从零实现，界面、导航、播放控制界面及插件系统均为本项目原创。Media3 播放内核基于 Google 官方源码与 FongMi 维护的 Media3 分支，不属于本项目原创，详见[移动端播放内核来源](#移动端播放内核来源)。客户端通过共享的 `core` 模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的配置协议与站源生态，现有 TVBox 配置无需改动即可使用。
+Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack Compose 从零实现，代码、导航及插件系统均为本项目编写；界面设计与交互源自作者的 Flutter 客户端 PeekPro。Media3 播放内核基于 Google 官方源码与 FongMi 维护的 Media3 分支，不属于本项目原创。各部分的来源详见[来源与许可](#来源与许可)。客户端通过共享的 `core` 模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的配置协议与站源生态，现有 TVBox 配置无需改动即可使用。
 
 在兼容既有生态的基础上，Koreplay 提供以下扩展能力：
 
@@ -184,7 +184,28 @@ flowchart TB
 
 ## 来源与许可
 
-移动端（`app-mobile`）由本项目独立开发，其中 Media3 播放内核的来源见下节。`core`、`player` 等共享模块及 `app-tv` 源自 [TVBoxOS](https://github.com/q215613905/TVBoxOS)，涵盖配置协议、数据模型、扩展机制与播放实现，版权归上游作者 jun 及其他贡献者所有；本项目为满足移动端需求，对 `core` 进行了适配修改。`core` 中的 `M3u8.java` 随 TVBoxOS 基线引入，文件头保留了原有的 FongMi/TV 署名。移动端的内容组织与交互设计参考了作者开发的 Flutter 客户端 PeekPro；PeekPro 源码不包含在本仓库中，亦不在本仓库的授权范围之内。
+本节列出仓库中非本项目原创的代码、二进制文件与设计，以及与其他项目存在相似之处的部分。文中的文件数量与相似度均为 2026-11-06 的核查结果，可通过仓库内的来源清单、哈希记录与 Git 历史复核。
+
+### 来源总览
+
+| 部分 | 来源 | 许可 | 本项目的工作 |
+| --- | --- | --- | --- |
+| 移动端代码（`app-mobile`） | 本项目以 Kotlin 编写；界面设计与交互移植自作者的 PeekPro | AGPL-3.0 | 全部代码、插件系统及移动端扩展协议 |
+| 共享模块（`core`、`player`、`quickjs`、`pyramid`）与 `app-tv` | [TVBoxOS](https://github.com/q215613905/TVBoxOS) | AGPL-3.0 | 为移动端适配修改 `core` 与 `player`；`app-tv` 保持原样 |
+| Media3 播放内核（`third_party/media3`） | [AndroidX Media3](https://github.com/androidx/media) 1.11.1、[FongMi/media](https://github.com/FongMi/media) | Apache-2.0 | 导入、合并及 25 个适配文件 |
+| FFmpeg、libplacebo 预编译库 | [FongMi/mpv-android](https://github.com/FongMi/mpv-android) 构建产物 | GPL-3.0+、LGPL-2.1+ | 未修改 |
+| Node.js 运行时（`libnode.so`） | [Node.js](https://nodejs.org) v24.22.1 | MIT | ARM64 版本由本项目自行编译；ARM32 版本为预编译产物 |
+| Node 配置中心前端库 | React、ReactDOM 18.2.0，antd 5.25.0，axios 0.26.0，dayjs 1.10.8 | MIT | 原样存放于 `assets/nodejs/web-libs`，版本与哈希见 `manifest.json` |
+| 图标字体 `custom_icon.ttf` | PeekPro，由 Fontello 生成 | 见下文 | 原样复制 |
+| TMDB 字标 `tmdb.svg` | TMDB 官方字标 | TMDB 商标 | 原样使用 |
+
+### 移动端界面与 PeekPro
+
+PeekPro 是本项目作者开发的 Flutter 媒体客户端，其源码不包含在本仓库中，也不在本仓库的授权范围内。Koreplay 移动端没有复制 PeekPro 的 Dart 源码，所有界面与业务代码均为 Kotlin 重新编写，但界面结构、控件尺寸、交互流程及部分业务逻辑按 PeekPro 移植：
+
+- `app-mobile` 共 213 个 Kotlin / Java 源文件，其中 91 个在注释中注明了对应的 PeekPro 实现，28 个标注为移植或一比一移植。主要对照对象为首页 `mode_shell_pro.dart`、详情页 `t4_detail_view.dart`、设置页 `t4_my_view.dart`、接口配置 `t4_api_config_view.dart`，以及播放器控件 `t4_pro_player_*.dart`、`t4_osd_overlay.dart`。
+- `assets/fonts/custom_icon.ttf` 直接取自 PeekPro，用于绘制弹幕开关图标。该字体由 Fontello 生成，字体内的版权信息为“original authors @ fluttericon.com, fontello.com”。
+- Node 运行时的启动脚本参考了 PeekPro 的同名脚本：`service_manager.cjs` 与 `worker_entry.cjs` 为参考后重写，仍保留若干与原脚本相同的代码段，主要是 HTTP 控制服务、请求体读取与健康检查（相似度分别约为 26% 与 29%）；`run-bundle.cjs` 为重写，与原脚本的相似度约为 16%。
 
 ### 移动端播放内核来源
 
@@ -224,9 +245,36 @@ flowchart TB
 
 其余适配为新增的各模块 `AndroidManifest.xml`、许可证与来源说明文件，以及对 `NOTICE.libplacebo` 中提交号的更正。
 
-**客户端播放层：** 播放内核之上的封装与界面由本项目编写，未复制 FongMi 的代码。[player/src/media3/](player/src/media3) 共 8 个文件：`ExoMediaPlayer`、`ExoMediaSourceHelper`、`OkHttpDataSource`、`HlsErrorHandlingPolicy` 源自 TVBoxOS，并已迁移至 Media3 API；`MobileDecodeTrackSelector`、`MobilePlaybackDiagnostics`、`FfmpegSelfCheck`、`ShortDramaLoadControl` 为本项目新增。移动端播放界面（`app-mobile/.../ui/player`）由本项目从零编写。本项目将上述文件与 FongMi 的 TV 客户端 [FongMi/TV](https://github.com/FongMi/TV) 的播放相关源码进行了逐行比对（提交 `305dff2`，共 93 个文件），未发现复制的代码段。重合部分仅为 `isPlaying()`、遍历 `tracks.getGroups()` 等 Media3 API 的通用写法。`MobileDecodeTrackSelector` 与分支中 `DecodeTrackSelector` 的实现相似度约为 5%。
+**客户端播放层：** 播放内核之上的封装与界面由本项目编写。[player/src/media3/](player/src/media3) 共 8 个文件：`ExoMediaPlayer`、`ExoMediaSourceHelper`、`OkHttpDataSource`、`HlsErrorHandlingPolicy` 源自 TVBoxOS，并已迁移至 Media3 API；`MobileDecodeTrackSelector`、`MobilePlaybackDiagnostics`、`FfmpegSelfCheck`、`ShortDramaLoadControl` 为本项目新增。移动端播放界面（`app-mobile/.../ui/player`）的设计来源见[移动端界面与 PeekPro](#移动端界面与-peekpro)。
 
 TV 端（`app-tv`）仍使用 ExoPlayer 2.19.1，不包含上述 Media3 代码。
+
+### 与 FongMi 项目的关系
+
+本项目使用了 FongMi 的以下成果：
+
+- **FongMi/media：** 构成移动端 Media3 播放内核的主体，详见上节。
+- **FongMi/mpv-android、FongMi/FFmpeg、FongMi/libplacebo：** 提供 FFmpeg 与 libplacebo 预编译库及其对应源码。
+
+本项目将自有代码与 FongMi 的 TV 客户端 [FongMi/TV](https://github.com/FongMi/TV)（提交 `305dff2`）进行了比对，结果如下：
+
+- **播放层：** 比对对象为 `player/src/media3` 及移动端播放、弹幕、直播相关源码，与 FongMi/TV 中 93 个播放相关文件逐行比对，未发现复制的代码段。重合部分仅为 `isPlaying()`、遍历 `tracks.getGroups()` 等 Media3 API 的通用写法。`MobileDecodeTrackSelector` 与 FongMi/media 中 `DecodeTrackSelector` 的相似度约为 5%。
+- **Node 接口：** `NodeSpider` 与 `NodeRuntime` 和 FongMi/TV 中同名类的相似度分别约为 17% 与 10%，不存在连续重合的代码段，两者实现的接口协议也不同。本项目使用的 `libnode.so` 与 FongMi/TV 中的文件不同。
+
+以下代码随 TVBoxOS 基线引入，并非本项目添加：
+
+- `core` 中的 DLNA 投屏与网络代理相关类与 FongMi/TV 中的同名类相似度较高：`DLNAServiceConfiguration`（约 86%）、`DLNACastService`（约 81%）、`OkHttpStreamClient`（约 65%）、`SocketHttpStreamServer`（约 43%）、`OkDns`（约 42%），以及 `OkProxySelector`、`ProxyAuthenticator`（约 36%）。除 `DLNACastManager` 有过一次修改外，本项目未改动这些文件。移动端的投屏面板调用了 `DLNACastManager`。
+- `core/src/main/java/com/github/tvbox/osc/util/M3u8.java` 的文件头标注作者为 asdfgh 与 FongMi，并注明基于 FongMi/TV，该署名原样保留。
+
+### Node.js 运行时
+
+`libnode.so` 为 Node.js v24.22.1，由 Node 插件加载。ARM64 版本由本项目使用 [tools/build-libnode.sh](tools/build-libnode.sh) 从 Node.js 官方源码交叉编译，并关闭了 Intl 以减小体积。ARM32 版本为预编译产物：二进制内嵌的构建路径显示其由 nodejs-mobile 项目在 GitHub Actions 上编译，但仓库未记录具体的下载地址。`app-mobile/prebuilt/libnode/` 中的 ARM64 备用文件与 `jniLibs/x86_64` 中的文件同样为预编译产物，后者不会打入正式发布包。`node_bridge.cpp` 与 `assets/nodejs` 中的启动脚本由本项目编写，脚本的参考来源见[移动端界面与 PeekPro](#移动端界面与-peekpro)。
+
+### 其他第三方组件与资源
+
+- **Android 依赖：** Jetpack Compose、Haze、Coil、Ktor、OkHttp、Glide、DanmakuFlameMaster、Cling、QuickJS Wrapper、Chaquopy 等通过 Gradle 引入，许可证以各依赖的发布声明为准。
+- **TVBoxOS 自带脚本库：** `core/src/main/assets/js/lib` 中的 cheerio、crypto-js 等随 TVBoxOS 基线引入。
+- **TMDB：** 本产品使用 TMDB API，但未获得 TMDB 的认可或认证（This product uses the TMDB API but is not endorsed or certified by TMDB）。TMDB 字标的使用应遵守 TMDB 的品牌规范。
 
 ### 许可与分发
 本项目采用 [GNU Affero General Public License v3.0](LICENSE) 授权，来源与版权声明见 [NOTICE](NOTICE)。分发编译后的 APK、更名版本或其他衍生作品，或以网络服务形式向他人提供上述作品时，应当：
