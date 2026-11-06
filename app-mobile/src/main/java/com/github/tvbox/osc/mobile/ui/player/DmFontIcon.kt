@@ -29,7 +29,9 @@ private var cachedTypeface: Typeface? = null
 
 private fun dmTypeface(context: android.content.Context): Typeface? {
     cachedTypeface?.let { return it }
-    val tf = runCatching { Typeface.createFromAsset(context.assets, "fonts/custom_icon.ttf") }.getOrNull()
+    // 正式包里 assets 打进了 UI 插件，只有 Application 的 AssetManager 挂载了插件包；
+    // Activity 的 assets 只看宿主 APK，读不到字体，图标会画成空的
+    val tf = runCatching { Typeface.createFromAsset(context.applicationContext.assets, "fonts/custom_icon.ttf") }.getOrNull()
     if (tf != null) cachedTypeface = tf
     return tf
 }
