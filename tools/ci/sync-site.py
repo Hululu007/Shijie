@@ -28,10 +28,12 @@ def stamp_build(site_dir, tag):
 
     index = site_dir / "index.html"
     html = index.read_text(encoding="utf-8")
-    for asset in ("./styles.css", "./app.js", "./themes/kit.js"):
+    for asset in ("./styles.css", "./app.js", "./themes/kit.js", "./themes/gallery.css"):
         html = html.replace(f'"{asset}"', f'"{asset}?v={version}"')
-    # Theme modules import the shared kit by a relative path; the import map points them at the same versioned URL.
-    import_map = f'<script type="importmap">{{"imports": {{"./themes/kit.js": "./themes/kit.js?v={version}"}}}}</script>\n  '
+    # Theme modules import shared files by relative paths; the import map points them at the same versioned URLs.
+    shared = ("./themes/kit.js", "./themes/gallery.js")
+    imports = ", ".join(f'"{name}": "{name}?v={version}"' for name in shared)
+    import_map = f'<script type="importmap">{{"imports": {{{imports}}}}}</script>\n  '
     html = html.replace('<link rel="modulepreload"', import_map + '<link rel="modulepreload"', 1)
     index.write_text(html, encoding="utf-8")
     return version
