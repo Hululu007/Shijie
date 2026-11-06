@@ -92,6 +92,7 @@ import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.DetailViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.data.HomeViewModel
+import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.ui.detail.DetailScreen
 import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
 import com.github.tvbox.osc.mobile.ui.home.HomeScreen
@@ -685,14 +686,19 @@ fun MobileRoot() {
 
     // 系统返回：先关剧情面板 → 退 TMDB 栈 → 取消加载 → 退详情页、文件夹，最后回首页 tab
     LaunchedEffect(page) { if (page != Page.Detail) vodLinkUnderDetail = false }
+    val homeLoadInProgress = page == Page.Tabs && tab == Tab.Home &&
+        (homeState.phase == LoadPhase.Loading ||
+            homeState.phase == LoadPhase.Ready && homeState.listPhase == LoadPhase.Loading)
     BackHandler(
-        enabled = vodLinkCategory != null || tmdbPlotPanel != null || tmdbStack.isNotEmpty() || openingItem != null || page != Page.Tabs || homeState.canGoBack || tab != Tab.Home,
+        enabled = vodLinkCategory != null || tmdbPlotPanel != null || tmdbStack.isNotEmpty() || openingItem != null ||
+            page != Page.Tabs || homeState.canGoBack || tab != Tab.Home || homeLoadInProgress,
     ) {
         when {
             vodLinkCategory != null && !vodLinkUnderDetail -> vodLinkCategory = null
             tmdbPlotVisible -> tmdbPlotVisible = false
             tmdbStack.isNotEmpty() -> popTmdb()
             detailVm.cancelOpening() -> Unit
+            homeLoadInProgress -> homeVm.cancelHomeLoading()
             page == Page.WallpaperLibrary -> {
                 navForward = false
                 page = Page.WallpaperSetting

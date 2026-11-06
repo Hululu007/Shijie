@@ -14,6 +14,7 @@ import com.github.tvbox.osc.viewmodel.SourceViewModel
 import com.google.gson.JsonParser
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,8 @@ import kotlin.coroutines.resume
 class HomeViewModel : ViewModel() {
 
     private var source = SourceViewModel()
+    private var homeLoadJob: Job? = null
+    private var homeRequestSourceKey: String? = null
     private var loadedApiUrl = ""
 
     private val _state = MutableStateFlow(HomeUiState())
@@ -85,19 +88,19 @@ class HomeViewModel : ViewModel() {
 
     /** force 为真时重新拉取接口配置 */
     fun load(activity: Activity, force: Boolean = false) {
-        viewModelScope.launch {
+        startHomeLoad load@{
             _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
 
             if (Hawk.get(HawkConfig.API_URL, "").isBlank()) {
                 _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList()) }
-                return@launch
+                return@load
             }
             if (force || ApiConfig.get().sourceBeanList.isEmpty()) {
                 if (!initConfig(activity, useCache = !force)) {
                     _state.update {
                         it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络")
                     }
-                    return@launch
+                    return@load
                 }
                 // 接口自带 lives 时自动登记成直播源
                 LiveConfigStore.syncFromApiConfig()
@@ -236,7 +239,7 @@ class HomeViewModel : ViewModel() {
         if (key == _state.value.sourceKey) return
         val bean = ApiConfig.get().getSource(key) ?: return
         ApiConfig.get().setSourceBean(bean)
-        viewModelScope.launch { loadHome() }
+        startHomeLoad { loadHome() }
     }
 
     /** Refresh a running source list after editing its web configuration.
@@ -261,7 +264,38 @@ class HomeViewModel : ViewModel() {
         val nodeSite = com.github.tvbox.osc.mobile.node.NodeJsApiStore.preferredSource() ?: return
         ApiConfig.get().setSourceBean(nodeSite)
         _state.update { it.copy(sites = sites) }
-        viewModelScope.launch { loadHome() }
+        startHomeLoad { loadHome() }
+    }
+
+    /** Match the TV home behavior: consume Back while loading and stop the active source request. */
+    fun cancelHomeLoading(): Boolean {
+        if (_state.value.phase != LoadPhase.Loading && homeLoadJob?.isActive != true) return false
+        invalidateHomeLoad()
+        _state.update {
+            it.copy(
+                phase = LoadPhase.Error,
+                message = "首页加载已取消",
+                listPhase = LoadPhase.Empty,
+                listMessage = "",
+                loadingMore = false,
+                refreshing = false,
+            )
+        }
+        return true
+    }
+
+    private fun startHomeLoad(block: suspend () -> Unit) {
+        invalidateHomeLoad()
+        homeLoadJob = viewModelScope.launch { block() }
+    }
+
+    private fun invalidateHomeLoad() {
+        ++homeRequestId
+        ++listRequestId
+        homeRequestSourceKey?.let { source.cancelHomeRequests(it) }
+        homeRequestSourceKey = null
+        homeLoadJob?.cancel()
+        homeLoadJob = null
     }
 
     fun clearActionMessage() {
@@ -287,6 +321,7 @@ class HomeViewModel : ViewModel() {
         source = requestSource
 
         val bean = ApiConfig.get().homeSourceBean
+        homeRequestSourceKey = bean.key
         val sites = sitesOf()
         if (bean.key.isBlank()) {
             _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites) }

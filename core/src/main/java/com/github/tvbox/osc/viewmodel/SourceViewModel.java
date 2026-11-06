@@ -161,6 +161,24 @@ public class SourceViewModel extends ViewModel {
 
     public static final ExecutorService spThreadPool = Executors.newSingleThreadExecutor();
     private static final ExecutorService httpPrepareThreadPool = Executors.newFixedThreadPool(3);
+    private final Map<String, Future<?>> sortTasks = new ConcurrentHashMap<>();
+    private final Map<String, Future<?>> listTasks = new ConcurrentHashMap<>();
+
+    /** Cancel an in-flight homepage request when the user leaves loading or switches sites. */
+    public void cancelSort(String sourceKey) {
+        if (TextUtils.isEmpty(sourceKey)) return;
+        OkGo.getInstance().cancelTag(sourceKey + "_sort");
+        Future<?> task = sortTasks.remove(sourceKey);
+        if (task != null) task.cancel(true);
+    }
+
+    public void cancelHomeRequests(String sourceKey) {
+        if (TextUtils.isEmpty(sourceKey)) return;
+        cancelSort(sourceKey);
+        OkGo.getInstance().cancelTag(sourceKey + "_list");
+        Future<?> task = listTasks.remove(sourceKey);
+        if (task != null) task.cancel(true);
+    }
 
     //homeContent缓存，最多存储5个sourceKey的AbsSortXml对象
     private static final Map<String, AbsSortXml> sortCache = new LinkedHashMap<String, AbsSortXml>(5, 0.75f, true) {
@@ -256,6 +274,8 @@ public class SourceViewModel extends ViewModel {
             return;
         }
 
+        cancelSort(sourceKey);
+
         // 优先检查缓存
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (sourceBean == null) {
@@ -306,12 +326,16 @@ public class SourceViewModel extends ViewModel {
                         LOG.i("echo--getSort-timeout--" + sourceBean.getKey());
                         e.printStackTrace();
                         future.cancel(true);
-                    } catch (InterruptedException | ExecutionException e) {
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (ExecutionException e) {
                         Throwable cause = e.getCause();
                         LOG.i("echo--getSort-error--" + sourceBean.getKey() + "--" + e.getClass().getSimpleName() + "--" + (cause != null ? cause.getClass().getSimpleName() + ":" + cause.getMessage() : e.getMessage()));
                         e.printStackTrace();
                     } finally {
-                        if (sortJson != null) {
+                        if (Thread.currentThread().isInterrupted()) {
+                            // The owner canceled this request; do not publish a stale empty result.
+                        } else if (sortJson != null) {
                             final AbsSortXml sortXml = sortJson(sortResult, sortJson);
                             trace("sort", sourceBean, "解析结果", summarizeSort(sortXml) + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
                             attachSortSource(sourceKey, sortXml);
@@ -340,14 +364,15 @@ public class SourceViewModel extends ViewModel {
                             postSortResult(sourceKey, null);
                         }
                         try {
-                            executor.shutdown();
+                            executor.shutdownNow();
                         } catch (Throwable th) {
                             th.printStackTrace();
                         }
                     }
                 }
             };
-            httpPrepareThreadPool.execute(waitResponse);
+            Future<?> task = httpPrepareThreadPool.submit(waitResponse);
+            sortTasks.put(sourceKey, task);
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(sourceBean.getApi())
                     .tag(sourceBean.getKey() + "_sort")
@@ -512,10 +537,13 @@ public class SourceViewModel extends ViewModel {
             return;
         }
         SourceBean homeSourceBean = ApiConfig.get().getHomeSourceBean();
+        if (homeSourceBean != null) {
+            cancelHomeRequests(homeSourceBean.getKey());
+        }
         trace("list", homeSourceBean, "开始", "method=categoryContent id=" + safe(sortData.id) + " page=" + page + " filters=" + sortData.filterSelect);
         int type = homeSourceBean.getType();
         if (type == 3) {
-            spThreadPool.execute(new Runnable() {
+            Future<?> task = spThreadPool.submit(new Runnable() {
                 @Override
                 public void run() {
                     ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -534,13 +562,17 @@ public class SourceViewModel extends ViewModel {
                         LOG.i("echo--getList-timeout--" + homeSourceBean.getKey());
                         e.printStackTrace();
                         future.cancel(true);
-                    } catch (InterruptedException | ExecutionException e) {
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (ExecutionException e) {
                         Throwable cause = e.getCause();
                         LOG.i("echo--getList-error--" + homeSourceBean.getKey() + "--" + e.getClass().getSimpleName() + "--" + (cause != null ? cause.getClass().getSimpleName() + ":" + cause.getMessage() : e.getMessage()));
                         e.printStackTrace();
                     } finally {
-                        executor.shutdown();
-                        if (json != null) {
+                        executor.shutdownNow();
+                        if (Thread.currentThread().isInterrupted()) {
+                            // The homepage request was canceled; do not publish a stale empty result.
+                        } else if (json != null) {
                             trace("list", homeSourceBean, "原始返回 categoryContent", json);
                             json(listResult, json,homeSourceBean.getKey());
                             trace("list", homeSourceBean, "解析完成", "elapsedMs=" + (System.currentTimeMillis() - startedAt));
@@ -550,9 +582,10 @@ public class SourceViewModel extends ViewModel {
                     }
                 }
             });
+            listTasks.put(homeSourceBean.getKey(), task);
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(homeSourceBean.getApi())
-                    .tag(homeSourceBean.getApi())
+                    .tag(homeSourceBean.getKey() + "_list")
                     .params("ac", type == 0 ? "videolist" : "detail")
                     .params("t", sortData.id)
                     .params("pg", page)
@@ -606,7 +639,7 @@ public class SourceViewModel extends ViewModel {
             }
 
             GetRequest<String> request = OkGo.<String>get(homeSourceBean.getApi())
-                    .tag(homeSourceBean.getApi())
+                    .tag(homeSourceBean.getKey() + "_list")
                     .params("ac", "detail")
                     .params("filter", "true")
                     .params("t", sortData.id)
