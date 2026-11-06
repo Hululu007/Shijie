@@ -549,7 +549,11 @@ abstract class SealMobileApk extends DefaultTask {
                         removed.add(entry.name)
                     } else {
                         def scope = capability(entry.name)
-                        if (!entry.directory && ((entry.name.startsWith('assets/') && scope != 'host') || entry.name.startsWith('lib/')) &&
+                        // Chaquopy's Java bridge links libpython by SONAME. Keep the interpreter
+                        // in the APK's native library directory so Android includes it in the app
+                        // linker namespace; plugin-private extraction cannot satisfy DT_NEEDED.
+                        def keepPythonInterpreter = hasPythonRuntime && entry.name ==~ /lib\/[^\/]+\/libpython3\.10\.so/
+                        if (!entry.directory && !keepPythonInterpreter && ((entry.name.startsWith('assets/') && scope != 'host') || entry.name.startsWith('lib/')) &&
                             !(entry.name ==~ /lib\/[^\/]+\/(libmobile_guard|libc\+\+_shared|libconceal)\.so/)) {
                             // Other native dependencies travel with their owning runtime rather than loose in APK/lib.
                             if (scope == 'host') scope = 'java'
@@ -667,6 +671,7 @@ abstract class SealMobileApk extends DefaultTask {
                     files.add([path: path, size: bytes.length, sha256: sha256(bytes), capability: capability(path)])
                 }
                 def capabilities = ['host']
+                if (hasPythonRuntime) capabilities.add('python')
                 def manifest = [schema: 1, applicationId: applicationId.get(), releaseVersion: versions.hostVersion, versionCode: element.versionCode,
                     versionName: element.versionName, variant: variantName.get(), signerSha256: digest,
                     signingCertificate: certificate.encoded.encodeBase64().toString(),

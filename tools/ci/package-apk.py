@@ -70,11 +70,15 @@ def verify_apk_contents(apk, flavor):
                     f"assets/chaquopy/stdlib-{abi}.imy",
                     f"assets/chaquopy/bootstrap-native/{abi}/java/chaquopy.so",
                     f"lib/{abi}/libchaquopy_java.so",
-                    f"lib/{abi}/libpython{python_version}.so",
                 }
                 missing = sorted(name for name in required if name not in python_files or python_files[name]["size"] == 0)
                 if missing:
                     raise SystemExit(f"Python {abi} plugin is missing runtime files: {', '.join(missing)}")
+                interpreter = f"lib/{abi}/libpython{python_version}.so"
+                if interpreter not in files or files[interpreter].file_size == 0:
+                    raise SystemExit(f"Python interpreter is missing from the APK native library directory: {interpreter}")
+                if interpreter in python_files:
+                    raise SystemExit(f"Python interpreter must remain in the APK native library directory: {interpreter}")
         if any(name.startswith(("assets/chaquopy/", "assets/nodejs/")) for name in files):
             raise SystemExit("Runtime assets leaked outside encrypted capability packs")
         clear_app_assets = [

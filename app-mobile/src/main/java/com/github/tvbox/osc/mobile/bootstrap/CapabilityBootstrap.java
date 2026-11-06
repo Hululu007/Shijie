@@ -256,7 +256,7 @@ public final class CapabilityBootstrap {
         libraries = nativeDir;
         // Preload shared FFmpeg dependencies by absolute path. Their callers can remain lazy.
         // The app's linker namespace already exists because the identity guard was loaded first.
-        for (String name : new String[]{"python3.10", "crypto_python", "ssl_python", "sqlite3_python",
+        for (String name : new String[]{"crypto_python", "ssl_python", "sqlite3_python",
                 "crypto_chaquopy", "ssl_chaquopy", "sqlite3_chaquopy",
                 "avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter", "avdevice"}) {
             String path = libraryPath(name);
