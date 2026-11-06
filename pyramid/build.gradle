@@ -5,6 +5,7 @@ plugins {
 
 // Chaquopy 17 使用 Python 3.10，兼容 ARM32 / ARM64；宿主解释器须匹配。
 def buildPythonExe = project.findProperty('pythonExe') ?: 'python3'
+def pythonRequirements = file('requirements-lock.txt')
 
 // Chaquopy's bytecode tasks don't track these environment variables themselves.
 // Include them so existing local outputs are rebuilt when reproducibility settings change.
@@ -12,6 +13,9 @@ tasks.configureEach { task ->
     if (task.name.endsWith('PythonSources') || task.name.endsWith('PythonRequirements')) {
         inputs.property('sourceDateEpoch', providers.environmentVariable('SOURCE_DATE_EPOCH').orElse('unset'))
         inputs.property('pythonHashSeed', providers.environmentVariable('PYTHONHASHSEED').orElse('random'))
+    }
+    if (task.name.endsWith('PythonRequirements')) {
+        inputs.file(pythonRequirements)
     }
 }
 
@@ -28,6 +32,8 @@ android {
                 // jsonpath 只有源码包，Chaquopy 不能现编，用 build/pywheels 里的本地 wheel
                 def wheelDir = project.findProperty('pyWheelDir') ?: "${rootProject.projectDir}/build/pywheels"
                 if (file(wheelDir).isDirectory()) options "--find-links", file(wheelDir).absolutePath
+                // 直接和传递依赖统一锁定，避免重复发布时自动升级插件内容。
+                options "--constraint", pythonRequirements.absolutePath
                 install "lxml"
                 install "ujson"
                 install "pyquery==2.0.2"
