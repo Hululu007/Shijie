@@ -16,7 +16,7 @@ internal object LogvarSources {
     fun load(): List<LogvarSource> = decode(
         Hawk.get<String?>(KEY, null),
         DanmakuApi.getCustomDanmakuBaseUrl(),
-    )
+    ).filterNot { it.url == DanmakuApi.getBuiltinDanmakuBaseUrl() }
 
     fun save(sources: List<LogvarSource>) {
         Hawk.put(KEY, encode(sources))
@@ -47,7 +47,8 @@ internal object LogvarSources {
     }.toString()
 
     internal fun normalizeUrl(value: String): String? = runCatching {
-        val text = value.trim().trimEnd('/')
+        // 与旧版 DanmakuApi 保持一致，兼容带历史 /87654321 后缀的链接。
+        val text = value.trim().trimEnd('/').removeSuffix("/87654321").trimEnd('/')
         val uri = URI(text)
         text.takeIf {
             uri.scheme?.lowercase() in listOf("http", "https") &&
