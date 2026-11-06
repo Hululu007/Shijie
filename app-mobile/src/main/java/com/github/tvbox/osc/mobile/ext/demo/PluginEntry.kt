@@ -1,7 +1,7 @@
 package com.github.tvbox.osc.mobile.ext.demo
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.Home
 import com.github.tvbox.osc.mobile.extension.ExtensionRegistry
 import com.github.tvbox.osc.mobile.extension.MobileExtension
 import com.github.tvbox.osc.mobile.extension.NavTab
@@ -16,8 +16,8 @@ class PluginEntry : MobileExtension {
             NavTab(
                 id = "demo.calculator",
                 label = "计算器",
-                icon = Icons.Outlined.Calculate,
-                activeIcon = Icons.Outlined.Calculate,
+                icon = Icons.Outlined.Home,
+                activeIcon = Icons.Outlined.Home,
                 order = 60,
             ) { bottomPadding ->
                 CalculatorScreen(bottomPadding = bottomPadding)

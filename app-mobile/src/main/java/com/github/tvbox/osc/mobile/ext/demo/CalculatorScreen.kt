@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -33,7 +32,7 @@ private val calculatorKeys = listOf(
     listOf("7", "8", "9", "÷"),
     listOf("4", "5", "6", "×"),
     listOf("1", "2", "3", "-"),
-    listOf("0", ".", "(", ")"),
+    listOf("0", ".", "(", ")", "+"),
 )
 
 @Composable
@@ -92,7 +91,7 @@ internal fun CalculatorScreen(bottomPadding: Dp) {
                     error = null
                 }
                 CalculatorButton("⌫", Modifier.weight(1f)) {
-                    if (expression.isNotEmpty()) expression = expression.dropLast(1)
+                    if (expression.isNotEmpty()) expression = expression.substring(0, expression.length - 1)
                 }
                 CalculatorButton("=", Modifier.weight(1f), emphasized = true, onClick = ::calculate)
             }
@@ -138,14 +137,6 @@ private fun CalculatorButton(
         onClick = onClick,
         modifier = modifier.height(52.dp),
         shape = RoundedCornerShape(14.dp),
-        colors = if (emphasized) {
-            ButtonDefaults.buttonColors()
-        } else {
-            ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-        },
         contentPadding = PaddingValues(0.dp),
     ) {
         Text(label, style = MaterialTheme.typography.titleMedium)
