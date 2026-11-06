@@ -39,7 +39,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -55,7 +54,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,11 +78,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.api.DanmakuApi
 import com.orhanobut.hawk.Hawk
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.settings.LogvarSources
+import com.github.tvbox.osc.mobile.ui.settings.LogvarSourceManageDialog
 import java.io.IOException
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
@@ -116,8 +115,8 @@ internal data class DanmakuSearchItem(
 ) {
     val vodId: String get() = "${animeId}_$source"
 
-    /** 列表 key：两个接口命中同一条时 vodId 会重复，带上接口名才唯一 */
-    val listKey: String get() = "$apiName:${animeId}_$source"
+    /** 多个接口允许同名，使用地址区分相同剧目与集数。 */
+    val listKey: String get() = "$apiUrl:${animeId}_$source"
 
     /** "类型 · N集 · source · [接口名]"，和 PeekPro 的备注格式一致 */
     val remarks: String
@@ -248,8 +247,9 @@ internal object DanmakuSearchApi {
         val list = mutableListOf(
             DanmakuApiSource("builtin", "内置弹幕库", DanmakuApi.getBuiltinDanmakuBaseUrl()),
         )
-        val custom = DanmakuApi.getCustomDanmakuBaseUrl()
-        if (custom.isNotBlank()) list += DanmakuApiSource("custom", "自定义接口", custom)
+        LogvarSources.load().filterNot { it.url == list.first().url }.forEach {
+            list += DanmakuApiSource(it.id, it.name, it.url)
+        }
         return list
     }
 
@@ -511,8 +511,8 @@ internal fun DanmakuSearchSheet(
     LaunchedEffect(shellEpisodeKey) { DanmakuSearchMemory.shellEpisodeKey = shellEpisodeKey }
 
     LaunchedEffect(apiSources) {
-        if (selectedApiIds.isEmpty()) selectedApiIds += apiSources.firstOrNull()?.id.orEmpty()
         selectedApiIds.removeAll { id -> apiSources.none { it.id == id } }
+        if (selectedApiIds.isEmpty()) selectedApiIds += apiSources.firstOrNull()?.id.orEmpty()
     }
 
     fun performSearch() {
@@ -616,8 +616,7 @@ internal fun DanmakuSearchSheet(
     /** 壳子源：点集数拉 /dm XML 并装载（PeekPro _loadDanmakuForEpisode 壳子分支） */
     fun loadShellEpisode(item: ShellDanmakuItem, episode: ShellDanmakuEpisode) {
         val index = shellEpisodes?.indexOfFirst { it.url == episode.url } ?: -1
-        // 键格式必须和 DanmakuSearchDetail 的高亮检查一致：toSearchItem().vodId = "shell_<id>_<source>"
-        shellEpisodeKey = "shell_${item.vodId}_$shellSource#$index"
+        shellEpisodeKey = "${item.toSearchItem(shellSource, shellEpisodes?.size ?: 0).listKey}#$index"
         scope.launch {
             try {
                 DanmakuToast.show(context, "正在加载弹幕...")
@@ -640,7 +639,7 @@ internal fun DanmakuSearchSheet(
     }
 
     fun loadEpisode(item: DanmakuSearchItem, episode: DanmakuSearchEpisode) {
-        selectedEpisodeKey = "${item.vodId}#${episode.episodeId}"
+        selectedEpisodeKey = "${item.listKey}#${episode.episodeId}"
         scope.launch {
             try {
                 DanmakuToast.show(context, "正在加载弹幕...")
@@ -1024,16 +1023,9 @@ internal fun DanmakuSearchSheet(
     }
 
     if (manageOpen) {
-        DanmakuApiManageDialog(
-            current = apiSources.firstOrNull { it.id == "custom" }?.url.orEmpty(),
-            onSave = { custom ->
-                if (custom.isBlank()) {
-                    DanmakuApi.setUseDefault(true)
-                } else {
-                    DanmakuApi.setCustomApi(custom)
-                }
+        LogvarSourceManageDialog(
+            onChanged = {
                 apiSources = DanmakuSearchApi.sources()
-                manageOpen = false
             },
             onDismiss = { manageOpen = false },
         )
@@ -1428,7 +1420,7 @@ private fun DanmakuSearchDetail(
             }
             LazyColumn(Modifier.weight(1f)) {
                 items(results, key = { it.listKey }) { result ->
-                    val selected = result.vodId == item.vodId
+                    val selected = result.listKey == item.listKey
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -1502,7 +1494,7 @@ private fun DanmakuSearchDetail(
                                 EpisodeButtonFlow(
                                     episodes = pageEpisodes,
                                     selectedEpisodeKey = selectedEpisodeKey,
-                                    currentItemKey = item.vodId,
+                                    currentItemKey = item.listKey,
                                     useSimpleTitle = useSimpleTitle,
                                     onPick = onPickEpisode,
                                 )
@@ -1594,54 +1586,6 @@ private fun EpisodeButtonFlow(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
-        }
-    }
-}
-
-/** 自建弹幕接口管理：输入 LogVar 型服务地址，或恢复内置 */
-@Composable
-private fun DanmakuApiManageDialog(
-    current: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var input by remember { mutableStateOf(current) }
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(20.dp),
-        ) {
-            Text("弹幕接口管理", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "填写 LogVar 协议的弹幕服务地址（形如 https://example.com），留空使用内置服务",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                singleLine = true,
-                placeholder = { Text("https://…", fontSize = 13.sp) },
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onSave("") }) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("恢复内置", fontSize = 13.sp)
-                }
-                TextButton(onClick = { onSave(input.trim()) }) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("保存", fontSize = 13.sp)
                 }
             }
         }

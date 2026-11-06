@@ -53,6 +53,7 @@ fun DanmakuStyleSettingScreen(onBack: () -> Unit) {
             }
         }
         DanmakuShellGroup()
+        LogvarSourceManager()
     }
 }
 
@@ -77,9 +78,10 @@ private fun DanmakuShellGroup() {
     }
     DisposableEffect(Unit) { onDispose { save() } }
 
-    SettingsGroup("壳子弹幕", footer = "弹幕搜索与加载（/search /detail /dm），留空表示不用壳子弹幕。") {
+    SettingsGroup("壳子弹幕（作者非公开版）", footer = "仅适用于作者非公开版的弹幕服务，不兼容 LogVar。LogVar 地址请在下方「LogVar 弹幕地址」中添加。留空表示不启用此服务。") {
         SettingsRow(
             title = "壳子弹幕地址",
+            subtitle = "作者非公开版专用，此处不填写 LogVar 地址",
             icon = Icons.Rounded.Subtitles,
             iconColor = SettingsTint.Pink,
             trailing = {
