@@ -12,6 +12,10 @@ on:
         description: '标记为预发布 / Prerelease'
         type: boolean
         default: false
+      expected_host_version:
+        description: '预期本体版本（可选，不匹配时停止发布）'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
       PYTHONHASHSEED: '0'
       ANDROID_BUILD_TOOLS: '36.0.0'
       RELEASE_OUTPUT_DIR: ${{ github.workspace }}/build/mobile-release-stage
+      EXPECTED_HOST_VERSION: ${{ inputs.expected_host_version }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -162,6 +167,13 @@ jobs:
           python3 tools/ci/package-apk.py
           python3 tools/ci/mobile-release.py plan --root "$GITHUB_WORKSPACE" \
             --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR"
+          python3 - <<'PY'
+          import json, os
+          expected = os.environ.get("EXPECTED_HOST_VERSION", "").strip()
+          actual = json.load(open("build/mobile-release-plan.json"))["versions"]["hostVersion"]
+          if expected and actual != expected:
+              raise SystemExit(f"Host version must remain {expected}, but the release plan produced {actual}; stopping before publication")
+          PY
           requires_rebuild="$(python3 -c 'import json; print(str(json.load(open("build/mobile-release-plan.json"))["requiresRebuild"]).lower())')"
           if [[ "$requires_rebuild" == true ]]; then
             rm -rf -- "$RELEASE_OUTPUT_DIR"

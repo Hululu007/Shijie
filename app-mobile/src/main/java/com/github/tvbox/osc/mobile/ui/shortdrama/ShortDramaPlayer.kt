@@ -763,10 +763,10 @@ fun ShortDramaPlayer(
                     listOf("状态" to remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集",
                         "年份" to detail.item.numericYear, "标签" to detail.item.yearTag, "演员" to detail.item.actor,
                         "导演" to detail.item.director, "简介" to description).filter { it.second.isNotBlank() }.forEach { (name, value) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
-                            Text(name, color = video.tertiary, fontSize = 13.5.sp, lineHeight = 21.sp,
-                                modifier = Modifier.width(48.dp).alignByBaseline())
-                            VodLinkText(value, modifier = Modifier.weight(1f).alignByBaseline(), fontSize = 14.sp, lineHeight = 21.sp,
+                        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.Top) {
+                            Text(name, color = video.tertiary, fontSize = 14.sp, lineHeight = 21.sp,
+                                modifier = Modifier.width(48.dp))
+                            VodLinkText(value, modifier = Modifier.weight(1f), fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White.copy(.9f), linkColor = video.accent, onOpenLink = { link -> panel = ""; onOpenLink(link) })
                         }
                     }
