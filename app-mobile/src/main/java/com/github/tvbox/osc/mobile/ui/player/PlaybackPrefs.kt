@@ -16,6 +16,8 @@ object PlaybackPrefs {
     private const val KEY_BG_PLAY = "mobile_bg_play"
     private const val KEY_AUDIO_FOCUS = "mobile_audio_focus"
     private const val KEY_NOISY_PAUSE = "mobile_noisy_pause"
+    private const val KEY_AUTO_PLAY = "mobile_auto_play"
+    private const val KEY_PLAYER_BG = "mobile_player_bg"
     private const val KEY_AUTO_NEXT = "mobile_auto_next"
     private const val KEY_RESUME_PROGRESS = "mobile_resume_progress"
     private const val KEY_REMEMBER_SPEED = "mobile_remember_speed"
@@ -122,6 +124,16 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_NOISY_PAUSE, true)
         set(value) { Hawk.put(KEY_NOISY_PAUSE, value) }
 
+    /** 进详情页自动起播第一集；关掉只铺封面，点播放键才播 */
+    var autoPlay: Boolean
+        get() = Hawk.get(KEY_AUTO_PLAY, true)
+        set(value) { Hawk.put(KEY_AUTO_PLAY, value) }
+
+    /** 起播准备期间用封面垫底；关掉是黑底加加载圈 */
+    var playerBackground: Boolean
+        get() = Hawk.get(KEY_PLAYER_BG, true)
+        set(value) { Hawk.put(KEY_PLAYER_BG, value) }
+
     var autoNext: Boolean
         get() = Hawk.get(KEY_AUTO_NEXT, true)
         set(value) { Hawk.put(KEY_AUTO_NEXT, value) }
@@ -176,7 +188,7 @@ object PlaybackPrefs {
         listOf(
             HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
             KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,
-            KEY_NOISY_PAUSE, KEY_AUTO_NEXT, KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
+            KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT, KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
             KEY_AUTO_FULLSCREEN, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
         ).forEach { Hawk.delete(it) }

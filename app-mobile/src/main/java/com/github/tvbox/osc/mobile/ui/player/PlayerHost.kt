@@ -354,17 +354,6 @@ fun PlayerHost(
             )
         }
 
-        // 起播准备期间用封面盖住渲染层：换剧/切集时旧帧不会露出来
-        val preparing = session.playState == VideoView.STATE_PREPARING
-        if (!started || preparing) {
-            PosterLayer(
-                poster = session.mediaPoster.ifBlank { poster },
-                resolving = resolving || preparing,
-                canPlay = canPlay,
-                onPlay = onPlay,
-            )
-        }
-
         GestureLayer(
             session = session,
             enabled = started && !locked && !pip,
@@ -378,6 +367,18 @@ fun PlayerHost(
             },
             onToggleFullscreen = onToggleFullscreen,
         )
+
+        // 起播准备期间用封面盖住渲染层：换剧/切集时旧帧不会露出来。
+        // 排在手势层之后：手势层即使停用也占着命中的最上层，封面的播放键会点不到
+        val preparing = session.playState == VideoView.STATE_PREPARING
+        if (!started || preparing) {
+            PosterLayer(
+                poster = session.mediaPoster.ifBlank { poster },
+                resolving = resolving || preparing,
+                canPlay = canPlay,
+                onPlay = onPlay,
+            )
+        }
 
         // 控件样式：经典 / 影院，状态和回调两套共用，只换外观
         val cinema = PlaybackPrefs.cinema
@@ -630,10 +631,11 @@ fun PlayerHost(
 
 @Composable
 private fun PosterLayer(poster: String, resolving: Boolean, canPlay: Boolean, onPlay: () -> Unit) {
+    val cover = if (PlaybackPrefs.playerBackground) poster else ""
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (poster.isNotBlank()) {
+        if (cover.isNotBlank()) {
             coil3.compose.AsyncImage(
-                model = com.github.tvbox.osc.mobile.ui.image.rememberPicModel(poster),
+                model = com.github.tvbox.osc.mobile.ui.image.rememberPicModel(cover),
                 contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

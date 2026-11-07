@@ -8,6 +8,7 @@ import com.github.tvbox.osc.bean.AbsXml
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
+import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -415,8 +416,15 @@ class DetailViewModel : ViewModel() {
                 checkFavorite()
                 _openingItem.value = null
                 onReady?.invoke()
-                // 进页面直接放第一集；图文详情不自动起播，正文视频由文章页预置首帧
-                if (_state.value.info?.article == null && startEpisode >= 0) play(startEpisode)
+                // 进页面直接放第一集（关掉「自动播放」就只选中这一集、铺封面等用户点）；
+                // 图文详情不自动起播，正文视频由文章页预置首帧
+                if (_state.value.info?.article == null && startEpisode >= 0) {
+                    if (PlaybackPrefs.autoPlay) {
+                        play(startEpisode)
+                    } else {
+                        _state.update { it.copy(episodeIndex = startEpisode) }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

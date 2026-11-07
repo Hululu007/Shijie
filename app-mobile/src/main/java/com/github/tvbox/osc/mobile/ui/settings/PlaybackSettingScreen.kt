@@ -17,7 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
@@ -121,6 +123,8 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
     val audioFocus = remember(resetKey) { Pref(PlaybackPrefs.audioFocus) { PlaybackPrefs.audioFocus = it } }
     val noisyPause = remember(resetKey) { Pref(PlaybackPrefs.noisyPause) { PlaybackPrefs.noisyPause = it } }
     val autoNext = remember(resetKey) { Pref(PlaybackPrefs.autoNext) { PlaybackPrefs.autoNext = it } }
+    val autoPlay = remember(resetKey) { Pref(PlaybackPrefs.autoPlay) { PlaybackPrefs.autoPlay = it } }
+    val playerBg = remember(resetKey) { Pref(PlaybackPrefs.playerBackground) { PlaybackPrefs.playerBackground = it } }
     val resume = remember(resetKey) { Pref(PlaybackPrefs.resumeProgress) { PlaybackPrefs.resumeProgress = it } }
     val rememberSpeed = remember(resetKey) { Pref(PlaybackPrefs.rememberSpeed) { PlaybackPrefs.rememberSpeed = it } }
     val autoFullscreen = remember(resetKey) { Pref(PlaybackPrefs.autoFullscreen) { PlaybackPrefs.autoFullscreen = it } }
@@ -289,6 +293,22 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
         }
 
         SettingsGroup("播放行为") {
+            SettingsSwitchRow(
+                title = "自动播放",
+                icon = Icons.Rounded.PlayArrow,
+                iconColor = SettingsTint.Blue,
+                subtitle = "进详情页直接开播第一集；关闭后停在封面，点一下播放键再播",
+                checked = autoPlay.value,
+                onCheckedChange = autoPlay::set,
+            )
+            SettingsSwitchRow(
+                title = "显示播放背景",
+                icon = Icons.Rounded.Image,
+                iconColor = SettingsTint.Cyan,
+                subtitle = "起播和切集的加载过程中用封面垫底；关闭后只显示黑底和加载圈",
+                checked = playerBg.value,
+                onCheckedChange = playerBg::set,
+            )
             SettingsSwitchRow(
                 title = "自动播放下一集",
                 icon = Icons.Rounded.PlayCircle,

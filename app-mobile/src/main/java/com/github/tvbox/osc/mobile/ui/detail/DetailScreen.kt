@@ -168,6 +168,22 @@ import kotlinx.coroutines.launch
 /** 扩展插件登记的详情页签：插在「简介/剧情」和「推荐/快搜」之间 */
 private val extensionDetailTabs by lazy { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.detailTabs }
 
+/** 沉浸内容区配色（PeekPro 沉浸分支）：容器全透明贴海报，chips 只有微玻璃 */
+private val ImmersiveColorScheme = androidx.compose.material3.darkColorScheme(
+    background = Color.Transparent,
+    surface = Color.Transparent,
+    surfaceContainer = Color.Black.copy(alpha = 0.30f),
+    surfaceContainerHighest = Color.Black.copy(alpha = 0.36f),
+    surfaceContainerLow = Color.Black.copy(alpha = 0.24f),
+    onSurface = Color.White,
+    onSurfaceVariant = Color.White.copy(alpha = 0.72f),
+    outline = Color.White.copy(alpha = 0.45f),
+    outlineVariant = Color.White.copy(alpha = 0.16f),
+    primaryContainer = Color.Black.copy(alpha = 0.36f),
+    onPrimaryContainer = Color.White,
+    primary = Color.White.copy(alpha = 0.92f),
+)
+
 /** 详情页：播放框和页签固定，只有页签里的内容各自滚动 */
 @Composable
 fun DetailScreen(
@@ -561,24 +577,8 @@ fun DetailScreen(
                     onToggleFavorite = onToggleFavorite,
                 )
 
-            // 沉浸模式：内容区切暗色配色，文字/组件自动白字化（PeekPro 沉浸分支）
-            // 沉浸配色：容器全透明（内容直接贴海报），chips 只有微玻璃
-            val darkScheme = androidx.compose.material3.darkColorScheme(
-                background = Color.Transparent,
-                surface = Color.Transparent,
-                surfaceContainer = Color.Black.copy(alpha = 0.30f),
-                surfaceContainerHighest = Color.Black.copy(alpha = 0.36f),
-                surfaceContainerLow = Color.Black.copy(alpha = 0.24f),
-                onSurface = Color.White,
-                onSurfaceVariant = Color.White.copy(alpha = 0.72f),
-                outline = Color.White.copy(alpha = 0.45f),
-                outlineVariant = Color.White.copy(alpha = 0.16f),
-                primaryContainer = Color.Black.copy(alpha = 0.36f),
-                onPrimaryContainer = Color.White,
-                primary = Color.White.copy(alpha = 0.92f),
-            )
             androidx.compose.material3.MaterialTheme(
-                colorScheme = if (immersive) darkScheme else scheme,
+                colorScheme = if (immersive) ImmersiveColorScheme else scheme,
             ) {
                 // PeekPro readableTheme 的 textTheme.apply(bodyColor: 白94%)：
                 // 裸 Text/Icon 读 LocalContentColor（默认黑）而不是 colorScheme，
