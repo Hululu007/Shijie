@@ -126,6 +126,7 @@ jobs:
               "-PpluginDir=$published" "-PdigestOutput=$RUNNER_TEMP/published-digests.json"
             python3 tools/ci/mobile-release.py migrate-fingerprints --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist" \
               --digests "$RUNNER_TEMP/published-digests.json" --published "$published"
+          fi
       - name: Migrate baseline to host content fingerprints
         run: |
           state=dist/baseline/state.json
