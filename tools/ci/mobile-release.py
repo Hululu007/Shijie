@@ -38,6 +38,22 @@ def bump(version):
     return f"{major}.{minor}.{patch + 1}"
 
 
+def host_fingerprint(protection):
+    """Fingerprint only APK content owned by the host capability."""
+    host_files = sorted(
+        ({key: item[key] for key in ("path", "size", "sha256")} for item in protection["files"]
+         if item.get("capability", "host") == "host"),
+        key=lambda item: item["path"],
+    )
+    return digest({
+        "files": host_files,
+        "hostApi": protection["pluginSystem"]["hostApi"],
+        "exports": protection["pluginSystem"]["exports"],
+        "imports": protection["pluginSystem"]["imports"],
+        "resources": protection["pluginSystem"]["resources"],
+    })
+
+
 def fingerprints(stage):
     apks = sorted(stage.glob("*.apk"))
     if len(apks) != 1:
@@ -51,13 +67,7 @@ def fingerprints(stage):
     spec.loader.exec_module(verifier)
     with __import__("zipfile").ZipFile(apk) as archive:
         protection = json.loads(archive.read("assets/koreplay/protection.json"))
-    host_fp = digest({
-        "files": sorted(({key: item[key] for key in ("path", "size", "sha256")} for item in protection["files"]), key=lambda x: x["path"]),
-        "hostApi": protection["pluginSystem"]["hostApi"],
-        "exports": protection["pluginSystem"]["exports"],
-        "imports": protection["pluginSystem"]["imports"],
-        "resources": protection["pluginSystem"]["resources"],
-    })
+    host_fp = host_fingerprint(protection)
     plugins = {}
     paths = sorted((stage / "plugins").glob("*/*/*.koreplugin"))
     builtin = {(identity, abi) for identity in protection["pluginSystem"]["apis"] for abi in ABIS}
@@ -232,6 +242,7 @@ def publish(args):
     write_json(dist / "versions.json", versions)
     state = {
         "fingerprintScheme": "content-v1",
+        "hostFingerprintScheme": "host-content-v1",
         "hostFingerprint": host_fp,
         "hostVersion": versions["hostVersion"],
         "plugins": {key: {"fingerprint": item["fingerprint"], "version": component_versions(versions, key.split("/")[0])[key.split("/")[1]]} for key, item in plugins.items()},
@@ -366,9 +377,36 @@ def migrate_fingerprints(args):
     print(f"Migrated {len(seen)} plugin fingerprints to content digests")
 
 
+def migrate_host_fingerprint(args):
+    """Rebase legacy host fingerprints against the signed APK without changing versions."""
+    state_path = args.dist.resolve() / "baseline/state.json"
+    state = read_json(state_path)
+    if state.get("hostFingerprintScheme") == "host-content-v1":
+        print("Baseline already uses host content fingerprints")
+        return
+    import sys
+    import zipfile
+    sys.path.insert(0, str(Path(__file__).parent))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("verify_protection", Path(__file__).with_name("verify-protection.py"))
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    apk = args.apk.resolve()
+    with zipfile.ZipFile(apk) as archive:
+        raw = json.loads(archive.read("assets/koreplay/protection.json"))
+    signer = raw.get("signerSha256", "")
+    protection = verifier.verify_protection(apk, signer)
+    if protection["releaseVersion"] != state["hostVersion"]:
+        raise ValueError("Host APK version does not match the restored component baseline")
+    state["hostFingerprint"] = host_fingerprint(protection)
+    state["hostFingerprintScheme"] = "host-content-v1"
+    write_json(state_path, state)
+    print(f"Migrated host fingerprint from {apk.name} without changing component versions")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("plan", "publish", "restore-state", "initialize-state", "write-notes", "migrate-names", "migrate-fingerprints"))
+    parser.add_argument("command", choices=("plan", "publish", "restore-state", "initialize-state", "write-notes", "migrate-names", "migrate-fingerprints", "migrate-host-fingerprint"))
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--stage", type=Path, default=Path("build/mobile-release-stage"))
@@ -377,6 +415,7 @@ def main():
     parser.add_argument("--tag", default="")
     parser.add_argument("--digests", type=Path)
     parser.add_argument("--published", type=Path)
+    parser.add_argument("--apk", type=Path)
     arguments = parser.parse_args()
     if arguments.command == "plan":
         plan(arguments)
@@ -390,6 +429,8 @@ def main():
         write_notes(arguments)
     elif arguments.command == "migrate-fingerprints":
         migrate_fingerprints(arguments)
+    elif arguments.command == "migrate-host-fingerprint":
+        migrate_host_fingerprint(arguments)
     else:
         migrate_names(arguments)
 

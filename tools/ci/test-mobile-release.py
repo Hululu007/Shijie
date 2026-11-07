@@ -64,6 +64,18 @@ class MobileReleaseVersionTests(unittest.TestCase):
         self.assertFalse(result["requiresRebuild"])
         self.assertEqual(result["changedPlugins"], [])
 
+    def test_host_fingerprint_ignores_plugin_owned_files(self):
+        base = {
+            "files": [
+                {"path": "classes.dex", "size": 3, "sha256": "a", "capability": "host"},
+                {"path": "assets/ui-only.txt", "size": 3, "sha256": "b", "capability": "ui"},
+            ],
+            "pluginSystem": {"hostApi": 1, "exports": "exports", "imports": "imports", "resources": "resources"},
+        }
+        changed = copy.deepcopy(base)
+        changed["files"][1]["sha256"] = "changed"
+        self.assertEqual(mobile_release.host_fingerprint(base), mobile_release.host_fingerprint(changed))
+
     def with_extension(self):
         candidate = copy.deepcopy(self.plugins)
         for abi in mobile_release.ABIS:

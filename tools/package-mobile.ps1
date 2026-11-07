@@ -113,6 +113,25 @@ try {
                     & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-fingerprints --root $root --dist $dist --digests $digests --published $published
                     if ($LASTEXITCODE -ne 0) { throw "Cannot migrate the release baseline." }
                 }
+                $restored = Get-Content -LiteralPath (Join-Path $dist "baseline\state.json") -Raw | ConvertFrom-Json
+                if ($restored.hostFingerprintScheme -ne "host-content-v1") {
+                    $hostDir = Join-Path $root "build\mobile-release-published-host"
+                    New-Item -ItemType Directory -Path $hostDir -Force | Out-Null
+                    $hostTag = ""
+                    $hostAsset = ""
+                    $releaseTags = & gh release list --repo ingriddaleusag-dotcom/Koreplay --limit 100 --json tagName --jq '.[].tagName'
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot inspect published APKs for the host fingerprint migration." }
+                    foreach ($candidateTag in $releaseTags) {
+                        $candidateAsset = (& gh release view $candidateTag --repo ingriddaleusag-dotcom/Koreplay --json assets --jq '.assets[] | select(.name | endswith(".apk")) | .name' | Select-Object -First 1)
+                        if ($LASTEXITCODE -ne 0) { throw "Cannot inspect release assets for $candidateTag." }
+                        if ($candidateAsset) { $hostTag = $candidateTag; $hostAsset = $candidateAsset.Trim(); break }
+                    }
+                    if (-not $hostAsset) { throw "No published host APK is available for the host fingerprint migration." }
+                    & gh release download $hostTag --repo ingriddaleusag-dotcom/Koreplay --pattern $hostAsset --dir $hostDir --clobber
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot download the released host APK for $hostTag." }
+                    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-host-fingerprint --root $root --dist $dist --apk (Join-Path $hostDir $hostAsset)
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot migrate the host fingerprint baseline." }
+                }
             } else {
                 Write-Host "Latest release has no component state; initializing fresh component versions."
                 & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") initialize-state --root $root --dist $dist
