@@ -572,7 +572,11 @@ fun ShortDramaPlayer(
         if (!feedMode && decoder != null) ShortDramaDanmaku(
             items = danmaku, options = options,
             position = { decoder.position }, playing = { decoder.playing && activeNow },
-            modifier = Modifier.fillMaxSize(),
+            // Keep the first lane below the title even while the controls are hidden.
+            modifier = Modifier.fillMaxSize()
+                .windowInsetsPadding(if (fullscreen) WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Top) else WindowInsets.statusBars)
+                .padding(top = if (fullscreen) 66.dp else 60.dp)
+                .clipToBounds(),
         )
         // Top and bottom scrims keep overlay copy readable on bright frames.
         if (!fullscreen) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.42f)
@@ -753,15 +757,16 @@ fun ShortDramaPlayer(
                 }
                 HorizontalDivider(color = video.divider, thickness = .5.dp)
                 if (infoTab == 0 || feedMode) DramaEpisodeGrid(episodes, if (feedMode) -1 else currentIndex, ::selectEpisode)
-                else Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+                else Column(Modifier.padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height(8.dp))
                     // 各字段都可能带 [a=cr:…] 超链接（演员、导演、简介都有），统一按链接渲染
                     listOf("状态" to remarks.takeUnless { it.contains("集") }.orEmpty(), "集数" to "共${episodes.size}集",
                         "年份" to detail.item.numericYear, "标签" to detail.item.yearTag, "演员" to detail.item.actor,
                         "导演" to detail.item.director, "简介" to description).filter { it.second.isNotBlank() }.forEach { (name, value) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
-                            Text(name, color = video.tertiary, fontSize = 13.5.sp, modifier = Modifier.width(48.dp))
-                            VodLinkText(value, modifier = Modifier.weight(1f), fontSize = 14.sp, lineHeight = 21.sp,
+                            Text(name, color = video.tertiary, fontSize = 13.5.sp, lineHeight = 21.sp,
+                                modifier = Modifier.width(48.dp).alignByBaseline())
+                            VodLinkText(value, modifier = Modifier.weight(1f).alignByBaseline(), fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White.copy(.9f), linkColor = video.accent, onOpenLink = { link -> panel = ""; onOpenLink(link) })
                         }
                     }
