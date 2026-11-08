@@ -37,6 +37,13 @@ import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
+private val PLUGIN_MIME_TYPES = setOf(
+    "application/vnd.koreplay.plugin",
+    "application/octet-stream",
+    "application/zip",
+    "application/x-zip-compressed",
+)
+
 /**
  * spider 的弹幕自动匹配（wexautodanmu）通过本地代理的 /media 接口反向查询
  * 壳子当前播放的片名/集数（TV 端 DetailActivity 同款实现）。
@@ -160,14 +167,15 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     }
 
     private fun isPluginDocument(uri: Uri, mimeType: String?): Boolean {
-        if (mimeType == "application/vnd.koreplay.plugin") return true
         val displayName = runCatching {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor: Cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }.getOrNull()
-        return displayName?.endsWith(".koreplugin", ignoreCase = true) == true ||
-            uri.lastPathSegment?.endsWith(".koreplugin", ignoreCase = true) == true
+        val name = displayName ?: uri.lastPathSegment
+        if (name?.endsWith(".koreplugin", ignoreCase = true) == true) return true
+        if (name?.endsWith(".py", ignoreCase = true) == true || name?.endsWith(".js", ignoreCase = true) == true) return false
+        return mimeType?.substringBefore(';')?.trim()?.lowercase() in PLUGIN_MIME_TYPES
     }
 
     private fun showPluginManager() {
