@@ -87,15 +87,24 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
             </intent-filter>
-            <!-- Some file managers expose only the .koreplugin suffix and omit
-                 the MIME type. Keep a suffix-only filter so Koreplay is still
-                 offered in the system “Open with” chooser. -->
+            <!-- 聊天/文件管理器常把未知扩展名当“无类型”或 */* 发出来，类型对不上就看不到我们；
+                 这里靠 .koreplugin 后缀收口，别的文件不会出现在选择列表里。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.OPENABLE" />
-                <data android:scheme="content" android:pathPattern=".*\.koreplugin" />
-                <data android:scheme="file" android:pathPattern=".*\.koreplugin" />
+                <data android:scheme="content" android:pathPattern=".*koreplugin" />
+                <data android:scheme="file" android:pathPattern=".*koreplugin" />
+                <data android:pathSuffix=".koreplugin" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:scheme="content" android:mimeType="*/*" />
+                <data android:scheme="file" android:mimeType="*/*" />
+                <data android:scheme="content" android:pathSuffix=".koreplugin" />
+                <data android:scheme="file" android:pathSuffix=".koreplugin" />
             </intent-filter>
             <!-- DocumentsUI 经常不给 content:// 文件提供扩展名，只提供通用 MIME。 -->
             <intent-filter>
