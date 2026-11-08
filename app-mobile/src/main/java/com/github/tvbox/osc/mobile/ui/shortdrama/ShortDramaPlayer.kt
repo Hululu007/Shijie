@@ -467,32 +467,28 @@ fun ShortDramaPlayer(
         )
     }
     fun selectQuality(quality: DramaQuality) {
-        val decoder = activeDecoder?.takeUnless { it.released }
-        panel = ""
-        val seek = decoder?.position ?: 0
+        val decoder = activeDecoder?.takeUnless { it.released } ?: return
         val requestSource = sourceIndex
         val requestEpisode = currentIndex
-        val generation = ++qualityGeneration
-        scope.launch {
-            try {
-                val play = resolvePlay(sourceKey, detail.sources[requestSource].flag, quality.url)
-                if (generation != qualityGeneration || requestSource != sourceIndex || requestEpisode != currentIndex) return@launch
-                decoder?.let(pool::release)
-                val next = pool.acquire(DramaDecoderKey(owner, requestSource, requestEpisode), foreground = true) {
-                    DramaDecoder(context, play.copy(headers = play.headers + quality.headers), false, seek, resolutionId = quality.url)
-                } ?: return@launch
-                decoders[currentIndex] = next
-                activeDecoder = next
-                next.onComplete = { latestComplete() }
-                next.activate(activeNow && !pager.isScrollInProgress && pager.settledPage == requestEpisode, normalSpeed)
-                qualityName = quality.name
-                error = null
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
-                ShortDramaRepository.invalidatePlay(sourceKey, detail.sources[requestSource].flag, quality.url)
-                if (generation == qualityGeneration) error = failure.message ?: "切换画质失败"
-            }
-        }
+        val seek = decoder.position
+        val base = decoder.play
+        panel = ""
+        qualityGeneration++
+        pool.release(decoder)
+        // 画质档位本身就是播放地址，直接换地址重开；再回源请求等于把地址当成集 id 传过去，源只会回一串解析不了的东西
+        val next = pool.acquire(DramaDecoderKey(owner, requestSource, requestEpisode), foreground = true) {
+            DramaDecoder(
+                context,
+                base.copy(url = quality.url, headers = base.headers + quality.headers, quality = quality.name),
+                false, seek, resolutionId = quality.url,
+            )
+        } ?: return
+        decoders[requestEpisode] = next
+        activeDecoder = next
+        next.onComplete = { latestComplete() }
+        next.activate(activeNow && !pager.isScrollInProgress && pager.settledPage == requestEpisode, normalSpeed)
+        qualityName = quality.name
+        error = null
     }
     fun retryPlayback() {
         releaseDecoder(currentIndex)
