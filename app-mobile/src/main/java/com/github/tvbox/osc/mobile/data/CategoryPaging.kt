@@ -11,3 +11,6 @@ internal fun pageCountOf(raw: Int, page: Int, pageEmpty: Boolean): Int {
     if (pageEmpty) return page
     return raw.coerceIn(page, maxOf(page, MaxTrustedPageCount))
 }
+
+/** 有的源不管请求第几页，回显的 page 永远是 1；页码以请求为准，取两者较大值 */
+internal fun loadedPageOf(echoed: Int, requested: Int): Int = maxOf(echoed, requested)

@@ -24,4 +24,12 @@ class CategoryPagingTest {
     @Test fun missingPageCountStopsAtFirstPage() {
         assertEquals(1, pageCountOf(0, 1, false))
     }
+
+    @Test fun echoedPageStuckAtFirstStillAdvances() {
+        assertEquals(2, loadedPageOf(1, 2))
+    }
+
+    @Test fun echoedPageAheadIsTrusted() {
+        assertEquals(3, loadedPageOf(3, 2))
+    }
 }

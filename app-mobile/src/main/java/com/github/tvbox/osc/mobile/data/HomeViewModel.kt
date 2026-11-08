@@ -495,7 +495,7 @@ class HomeViewModel : ViewModel() {
             return
         }
 
-        val loadedPage = if (movie.page > 0) movie.page else page
+        val loadedPage = loadedPageOf(if (movie.page > 0) movie.page else 0, page)
         val videos = movie.videoList.orEmpty()
         val feed = Feed(
             page = loadedPage,

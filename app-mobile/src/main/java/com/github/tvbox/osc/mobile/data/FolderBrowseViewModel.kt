@@ -152,7 +152,7 @@ class FolderBrowseViewModel : ViewModel() {
         }
 
         val items = movie.videoList.orEmpty().map { toVodItem(it, level.sourceKey) }
-        val loadedPage = if (movie.page > 0) movie.page else page
+        val loadedPage = loadedPageOf(if (movie.page > 0) movie.page else 0, page)
         val slot = levels.lastOrNull() ?: return
         val merged = if (refresh) items else mergeItems(slot.items, items)
         val pageCount = when {

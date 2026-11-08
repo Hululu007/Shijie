@@ -666,6 +666,8 @@ fun MobileRoot() {
 
     // 简介超链接：有分类 id 走该站源的分类列表（带 extend 筛选），只有名字才退回关键词搜索
     fun openVodLink(span: com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan) {
+        // 简介面板是独立弹窗窗口，点链接先收起来，不然列表页被压在它下面
+        if (detailVm.state.value.summaryExpanded) detailVm.toggleSummary()
         if (span.categoryId.isBlank()) {
             searchVm.onInput(span.categoryName)
             searchVm.search(span.categoryName)

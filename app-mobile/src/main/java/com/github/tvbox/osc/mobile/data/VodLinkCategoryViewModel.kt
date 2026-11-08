@@ -82,7 +82,7 @@ class VodLinkCategoryViewModel : ViewModel() {
             return
         }
         val items = movie.videoList.orEmpty().map { toVodItem(it, sourceKey) }
-        val loadedPage = if (movie.page > 0) movie.page else page
+        val loadedPage = loadedPageOf(if (movie.page > 0) movie.page else 0, page)
         _state.update {
             val merged = if (refresh) items else mergeItems(it.items, items)
             val pageCount = when {
