@@ -131,6 +131,13 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- The optional Node plugin supplies the implementation. Each project
+             is a native child process; this service keeps their owner alive. -->
+        <service
+            android:name=".node.projects.NodeProjectForegroundService"
+            android:exported="false"
+            android:stopWithTask="false" />
+
         <!-- DLNA 投屏用的 UPnP 服务（core 里的实现） -->
         <service
             android:name="com.github.tvbox.osc.dlna.DLNACastService"

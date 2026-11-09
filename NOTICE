@@ -38,6 +38,10 @@ Node.js 运行时（libnode.so，v24.22.1）以 MIT 许可授权，https://nodej
 ARM64 版本由 tools/build-libnode.sh 从官方源码编译；ARM32 版本为
 nodejs-mobile 项目的预编译产物。
 
+Node.js 项目管理运行时包含未经修改的 npm 10.9.2 官方发布包，采用 Artistic-2.0 许可。
+npm 及其随包依赖的完整许可证保留在 assets/nodejs/npm.tgz 内；来源和校验值记录于
+assets/nodejs/npm-package.json。来源：https://registry.npmjs.org/npm/-/npm-10.9.2.tgz 。
+
 Node 配置中心前端库原样存放于 app-mobile/src/main/assets/nodejs/web-libs，
 版本与哈希见 manifest.json：React / ReactDOM 18.2.0、antd 5.25.0、
 axios 0.26.0、dayjs 1.10.8，均以 MIT 许可授权。

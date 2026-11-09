@@ -97,6 +97,7 @@ android {
 
     buildTypes {
         debug {
+            externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/debug"
             // debug 包没有插件拆分：源码里 ext/<id> 目录下的扩展全部加载
             def extensionRoot = file('src/main/java/com/github/tvbox/osc/mobile/ext')
             def debugExtensions = (extensionRoot.listFiles()?.findAll { it.isDirectory() && new File(it, 'PluginEntry.kt').isFile() }*.name ?: []).sort().join(',')
@@ -107,6 +108,7 @@ android {
             versionNameSuffix '.debug'
         }
         release {
+            externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/release"
             // 正式包只加载已安装的扩展插件，本体里不留任何扩展名字
             buildConfigField 'String', 'DEBUG_EXTENSIONS', '""'
             minifyEnabled true
@@ -121,6 +123,11 @@ android {
         }
     }
 
+    sourceSets {
+        debug.jniLibs.srcDir layout.buildDirectory.dir('generated/node-runner/debug').get().asFile
+        release.jniLibs.srcDir layout.buildDirectory.dir('generated/node-runner/release').get().asFile
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
@@ -133,6 +140,7 @@ android {
 }
 
 apply from: rootProject.file('tools/mobile-protection.gradle')
+apply from: rootProject.file('tools/nodeprojects-sdk/export-nodeprojects-sdk.gradle')
 
 android.androidResources.additionalParameters += [
     '--stable-ids', rootProject.file('tools/plugin-api/resource-ids.txt').absolutePath
@@ -141,6 +149,10 @@ android.androidResources.additionalParameters += [
 // AGP 9 的 Variant API：设置 APK 输出文件名
 androidComponents {
     onVariants(selector().all()) { variant ->
+        def taskSuffix = variant.name.capitalize()
+        tasks.matching { it.name == "merge${taskSuffix}JniLibFolders" }.configureEach {
+            dependsOn "externalNativeBuild${taskSuffix}"
+        }
         def fileName = "Koreplay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
         variant.outputs.forEach { output ->
             output.outputFileName.set(fileName)

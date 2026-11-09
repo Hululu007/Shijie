@@ -166,6 +166,18 @@ public final class CapabilityBootstrap {
                 dropped = false;
                 for (String id : new ArrayList<>(extensions)) {
                     if (!candidates.containsKey(id)) continue;
+                    JSONArray required = candidates.get(id).optJSONArray("requires");
+                    if (required != null) {
+                        for (int dependency = 0; dependency < required.length(); dependency++) {
+                            String provider = required.getString(dependency);
+                            if (provider.equals("host") || candidates.containsKey(provider)) continue;
+                            candidates.remove(id);
+                            pluginFailures.put(id, "需要先安装 " + provider + " 插件");
+                            dropped = true;
+                            break;
+                        }
+                        if (!candidates.containsKey(id)) continue;
+                    }
                     JSONObject imports = candidates.get(id).getJSONObject("compatibility").getJSONObject("imports");
                     Iterator<String> providers = imports.keys();
                     while (providers.hasNext()) {

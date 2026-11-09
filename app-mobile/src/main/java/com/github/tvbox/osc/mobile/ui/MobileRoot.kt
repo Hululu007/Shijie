@@ -890,7 +890,15 @@ fun MobileRoot() {
                             )
 
                             // 扩展插件登记的 tab
-                            else -> current.extension?.content?.invoke(48.dp)
+                            else -> {
+                                // Extensions receive the same navigation-safe content area as built-in tabs.
+                                Box(Modifier.fillMaxSize().padding(
+                                    start = if (railInset > 0.dp) railInset else com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset(),
+                                    end = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset())) {
+                                    current.extension?.content?.invoke(
+                                        com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(48.dp))
+                                }
+                            }
                         }
                         }
                         }

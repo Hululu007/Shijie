@@ -94,7 +94,10 @@ abstract class SealMobileApk extends DefaultTask {
             file.withReader('UTF-8') { properties.load(it) }
             def title = properties.getProperty('title', '').trim()
             if (!title) throw new GradleException('Extension ' + folder.name + ' has no title')
-            result[folder.name] = [title: title, description: properties.getProperty('description', '').trim()]
+            def dependencies = properties.getProperty('requires', '').split(',').collect { it.trim() }.findAll { it }
+            if (dependencies.any { !(it ==~ /[a-z][a-z0-9]{0,39}/) }) throw new GradleException('Invalid extension dependency: ' + folder.name)
+            result[folder.name] = [title: title, description: properties.getProperty('description', '').trim(),
+                requires: dependencies, capabilities: properties.getProperty('capabilities', '').split(',').collect { it.trim() }.findAll { it }]
         }
         return result
     }
@@ -107,7 +110,7 @@ abstract class SealMobileApk extends DefaultTask {
         if (path ==~ /lib\/[^\/]+\/libandroidx\.graphics\.path\.so/) return 'ui'
         if (path.startsWith('assets/dexopt/') || path.startsWith('assets/licenses/')) return 'host'
         if (path.startsWith('assets/chaquopy/') || path ==~ /lib\/[^\/]+\/.*(python|chaquopy).*\.so/) return 'python'
-        if (path.startsWith('assets/nodejs/') || path ==~ /lib\/[^\/]+\/libnode(\.so|_bridge\.so)/) return 'node'
+        if (path.startsWith('assets/nodejs/') || path ==~ /lib\/[^\/]+\/libnode(\.so|_bridge\.so|_runner\.so|_project_bridge\.so)/) return 'node'
         if (path.startsWith('assets/js/')) return 'quickjs'
         if (path ==~ /lib\/[^\/]+\/.*quickjs.*\.so/) return 'quickjs'
         if (path ==~ /lib\/[^\/]+\/(libav[^\/]*|libsw[^\/]*|libffmpegJNI|librtmp-jni)\.so/) return 'media3'
@@ -126,6 +129,7 @@ abstract class SealMobileApk extends DefaultTask {
             name.startsWith('com.github.tvbox.osc.mobile.ui.theme.')) return 'host'
         // Extension contract: the UI and every extension compile against it, so it must not move with either.
         if (name.startsWith('com.github.tvbox.osc.mobile.extension.')) return 'host'
+        if (name.startsWith('com.github.tvbox.osc.mobile.node.projects.api.')) return 'host'
         if (name.startsWith('com.github.tvbox.osc.mobile.security.') || name.startsWith('com.github.tvbox.osc.mobile.bootstrap.') ||
             name.startsWith('com.github.tvbox.osc.mobile.MainActivity') || name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
             name.startsWith('com.github.tvbox.osc.mobile.plugins.MobileUiPlugin') ||
@@ -628,6 +632,8 @@ abstract class SealMobileApk extends DefaultTask {
                             externalManifest.kind = 'extension'
                             externalManifest.title = extensions[scope].title
                             externalManifest.description = extensions[scope].description
+                            externalManifest.requires = extensions[scope].requires
+                            externalManifest.capabilities = extensions[scope].capabilities
                         }
                         externalManifest.compatibility.resources = contracts.resources[scope] ?: packSymbols([])
                         byte[] externalManifestBytes = JsonOutput.toJson(externalManifest).getBytes('UTF-8')
