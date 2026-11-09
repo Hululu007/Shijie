@@ -75,7 +75,7 @@ Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack 
 
 **项目内开发流程：** 新建 `ext/<id>/`，提供 `PluginEntry.kt` 和 `plugin.properties` → 构建 `:app-mobile:assembleUniversalDebug` 调试 → 按[插件 API 维护规则](tools/plugin-api/维护说明.txt)登记版本并校验边界 → 使用 `tools/package-mobile.ps1` 或正式发布工作流生成签发包。该方式仍受支持，不要求把现有扩展迁出主项目。
 
-SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/03-公开API逐项说明.md)、[能力与边界](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/04-能力与边界.md)以及[打包、签发与安装说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/05-打包签发与安装.md)，覆盖底部/侧边 Tab、设置入口、独立页面、详情与导航等接入点。当前通用 SDK 面向扩展插件；运行时、播放内核和宿主 API 的开发仍使用主项目流程。
+SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/03-公开API逐项说明.md)、[能力与边界](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/04-能力与边界.md)、[多插件开发组织](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/09-多插件开发组织.md)以及[打包、签发与安装说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/05-打包签发与安装.md)，覆盖底部/侧边 Tab、设置入口、独立页面、详情与导航等接入点。当前通用 SDK 面向扩展插件；运行时、播放内核和宿主 API 的开发仍使用主项目流程。
 
 两种方式生成的正式插件均须匹配宿主签名信任、ABI、接口及依赖要求。独立编译不代表可以用任意第三方证书安装，待签发 ZIP 也不能直接改名为 `.koreplugin` 安装。用户只需要兼容应用和已签发插件包，不需要源码或编译环境。
 
