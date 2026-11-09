@@ -11,7 +11,7 @@
 > [!CAUTION]
 > Koreplay 仅为客户端软件，不提供、托管或分发任何影视及直播内容，亦不附带可用的站源。用户应仅接入其有权访问的服务，不得利用本项目绕过 DRM、付费墙或其他访问控制措施。详见[免责声明](#免责声明)。
 
-[项目概述](#项目概述) · [下载与版本](#下载与版本) · [功能概览](#功能概览) · [插件](#插件) · [插件开发](docs/插件开发思路与架构.md) · [安装与使用](#安装与使用) · [接口配置](#接口配置) · [项目结构](#项目结构) · [构建与发布](#构建与发布) · [开发规范](#开发规范) · [常见问题](#常见问题) · [来源与许可](#来源与许可)
+[项目概述](#项目概述) · [下载与版本](#下载与版本) · [功能概览](#功能概览) · [插件](#插件) · [插件开发](#插件开发) · [安装与使用](#安装与使用) · [接口配置](#接口配置) · [项目结构](#项目结构) · [构建与发布](#构建与发布) · [开发规范](#开发规范) · [常见问题](#常见问题) · [来源与许可](#来源与许可)
 
 ## 项目概述
 
@@ -62,7 +62,22 @@ Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack 
 
 插件按 ABI 分为 ARM32（`armeabi-v7a`）与 ARM64（`arm64-v8a`）两种安装包，插件管理页面右上角显示当前设备适用的架构。官方插件均经过签名；安装时校验完整性，并检查与本体接口版本的兼容性。插件安装或移除后，须重新启动应用方可生效。
 
-插件系统的背景、分层架构、扩展开发契约、登记入口、兼容性模型和发布流程，见[插件开发思路与架构](docs/插件开发思路与架构.md)。如果要新增独立业务功能，先阅读该文档，再参考[插件 API 维护规则](tools/plugin-api/维护说明.txt)。
+## 插件开发
+
+扩展插件支持两种开发方式，共用 `MobileExtension` / `ExtensionRegistry` 公开接口。独立 SDK 仓库：[ingriddaleusag-dotcom/plugin-sdk](https://github.com/ingriddaleusag-dotcom/plugin-sdk)。该仓库当前为私有仓库，需要相应访问权限。
+
+| 方式 | 从哪里开始 | 开发与交付 |
+| --- | --- | --- |
+| 独立 SDK 开发 | [plugin-sdk 快速开始](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/01-快速开始.md) | 使用计算器 Demo、公开 API 和配套工具，不需要完整主应用源码；独立编译待签发包，提交官方签发后安装 |
+| 在主项目内开发 | [插件开发思路与架构](docs/插件开发思路与架构.md) | 在 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/` 编写扩展，用 Debug 包调试，再由现有项目打包脚本生成正式插件包 |
+
+**独立开发流程：** 克隆 SDK → 修改插件身份和业务代码 → 执行 `scripts/Build-Plugin.ps1` → 提交 `<id>-<version>.unsigned.zip` → 官方在可信 SDK 中校验、加密并签发 `.koreplugin` → 用户安装并重新打开应用。开发者编译不需要官方私钥；符合现有公开接口的扩展可单独更新，无需重新打包主应用。
+
+**项目内开发流程：** 新建 `ext/<id>/`，提供 `PluginEntry.kt` 和 `plugin.properties` → 构建 `:app-mobile:assembleUniversalDebug` 调试 → 按[插件 API 维护规则](tools/plugin-api/维护说明.txt)登记版本并校验边界 → 使用 `tools/package-mobile.ps1` 或正式发布工作流生成签发包。该方式仍受支持，不要求把现有扩展迁出主项目。
+
+SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/03-公开API逐项说明.md)、[能力与边界](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/04-能力与边界.md)以及[打包、签发与安装说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/05-打包签发与安装.md)，覆盖底部/侧边 Tab、设置入口、独立页面、详情与导航等接入点。当前通用 SDK 面向扩展插件；运行时、播放内核和宿主 API 的开发仍使用主项目流程。
+
+两种方式生成的正式插件均须匹配宿主签名信任、ABI、接口及依赖要求。独立编译不代表可以用任意第三方证书安装，待签发 ZIP 也不能直接改名为 `.koreplugin` 安装。用户只需要兼容应用和已签发插件包，不需要源码或编译环境。
 
 ## 安装与使用
 
