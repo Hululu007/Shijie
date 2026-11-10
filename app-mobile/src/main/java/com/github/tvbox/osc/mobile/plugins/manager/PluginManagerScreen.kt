@@ -489,10 +489,22 @@ private fun PluginRow(
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(pluginTitle(spec.id), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(
+                    pluginTitle(spec.id),
+                    Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (plugin != null) {
                     Spacer(Modifier.width(8.dp))
-                    Text("v${plugin.version}", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    Text(
+                        "v${plugin.version}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
             Spacer(Modifier.height(2.dp))
