@@ -22,6 +22,7 @@ data class ProjectConfig(
     val serviceMode: Boolean = true,
     val autoRestart: Boolean = false,
     val autoInstall: Boolean = false,
+    val autoStart: Boolean = false,
     val ignoreScripts: Boolean = false
 )
 

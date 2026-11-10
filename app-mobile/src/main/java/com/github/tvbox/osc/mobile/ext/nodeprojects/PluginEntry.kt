@@ -24,6 +24,7 @@ class PluginEntry : MobileExtension {
         registry.page(ExtensionPage(id = PAGE, wallpaper = true) { back ->
             NodeProjectsRoute(onBack = back)
         })
+        registry.onAppStart { context -> NodeProjectsController.get(context).autoStartProjects() }
     }
 
     private companion object { const val PAGE = "nodeprojects.home" }

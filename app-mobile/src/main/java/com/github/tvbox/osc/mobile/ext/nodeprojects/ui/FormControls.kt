@@ -127,6 +127,6 @@ internal fun EnvEditor(entries: List<EnvEntry>, onChange: (List<EnvEntry>) -> Un
             Spacer(Modifier.width(6.dp))
             Text("添加变量")
         }
-        Text("值可以包含 =，内容不会被转义或展开。", fontSize = 11.sp, color = subtle(0.5f), modifier = Modifier.padding(start = 2.dp).height(14.dp))
+        Text("值可以包含 =，内容不会被转义或展开。", fontSize = 11.sp, lineHeight = 15.sp, color = subtle(0.5f), modifier = Modifier.padding(start = 2.dp))
     }
 }

@@ -287,6 +287,11 @@ fun MobileRoot() {
         if (activity != null) homeVm.load(activity)
     }
 
+    // 扩展插件的开机回调（比如 Node.js 项目的「开软件自启」）
+    LaunchedEffect(Unit) {
+        runCatching { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.runAppStart(context) }
+    }
+
     // 其它应用通过“打开方式”把 .py/.js 交给 Koreplay/Peek 时，直接进入
     // 自定义站源聚合导入流程，不要求用户先手动打开接口配置页。
     LaunchedEffect(activity) {

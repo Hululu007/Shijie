@@ -144,6 +144,26 @@ class NodeProjectsController private constructor(private val context: Context) {
         } }
     }
 
+    /** 打开应用后自动拉起勾了「开软件自启」的项目 */
+    fun autoStartProjects() {
+        scope.launch {
+            // Node 运行时是懒加载的，等它可用再起，最多等一分钟
+            var waited = 0L
+            while (!NodeProjectRuntime.available() && waited < 60_000L) {
+                delay(1_000L)
+                waited += 1_000L
+            }
+            if (!NodeProjectRuntime.available()) return@launch
+            safely {
+                store.list().filter { it.config.autoStart }.forEach { record ->
+                    if (record.runtimeState !in setOf(RuntimeState.RUNNING, RuntimeState.STARTING, RuntimeState.PREPARING)) {
+                        start(record.id)
+                    }
+                }
+            }
+        }
+    }
+
     private fun start(id: String) {
         projectJob(id, "启动") {
             ensureLinkedProject(id)

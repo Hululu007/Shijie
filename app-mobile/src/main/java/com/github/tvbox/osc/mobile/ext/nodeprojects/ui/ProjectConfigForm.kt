@@ -48,6 +48,7 @@ private data class FormState(
     val serviceMode: Boolean,
     val autoRestart: Boolean,
     val autoInstall: Boolean,
+    val autoStart: Boolean,
     val ignoreScripts: Boolean,
 ) {
     companion object {
@@ -62,6 +63,7 @@ private data class FormState(
             serviceMode = config.serviceMode,
             autoRestart = config.autoRestart,
             autoInstall = config.autoInstall,
+            autoStart = config.autoStart,
             ignoreScripts = config.ignoreScripts,
         )
     }
@@ -89,6 +91,7 @@ private data class FormState(
             serviceMode = serviceMode,
             autoRestart = autoRestart,
             autoInstall = autoInstall,
+            autoStart = autoStart,
             ignoreScripts = ignoreScripts,
         )
     }
@@ -151,6 +154,7 @@ internal fun ProjectConfigForm(project: ProjectRecord, actions: NodeProjectsActi
                 ToggleRow("服务模式", "等待项目开始监听；关闭后可运行 build、test 等命令。", form.serviceMode, { v -> edit { it.copy(serviceMode = v) } })
                 ToggleRow("异常后自动重启", "仅针对异常退出；手动停止不会自动重启。", form.autoRestart, { v -> edit { it.copy(autoRestart = v) } })
                 ToggleRow("启动前自动安装依赖", "缺少依赖时先运行 npm。", form.autoInstall, { v -> edit { it.copy(autoInstall = v) } })
+                ToggleRow("开软件自启", "打开应用后自动启动这个项目，适合常驻服务。", form.autoStart, { v -> edit { it.copy(autoStart = v) } })
                 ToggleRow("npm 兼容模式", "跳过全部生命周期脚本，包括 postinstall。", form.ignoreScripts, { v -> edit { it.copy(ignoreScripts = v) } }, divider = false)
             }
         }

@@ -200,7 +200,7 @@ internal object ProjectCodec {
             putNullable("script", config.script); putNullable("entry", config.entry)
             put("args", JSONArray(config.args)); put("cwd", config.cwd); put("env", JSONObject(config.env))
             putNullable("port", config.port); put("serviceMode", config.serviceMode)
-            put("autoRestart", config.autoRestart); put("autoInstall", config.autoInstall); put("ignoreScripts", config.ignoreScripts)
+            put("autoRestart", config.autoRestart); put("autoInstall", config.autoInstall); put("autoStart", config.autoStart); put("ignoreScripts", config.ignoreScripts)
         })
         put("dependencyState", record.dependencyState.name); put("runtimeState", record.runtimeState.name)
         put("createdAt", record.createdAt); putNullable("lastStartedAt", record.lastStartedAt)
@@ -224,7 +224,7 @@ internal object ProjectCodec {
                 script = config.nullableString("script"), entry = config.nullableString("entry"), args = config.strings("args"),
                 cwd = config.optString("cwd", "."), env = config.map("env"), port = config.nullableInt("port"),
                 serviceMode = config.optBoolean("serviceMode", true), autoRestart = config.optBoolean("autoRestart", false),
-                autoInstall = config.optBoolean("autoInstall", false), ignoreScripts = config.optBoolean("ignoreScripts", false)
+                autoInstall = config.optBoolean("autoInstall", false), autoStart = config.optBoolean("autoStart", false), ignoreScripts = config.optBoolean("ignoreScripts", false)
             ), dependencyState = DependencyState.valueOf(json.getString("dependencyState")),
             runtimeState = RuntimeState.valueOf(json.getString("runtimeState")), createdAt = json.getLong("createdAt"),
             lastStartedAt = json.nullableLong("lastStartedAt"), lastExitCode = json.nullableInt("lastExitCode"),

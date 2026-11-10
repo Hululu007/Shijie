@@ -159,6 +159,7 @@ class ExtensionRegistry {
     private val tmdb = ArrayList<TmdbAction>()
     private val playback = ArrayList<PlaybackListener>()
     private val playSources = ArrayList<() -> PlaySourcePreference?>()
+    private val starts = ArrayList<(android.content.Context) -> Unit>()
 
     fun settingsEntry(entry: SettingsEntry) { settings += entry }
     fun page(page: ExtensionPage) { pages += page }
@@ -167,6 +168,13 @@ class ExtensionRegistry {
     fun tmdbAction(action: TmdbAction) { tmdb += action }
     fun playbackListener(listener: PlaybackListener) { playback += listener }
     fun playSource(provider: () -> PlaySourcePreference?) { playSources += provider }
+
+    /** 应用启动后回调一次，插件可在这里做开机自启之类的准备 */
+    fun onAppStart(hook: (android.content.Context) -> Unit) { starts += hook }
+
+    internal fun runAppStart(context: android.content.Context) {
+        starts.forEach { hook -> runCatching { hook(context) } }
+    }
 
     val settingsEntries: List<SettingsEntry> get() = settings.sortedBy { it.order }
     val navTabs: List<NavTab> get() = tabs.sortedBy { it.order }
@@ -187,5 +195,6 @@ class ExtensionRegistry {
         tmdb += other.tmdb
         playback += other.playback
         playSources += other.playSources
+        starts += other.starts
     }
 }
