@@ -38,9 +38,6 @@ class MobileApp : App() {
         }
     }
 
-    override fun getAssets(): android.content.res.AssetManager =
-        com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.assets() ?: super.getAssets()
-
     override fun onCreate() {
         if (ReleaseIntegrity.failure != null) return
         if (!ReleaseIntegrity.initialize(this)) return

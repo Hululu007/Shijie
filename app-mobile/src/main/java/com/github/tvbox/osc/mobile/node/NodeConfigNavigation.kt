@@ -15,7 +15,9 @@ object NodeConfigNavigation {
         }
         if (target.contains("/proxy/")) {
             runCatching {
-                String(Base64.decode(target.substringAfterLast("/proxy/"), Base64.DEFAULT), Charsets.UTF_8)
+                // 卡片里是 percent-encoding 过的 base64（尾部 = 变成 %3D），先解码再解 base64
+                val encoded = Uri.decode(target.substringAfterLast("/proxy/"))
+                String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
             }.getOrNull()?.takeIf { it.startsWith("http") }?.let { target = it }
         }
         return target

@@ -67,6 +67,8 @@ enum class RepeatMode(val label: String) {
  * 一个播放会话：视频、弹幕、字幕三块视图都挂在它自己的宿主里。
  * 内嵌和全屏只是宿主尺寸不同，播放器实例始终是同一个，切全屏不重播。
  */
+private const val PLAYBACK_ERROR_HINT = "播放出错，换条线路或换播放内核试试"
+
 class PlayerSession(context: Context) {
 
     private val media3Available get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")
@@ -129,6 +131,11 @@ class PlayerSession(context: Context) {
         private set
     var message by mutableStateOf("")
         private set
+
+    /** 出错后过一会儿还在错才提示：本地代理冷启动那次失败通常会被播放器自己重试掉 */
+    private val errorWatchdog = Runnable {
+        if (videoView.currentPlayState == VideoView.STATE_ERROR && !videoView.isPlaying) message = PLAYBACK_ERROR_HINT
+    }
     var hasDanmaku by mutableStateOf(false)
         private set
     var danmakuOn by mutableStateOf(DanmuHelper.isOpen())
@@ -317,6 +324,8 @@ class PlayerSession(context: Context) {
 
             override fun onPlayStateChanged(state: Int) {
                 playState = state
+                // 本地代理冷启动时首包可能失败一次，播放器随后自己就播起来了；别把错误留在画面上
+                if (state != VideoView.STATE_ERROR && message == PLAYBACK_ERROR_HINT) message = ""
                 // doikki 的 Exo 封装在 seek 完成后只发 BUFFERED 不再发 PLAYING，
                 // 这里用底层真实状态兜底，否则拖动快进后播放按钮会永远停在暂停
                 playing = state == VideoView.STATE_PLAYING ||
@@ -332,7 +341,13 @@ class PlayerSession(context: Context) {
                             resumePosition = 0
                         }
                     }
-                    VideoView.STATE_ERROR -> message = "播放出错，换条线路或换播放内核试试"
+                    VideoView.STATE_ERROR -> {
+                        // 本地代理/分片首包偶尔失败一次，播放器自己会重试成功；
+                        // 先不弹提示，等一会儿确认还是播不起来再报
+                        message = ""
+                        main.removeCallbacks(errorWatchdog)
+                        main.postDelayed(errorWatchdog, 1500L)
+                    }
                     VideoView.STATE_PLAYBACK_COMPLETED -> when {
                         repeat == RepeatMode.One -> videoView.replay(true)
                         PlaybackPrefs.autoNext -> onCompleted?.invoke()
@@ -396,6 +411,7 @@ class PlayerSession(context: Context) {
         audioOnly = request.audioOnly || isAudioUrl(request.url)
         applyAudioOnlyView()
         message = ""
+        main.removeCallbacks(errorWatchdog)
         // 续播定位（历史/收藏点进来）：Room 记录的 playPosition 作为起播位置。
         // 尊重「记忆播放进度」开关；与 doikki 的 URL 缓存 getSavedProgress 互相兜底，
         // PREPARED 时统一 seek（缓存丢了这个仍生效）。切画质分支会再覆盖成当前进度。

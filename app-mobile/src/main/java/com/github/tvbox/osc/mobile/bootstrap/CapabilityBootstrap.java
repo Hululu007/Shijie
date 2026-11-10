@@ -274,10 +274,13 @@ public final class CapabilityBootstrap {
             String path = libraryPath(name);
             if (path != null) System.load(path);
         }
-        AssetManager merged = AssetManager.class.getDeclaredConstructor().newInstance();
+        // 往系统给的应用 AssetManager 上直接挂插件，不要另建一个：
+        // WebView / Chromium 初始化时要通过它取 ICU 等系统资源，自建的实例取不到，进程会 SIGTRAP。
+        AssetManager merged = context.getAssets();
         java.lang.reflect.Method addPath = AssetManager.class.getMethod("addAssetPath", String.class);
-        if ((Integer) addPath.invoke(merged, context.getApplicationInfo().sourceDir) == 0) throw new IOException("Cannot mount host assets");
-        for (File pack : packages) if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
+        for (File pack : packages) {
+            if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
+        }
         assets = merged;
         installed = true;
         android.util.Log.i("CapabilityBootstrap", "Loaded " + installedCapabilities + " in "
