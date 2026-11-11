@@ -48,6 +48,8 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    permissions:
+      contents: write
     env:
       RELEASE_FLAVOR: universal
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
@@ -189,47 +191,26 @@ jobs:
           release_dir="$(find dist/releases -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
           python3 tools/ci/mobile-release.py write-notes --release "$release_dir" --tag "$RELEASE_TAG"
           echo "release_dir=$release_dir" >> "$GITHUB_OUTPUT"
-      - name: Save incremental release assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-release-assets
-          path: ${{ steps.publish.outputs.release_dir }}/*
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
+      - name: Publish release assets
+        env:
+          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          flags=()
+          if [[ "$RELEASE_PRERELEASE" == true ]]; then flags+=(--prerelease); fi
+          release_dir="${{ steps.publish.outputs.release_dir }}"
+          mapfile -d '' -t release_assets < <(find "$release_dir" -type f ! -name 'release-notes.md' -print0 | sort -z)
+          gh release create "$RELEASE_TAG" "${release_assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Koreplay $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
+            "${flags[@]}"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
       - name: Remove signing material
         if: always()
         run: rm -f -- keystore.properties "$RUNNER_TEMP/koreplay-release.jks"
 
-  release:
-    needs: [prepare, build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-      RELEASE_PRERELEASE: ${{ inputs.prerelease }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: mobile-release-assets
-          path: release-assets/
-      - name: Publish only changed binaries and release state
-        run: |
-          flags=()
-          if [[ "$RELEASE_PRERELEASE" == true ]]; then flags+=(--prerelease); fi
-          mapfile -d '' -t release_assets < <(find release-assets -type f ! -name 'release-notes.md' -print0 | sort -z)
-          gh release create "$RELEASE_TAG" "${release_assets[@]}" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Koreplay $RELEASE_TAG" --notes-file release-assets/release-notes.md \
-            "${flags[@]}"
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
-
   publish-site:
     name: Update public site with private download links
-    needs: [prepare, release]
+    needs: [prepare, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
