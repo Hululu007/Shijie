@@ -1058,38 +1058,6 @@ private fun alignEpisodes(
     }
 }
 
-/** 源集名解析集号（PeekPro _parseEpisodeNumber 全套正则） */
-private fun parseEpisodeNumber(name: String): Int? {
-    val trimmed = name.trim()
-    if (trimmed.isEmpty()) return null
-
-    fun match(pattern: Regex, text: String): Int? {
-        val found = pattern.find(text) ?: return null
-        val number = found.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
-        return if (number > 0) number else null
-    }
-
-    val strong = listOf(
-        Regex("""\bS\d{1,3}\s*E(\d{1,4})\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:EP|Episode)[ ._-]?(\d{1,4})\b""", RegexOption.IGNORE_CASE),
-        Regex("""第\s*(\d{1,4})\s*[集话話期]"""),
-        Regex("""\bE(\d{1,4})\b""", RegexOption.IGNORE_CASE),
-    )
-    for (pattern in strong) {
-        match(pattern, trimmed)?.let { return it }
-    }
-
-    // 去掉 [1.55GB]、【中文标题】、(1080p) 这类和集号无关的内容
-    val cleaned = trimmed
-        .replace(Regex("""\[[^\]]*\]|【[^】]*】|\([^)]*\)"""), " ")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
-    if (cleaned.isEmpty()) return null
-
-    match(Regex("""^0*(\d{1,4})(?:\s|[._-]|$)"""), cleaned)?.let { return it }
-    val digits = Regex("""(\d{1,4})""").findAll(cleaned).toList()
-    if (digits.isEmpty()) return null
-    val number = digits.last().groupValues[1].toIntOrNull()
-    return if (number != null && number > 0) number else null
-}
+/** 源集名解析集号（规则在 EpisodeNumber 里，别在这儿另写一套） */
+private fun parseEpisodeNumber(name: String): Int? = EpisodeNumber.parse(name)
 }

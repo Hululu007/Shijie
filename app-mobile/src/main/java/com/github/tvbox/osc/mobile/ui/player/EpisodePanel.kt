@@ -397,7 +397,7 @@ internal fun EpisodePanel(
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
-                            text = episode.name.ifBlank { "第${originalIndex + 1}集" },
+                            text = com.github.tvbox.osc.mobile.data.EpisodeNumber.label(episode.name, originalIndex),
                             fontSize = 13.sp,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                             color = if (isCurrent) scheme.primary else scheme.onSurface,

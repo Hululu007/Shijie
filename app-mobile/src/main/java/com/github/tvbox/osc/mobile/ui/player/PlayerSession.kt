@@ -906,7 +906,13 @@ class PlayerSession(context: Context) {
     /** 当前用的弹幕接口，面板里展示 */
     fun danmakuApiLabel(): String {
         val custom = com.github.tvbox.osc.api.DanmakuApi.getDisplayApiUrl()
-        return if (custom.isBlank()) "内置 logvardanmu" else custom
+        return if (custom.isBlank()) "未配置" else custom
+    }
+
+    /** LogVar 接口按集号查：集名先归一成数字，「01-4K」才不会变成 14 */
+    private fun episodeQuery(name: String): String {
+        val text = name.trim()
+        return com.github.tvbox.osc.mobile.data.EpisodeNumber.parse(text)?.toString() ?: text
     }
 
     /** 搜弹幕，结果和错误都交给 UI */
@@ -920,7 +926,7 @@ class PlayerSession(context: Context) {
             onResult(emptyList(), "片名为空")
             return
         }
-        DanmakuApi.searchList(keyword, episode.trim(), object : DanmakuApi.SearchListCallback {
+        DanmakuApi.searchList(keyword, episodeQuery(episode), object : DanmakuApi.SearchListCallback {
             override fun onSuccess(results: List<DanmuSearchResult>) = onResult(results, "")
 
             override fun onError(msg: String) {
@@ -1076,7 +1082,7 @@ class PlayerSession(context: Context) {
     private fun autoMatchShellDanmaku(captured: PlayRequest, matchKey: String) {
         if (!DanmakuApi.canSearch()) return
         val showName = captured.title.substringBefore(" · ").trim()
-        DanmakuApi.search(showName, captured.title.substringAfter(" · ", "").trim(), object : DanmakuApi.SearchCallback {
+        DanmakuApi.search(showName, episodeQuery(captured.title.substringAfter(" · ", "")), object : DanmakuApi.SearchCallback {
             override fun onFound(url: String) {
                 // 还在播这一集才挂，防止快速切集后旧匹配回来
                 if (this@PlayerSession.request !== captured) return

@@ -174,7 +174,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -710,6 +710,10 @@ fun MobileRoot() {
                 navForward = false
                 page = Page.WallpaperSetting
             }
+            page == Page.EpisodeRuleSetting -> {
+                navForward = false
+                page = Page.PlaybackSetting
+            }
             page == Page.NodeWebview -> closeNodeWebview()
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
@@ -1072,9 +1076,22 @@ fun MobileRoot() {
             }
 
             Page.PlaybackSetting -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.settings.PlaybackSettingScreen(onBack = {
+                com.github.tvbox.osc.mobile.ui.settings.PlaybackSettingScreen(
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    onOpenEpisodeRules = {
+                        navForward = true
+                        page = Page.EpisodeRuleSetting
+                    },
+                )
+            }
+
+            Page.EpisodeRuleSetting -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.EpisodeRuleSettingScreen(onBack = {
                     navForward = false
-                    page = Page.Tabs
+                    page = Page.PlaybackSetting
                 })
             }
 

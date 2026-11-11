@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -92,7 +93,7 @@ private val LongPressChoices = listOf(2f, 3f, 4f).map { Choice(it, "${it.toInt()
  * 点播、直播共用；改动在下次起播时生效（手势、画中画开关即时生效）。
  */
 @Composable
-fun PlaybackSettingScreen(onBack: () -> Unit) {
+fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     var resetKey by remember { mutableIntStateOf(0) }
@@ -349,6 +350,19 @@ fun PlaybackSettingScreen(onBack: () -> Unit) {
                 checked = danmakuToast.value,
                 onCheckedChange = danmakuToast::set,
                 divider = false,
+            )
+        }
+
+        SettingsGroup(
+            "集号匹配",
+            footer = "从集名里认出这是第几集，弹幕自动匹配和 TMDB 每集信息都靠它。认不准的集名可以在里面加一条自己的正则。",
+        ) {
+            SettingsRow(
+                title = "集号匹配规则",
+                subtitle = "自定义正则 + 预制规则 + 自动兜底",
+                icon = Icons.Rounded.Tag,
+                iconColor = SettingsTint.Indigo,
+                onClick = onOpenEpisodeRules,
             )
         }
 

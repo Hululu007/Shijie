@@ -156,6 +156,7 @@ import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.DetailInfo
 import com.github.tvbox.osc.mobile.data.DetailUiState
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.data.EpisodeNumber
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.VodItem
@@ -2365,20 +2366,7 @@ private fun EpisodeCell(
     }
 }
 
-internal fun compactEpisodeLabel(name: String, index: Int): String {
-    val trimmed = name.trim()
-    if (trimmed.isEmpty()) return name.ifBlank { "第${index + 1}集" }
-    val episodeCode = Regex("\\bS\\d{1,3}E(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
-        .find(trimmed)?.groupValues?.getOrNull(1)
-        ?: Regex("\\b(?:EP|Episode)[ ._-]?(\\d{1,4})\\b", RegexOption.IGNORE_CASE)
-            .find(trimmed)?.groupValues?.getOrNull(1)
-    if (episodeCode != null) return "第${episodeCode.toIntOrNull() ?: episodeCode}集"
-    Regex("第\\s*(\\d{1,4})\\s*集").find(trimmed)?.groupValues?.getOrNull(1)?.let {
-        return "第${it.toIntOrNull() ?: it}集"
-    }
-    if (trimmed.matches(Regex("\\d{1,4}"))) return "第${trimmed.toIntOrNull() ?: trimmed}集"
-    return trimmed
-}
+internal fun compactEpisodeLabel(name: String, index: Int): String = EpisodeNumber.label(name, index)
 
 /** 头部简介：TMDB 优先（类型 · 年份 / 简介 / 演员 / 导演），否则用接口数据 */
 internal fun summaryLines(info: DetailInfo, tmdb: com.github.tvbox.osc.mobile.data.DetailTmdbInfo?): List<String> {

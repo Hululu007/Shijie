@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ui.player
 
 import android.util.Log
 import com.github.tvbox.osc.api.DanmakuApi
+import com.github.tvbox.osc.mobile.data.EpisodeNumber
 import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import java.net.URI
 import java.net.URLEncoder
@@ -192,45 +193,5 @@ internal object NodeDanmakuApi {
     private fun encode(text: String): String =
         URLEncoder.encode(text, "UTF-8").replace("+", "%20")
 
-    fun episodeNumber(name: String): Int {
-        val patterns = listOf(
-            Regex("""第(\d+)集"""),
-            Regex("""第([一二三四五六七八九十百]+)集"""),
-            Regex("""\bEP(\d+)\b""", RegexOption.IGNORE_CASE),
-            Regex("""\bE(\d+)\b""", RegexOption.IGNORE_CASE),
-            Regex("""^(\d+)$"""),
-            Regex("""\s(\d+)\s*$"""),
-        )
-        for (pattern in patterns) {
-            val value = pattern.find(name)?.groupValues?.getOrNull(1) ?: continue
-            val number = if (value.any { it in "一二三四五六七八九十百" }) chineseNumber(value)
-            else value.toIntOrNull() ?: continue
-            if (number > 0) return number
-        }
-        return Regex("""\d+""").find(name)?.value?.toIntOrNull()?.takeIf { it > 0 } ?: 1
-    }
-
-    private fun chineseNumber(text: String): Int {
-        if (text == "十") return 10
-        val digits = mapOf(
-            '一' to 1, '二' to 2, '三' to 3, '四' to 4, '五' to 5,
-            '六' to 6, '七' to 7, '八' to 8, '九' to 9,
-        )
-        var total = 0
-        var temp = 0
-        for (char in text) {
-            when (char) {
-                '百' -> {
-                    total += (if (temp == 0) 1 else temp) * 100
-                    temp = 0
-                }
-                '十' -> {
-                    total += (if (temp == 0) 1 else temp) * 10
-                    temp = 0
-                }
-                else -> temp = digits[char] ?: temp
-            }
-        }
-        return total + temp
-    }
+    fun episodeNumber(name: String): Int = EpisodeNumber.parse(name) ?: 0
 }

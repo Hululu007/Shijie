@@ -197,7 +197,7 @@ internal fun ModernEpisodePanel(
                                 Spacer(Modifier.width(5.dp))
                             }
                             Text(
-                                episode.name.ifBlank { "第${original + 1}集" },
+                                com.github.tvbox.osc.mobile.data.EpisodeNumber.label(episode.name, original),
                                 color = if (current) palette.onAccent else palette.label,
                                 fontSize = 13.5.sp,
                                 fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
