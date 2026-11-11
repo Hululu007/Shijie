@@ -84,7 +84,7 @@ internal fun ModernSettingsRoot(
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (session.canMirror) QuickTile("左右翻转", Icons.Rounded.Flip, session.mirrored, Modifier.weight(1f)) { session.toggleMirror() }
-            QuickTile("上下翻转", Icons.Rounded.SwapVert, session.flipY, Modifier.weight(1f)) { session.toggleFlipY() }
+            if (session.canMirror) QuickTile("上下翻转", Icons.Rounded.SwapVert, session.flipY, Modifier.weight(1f)) { session.toggleFlipY() }
             QuickTile("听视频", Icons.Rounded.Headphones, session.audioOnly, Modifier.weight(1f)) { session.toggleAudioOnly() }
             QuickTile("后台播放", Icons.Rounded.PlayCircle, session.backgroundPlayback, Modifier.weight(1f)) { session.toggleBackgroundPlayback() }
         }

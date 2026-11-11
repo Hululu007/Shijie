@@ -123,7 +123,7 @@ internal fun PlayerSettingsPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (session.canMirror) PanelChip("左右翻转", session.mirrored) { session.toggleMirror() }
-                PanelChip("上下翻转", session.flipY) { session.toggleFlipY() }
+                if (session.canMirror) PanelChip("上下翻转", session.flipY) { session.toggleFlipY() }
                 PanelChip("听视频", session.audioOnly) { session.toggleAudioOnly() }
                 PanelChip("后台播放", session.backgroundPlayback) { session.toggleBackgroundPlayback() }
             }
