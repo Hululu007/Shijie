@@ -31,9 +31,6 @@ import okhttp3.Response;
 
 public class DanmakuApi {
     private static final String TAG = DanmakuApi.class.getSimpleName();
-//    private static final String BUILTIN_API = "https://saas-oa.shyeguang.cn";
-    private static final String BUILTIN_API = "https://logvardanmu.konfan.cn/87654321";
-    private static final String USE_DEFAULT_KEY = "danmu_api_use_default";
     private static final long BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(20);
     private static final int BUILTIN_MAX_RETRY = 2;
     private static final int EPISODE_QUERY_NUMBER = 0;
@@ -44,7 +41,7 @@ public class DanmakuApi {
     public interface SearchCallback {
         void onFound(String url);
 
-        /** 内置库匹配到的实际剧名/集名，壳层 toast 用；旧实现可以只覆写 onFound(url)。 */
+        /** LogVar 接口匹配到的实际剧名/集名，壳层 toast 用；旧实现可以只覆写 onFound(url)。 */
         default void onFound(String url, String animeTitle, String episodeTitle) {
             onFound(url);
         }
@@ -71,28 +68,17 @@ public class DanmakuApi {
 
     public static boolean hasCustomApi() {
         String custom = Hawk.get(HawkConfig.DANMU_API, "");
-        return !isUseDefault() && !TextUtils.isEmpty(custom) && !TextUtils.isEmpty(custom.trim());
+        return !TextUtils.isEmpty(custom) && !TextUtils.isEmpty(custom.trim());
     }
 
     public static String getDisplayApiUrl() {
-        if (isUseDefault()) return "";
         String custom = Hawk.get(HawkConfig.DANMU_API, "");
         if (!TextUtils.isEmpty(custom)) return custom.trim();
         String config = ApiConfig.get().getDanmaku().trim();
         return TextUtils.isEmpty(config) ? "" : config;
     }
 
-    public static boolean isUseDefault() {
-        return Hawk.get(USE_DEFAULT_KEY, false);
-    }
-
-    public static void setUseDefault(boolean useDefault) {
-        Hawk.put(USE_DEFAULT_KEY, useDefault);
-        if (useDefault) Hawk.put(HawkConfig.DANMU_API, "");
-    }
-
     public static void setCustomApi(String api) {
-        Hawk.put(USE_DEFAULT_KEY, false);
         Hawk.put(HawkConfig.DANMU_API, api);
     }
 
@@ -220,11 +206,6 @@ public class DanmakuApi {
     public static void cancel() {
         searchSeq.incrementAndGet();
         OkHttp.cancel(TAG);
-    }
-
-    /** 内置 LogVar 弹幕服务的根地址，移动端弹幕搜索面板用 */
-    public static String getBuiltinDanmakuBaseUrl() {
-        return normalizeBaseUrl(BUILTIN_API);
     }
 
     /** 用户自定义的 LogVar 型弹幕服务根地址；占位符/搜索型接口返回空 */
@@ -464,12 +445,9 @@ public class DanmakuApi {
     }
 
     private static String getApiUrl() {
-        if (isUseDefault()) return BUILTIN_API;
         String custom = Hawk.get(HawkConfig.DANMU_API, "");
         if (!TextUtils.isEmpty(custom)) return custom.trim();
-        String config = ApiConfig.get().getDanmaku().trim();
-        if (!TextUtils.isEmpty(config)) return config;
-        return BUILTIN_API;
+        return ApiConfig.get().getDanmaku().trim();
     }
 
     private static boolean hasPlaceholder(String apiUrl) {

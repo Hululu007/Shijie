@@ -184,6 +184,8 @@ fun PlayerHost(
     onBack: () -> Unit,
     /** 半屏顶栏是否带返回箭头（图文正文视频块内嵌时不带，避免误关详情页） */
     showInlineBack: Boolean = true,
+    /** 详情页页签自带弹幕开关，非全屏控件里不再重复放一个 */
+    showDanmakuToggle: Boolean = true,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -470,6 +472,7 @@ fun PlayerHost(
                         onPip = enterPip,
                         onOpen = onOpenSheet,
                         onMenuOpen = { chromeMenuOpen = it },
+                        showDanmaku = showDanmakuToggle,
                     )
                 } else {
                     InlineChrome(

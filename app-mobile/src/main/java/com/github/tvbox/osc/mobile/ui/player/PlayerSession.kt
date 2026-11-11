@@ -479,7 +479,7 @@ class PlayerSession(context: Context) {
             title = request.title.substringBefore(" · ").trim(),
             episode = request.title.substringAfter(" · ", "").trim(),
             onFailed = {
-                // 接口推送的弹幕加载失败（空结果/0 条）→ 回退内置弹幕库自动匹配（TV 端同款）
+                // 接口推送的弹幕加载失败（空结果/0 条）→ 回退自动匹配（TV 端同款）
                 if (this@PlayerSession.request === captured) autoMatchDanmaku(captured, fromFallback = true)
             },
             onLoaded = { count ->

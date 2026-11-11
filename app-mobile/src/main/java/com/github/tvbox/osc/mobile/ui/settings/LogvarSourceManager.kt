@@ -41,12 +41,12 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
 
     SettingsGroup(
         title = "LogVar 弹幕地址",
-        footer = "填写 LogVar 服务的根地址，可添加多个，不限数量。保存后在弹幕搜索的「自定义」中勾选接口；自动匹配使用列表中的第一个地址。内置弹幕库始终保留。",
+        footer = "填写 LogVar 服务的根地址，可添加多个，不限数量。保存后在弹幕搜索的「自定义」中勾选接口；自动匹配使用列表中的第一个地址。",
         action = "添加地址",
         onAction = { editing = null; editorOpen = true },
     ) {
         if (sources.isEmpty()) {
-            SettingsBlock(divider = false) { Text("尚未添加 LogVar 地址，当前可使用内置弹幕库。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            SettingsBlock(divider = false) { Text("尚未添加 LogVar 地址，弹幕搜索的「自定义」里没有可选的源。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         sources.forEachIndexed { index, source ->
             SettingsRow(
@@ -89,7 +89,7 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
                     val normalized = LogvarSources.normalizeUrl(url)
                     when {
                         normalized == null -> error = "请填写有效的 http:// 或 https:// 服务根地址"
-                        sources.any { it.id != original?.id && it.url == normalized } || normalized == com.github.tvbox.osc.api.DanmakuApi.getBuiltinDanmakuBaseUrl() -> error = "该地址已存在"
+                        sources.any { it.id != original?.id && it.url == normalized } -> error = "该地址已存在"
                         else -> {
                             val label = name.trim().ifBlank { "LogVar 接口" }
                             val entry = original?.copy(name = label, url = normalized) ?: LogvarSources.create(label, normalized)

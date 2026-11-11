@@ -22,6 +22,7 @@ import com.github.tvbox.osc.mobile.ui.player.PlayerHost
 import com.github.tvbox.osc.mobile.ui.player.PlayerSheet
 import com.github.tvbox.osc.mobile.ui.player.PlayerSheets
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
+import com.github.tvbox.osc.mobile.ui.player.EpisodeNameOverlay
 import com.github.tvbox.osc.mobile.ui.player.LocalPlayerPanelInline
 import com.github.tvbox.osc.mobile.ui.player.isPagePanel
 import android.widget.Toast
@@ -33,6 +34,7 @@ import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
@@ -848,6 +850,8 @@ fun DetailScreen(
                 null
             },
             inlinePanels = inlineHost,
+            // 页签行本来就有弹幕开关
+            showDanmakuToggle = false,
             modifier = when {
                 fullscreen || pip -> Modifier.fillMaxSize().zIndex(2f)
                 split -> Modifier
@@ -2319,6 +2323,9 @@ private fun EpisodeCell(
     val shape = RoundedCornerShape(8.dp)
     val wallpaperContrastBase = if (wallpaperUseLightText) Color.Black else Color.White
     val label = if (compact) compactEpisodeLabel(episode.name, index) else episode.name.ifBlank { "第${index + 1}集" }
+    // 长按看完整集名
+    var fullName by remember { mutableStateOf<String?>(null) }
+    fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
     Box(
         Modifier
             .fillMaxWidth()
@@ -2340,7 +2347,10 @@ private fun EpisodeCell(
                     else -> Modifier
                 },
             )
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { fullName = episode.name.ifBlank { "第${index + 1}集" } },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(

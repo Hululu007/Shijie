@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,6 +75,8 @@ internal fun ModernEpisodePanel(
 ) {
     val palette = modernPalette()
     val scope = rememberCoroutineScope()
+    // 长按集数看完整集名
+    var fullName by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reversed by remember { mutableStateOf(false) }
     var page by remember(sourceIndex) { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
@@ -83,6 +86,7 @@ internal fun ModernEpisodePanel(
     val pageItems = remember(ordering, page) { ordering.drop(page * PerPage).take(PerPage) }
     LaunchedEffect(sourceIndex, page) { if (gridState.firstVisibleItemIndex > 0) gridState.scrollToItem(0) }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("选集", color = palette.label, fontSize = 19.sp, fontWeight = FontWeight.Bold)
@@ -146,7 +150,13 @@ internal fun ModernEpisodePanel(
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
             val hasMeta = episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata }
-            val columns = if (hasMeta) 1 else (maxWidth.value / 82f).toInt().coerceAtLeast(1).coerceAtMost(pageItems.size.coerceAtLeast(1))
+            val columns = if (hasMeta) 1 else {
+                // 集名长（网盘文件名）就少分几列，格子跟着变宽
+                val cap = (maxWidth * 0.64f).coerceAtLeast(82.dp)
+                val cellMin = episodeCellMinWidth(episodes, fontSize = 13.5.sp, extra = 30.dp)
+                    .coerceIn(82.dp, cap)
+                (maxWidth.value / cellMin.value).toInt().coerceIn(1, pageItems.size.coerceAtLeast(1))
+            }
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(columns),
@@ -168,7 +178,14 @@ internal fun ModernEpisodePanel(
                         Row(
                             Modifier
                                 .height(40.dp)
-                                .modernClick(pressed = 0.94f, onClick = pick)
+                                .modernClick(
+                                    pressed = 0.94f,
+                                    onLongClick = {
+                                        fullName = "第 ${original + 1} 集" to
+                                            episode.name.ifBlank { "第${original + 1}集" }
+                                    },
+                                    onClick = pick,
+                                )
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (current) palette.accent else palette.fill)
                                 .padding(horizontal = 6.dp),
@@ -185,14 +202,19 @@ internal fun ModernEpisodePanel(
                                 fontSize = 13.5.sp,
                                 fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
+                                overflow = if (current) TextOverflow.Clip else TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
+                                // 只有正在播的那集跑马灯，其余保持截断
+                                modifier = if (current) Modifier.basicMarquee() else Modifier,
                             )
                         }
                     }
                 }
             }
         }
+    }
+    fullName?.let { (label, name) -> EpisodeNameCard(label, name) { fullName = null } }
     }
 }
 

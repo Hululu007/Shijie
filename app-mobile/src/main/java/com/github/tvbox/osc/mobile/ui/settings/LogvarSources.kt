@@ -16,13 +16,12 @@ internal object LogvarSources {
     fun load(): List<LogvarSource> = decode(
         Hawk.get<String?>(KEY, null),
         DanmakuApi.getCustomDanmakuBaseUrl(),
-    ).filterNot { it.url == DanmakuApi.getBuiltinDanmakuBaseUrl() }
+    )
 
     fun save(sources: List<LogvarSource>) {
         Hawk.put(KEY, encode(sources))
         // 自动匹配仍使用第一个自定义接口，手动搜索可多选整个列表。
-        if (sources.isEmpty()) DanmakuApi.setUseDefault(true)
-        else DanmakuApi.setCustomApi(sources.first().url)
+        DanmakuApi.setCustomApi(sources.firstOrNull()?.url.orEmpty())
     }
 
     internal fun decode(raw: String?, legacy: String): List<LogvarSource> {

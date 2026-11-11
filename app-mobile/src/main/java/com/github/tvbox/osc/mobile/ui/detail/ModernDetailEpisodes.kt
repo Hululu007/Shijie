@@ -23,6 +23,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +50,7 @@ import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
 import com.github.tvbox.osc.mobile.ui.modern.ModernPoster
 import com.github.tvbox.osc.mobile.ui.modern.modernClick
 import com.github.tvbox.osc.mobile.ui.modern.modernPalette
+import com.github.tvbox.osc.mobile.ui.player.EpisodeNameOverlay
 
 /** 小标题 + 计数 + 一行横滑胶囊（线路、画质共用）；左右边距放进列表里，滑动贴边 */
 @Composable
@@ -151,11 +156,18 @@ internal fun ModernEpisodeCell(episode: Episode, index: Int, selected: Boolean, 
     val palette = modernPalette()
     val shape = RoundedCornerShape(10.dp)
     val label = if (compact) compactEpisodeLabel(episode.name, index) else episode.name.ifBlank { "第${index + 1}集" }
+    // 长按看完整集名
+    var fullName by remember { mutableStateOf<String?>(null) }
+    fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
     Row(
         Modifier
             .fillMaxWidth()
             .height(if (compact) 38.dp else 46.dp)
-            .modernClick(pressed = 0.94f, onClick = onClick)
+            .modernClick(
+                pressed = 0.94f,
+                onLongClick = { fullName = episode.name.ifBlank { "第${index + 1}集" } },
+                onClick = onClick,
+            )
             .clip(shape)
             .background(if (selected) palette.accent else palette.fill)
             .padding(horizontal = if (compact) 6.dp else 14.dp),

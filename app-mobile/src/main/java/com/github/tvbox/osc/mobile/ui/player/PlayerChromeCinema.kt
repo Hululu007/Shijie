@@ -140,6 +140,8 @@ internal fun CinemaInlineChrome(
     onToggleFullscreen: () -> Unit,
     onPip: () -> Unit,
     onOpen: (PlayerSheet) -> Unit,
+    /** 详情页底部页签已经有弹幕开关，非全屏这一栏不再重复放 */
+    showDanmaku: Boolean = true,
     onMenuOpen: (Boolean) -> Unit = {},
 ) {
     val shown = if (dragging >= 0f) dragging.toLong() else session.position
@@ -231,7 +233,7 @@ internal fun CinemaInlineChrome(
                 Spacer(Modifier.weight(1f))
             }
             Spacer(Modifier.width(4.dp))
-            DanmakuGlyph(session, box = 34.dp, icon = 19.dp)
+            if (showDanmaku) DanmakuGlyph(session, box = 34.dp, icon = 19.dp)
             Glyph(CinemaIcons.Fullscreen, "进入全屏", box = 34.dp, icon = 20.dp, onClick = onToggleFullscreen)
         }
 

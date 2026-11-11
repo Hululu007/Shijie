@@ -242,16 +242,9 @@ internal object ShellDanmakuApi {
 
 internal object DanmakuSearchApi {
 
-    /** 内置 LogVar 服务 + 用户自建接口（仅 LogVar 型） */
-    fun sources(): List<DanmakuApiSource> {
-        val list = mutableListOf(
-            DanmakuApiSource("builtin", "内置弹幕库", DanmakuApi.getBuiltinDanmakuBaseUrl()),
-        )
-        LogvarSources.load().filterNot { it.url == list.first().url }.forEach {
-            list += DanmakuApiSource(it.id, it.name, it.url)
-        }
-        return list
-    }
+    /** 用户自建接口（仅 LogVar 型） */
+    fun sources(): List<DanmakuApiSource> =
+        LogvarSources.load().map { DanmakuApiSource(it.id, it.name, it.url) }
 
     /** GET {base}/api/v2/search/anime?keyword=…（dandanplay v2 协议） */
     suspend fun search(source: DanmakuApiSource, keyword: String): List<DanmakuSearchItem> =
@@ -307,7 +300,7 @@ internal object DanmakuSearchApi {
     suspend fun commentXml(item: DanmakuSearchItem, episodeId: Int): String =
         httpGetWithRetry("${item.apiUrl}/api/v2/comment/$episodeId?format=xml")
 
-    /** 内置弹幕服务对连续请求限流（HTTP 429）：按 1s/2s 退避重试两次 */
+    /** 服务端对连续请求限流（HTTP 429）：按 1s/2s 退避重试两次 */
     private suspend fun httpGetWithRetry(url: String): String {
         var backoffMs = 1_000L
         while (true) {

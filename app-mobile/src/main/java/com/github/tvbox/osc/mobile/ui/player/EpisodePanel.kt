@@ -1,9 +1,12 @@
 package com.github.tvbox.osc.mobile.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,15 +15,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -45,11 +52,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +71,28 @@ import kotlinx.coroutines.launch
 
 /** 每页 50 集，和 PeekPro 选集面板一致 */
 private const val EpisodesPerPage = 50
+
+/**
+ * 最长那条集名大概占多宽：网盘那种长文件名据此把格子放宽，别让名字只剩半截。
+ * 只量字符数最多的几十条，换线路才重算一次。
+ */
+@Composable
+internal fun episodeCellMinWidth(
+    episodes: List<Episode>,
+    fontSize: TextUnit = 13.sp,
+    extra: Dp = 22.dp,
+): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val samples = remember(episodes) {
+        episodes.asSequence().map { it.name }.sortedByDescending { it.length }.take(24).toList()
+    }
+    val widest = remember(samples, fontSize, measurer) {
+        val style = TextStyle(fontSize = fontSize)
+        samples.maxOfOrNull { measurer.measure(it, style).size.width } ?: 0
+    }
+    return with(density) { widest.toDp() } + extra
+}
 
 /**
  * 选集面板，照 PeekPro T4EpisodePanel 一比一还原：
@@ -88,6 +124,8 @@ internal fun EpisodePanel(
     }
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    // 长按集数看完整集名
+    var fullName by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reversed by remember { mutableStateOf(false) }
     var page by remember(sourceIndex) { mutableStateOf(0) }
     val gridState = rememberLazyGridState()
@@ -107,6 +145,7 @@ internal fun EpisodePanel(
         if (gridState.firstVisibleItemIndex > 0) gridState.scrollToItem(0)
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         // 工具栏
         Row(
@@ -283,8 +322,7 @@ internal fun EpisodePanel(
             return@Column
         }
 
-        // PeekPro 紧凑网格：每格最大宽 82dp（SliverGridDelegateWithMaxCrossAxisExtent(80/82)）
-        val targetWidth = 82f
+        // PeekPro 紧凑网格：每格至少 82dp，集名太长（网盘文件名）时按最长那条放宽
         androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier
                 .weight(1f)
@@ -293,10 +331,11 @@ internal fun EpisodePanel(
         ) {
             // 有 TMDB 每集元数据 = 富卡片单列（PeekPro 带介绍卡片样式）；否则自适应网格
             val hasMeta = episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata }
-            // PeekPro: (width/82).floor() 无上限钳制；列数随面板宽度走，格子才不会变大
-            val columns = if (hasMeta) 1 else ((maxWidth.value / targetWidth).toInt())
-                .coerceIn(1, Int.MAX_VALUE)
-                .coerceAtMost(pageItems.size.coerceAtLeast(1))
+            val columns = if (hasMeta) 1 else {
+                val cap = (maxWidth * 0.64f).coerceAtLeast(82.dp)
+                val cellMin = episodeCellMinWidth(episodes).coerceIn(82.dp, cap)
+                (maxWidth.value / cellMin.value).toInt().coerceIn(1, pageItems.size.coerceAtLeast(1))
+            }
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(columns),
@@ -334,10 +373,16 @@ internal fun EpisodePanel(
                                 color = if (isCurrent) scheme.primary else scheme.outlineVariant.copy(alpha = 0.35f),
                                 shape = RoundedCornerShape(8.dp),
                             )
-                            .clickable {
-                                onPickEpisode(originalIndex)
-                                onDismiss()
-                            }
+                            .combinedClickable(
+                                onClick = {
+                                    onPickEpisode(originalIndex)
+                                    onDismiss()
+                                },
+                                onLongClick = {
+                                    fullName = "第 ${originalIndex + 1} 集" to
+                                        episode.name.ifBlank { "第${originalIndex + 1}集" }
+                                },
+                            )
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -357,13 +402,73 @@ internal fun EpisodePanel(
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                             color = if (isCurrent) scheme.primary else scheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false,
+                            overflow = if (isCurrent) TextOverflow.Clip else TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
+                            // 只有正在播的那集跑马灯，其余保持截断
+                            modifier = if (isCurrent) Modifier.basicMarquee() else Modifier,
                         )
                     }
                 }
             }
         }
+    }
+    fullName?.let { (label, name) -> EpisodeNameCard(label, name) { fullName = null } }
+    }
+}
+
+/** 长按集数：整条集名摊开看，网盘那种上百字也放得下，字可以选中复制。
+ *  卡片自带实底配色，不吃当前主题——播放器面板里的主题是玻璃半透明的，跟着主题走会糊成一片。 */
+@Composable
+internal fun EpisodeNameCard(label: String, name: String, onDismiss: () -> Unit) {
+    val cardBg = Color(0xFF23262C)
+    val labelColor = Color(0xFF9AA0AB)
+    val bodyColor = Color(0xFFF3F4F6)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 380.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(cardBg)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+        ) {
+            Text(label, fontSize = 12.sp, color = labelColor)
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                SelectionContainer {
+                    Text(name, fontSize = 15.sp, lineHeight = 22.sp, color = bodyColor)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("点空白处关闭", fontSize = 11.sp, color = labelColor.copy(alpha = 0.8f))
+        }
+    }
+}
+
+/** 面板之外的长按（详情页集卡）：卡片放进独立窗口 */
+@Composable
+internal fun EpisodeNameOverlay(label: String, name: String, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        EpisodeNameCard(label, name, onDismiss)
     }
 }
 
