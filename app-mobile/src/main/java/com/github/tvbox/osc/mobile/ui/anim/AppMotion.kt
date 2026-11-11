@@ -3,8 +3,10 @@ package com.github.tvbox.osc.mobile.ui.anim
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -13,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.Alignment
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 
 /**
@@ -61,6 +64,11 @@ object AppMotion {
     fun panelEnter(): EnterTransition = slideInHorizontally(spec()) { it } + fadeIn(spec())
 
     fun panelExit(): ExitTransition = slideOutHorizontally(spec()) { it } + fadeOut(spec())
+
+    /** 详情页竖屏的平级面板：从播放器下缘向下展开、收回时向上收回到下缘 */
+    fun inlineEnter(): EnterTransition = expandVertically(spec(), expandFrom = Alignment.Top) + fadeIn(spec())
+
+    fun inlineExit(): ExitTransition = shrinkVertically(spec(), shrinkTowards = Alignment.Top) + fadeOut(spec())
 
     /** 弹层遮罩 */
     fun scrimEnter(): EnterTransition = fadeIn(spec())

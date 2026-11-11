@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,9 @@ import androidx.compose.ui.unit.sp
 import android.content.res.Configuration
 import com.github.tvbox.osc.mobile.ui.theme.isModernUi
 import kotlinx.coroutines.delay
+
+/** 面板与页面平级（详情页竖屏）：直角、无遮罩、铺满播放器下方整块区域 */
+internal val LocalPlayerPanelInline = staticCompositionLocalOf { false }
 
 /**
  * 播放器所有弹层的统一外壳（照 PeekPro videoPanel 的呈现规则）：
@@ -88,6 +92,41 @@ internal fun PlayerPanel(
     val useBottom = !landscape || alwaysBottom
     val cinema = PlaybackPrefs.iosPanels()
     val panelRadius = if (cinema) 24.dp else 16.dp
+    // 详情页竖屏：面板直接占住播放器下方那块区域，没有遮罩、没有圆角、不自己升起
+    if (LocalPlayerPanelInline.current) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(scheme.surface)
+                .padding(bottom = navBottom)
+                // 整块吃掉触点，别穿透到下面还留着的页签内容
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            if (title != null) {
+                PanelHeader(title = title, subtitle = subtitle, onBack = onBack, onDismiss = onDismiss)
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .then(
+                        if (scrollable) {
+                            Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+                content = content,
+            )
+        }
+        return
+    }
     // 打开面板的那一下不能被刚出现的遮罩当成“点外面”，否则面板会一闪就关
     var scrimReady by remember { mutableStateOf(false) }
     LaunchedEffect(visible) {

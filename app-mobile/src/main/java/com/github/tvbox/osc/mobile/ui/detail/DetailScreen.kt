@@ -20,7 +20,10 @@ import com.github.tvbox.osc.mobile.ui.player.DmOffIcon
 import com.github.tvbox.osc.mobile.ui.player.DmOnIcon
 import com.github.tvbox.osc.mobile.ui.player.PlayerHost
 import com.github.tvbox.osc.mobile.ui.player.PlayerSheet
+import com.github.tvbox.osc.mobile.ui.player.PlayerSheets
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
+import com.github.tvbox.osc.mobile.ui.player.LocalPlayerPanelInline
+import com.github.tvbox.osc.mobile.ui.player.isPagePanel
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -183,6 +186,25 @@ private val ImmersiveColorScheme = androidx.compose.material3.darkColorScheme(
     onPrimaryContainer = Color.White,
     primary = Color.White.copy(alpha = 0.92f),
 )
+
+/** 播放器下方那块区域的两种状态：页签内容 / 平级面板 */
+private sealed interface DetailInlineSlot {
+    data object Page : DetailInlineSlot
+    data class Panel(val sheet: PlayerSheet) : DetailInlineSlot
+    data object Intro : DetailInlineSlot
+}
+
+/** 平级面板的进出场：从播放器下缘向下展开、收回时向上收到下缘 */
+@Composable
+private fun InlineDetailSlot(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = AppMotion.inlineEnter(),
+        exit = AppMotion.inlineExit(),
+    ) {
+        content()
+    }
+}
 
 /** 详情页：播放框和页签固定，只有页签里的内容各自滚动 */
 @Composable
@@ -533,6 +555,22 @@ fun DetailScreen(
         0.dp
     }
 
+    // 竖屏详情页：播放器下方那块区域在「页签 + 内容」和「面板」之间二选一
+    val inlineHost = !fullscreen && !pip && !split && layout.portrait
+    val inlineSlot = when {
+        !inlineHost -> DetailInlineSlot.Page
+        playerSheet.isPagePanel() -> DetailInlineSlot.Panel(playerSheet)
+        state.summaryExpanded -> DetailInlineSlot.Intro
+        else -> DetailInlineSlot.Page
+    }
+    // 收起动画期间继续渲染最后一块面板
+    var shownInlineSlot by remember { mutableStateOf<DetailInlineSlot>(DetailInlineSlot.Page) }
+    if (inlineSlot != DetailInlineSlot.Page) shownInlineSlot = inlineSlot
+    // 系统返回键先关面板，不退出详情页
+    BackHandler(enabled = inlineSlot != DetailInlineSlot.Page) {
+        if (inlineSlot is DetailInlineSlot.Panel) playerSheet = PlayerSheet.None else onToggleSummary()
+    }
+
     Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
         // 沉浸背景（PeekPro _buildTmdbAmbientBackground）：TMDB 用剧照，开关模式用封面
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
@@ -553,6 +591,9 @@ fun DetailScreen(
                 // 状态栏留白 + 播放器占位（16:9）；分栏时播放器在左栏，这里只留状态栏
                 Spacer(Modifier.fillMaxWidth().height(statusTop))
                 if (!split) Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                // 面板和页签内容是同一块区域的两种状态，面板压在页签上而不是浮在详情页上
+                Box(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxSize()) {
                 if (modern) {
                     ModernDetailTabRow(
                         tabs = tabs,
@@ -694,6 +735,58 @@ fun DetailScreen(
                 }
             }
             } // MaterialTheme
+                }
+                if (inlineHost) {
+                    InlineDetailSlot(visible = inlineSlot != DetailInlineSlot.Page) {
+                        Box(Modifier.fillMaxSize()) {
+                        // 面板不跟壁纸配色走，实底
+                        com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+                        CompositionLocalProvider(LocalPlayerPanelInline provides true) {
+                            when (val shown = shownInlineSlot) {
+                                is DetailInlineSlot.Panel -> PlayerSheets(
+                                    sheet = shown.sheet,
+                                    session = session,
+                                    fullscreen = false,
+                                    sources = state.sources,
+                                    sourceIndex = state.sourceIndex,
+                                    episodes = state.visibleEpisodes,
+                                    episodeIndex = state.episodeIndex,
+                                    onSelectSource = onSelectSource,
+                                    onSelectEpisode = { index -> onPlay(index) },
+                                    qualities = state.qualities,
+                                    qualityIndex = state.qualityIndex,
+                                    onSelectQuality = onSelectQuality,
+                                    onToggleFullscreen = { fullscreen = !fullscreen },
+                                    onToggleLock = {},
+                                    onToggleOrientation = {
+                                        val portraitNow = context.resources.configuration.orientation ==
+                                            android.content.res.Configuration.ORIENTATION_PORTRAIT
+                                        forceOrientation = if (portraitNow) 1 else 2
+                                    },
+                                    onOpenSheet = { playerSheet = it },
+                                    onDismiss = { playerSheet = PlayerSheet.None },
+                                    showKey = showKey,
+                                    episodeMeta = state.episodeMeta,
+                                )
+
+                                DetailInlineSlot.Intro -> state.effectiveInfo?.let { info ->
+                                    IntroDetailSheet(
+                                        info = info,
+                                        loading = state.detailLoading,
+                                        onDismiss = onToggleSummary,
+                                        onOpenLink = onOpenVodLink,
+                                        inline = true,
+                                    )
+                                }
+
+                                DetailInlineSlot.Page -> Unit
+                            }
+                        }
+                        }
+                        }
+                    }
+                }
+                }
         }
         }
         }
@@ -749,11 +842,12 @@ fun DetailScreen(
                 state.tmdb?.let { onOpenTmdbPlot(it.tmdbId, it.isMovie, it.title) }
             },
             episodeMeta = state.episodeMeta,
-            sheetAnchorTop = if (!fullscreen && !pip && !split && layout.portrait) {
+            sheetAnchorTop = if (inlineHost) {
                 statusTop + LocalConfiguration.current.screenWidthDp.dp * 9f / 16f
             } else {
                 null
             },
+            inlinePanels = inlineHost,
             modifier = when {
                 fullscreen || pip -> Modifier.fillMaxSize().zIndex(2f)
                 split -> Modifier
@@ -772,7 +866,7 @@ fun DetailScreen(
         )
     }
 
-    if (state.summaryExpanded && !pip) {
+    if (state.summaryExpanded && !pip && !inlineHost) {
         state.effectiveInfo?.let {
             // 非全屏：顶边贴住播放器底边，底边由弹窗的实际布局空间决定。
             val config = LocalConfiguration.current
@@ -1844,12 +1938,25 @@ private fun IntroDetailSheet(
     onDismiss: () -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit = {},
     anchorTop: Dp? = null,
+    /** 与播放器平级：直接铺在播放器下方那块区域里，不弹窗、不遮罩、不圆角 */
+    inline: Boolean = false,
 ) {
     com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     val sheetRadius = if (modern) 22.dp else 16.dp
-    if (anchorTop != null) {
+    if (inline) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(scheme.surface)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .testTag("detailIntroSheet"),
+        ) {
+            if (modern) ModernIntroSheetContent(info, loading, onDismiss, onOpenLink, inline = true)
+            else IntroDetailSheetContent(info, loading, onDismiss, onOpenLink, scheme)
+        }
+    } else if (anchorTop != null) {
         Dialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),

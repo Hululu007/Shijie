@@ -131,10 +131,19 @@ internal fun ModernQuickSearchTab(
 
 /** 详情面板正文：粗标题 + 元信息 + 分组卡片（备注 / 简介 / 演员 / 导演），可点超链接 */
 @Composable
-internal fun ColumnScope.ModernIntroSheetContent(info: DetailInfo, loading: Boolean, onDismiss: () -> Unit, onOpenLink: (VodLinkSpan) -> Unit) {
+internal fun ColumnScope.ModernIntroSheetContent(
+    info: DetailInfo,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onOpenLink: (VodLinkSpan) -> Unit,
+    /** 平级显示时不要底部面板那个抓手条 */
+    inline: Boolean = false,
+) {
     val palette = modernPalette()
-    Box(Modifier.fillMaxWidth().padding(top = 7.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(width = 36.dp, height = 5.dp).clip(RoundedCornerShape(999.dp)).background(palette.fillStrong))
+    if (!inline) {
+        Box(Modifier.fillMaxWidth().padding(top = 7.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(width = 36.dp, height = 5.dp).clip(RoundedCornerShape(999.dp)).background(palette.fillStrong))
+        }
     }
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("详情", color = palette.label, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

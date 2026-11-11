@@ -84,6 +84,18 @@ enum class PlayerSheet {
     Settings,
 }
 
+/** 占一片区域的整块面板；倍速、比例、音轨这类小菜单仍是贴着播放器弹的浮层 */
+internal fun PlayerSheet.isPagePanel(): Boolean = when (this) {
+    PlayerSheet.None,
+    PlayerSheet.Speed,
+    PlayerSheet.Scale,
+    PlayerSheet.Audio,
+    PlayerSheet.VideoTrack,
+    -> false
+
+    else -> true
+}
+
 /** PeekPro 默认档位 */
 private val SpeedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
 

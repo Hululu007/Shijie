@@ -209,6 +209,8 @@ fun PlayerHost(
     episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
     /** 详情页竖屏播放器下缘；弹窗层从该位置开始，不遮挡视频。 */
     sheetAnchorTop: Dp? = null,
+    /** 详情页竖屏：整块面板由页面本体平级接管，这里只剩贴着播放器的小浮层 */
+    inlinePanels: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val started = session.playState != VideoView.STATE_IDLE
@@ -566,9 +568,11 @@ fun PlayerHost(
     var sheetVisible by remember { mutableStateOf(false) }
     // 退出动画期间继续渲染最后一个非空弹层
     var shownSheet by remember { mutableStateOf(PlayerSheet.None) }
-    LaunchedEffect(sheet) {
-        if (sheet != PlayerSheet.None) {
-            shownSheet = sheet
+    // 页面接管整块面板后，这里只剩倍速、音轨这类贴着播放器的小浮层
+    val hostSheet = if (inlinePanels && sheet.isPagePanel()) PlayerSheet.None else sheet
+    LaunchedEffect(hostSheet) {
+        if (hostSheet != PlayerSheet.None) {
+            shownSheet = hostSheet
             sheetMounted = true
             sheetVisible = true
         } else if (sheetMounted) {
@@ -580,7 +584,7 @@ fun PlayerHost(
     }
     if (sheetMounted) {
         // 面板打开时系统返回键先关面板，不退出详情页（退出动画期间不拦截）
-        if (sheet != PlayerSheet.None) {
+        if (hostSheet != PlayerSheet.None) {
             BackHandler { onOpenSheet(PlayerSheet.None) }
         }
         val sheetContent: @Composable () -> Unit = {
