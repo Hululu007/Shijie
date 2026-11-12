@@ -36,6 +36,9 @@ import com.github.tvbox.osc.util.AppManager
 import com.google.gson.JsonObject
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
 private val PLUGIN_MIME_TYPES = setOf(
     "application/vnd.koreplay.plugin",
@@ -68,6 +71,22 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     }
 
     companion object {
+        data class PushRequest(val id: Long, val content: String)
+
+        private val pushSequence = AtomicLong()
+        private val _pendingPush = MutableStateFlow<PushRequest?>(null)
+        val pendingPush = _pendingPush.asStateFlow()
+
+        /** 保留最新推送，等界面回到前台且接口初始化完成再消费。 */
+        fun enqueuePush(content: String?) {
+            val value = content?.trim().orEmpty()
+            if (value.isNotEmpty()) _pendingPush.value = PushRequest(pushSequence.incrementAndGet(), value)
+        }
+
+        fun consumePush(request: PushRequest) {
+            _pendingPush.compareAndSet(request, null)
+        }
+
         private val _externalScriptUris = MutableSharedFlow<List<Uri>>(
             replay = 1,
             extraBufferCapacity = 8,
@@ -124,8 +143,9 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             installPluginFromIntent(intent)
             return
         }
-        publishExternalScriptIntent(intent)
+        val importsScript = publishExternalScriptIntent(intent)
         if (installPluginFromIntent(intent)) return
+        if (savedInstanceState == null && !importsScript) publishExternalPushIntent(intent)
         // Compose installs its own callbacks after this one. This callback is the
         // fallback for a back press at the root screen, where finishing is valid.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -148,8 +168,25 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        publishExternalScriptIntent(intent)
-        installPluginFromIntent(intent)
+        val importsScript = publishExternalScriptIntent(intent)
+        if (!installPluginFromIntent(intent) && !importsScript) publishExternalPushIntent(intent)
+    }
+
+    private fun publishExternalPushIntent(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                if (intent.type?.substringBefore(';') == "text/plain") {
+                    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+                    enqueuePush(text)
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                if (intent.data?.scheme.equals("push", ignoreCase = true)) enqueuePush(intent.dataString)
+            }
+            com.github.tvbox.osc.event.Actions.PUSH -> enqueuePush(intent.getStringExtra("url"))
+        }
     }
 
     private fun installPluginFromIntent(intent: Intent): Boolean {
@@ -266,7 +303,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         pluginManager.install(uri)
     }
 
-    private fun publishExternalScriptIntent(intent: Intent) {
+    private fun publishExternalScriptIntent(intent: Intent): Boolean {
         val uris = ArrayList<Uri>()
         val scriptMime = intent.type?.lowercase()?.let {
             it == "text/x-python" || it == "text/javascript" ||
@@ -282,6 +319,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             }
         }
         if (uris.isNotEmpty()) _externalScriptUris.tryEmit(uris.distinct())
+        return uris.isNotEmpty()
     }
 
     private fun isScriptUri(uri: Uri): Boolean {

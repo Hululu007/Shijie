@@ -63,7 +63,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -83,6 +82,8 @@ public class SourceViewModel extends ViewModel {
     private static final String PUSH_AGENT = "push_agent";
     private static final String PUSH_FALLBACK = "push_fallback";
     private static final String PUSH_HEADERS_MARKER = "@Headers=";
+    private static final String PUSH_DIRECT_FLAG = "直连";
+    private static final String PUSH_SNIFF_FLAG = "嗅探";
 
     public MutableLiveData<AbsSortXml> sortResult;
     public MutableLiveData<AbsXml> listResult;
@@ -95,6 +96,12 @@ public class SourceViewModel extends ViewModel {
     public Gson gson;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger playRequestSeq = new AtomicInteger();
+    private boolean resolvePushDetails = true;
+
+    /** 移动端在选中 push:// 集时跳转详情，避免混合线路被整体改成推送源。 */
+    public void setResolvePushDetails(boolean resolve) {
+        resolvePushDetails = resolve;
+    }
 
     public SourceViewModel() {
         sortResult = new MutableLiveData<>();
@@ -910,28 +917,37 @@ public class SourceViewModel extends ViewModel {
     public void getDetail(String sourceKey, String urlid, boolean fallback) {
         final long startedAt = System.currentTimeMillis();
         LOG.trace("detail", sourceKey, null, "开始", "method=detailContent id=" + safe(urlid) + " fallback=" + fallback);
-        if (urlid.startsWith("push://") && ApiConfig.get().getSource(PUSH_AGENT) != null) {
-            String pushUrl = urlid.substring(7);
-            if (pushUrl.startsWith("b64:")) {
-                try {
-                    pushUrl = new String(Base64.decode(pushUrl.substring(4), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
-                } catch (UnsupportedEncodingException e) {
-                    e.printStackTrace();
-                }
-            } else {
-                pushUrl = URLDecoder.decode(pushUrl);
+        if (TextUtils.isEmpty(urlid)) {
+            postDetailError(sourceKey, "推送或详情地址为空");
+            return;
+        }
+        if (urlid.startsWith("push://")) {
+            try {
+                urlid = decodePushUrl(urlid);
+            } catch (Exception e) {
+                postDetailError(sourceKey, "推送地址编码无效");
+                return;
             }
-            sourceKey = isCastPushUrl(pushUrl) ? PUSH_FALLBACK : PUSH_AGENT;
-            urlid = pushUrl;
+            SourceBean requested = ApiConfig.get().getSource(sourceKey);
+            if (isCastPushUrl(urlid)) sourceKey = PUSH_FALLBACK;
+            else if (!PUSH_FALLBACK.equals(sourceKey) && (requested == null || !requested.isPush())) {
+                sourceKey = ApiConfig.get().getPushSourceBean().getKey();
+            }
         } else if (PUSH_AGENT.equals(sourceKey) && isCastPushUrl(urlid)) {
             sourceKey = PUSH_FALLBACK;
         }
         String id = urlid;
-    
+
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
+        if (sourceBean == null || TextUtils.isEmpty(id)) {
+            postDetailError(sourceKey, sourceBean == null ? "推送站点已失效，请检查接口配置后重试" : "推送地址为空");
+            return;
+        }
         if (isPushFallback(sourceKey, sourceBean)) {
             trace("detail", sourceBean, "结束", "push-fallback elapsedMs=" + (System.currentTimeMillis() - startedAt));
-            detailResult.postValue(createPushDetail(urlid, sourceKey));
+            AbsXml data = createPushDetail(urlid, PUSH_FALLBACK);
+            data.sourceKey = sourceKey;
+            detailResult.postValue(data);
             return;
         }
         trace("detail", sourceBean, "开始", "type=" + sourceBean.getType() + " id=" + safe(id));
@@ -959,7 +975,9 @@ public class SourceViewModel extends ViewModel {
 
                     String json = null;
                     try {
-                        json = future.get(fallback ? 6 : 30, TimeUnit.SECONDS);
+                        // 移动端详情等待 30 秒，预留自动回退和回传时间。
+                        int timeoutSeconds = fallback ? 6 : (!resolvePushDetails && sourceBean.isPush() ? 25 : 30);
+                        json = future.get(timeoutSeconds, TimeUnit.SECONDS);
                         trace("detail", sourceBean, "原始返回 detailContent", json);
                     } catch (TimeoutException e) {
                         LOG.i("echo--getDetail--timeout");
@@ -967,7 +985,7 @@ public class SourceViewModel extends ViewModel {
                     } catch (Exception e) {
                         LOG.i("echo--getDetail--error: " + e.getMessage());
                     } finally {
-                        json(detailResult, json, sourceBean.getKey());
+                        postDetailResponse(json, sourceBean, id, false);
                         executor.shutdown();
                     }
                 }
@@ -1000,11 +1018,11 @@ public class SourceViewModel extends ViewModel {
                             if (type == 0) {
                                 String xml = response.body();
                                 trace("detail", sourceBean, "原始返回 detailContent", xml);
-                                xml(detailResult, xml, sourceBean.getKey());
+                                postDetailResponse(xml, sourceBean, id, true);
                             } else {
                                 String json = response.body();
                                 trace("detail", sourceBean, "原始返回 detailContent", json);
-                                json(detailResult, json, sourceBean.getKey());
+                                postDetailResponse(json, sourceBean, id, false);
                             }
                             trace("detail", sourceBean, "解析完成", "elapsedMs=" + (System.currentTimeMillis() - startedAt));
                         }
@@ -1013,7 +1031,7 @@ public class SourceViewModel extends ViewModel {
                         public void onError(Response<String> response) {
                             super.onError(response);
                             trace("detail", sourceBean, "异常", "http=" + response.code() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                            json(detailResult, "", sourceBean.getKey());
+                            postDetailResponse("", sourceBean, id, false);
                         }
                     });
         } else {
@@ -1021,6 +1039,68 @@ public class SourceViewModel extends ViewModel {
             data.sourceKey = sourceKey;
             detailResult.postValue(data);
         }
+    }
+
+    private void postDetailError(String sourceKey, String message) {
+        AbsXml data = new AbsXml();
+        data.sourceKey = sourceKey;
+        data.msg = message;
+        detailResult.postValue(data);
+    }
+
+    private void postDetailResponse(String text, SourceBean source, String id, boolean xmlFormat) {
+        AbsXml data = xmlFormat ? xml(null, text, source.getKey()) : json(null, text, source.getKey());
+        if (!hasPlayableDetail(data) && source.isPush() && containsHttpPushUrl(id)) {
+            data = createPushDetail(id, PUSH_FALLBACK);
+            // TV 端用外层 key 过滤过期回包，实际播放源由 Video.sourceKey 携带。
+            data.sourceKey = source.getKey();
+        }
+        if (data == null) {
+            data = new AbsXml();
+            data.sourceKey = source.getKey();
+        }
+        if (source.isPush() && data.movie != null && data.movie.videoList != null && !data.movie.videoList.isEmpty()) {
+            data.movie.videoList.get(0).id = id;
+        }
+        AbsXml resolved = data;
+        spThreadPool.execute(() -> checkThunder(resolvePushDetails ? checkPush(resolved) : resolved, 0));
+    }
+
+    private String decodePushUrl(String value) throws Exception {
+        String payload = value.substring(7);
+        if (payload.startsWith("b64:")) {
+            String encoded = payload.substring(4).replace('-', '+').replace('_', '/');
+            return new String(Base64.decode(encoded, Base64.DEFAULT | Base64.NO_WRAP), "UTF-8");
+        }
+        // 未转义的 URL 中 '+' 和 '%2F' 都可能参与签名，不应再按表单解码。
+        if (payload.matches("^[a-zA-Z][a-zA-Z0-9+.-]*:.*")) return payload;
+        return URLDecoder.decode(payload, "UTF-8");
+    }
+
+    private boolean isDirectPushVideo(String url) {
+        return isHttpPushUrl(url) && DefaultConfig.isVideoFormat(url);
+    }
+
+    private boolean isHttpPushUrl(String url) {
+        return url != null && (url.startsWith("http://") || url.startsWith("https://"));
+    }
+
+    private boolean containsHttpPushUrl(String text) {
+        return text != null && java.util.regex.Pattern.compile("(?i)https?://[^\\s<>\"，。；！]+")
+                .matcher(text).find();
+    }
+
+    private boolean hasPlayableDetail(AbsXml data) {
+        if (data == null || data.movie == null || data.movie.videoList == null || data.movie.videoList.isEmpty()) return false;
+        Movie.Video video = data.movie.videoList.get(0);
+        if (video == null || video.urlBean == null || video.urlBean.infoList == null) return false;
+        for (Movie.Video.UrlBean.UrlInfo route : video.urlBean.infoList) {
+            if (route == null || route.beanList == null) continue;
+            for (Movie.Video.UrlBean.UrlInfo.InfoBean episode : route.beanList) {
+                if (episode != null && !TextUtils.isEmpty(episode.url)) return true;
+            }
+        }
+        return false;
     }
 
     public void action(String sourceKey, String action) {
@@ -1284,6 +1364,18 @@ public class SourceViewModel extends ViewModel {
     public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey) {
         final long startedAt = System.currentTimeMillis();
         final int requestSeq = playRequestSeq.incrementAndGet();
+        if (!resolvePushDetails && url != null && url.startsWith("push://")) {
+            try {
+                JSONObject redirect = new JSONObject();
+                redirect.put("url", url);
+                redirect.put("parse", 0);
+                redirect.put("flag", playFlag);
+                postPlayResult(requestSeq, redirect);
+            } catch (JSONException e) {
+                postPlayResult(requestSeq, null);
+            }
+            return;
+        }
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         LOG.trace("play", sourceKey, null, "开始", "method=playerContent flag=" + safe(playFlag) + " url=" + safe(url) + " seq=" + requestSeq);
         boolean pushFallback = isPushFallback(sourceKey, sourceBean);
@@ -1294,6 +1386,12 @@ public class SourceViewModel extends ViewModel {
             postPlayResult(requestSeq, createPushPlayResult(url, pushUrl, progressKey, subtitleKey, playFlag));
             return;
         }
+        if (sourceBean == null) {
+            postPlayResult(requestSeq, null);
+            return;
+        }
+        JSONObject pushFallbackResult = sourceBean.isPush() && isDirectPushVideo(requestUrl)
+                ? createDirectPlayResult(url, pushUrl, progressKey, subtitleKey, playFlag) : null;
         int type = sourceBean.getType();
         if (type == 3) {
             spThreadPool.execute(new Runnable() {
@@ -1334,18 +1432,18 @@ public class SourceViewModel extends ViewModel {
                             }
                             trace("play", sourceBean, "解析结果", "json=" + result.toString() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
                         } else {
-                            postPlayResult(requestSeq, null);
+                            postPlayResult(requestSeq, pushFallbackResult);
                         }
                     } catch (TimeoutException e) {
                         // 如果超时了，处理超时逻辑
                         LOG.i("echo--getPlay--timeout");
                         future.cancel(true);
-                        postPlayResult(requestSeq, null);
+                        postPlayResult(requestSeq, pushFallbackResult);
                     } catch (Exception e) {
                         // 捕获其他异常
                         LOG.i("echo--getPlay--error: " + e.getMessage());
                             trace("play", sourceBean, "异常", e.getClass().getSimpleName() + ":" + safe(e.getMessage()) + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                        postPlayResult(requestSeq, null);
+                        postPlayResult(requestSeq, pushFallbackResult);
                     } finally {
                         executor.shutdown();
                     }
@@ -1371,7 +1469,7 @@ public class SourceViewModel extends ViewModel {
                 postPlayResult(requestSeq, result);
             } catch (Throwable th) {
                 th.printStackTrace();
-                postPlayResult(requestSeq, null);
+                postPlayResult(requestSeq, pushFallbackResult);
             }
         } else if (type == 4) {
             String extend=sourceBean.getExt();
@@ -1411,7 +1509,7 @@ public class SourceViewModel extends ViewModel {
                             trace("play", sourceBean, "解析结果", result.toString() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
                         } catch (Throwable th) {
                             th.printStackTrace();
-                            postPlayResult(requestSeq, null);
+                            postPlayResult(requestSeq, pushFallbackResult);
                         }
                     }
 
@@ -1419,11 +1517,11 @@ public class SourceViewModel extends ViewModel {
                     public void onError(Response<String> response) {
                         super.onError(response);
                         trace("play", sourceBean, "异常", "http=" + response.code() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
-                        postPlayResult(requestSeq, null);
+                        postPlayResult(requestSeq, pushFallbackResult);
                     }
                 });
         }else {
-            postPlayResult(requestSeq, null);
+            postPlayResult(requestSeq, pushFallbackResult);
         }
     }
 
@@ -1516,17 +1614,63 @@ public class SourceViewModel extends ViewModel {
         movie.videoList = new ArrayList<>();
         Movie.Video video = new Movie.Video();
         video.id = url;
-        video.name = url;
+        video.name = "推送播放";
         video.type = "推送";
         video.sourceKey = sourceKey;
         video.urlBean = new Movie.Video.UrlBean();
         video.urlBean.infoList = new ArrayList<>();
         Movie.Video.UrlBean.UrlInfo urlInfo = new Movie.Video.UrlBean.UrlInfo();
-        urlInfo.flag = "推送";
-        urlInfo.urls = "播放$" + url;
+        urlInfo.flag = PUSH_DIRECT_FLAG;
         urlInfo.beanList = new ArrayList<>();
-        urlInfo.beanList.add(new Movie.Video.UrlBean.UrlInfo.InfoBean("播放", url));
-        video.urlBean.infoList.add(urlInfo);
+        for (String line : url.split("\\r?\\n")) {
+            line = line.trim();
+            if (line.isEmpty()) continue;
+            String name = "播放 " + (urlInfo.beanList.size() + 1);
+            String address = line;
+            int separator = line.indexOf('$');
+            // URL 本身可以包含 '$'；只有标题位于协议之前时才作为分隔符。
+            if (separator > 0 && !line.matches("(?i)^[a-z][a-z0-9+.-]*://.*")
+                    && line.substring(separator + 1).trim().matches("(?i)^[a-z][a-z0-9+.-]*://.*")) {
+                name = line.substring(0, separator).trim();
+                address = line.substring(separator + 1).trim();
+            }
+            // 普通分享文本的文案可出现在 URL 前后；只裁掉空白/标点，保留签名的 +、%、$ 和头标记。
+            java.util.regex.Matcher link = java.util.regex.Pattern.compile("(?i)https?://[^\\s<>\"，。；！]+")
+                    .matcher(address);
+            if (link.find()) {
+                address = link.group();
+            } else if (!address.matches("(?i)^(rtsp|rtmp|file|content)://.*")) {
+                continue;
+            }
+            urlInfo.beanList.add(new Movie.Video.UrlBean.UrlInfo.InfoBean(name, address));
+        }
+        if (urlInfo.beanList.isEmpty()) {
+            data.msg = "未识别可播放地址，请检查链接或分享内容";
+            data.movie = movie;
+            return data;
+        }
+        StringBuilder urls = new StringBuilder();
+        for (Movie.Video.UrlBean.UrlInfo.InfoBean item : urlInfo.beanList) {
+            if (urls.length() > 0) urls.append('#');
+            urls.append(item.name).append('$').append(item.url);
+        }
+        urlInfo.urls = urls.toString();
+        if (!urlInfo.beanList.get(0).name.startsWith("播放 ")) video.name = urlInfo.beanList.get(0).name;
+        Movie.Video.UrlBean.UrlInfo sniffInfo = new Movie.Video.UrlBean.UrlInfo();
+        sniffInfo.flag = PUSH_SNIFF_FLAG;
+        sniffInfo.urls = urlInfo.urls;
+        sniffInfo.beanList = new ArrayList<>();
+        for (Movie.Video.UrlBean.UrlInfo.InfoBean item : urlInfo.beanList) {
+            sniffInfo.beanList.add(new Movie.Video.UrlBean.UrlInfo.InfoBean(item.name, item.url));
+        }
+        // 默认依地址选路；两条线路保留同一原始地址，用户可随时手动切换。
+        if (shouldSniffPushUrl(urlInfo.beanList.get(0).url)) {
+            video.urlBean.infoList.add(sniffInfo);
+            video.urlBean.infoList.add(urlInfo);
+        } else {
+            video.urlBean.infoList.add(urlInfo);
+            video.urlBean.infoList.add(sniffInfo);
+        }
         movie.videoList.add(video);
         data.movie = movie;
         return data;
@@ -1539,7 +1683,9 @@ public class SourceViewModel extends ViewModel {
             result.put("proKey", progressKey);
             result.put("subtKey", subtitleKey);
             result.put("flag", playFlag);
-            result.put("parse", 0);
+            boolean sniff = PUSH_SNIFF_FLAG.equals(playFlag)
+                    || (!PUSH_DIRECT_FLAG.equals(playFlag) && shouldSniffPushUrl(rawUrl));
+            result.put("parse", sniff ? 1 : 0);
             result.put("url", pushUrl.url);
             mergePushHeaders(result, pushUrl);
             return result;
@@ -1547,6 +1693,11 @@ public class SourceViewModel extends ViewModel {
             th.printStackTrace();
             return null;
         }
+    }
+
+    private boolean shouldSniffPushUrl(String rawUrl) {
+        PushUrl parsed = parsePushUrl(rawUrl);
+        return isHttpPushUrl(parsed.url) && !DefaultConfig.isVideoFormat(parsed.url) && !isCastPushUrl(rawUrl);
     }
 
     private void mergePushHeaders(JSONObject result, PushUrl pushUrl) {
@@ -1796,136 +1947,75 @@ public class SourceViewModel extends ViewModel {
             }
         }
     }
-    
+
     private AbsXml checkPush(AbsXml data) {
-        if (data.movie != null && data.movie.videoList != null && data.movie.videoList.size() > 0) {
-            Movie.Video video = data.movie.videoList.get(0);
-            if (video != null && video.urlBean != null && video.urlBean.infoList != null && video.urlBean.infoList.size() > 0) {
-                for (int i = 0; i < video.urlBean.infoList.size(); i++) {
-                    Movie.Video.UrlBean.UrlInfo urlinfo = video.urlBean.infoList.get(i);
-                    if (urlinfo != null && urlinfo.beanList != null && !urlinfo.beanList.isEmpty()) {
-                        for (Movie.Video.UrlBean.UrlInfo.InfoBean infoBean : urlinfo.beanList) {
-                            if (infoBean.url.startsWith("push://")) {
-                                String pushUrl = infoBean.url.substring(7);
-                                if (pushUrl.startsWith("b64:")) {
-                                    try {
-                                        pushUrl = new String(Base64.decode(pushUrl.substring(4), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP), "UTF-8");
-                                    } catch (UnsupportedEncodingException e) {
-                                        e.printStackTrace();
-                                    }
-                                } else {
-                                    pushUrl = URLDecoder.decode(pushUrl);
-                                }
-
-                                final AbsXml[] resData = {null};
-
-                                final CountDownLatch countDownLatch = new CountDownLatch(1);
-                                ExecutorService threadPool = Executors.newSingleThreadExecutor();
-                                String finalPushUrl = pushUrl;
-                                threadPool.execute(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        SourceBean sb = ApiConfig.get().getSource("push_agent");
-                                        if (sb == null) {
-                                            countDownLatch.countDown();
-                                            return;
-                                        }
-                                        if (sb.getType() == 4) {
-                                            OkGo.<String>get(sb.getApi())
-                                                    .tag("detail")
-                                                    .params("ac","detail")
-                                                    .params("ids", finalPushUrl)
-                                                    .execute(new AbsCallback<String>() {
-                                                        @Override
-                                                        public String convertResponse(okhttp3.Response response) throws Throwable {
-                                                            if (response.body() != null) {
-                                                                return response.body().string();
-                                                            } else {
-                                                                return "";
-                                                            }
-                                                        }
-
-                                                        @Override
-                                                        public void onSuccess(Response<String> response) {
-                                                            String res = response.body();
-                                                            if (!TextUtils.isEmpty(res)) {
-                                                                try {
-                                                                    AbsJson absJson = gson.fromJson(res, new TypeToken<AbsJson>() {
-                                                                    }.getType());
-                                                                    resData[0] = absJson.toAbsXml();
-                                                                    absXml(resData[0], sb.getKey());
-                                                                } catch (Exception e) {
-                                                                    e.printStackTrace();
-                                                                }
-                                                            }
-                                                            countDownLatch.countDown();
-                                                        }
-
-                                                        @Override
-                                                        public void onError(Response<String> response) {
-                                                            super.onError(response);
-                                                            countDownLatch.countDown();
-                                                        }
-                                                    });
-                                        } else {
-                                            try {
-                                                Spider sp = ApiConfig.get().getCSP(sb);
-                                             //   ApiConfig.get().setPlayJarKey(sb.getJar());
-                                                List<String> ids = new ArrayList<>();
-                                                ids.add(finalPushUrl);
-                                                String res = sp.detailContent(ids);
-                                                if (!TextUtils.isEmpty(res)) {
-                                                    try {
-                                                        AbsJson absJson = gson.fromJson(res, new TypeToken<AbsJson>() {}.getType());
-                                                        resData[0] = absJson.toAbsXml();
-                                                        absXml(resData[0], sb.getKey());
-                                                    } catch (Exception e) {
-                                                        e.printStackTrace();
-                                                    }
-                                                }
-                                            } catch (Throwable th) {
-                                                th.printStackTrace();
-                                            }
-                                            countDownLatch.countDown();
-                                        }
-                                    }
-                                });
-                                try {
-                                    countDownLatch.await(15, TimeUnit.SECONDS);
-                                    threadPool.shutdown();
-                                } catch (InterruptedException e) {
-                                    e.printStackTrace();
-                                }
-                                if (resData[0] != null) {
-                                    AbsXml res = resData[0];
-                                    if (res.movie != null && res.movie.videoList != null && res.movie.videoList.size() > 0) {
-                                        Movie.Video resVideo = res.movie.videoList.get(0);
-                                        if (resVideo != null && resVideo.urlBean != null && resVideo.urlBean.infoList != null && resVideo.urlBean.infoList.size() > 0) {
-                                            if (urlinfo.beanList.size() == 1) {
-                                                video.urlBean.infoList.remove(i);
-                                            } else {
-                                                urlinfo.beanList.remove(infoBean);
-                                            }
-                                            for (Movie.Video.UrlBean.UrlInfo resUrlinfo : resVideo.urlBean.infoList) {
-                                                if (resUrlinfo != null && resUrlinfo.beanList != null && !resUrlinfo.beanList.isEmpty()) {
-                                                    video.urlBean.infoList.add(resUrlinfo);
-                                                }
-                                            }
-                                            video.sourceKey = "push_agent";
-                                            return data;
-                                        }
-                                    }
-                                }
-                                infoBean.name = "解析失败 >>> " + infoBean.name;
-                            }
-                        }
+        if (data.movie == null || data.movie.videoList == null || data.movie.videoList.isEmpty()) return data;
+        Movie.Video video = data.movie.videoList.get(0);
+        if (video == null || video.urlBean == null || video.urlBean.infoList == null) return data;
+        for (int i = 0; i < video.urlBean.infoList.size(); i++) {
+            Movie.Video.UrlBean.UrlInfo route = video.urlBean.infoList.get(i);
+            if (route == null || route.beanList == null) continue;
+            for (Movie.Video.UrlBean.UrlInfo.InfoBean episode : route.beanList) {
+                if (episode.url == null || !episode.url.startsWith("push://")) continue;
+                ExecutorService executor = Executors.newSingleThreadExecutor();
+                Future<AbsXml> request = executor.submit(() -> resolvePushDetail(decodePushUrl(episode.url), data.sourceKey));
+                try {
+                    AbsXml resolved = request.get(15, TimeUnit.SECONDS);
+                    Movie.Video pushed = resolved == null || resolved.movie == null || resolved.movie.videoList == null
+                            || resolved.movie.videoList.isEmpty() ? null : resolved.movie.videoList.get(0);
+                    if (pushed != null && pushed.urlBean != null && pushed.urlBean.infoList != null
+                            && !pushed.urlBean.infoList.isEmpty()) {
+                        if (route.beanList.size() == 1) video.urlBean.infoList.remove(i);
+                        else route.beanList.remove(episode);
+                        video.urlBean.infoList.addAll(pushed.urlBean.infoList);
+                        video.sourceKey = pushed.sourceKey;
+                        video.id = decodePushUrl(episode.url);
+                        return data;
                     }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return data;
+                } catch (Exception e) {
+                    LOG.i("echo--push-detail--error: " + e.getMessage());
+                } finally {
+                    request.cancel(true);
+                    executor.shutdownNow();
                 }
+                episode.name = "解析失败 >>> " + episode.name;
             }
         }
         return data;
     }
 
+    private AbsXml resolvePushDetail(String url, String sourceKey) throws Exception {
+        if (TextUtils.isEmpty(url)) return null;
+        SourceBean source = ApiConfig.get().getSource(sourceKey);
+        if (source == null || !source.isPush()) source = ApiConfig.get().getPushSourceBean();
+        if (isCastPushUrl(url) || isPushFallback(source.getKey(), source)) {
+            return createPushDetail(url, PUSH_FALLBACK);
+        }
+        AbsXml data = null;
+        try {
+        if (source.getType() == 3) {
+            List<String> ids = new ArrayList<>();
+            ids.add(url);
+            data = json(null, ApiConfig.get().getCSP(source).detailContent(ids), source.getKey());
+        } else if (source.getType() == 0 || source.getType() == 1 || source.getType() == 4) {
+            GetRequest<String> request = OkGo.<String>get(source.getApi())
+                    .params("ac", source.getType() == 0 ? "videolist" : "detail")
+                    .params("ids", url);
+            if (!TextUtils.isEmpty(source.getExt())) request.params("extend", getFixUrlDirect(source.getExt()));
+            try (okhttp3.Response response = request.execute()) {
+                String body = response.body() == null ? "" : response.body().string();
+                data = source.getType() == 0 ? xml(null, body, source.getKey()) : json(null, body, source.getKey());
+            }
+        }
+        } catch (Exception e) {
+            if (!containsHttpPushUrl(url)) throw e;
+        }
+        if (!hasPlayableDetail(data) && containsHttpPushUrl(url)) return createPushDetail(url, PUSH_FALLBACK);
+        return data;
+    }
     public void checkThunder(AbsXml data, int index) {
         boolean thunderParse = false;
         if (data.movie != null && data.movie.videoList != null && data.movie.videoList.size() == 1) {

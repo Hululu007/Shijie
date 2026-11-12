@@ -141,6 +141,8 @@ data class PlayRequest(
      * 与 doikki 的 URL 进度缓存互为兜底，缓存丢了也能真正续播（对齐 TV getSavedProgress + playNote）。
      */
     val startPositionMs: Long = 0,
+    /** 每次主动播放都更新；切线路得到相同 URL 时也需要重新起播。 */
+    val requestId: Int = 0,
 )
 
 /** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */

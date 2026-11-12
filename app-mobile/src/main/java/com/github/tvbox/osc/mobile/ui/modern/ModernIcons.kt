@@ -15,6 +15,20 @@ import androidx.compose.ui.unit.dp
  */
 object ModernIcons {
 
+    val Push: ImageVector by lazy {
+        icon("Push") {
+            line {
+                moveTo(12f, 3.5f); lineTo(17.5f, 3.5f)
+                quadTo(20f, 3.5f, 20f, 6f); lineTo(20f, 18f)
+                quadTo(20f, 20.5f, 17.5f, 20.5f); lineTo(12f, 20.5f)
+                quadTo(9.5f, 20.5f, 9.5f, 18f)
+                moveTo(3.5f, 10.5f); lineTo(14.5f, 10.5f)
+                moveTo(11f, 7f); lineTo(14.5f, 10.5f); lineTo(11f, 14f)
+                moveTo(13.5f, 17.5f); lineTo(16f, 17.5f)
+            }
+        }
+    }
+
     val Search: ImageVector by lazy {
         icon("Search") {
             line { circle(10.8f, 10.8f, 6.3f) }

@@ -9,6 +9,7 @@ public class SourceBean {
     private int type;   // 0 xml 1 json 3 Spider
     private int searchable; // 是否可搜索
     private int quickSearch; // 是否可以快速搜索
+    private int push; // 接口声明的推送站点（传统 push_agent 无需显式声明）
     private int indexs; // 1 = 该源只用于搜索：首页点卡片直接跳搜索不进详情（PeekPro 对齐）
     private int changeable = 1;
     private int filterable; // 是否可以站点选择
@@ -83,6 +84,14 @@ public class SourceBean {
 
     public void setQuickSearch(int quickSearch) {
         this.quickSearch = quickSearch;
+    }
+
+    public boolean isPush() {
+        return push == 1 || "push_agent".equals(getKey());
+    }
+
+    public void setPush(int push) {
+        this.push = push;
     }
 
     public int getIndexs() { return indexs; }

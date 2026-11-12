@@ -27,6 +27,13 @@ import kotlinx.coroutines.launch
 
 class MobileApp : App() {
 
+    @org.greenrobot.eventbus.Subscribe(threadMode = org.greenrobot.eventbus.ThreadMode.MAIN)
+    fun onPushEvent(event: com.github.tvbox.osc.event.RefreshEvent) {
+        if (event.type == com.github.tvbox.osc.event.RefreshEvent.TYPE_PUSH_URL) {
+            MainActivity.enqueuePush(event.obj as? String)
+        }
+    }
+
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
         try {
@@ -54,6 +61,7 @@ class MobileApp : App() {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     override fun onClientCreate() {
+        org.greenrobot.eventbus.EventBus.getDefault().register(this)
         // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务
         runCatching { ControlManager.get().startServer() }
         // 调试包打开 WebView DevTools（chrome://inspect / adb forward）

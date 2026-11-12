@@ -33,11 +33,11 @@ import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.VodItem
 
-/** 现代首页头部（不含状态栏）：单行 logo · 站源名 · 搜索/历史/收藏 */
+/** 现代首页头部（不含状态栏）：单行 logo · 站源名 · 推送/搜索/历史/收藏 */
 private val HeaderHeight = 52.dp
 
 /**
- * 现代首页：单行头部 logo · 站源名 · 搜索/历史/收藏（下滑收起、上滑展开），胶囊分类页签，
+ * 现代首页：单行头部 logo · 站源名 · 推送/搜索/历史/收藏（下滑收起、上滑展开），胶囊分类页签，
  * 骨架屏加载，弹窗全部换成底部面板。参数与经典首页一一对应，行为不变。
  */
 @Composable
@@ -58,6 +58,7 @@ fun ModernHomeScreen(
     onRefresh: () -> Unit,
     onSwitchSite: (String) -> Unit,
     onSearch: () -> Unit,
+    onPush: () -> Unit,
     onHistory: () -> Unit,
     onFavorite: () -> Unit,
 ) {
@@ -98,6 +99,7 @@ fun ModernHomeScreen(
                     onLogoLongClick = onRefreshApi,
                     onTitleClick = { showSites = true },
                     onSearch = onSearch,
+                    onPush = onPush,
                     onHistory = onHistory,
                     onFavorite = onFavorite,
                     height = HeaderHeight,

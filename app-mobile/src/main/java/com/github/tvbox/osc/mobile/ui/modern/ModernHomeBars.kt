@@ -53,7 +53,7 @@ import com.github.tvbox.osc.mobile.ui.player.CinemaIcons
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import kotlinx.coroutines.flow.first
 
-/** 首页头部：接口 logo（点按切接口、长按刷新）+ 大字站源名（点按换源）+ 历史/收藏 + 搜索胶囊 */
+/** 首页头部：接口 logo（点按切接口、长按刷新）+ 站源名（点按换源）+ 推送/搜索/历史/收藏 */
 @Composable
 internal fun ModernHomeHeader(
     sourceName: String,
@@ -62,13 +62,14 @@ internal fun ModernHomeHeader(
     onLogoLongClick: () -> Unit,
     onTitleClick: () -> Unit,
     onSearch: () -> Unit,
+    onPush: () -> Unit,
     onHistory: () -> Unit,
     onFavorite: () -> Unit,
     height: Dp,
 ) {
     val palette = modernPalette()
     val haptic = LocalHapticFeedback.current
-    // 单行：logo · 站源名 ⌄ ……… 搜索 历史 收藏。右侧三钮无底色，34 点按区里 20 的图标，
+    // 单行：logo · 站源名 ⌄ ……… 推送 搜索 历史 收藏。右侧按钮无底色，34 点按区里 20 的图标，
     // 外层右边距 9 → 最后一个图标右缘落在 16 的页面边距上，和下面分类栏工具钮同一条竖线
     Row(
         Modifier.fillMaxWidth().height(height).padding(start = ModernTokens.PagePadding, end = 9.dp),
@@ -128,6 +129,7 @@ internal fun ModernHomeHeader(
                 Icon(ModernIcons.ChevronDown, contentDescription = "切换站源", tint = palette.secondary, modifier = Modifier.size(16.dp))
             }
         }
+        ModernIconButton(ModernIcons.Push, "推送", onClick = onPush, size = 34.dp, iconSize = 20.dp, filled = false)
         ModernIconButton(ModernIcons.Search, "搜索", onClick = onSearch, size = 34.dp, iconSize = 20.dp, filled = false)
         ModernIconButton(ModernIcons.History, "播放历史", onClick = onHistory, size = 34.dp, iconSize = 20.dp, filled = false)
         ModernIconButton(ModernIcons.Heart, "我的收藏", onClick = onFavorite, size = 34.dp, iconSize = 20.dp, filled = false)

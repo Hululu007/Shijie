@@ -69,6 +69,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -141,6 +143,12 @@ import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 /**
  * 底部/侧边导航的一项。本体自带的用伴生常量，扩展插件登记的 [NavTab] 包成 [extension]；
@@ -213,6 +221,7 @@ fun MobileRoot() {
     var liveFullscreen by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showApiPicker by remember { mutableStateOf(false) }
+    var showPush by remember { mutableStateOf(false) }
     // NodeJS：配置页 + 内置 WebView（配置中心）
     var nodeWebviewUrl by remember { mutableStateOf<String?>(null) }
     var nodeWebviewTitle by remember { mutableStateOf<String?>(null) }
@@ -259,6 +268,7 @@ fun MobileRoot() {
 
     val homeVm: HomeViewModel = viewModel()
     val homeState by homeVm.state.collectAsStateWithLifecycle()
+    val configurationReady by homeVm.configurationReady.collectAsStateWithLifecycle()
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()
     val openingItem by detailVm.openingItem.collectAsStateWithLifecycle()
@@ -397,6 +407,51 @@ fun MobileRoot() {
             onReady = {},
             onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
         )
+    }
+
+    // 输入链接后自动交给当前接口的推送解析器，没有解析器时使用内置播放。
+    fun playPush(content: String) {
+        val value = content.trim()
+        if (value.isEmpty()) {
+            Toast.makeText(context, "请输入播放链接或分享内容", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!configurationReady) {
+            MainActivity.enqueuePush(value)
+            Toast.makeText(context, "正在加载线路，完成后继续推送", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val config = com.github.tvbox.osc.api.ApiConfig.get()
+        val key = config.pushSourceBean.key
+        tmdbStack = emptyList()
+        tmdbPlotPanel = null
+        vodLinkCategory = null
+        showApiPicker = false
+        val item = VodItem(
+            id = value, name = "推送播放", pic = "", note = "", year = 0,
+            type = "", area = "", sourceKey = key, tag = "",
+        )
+        searchVm.pauseSearch()
+        detailItem = item
+        enterDetail()
+        detailVm.open(
+            item, detailVm.sourceNameOf(key), onReady = {},
+            onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+            requestedAutoplay = true,
+        )
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestPlayPush by rememberUpdatedState<(String) -> Unit>({ playPush(it) })
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            MainActivity.pendingPush.filterNotNull().collectLatest { request ->
+                // 冷启动先加载线路，避免先用内置源吃掉应由网盘推送源解析的分享。
+                snapshotFlow { configurationReady }.first { it }
+                latestPlayPush(request.content)
+                MainActivity.consumePush(request)
+            }
+        }
     }
 
     /** 收藏/历史点开：站源还在就走详情（TV CollectActivity 逻辑），源没了退回搜索 */
@@ -820,7 +875,11 @@ fun MobileRoot() {
                                 },
                                 onLoadMore = homeVm::loadMore,
                                 onRefresh = homeVm::refresh,
-                                onSwitchSite = homeVm::switchSiteByKey,
+                                onSwitchSite = { key ->
+                                    if (com.github.tvbox.osc.api.ApiConfig.get().getSource(key)?.isPush == true) showPush = true
+                                    else homeVm.switchSiteByKey(key)
+                                },
+                                onPush = { showPush = true },
                                 onSearch = {
                                     // PeekPro 每次进搜索页都是新实例：清掉上一次的关键词，回到热搜视图
                                     searchVm.clearInput()
@@ -1371,6 +1430,16 @@ fun MobileRoot() {
 
     if (showAbout) {
         AboutDialog(versionName(context)) { showAbout = false }
+    }
+
+    if (showPush) {
+        com.github.tvbox.osc.mobile.ui.push.PushDialog(
+            onDismiss = { showPush = false },
+            onConfirm = { content ->
+                showPush = false
+                playPush(content)
+            },
+        )
     }
 
     // 匹配失败弹窗（手动搜索/跳过）

@@ -785,6 +785,7 @@ public class ApiConfig {
             sb.setApi(obj.get("api").getAsString().trim());
             sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
             sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
+            sb.setPush(DefaultConfig.safeJsonInt(obj, "push", 0));
             sb.setIndexs(DefaultConfig.safeJsonInt(obj, "indexs", 0));
             sb.setChangeable(DefaultConfig.safeJsonInt(obj, "changeable", 1));
             if(siteKey.startsWith("py_")){
@@ -1905,16 +1906,33 @@ public class ApiConfig {
 
     public SourceBean getSource(String key) {
         if (!sourceBeanList.containsKey(key)) {
-            if ("push_agent".equals(key)) {
+            if ("push_agent".equals(key) || "push_fallback".equals(key)) {
                 SourceBean sourceBean = new SourceBean();
-                sourceBean.setKey("push_agent");
-                sourceBean.setName("推送");
+                sourceBean.setKey(key);
+                sourceBean.setName("push_fallback".equals(key) ? "直接播放 / 网页嗅探" : "推送");
                 sourceBean.setType(-1);
+                sourceBean.setPlayerType(-1);
                 return sourceBean;
             }
             return null;
         }
         return sourceBeanList.get(key);
+    }
+
+    /** 保留配置顺序，隐藏站点也可能是接口专门提供的推送解析器。 */
+    public List<SourceBean> getPushSourceBeanList() {
+        List<SourceBean> sources = new ArrayList<>();
+        for (SourceBean source : sourceBeanList.values()) {
+            if (source.isPush()) sources.add(source);
+        }
+        return sources;
+    }
+
+    public SourceBean getPushSourceBean() {
+        SourceBean legacy = sourceBeanList.get("push_agent");
+        if (legacy != null) return legacy;
+        List<SourceBean> sources = getPushSourceBeanList();
+        return sources.isEmpty() ? getSource("push_agent") : sources.get(0);
     }
 
     public void setSourceBean(SourceBean sourceBean) {

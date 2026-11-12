@@ -38,6 +38,9 @@ class HomeViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
+    private val _configurationReady = MutableStateFlow(false)
+    /** 推送仅等接口/爬虫初始化，不必等首页分类和推荐接口返回。 */
+    val configurationReady: StateFlow<Boolean> = _configurationReady.asStateFlow()
 
     /** spider 扩展动作的提示，对应 TV 端 actionResult 里的 msg，界面负责 Toast 后清掉 */
     private val _actionMessage = MutableStateFlow<String?>(null)
@@ -88,11 +91,13 @@ class HomeViewModel : ViewModel() {
 
     /** force 为真时重新拉取接口配置 */
     fun load(activity: Activity, force: Boolean = false) {
+        _configurationReady.value = false
         startHomeLoad load@{
             _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
 
             if (Hawk.get(HawkConfig.API_URL, "").isBlank()) {
                 _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList()) }
+                _configurationReady.value = true
                 return@load
             }
             if (force || ApiConfig.get().sourceBeanList.isEmpty()) {
@@ -100,6 +105,7 @@ class HomeViewModel : ViewModel() {
                     _state.update {
                         it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络")
                     }
+                    _configurationReady.value = true
                     return@load
                 }
                 // 接口自带 lives 时自动登记成直播源
@@ -271,6 +277,7 @@ class HomeViewModel : ViewModel() {
     fun cancelHomeLoading(): Boolean {
         if (_state.value.phase != LoadPhase.Loading && homeLoadJob?.isActive != true) return false
         invalidateHomeLoad()
+        _configurationReady.value = true
         _state.update {
             it.copy(
                 phase = LoadPhase.Error,
@@ -312,6 +319,7 @@ class HomeViewModel : ViewModel() {
     }
 
     private suspend fun loadHome() {
+        _configurationReady.value = true
         val requestId = ++homeRequestId
         ++listRequestId
         val requestApiUrl = Hawk.get(HawkConfig.API_URL, "")

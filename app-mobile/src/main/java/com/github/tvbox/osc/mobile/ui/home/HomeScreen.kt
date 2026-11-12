@@ -98,6 +98,7 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onSwitchSite: (String) -> Unit,
     onSearch: () -> Unit = {},
+    onPush: () -> Unit,
     onHistory: () -> Unit = {},
     onFavorite: () -> Unit = {},
 ) {
@@ -119,6 +120,7 @@ fun HomeScreen(
             onRefresh = onRefresh,
             onSwitchSite = onSwitchSite,
             onSearch = onSearch,
+            onPush = onPush,
             onHistory = onHistory,
             onFavorite = onFavorite,
         )
@@ -158,6 +160,7 @@ fun HomeScreen(
                     onLogoLongClick = onRefreshApi,
                     onTitleClick = { showSites = true },
                     onSearch = onSearch,
+                    onPush = onPush,
                     onHistory = onHistory,
                     onFavorite = onFavorite,
                 )

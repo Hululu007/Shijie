@@ -38,6 +38,9 @@ class DetailViewModel : ViewModel() {
     private var playJob: Job? = null
     private var linkedDetailJob: Job? = null
     private var detailRequestId = 0
+    private var playRequestId = 0
+    private var resolvingTarget: Triple<String, String, String>? = null
+    private val pushRedirects = LinkedHashSet<String>()
     private var quickSession = 0
 
     /** 快搜/搜索页共用的多站源并发上限（TVBox 同款 10 并发） */
@@ -69,7 +72,9 @@ class DetailViewModel : ViewModel() {
         onError: (String) -> Unit,
         resumeFlag: String? = null,
         resumeIndex: Int = -1,
+        requestedAutoplay: Boolean? = null,
     ) {
+        pushRedirects.clear()
         pendingTmdbMeta = null
         linkedDetailCache.clear()
         linkedDetailJob?.cancel()
@@ -77,7 +82,7 @@ class DetailViewModel : ViewModel() {
         pendingResumePosition = 0L
         pendingResumeEpisode = -1
         _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
-        fetch(item.sourceKey, item.id, sourceName, item, onReady, onError, resumeFlag, resumeIndex)
+        fetch(item.sourceKey, item.id, sourceName, item, onReady, onError, resumeFlag, resumeIndex, requestedAutoplay)
     }
 
     /** 从 TMDB 详情页播放进入：详情就绪后把 TMDB 元数据并入详情页 */
@@ -88,6 +93,7 @@ class DetailViewModel : ViewModel() {
         onReady: () -> Unit,
         onError: (String) -> Unit,
     ) {
+        pushRedirects.clear()
         pendingTmdbMeta = DetailTmdbInfo(
             tmdbId = meta.tmdbId,
             isMovie = meta.isMovie,
@@ -231,6 +237,9 @@ class DetailViewModel : ViewModel() {
 
     fun close() {
         ++detailRequestId
+        ++playRequestId
+        resolvingTarget = null
+        pushRedirects.clear()
         endQuickSearch()
         _openingItem.value = null
         detailJob?.cancel()
@@ -271,9 +280,13 @@ class DetailViewModel : ViewModel() {
         onError: ((String) -> Unit)? = null,
         resumeFlag: String? = null,
         resumeIndex: Int = -1,
+        requestedAutoplay: Boolean? = null,
     ) {
         val requestId = ++detailRequestId
         detailJob?.cancel()
+        ++playRequestId
+        playJob?.cancel()
+        resolvingTarget = null
         _openingItem.value = openingItem
         if (openingItem != null) {
             lastRequest = Triple(sourceKey, vodId, sourceName)
@@ -281,7 +294,7 @@ class DetailViewModel : ViewModel() {
         detailJob = viewModelScope.launch {
             try {
                 android.util.Log.i("MobileVodClick", "detail-request=start source=$sourceKey id=$vodId")
-                val source = SourceViewModel()
+                val source = SourceViewModel().apply { setResolvePushDetails(false) }
                 val xml = source.detailResult.request { withContext(Dispatchers.IO) { source.getDetail(sourceKey, vodId) } }
                 if (requestId != detailRequestId) return@launch
                 val video = xml?.movie?.videoList?.firstOrNull()
@@ -295,6 +308,11 @@ class DetailViewModel : ViewModel() {
                     if (openingItem != null && detailNotice == null) onError?.invoke(message)
                     return@launch
                 }
+                // push:// 和直链兜底可能已改用另一站点，播放器、历史必须跟随实际解析源。
+                val resolvedSourceKey = video.sourceKey?.takeIf { it.isNotBlank() }
+                    ?: xml?.sourceKey?.takeIf { it.isNotBlank() } ?: sourceKey
+                val resolvedSourceName = if (resolvedSourceKey == sourceKey) sourceName
+                    else sourceNameOf(resolvedSourceKey).ifBlank { sourceName }
                 if (openingItem != null) {
                     recommendJob?.cancel()
                     searchJob?.cancel()
@@ -330,7 +348,7 @@ class DetailViewModel : ViewModel() {
                 // 收藏/历史记录用的完整 VodInfo（TV 端同款：setVideo 建剧集表）
                 lastVodInfo = VodInfo().apply {
                     setVideo(video)
-                    this.sourceKey = sourceKey
+                    this.sourceKey = resolvedSourceKey
                     // 有些源（如 nodejs_wanou）详情不回 vod_id，setVideo 后 id 为 null，
                     // 历史记录落库就没有 vodId，再从历史点进来就是空 id 详情请求
                     if (id.isNullOrEmpty()) id = vodId
@@ -339,7 +357,7 @@ class DetailViewModel : ViewModel() {
                 // flag/index（历史页），否则读 Room 里的播放记录兜底（收藏页/其它入口进来，
                 // 与 TV 收藏/历史都靠 RoomDataManger.getVodInfo 恢复线路+集完全一致）。
                 val vId = video.id.orEmpty().ifEmpty { vodId }
-                val record = runCatching { RoomDataManger.getVodInfo(sourceKey, vId) }.getOrNull()
+                val record = runCatching { RoomDataManger.getVodInfo(resolvedSourceKey, vId) }.getOrNull()
                 val targetFlag = resumeFlag ?: record?.playFlag
                 val rawResumeIndex = when {
                     resumeIndex >= 0 -> resumeIndex
@@ -390,8 +408,8 @@ class DetailViewModel : ViewModel() {
                             actor = video.actor.orEmpty(),
                             director = video.director.orEmpty(),
                             content = video.des.orEmpty(),
-                            sourceKey = sourceKey,
-                            sourceName = sourceName,
+                            sourceKey = resolvedSourceKey,
+                            sourceName = resolvedSourceName,
                             article = DetailArticle.parse(video.contentJson),
                         ),
                         sources = playSources,
@@ -399,7 +417,7 @@ class DetailViewModel : ViewModel() {
                         // 选中态只代表已经实际交给播放器的线路/集；自动播放成功后由 play() 写入。
                         episodeIndex = -1,
                         tmdb = tmdbInfoFor(
-                            sourceKey,
+                            resolvedSourceKey,
                             video.id.orEmpty().ifEmpty { vodId },
                             video.name.orEmpty().ifEmpty { openingItem?.name.orEmpty() },
                         ),
@@ -419,8 +437,8 @@ class DetailViewModel : ViewModel() {
                 // 进页面直接放第一集（关掉「自动播放」就只选中这一集、铺封面等用户点）；
                 // 图文详情不自动起播，正文视频由文章页预置首帧
                 if (_state.value.info?.article == null && startEpisode >= 0) {
-                    if (PlaybackPrefs.autoPlay) {
-                        play(startEpisode)
+                    if (requestedAutoplay != null || PlaybackPrefs.autoPlay) {
+                        play(startEpisode, requestedAutoplay ?: true)
                     } else {
                         _state.update { it.copy(episodeIndex = startEpisode) }
                     }
@@ -576,6 +594,11 @@ class DetailViewModel : ViewModel() {
 
     fun selectSource(index: Int) {
         if (index !in _state.value.sources.indices) return
+        if (index == _state.value.sourceIndex) return
+        val previous = _state.value
+        ++playRequestId
+        playJob?.cancel()
+        resolvingTarget = null
         _state.update {
             val selectedEpisode = if (index == it.playingSourceIndex) {
                 it.playingEpisodeIndex
@@ -584,6 +607,7 @@ class DetailViewModel : ViewModel() {
             }
             it.copy(
                 sourceIndex = index,
+                resolving = false,
                 episodeIndex = selectedEpisode.takeIf { episode ->
                     episode >= 0 && episode < it.sources[index].episodes.size
                 } ?: -1,
@@ -596,6 +620,11 @@ class DetailViewModel : ViewModel() {
         loadLinkedDisplayDetail(index)
         // 换线路重新对齐每集元数据（PeekPro 的 key 含线路名）
         ensureEpisodeMeta()
+        // 内置推送的两条线路只是同一地址的播放方式，切换时直接重试当前集。
+        if (previous.info?.sourceKey == "push_fallback" && previous.episodeIndex >= 0 &&
+            (previous.inlinePlay != null || previous.resolving)) {
+            play(previous.episodeIndex, previous.inlinePlay?.autoplay ?: true)
+        }
     }
 
     /** PeekPro displayDetail：vod_play_detail 为每条线路关联另一条详情时，简介区动态切换。 */
@@ -618,7 +647,7 @@ class DetailViewModel : ViewModel() {
         }
         linkedDetailJob?.cancel()
         linkedDetailJob = viewModelScope.launch {
-            val sourceVm = SourceViewModel()
+            val sourceVm = SourceViewModel().apply { setResolvePushDetails(false) }
             val xml = sourceVm.detailResult.request {
                 withContext(Dispatchers.IO) { sourceVm.getDetail(base.sourceKey, linkedId) }
             }
@@ -679,85 +708,125 @@ class DetailViewModel : ViewModel() {
 
 
 
-    /** 解析某一集的播放地址；parse=1 需要网页解析，这里先不接 */
+    /** 解析当前集；推送重定向和网页嗅探都完成后才交给播放器。 */
     fun play(episodeIndex: Int, autoplay: Boolean = true) {
         val current = _state.value
         val sourceInfo = current.info ?: return
         val playSource = current.currentSource ?: return
         val episode = playSource.episodes.getOrNull(episodeIndex) ?: return
-        if (current.resolving) return
+        val target = Triple(sourceInfo.sourceKey, playSource.flag, episode.url)
+        if (current.resolving && resolvingTarget == target) return
 
+        val requestId = ++playRequestId
+        playJob?.cancel()
+        resolvingTarget = target
         _state.update { it.copy(episodeIndex = episodeIndex, resolving = true) }
         saveHistory()
         playJob = viewModelScope.launch {
-            val source = SourceViewModel()
-            val result = source.playResult.request {
-                withContext(Dispatchers.IO) { source.getPlay(sourceInfo.sourceKey, playSource.flag, "", episode.url, "") }
-            }
-            _state.update { it.copy(resolving = false) }
-            if (result == null) {
-                _state.update { it.copy(message = "解析播放地址失败") }
-                return@launch
-            }
-            if (result.optInt("parse", 0) == 1) {
-                _state.update { it.copy(message = "这一集需要网页解析，暂未接入") }
-                return@launch
-            }
-            val rawUrl = result.optString("url", "")
-            if (rawUrl.isEmpty()) {
-                _state.update { it.copy(message = "没有拿到播放地址") }
-                return@launch
-            }
-            // 多画质（PeekPro T4PlayUrlResponse.fromMap / TV 端 publishQuality 同判据）：
-            // url 是 ["画质名","url",...] 成对数组时拆成画质列表，默认播第一个
-            val (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
-            val extra = result.optJSONObject("extra")
-            val responseLrc = result.optString("lrc").ifBlank {
-                result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
-            }
-            // 续播：只有要起的这一集正好是进页面时从 Room 恢复的那一集，才带起播定位，
-            // 用一次即清，手动切集不会带着旧进度（对齐 TV getSavedProgress + playNote）。
-            val resumeAt = if (pendingResumePosition > 0 && pendingResumeEpisode == episodeIndex) {
-                pendingResumePosition
-            } else {
-                0L
-            }
-            if (resumeAt > 0) {
-                pendingResumePosition = 0L
-                pendingResumeEpisode = -1
-            }
-            _state.update {
-                it.copy(
-                    qualities = qualities,
-                    qualityIndex = 0,
-                    playingSourceIndex = current.sourceIndex,
-                    playingEpisodeIndex = episodeIndex,
-                    episodeIndex = episodeIndex,
-                    inlinePlay = PlayRequest(
-                        title = "${sourceInfo.name} · ${episode.name}",
-                        url = playUrl,
-                        headers = parseHeaders(result),
-                        // PeekPro T4PlayUrlResponse：弹幕优先顶层 danmaku，其次 extra.danmaku
-                        danmaku = result.optString("danmaku").ifBlank {
-                            result.optJSONObject("extra")?.optString("danmaku").orEmpty()
-                        },
-                        subtitle = subtitleUrl(result),
-                        poster = result.optString("pic").ifBlank {
-                            result.optString("cover").ifBlank { extra?.optString("pic").orEmpty() }
-                        },
-                        lrc = responseLrc,
-                        singer = result.optString("singer").ifBlank {
-                            extra?.optString("singer").orEmpty()
-                        },
-                        audioOnly = isAudioPlayback(result, playUrl) || responseLrc.isNotBlank(),
-                        autoplay = autoplay,
-                        startPositionMs = resumeAt,
-                    ),
-                )
+            try {
+                val source = SourceViewModel().apply { setResolvePushDetails(false) }
+                val result = source.playResult.request {
+                    withContext(Dispatchers.IO) { source.getPlay(sourceInfo.sourceKey, playSource.flag, "", episode.url, "") }
+                }
+                if (requestId != playRequestId) return@launch
+                if (result == null) {
+                    _state.update { it.copy(message = "解析播放地址失败") }
+                    return@launch
+                }
+
+                val rawUrl = result.optString("url", "")
+                if (rawUrl.isEmpty()) {
+                    _state.update { it.copy(message = "没有拿到播放地址") }
+                    return@launch
+                }
+                // 多画质（PeekPro T4PlayUrlResponse.fromMap / TV 端 publishQuality 同判据）：
+                // url 是 ["画质名","url",...] 成对数组时拆成画质列表，默认播第一个
+                var (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
+                if (playUrl.startsWith("push://")) {
+                    val target = playUrl.removePrefix("push://").trim()
+                    if (target.isEmpty() || target == sourceInfo.id || pushRedirects.size >= 8 || !pushRedirects.add(playUrl)) {
+                        _state.update { it.copy(message = "推送地址为空或出现循环跳转") }
+                        return@launch
+                    }
+                    val pushSource = ApiConfig.get().getSource(sourceInfo.sourceKey)?.takeIf { it.isPush }
+                        ?: ApiConfig.get().pushSourceBean
+                    pendingTmdbMeta = null
+                    _state.value = DetailUiState(phase = LoadPhase.Loading, episodeGrid = episodeGridPref)
+                    fetch(pushSource.key, playUrl, pushSource.name, openingItem = VodItem(
+                        id = playUrl, name = sourceInfo.name, pic = sourceInfo.pic, note = "",
+                        year = 0, type = "推送", area = "", sourceKey = pushSource.key, tag = "",
+                    ), requestedAutoplay = autoplay)
+                    return@launch
+                }
+                var headers = parseHeaders(result)
+                if (result.optInt("parse", 0) == 1) {
+                    val sniffed = com.github.tvbox.osc.mobile.data.push.MobileWebSniffer.resolve(
+                        result.optString("playUrl") + playUrl, headers,
+                    )
+                    if (requestId != playRequestId) return@launch
+                    playUrl = sniffed.url
+                    headers = sniffed.headers
+                    qualities = emptyList()
+                }
+                val extra = result.optJSONObject("extra")
+                val responseLrc = result.optString("lrc").ifBlank {
+                    result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
+                }
+                // 续播：只有要起的这一集正好是进页面时从 Room 恢复的那一集，才带起播定位，
+                // 用一次即清，手动切集不会带着旧进度（对齐 TV getSavedProgress + playNote）。
+                val resumeAt = if (pendingResumePosition > 0 && pendingResumeEpisode == episodeIndex) {
+                    pendingResumePosition
+                } else {
+                    0L
+                }
+                if (resumeAt > 0) {
+                    pendingResumePosition = 0L
+                    pendingResumeEpisode = -1
+                }
+                _state.update {
+                    it.copy(
+                        qualities = qualities,
+                        qualityIndex = 0,
+                        playingSourceIndex = current.sourceIndex,
+                        playingEpisodeIndex = episodeIndex,
+                        episodeIndex = episodeIndex,
+                        inlinePlay = PlayRequest(
+                            title = "${sourceInfo.name} · ${episode.name}",
+                            url = playUrl,
+                            headers = headers,
+                            // PeekPro T4PlayUrlResponse：弹幕优先顶层 danmaku，其次 extra.danmaku
+                            danmaku = result.optString("danmaku").ifBlank {
+                                result.optJSONObject("extra")?.optString("danmaku").orEmpty()
+                            },
+                            subtitle = subtitleUrl(result),
+                            poster = result.optString("pic").ifBlank {
+                                result.optString("cover").ifBlank { extra?.optString("pic").orEmpty() }
+                            },
+                            lrc = responseLrc,
+                            singer = result.optString("singer").ifBlank {
+                                extra?.optString("singer").orEmpty()
+                            },
+                            audioOnly = isAudioPlayback(result, playUrl) || responseLrc.isNotBlank(),
+                            autoplay = autoplay,
+                            startPositionMs = resumeAt,
+                            requestId = requestId,
+                        ),
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (requestId == playRequestId) _state.update {
+                    it.copy(message = error.message?.takeIf(String::isNotBlank) ?: "解析播放地址失败")
+                }
+            } finally {
+                if (requestId == playRequestId) {
+                    resolvingTarget = null
+                    _state.update { it.copy(resolving = false) }
+                }
             }
         }
     }
-
     /**
      * 切画质：PeekPro switchQuality 同款——不重新请求 spider，直接换当前集的
      * 播放地址重新起播（TV 端 selectQuality 同款），换线路/换集时列表会重置
@@ -826,8 +895,8 @@ class DetailViewModel : ViewModel() {
     )
 
     /** PeekPro vodFlags/vod_flags：每条线路的 episodes 保留源自带的副标题和分级图片。 */
-    private fun parseEpisodeVisualMetadata(raw: String): List<List<EpisodeVisualMeta>> {
-        if (raw.isBlank()) return emptyList()
+    private fun parseEpisodeVisualMetadata(raw: String?): List<List<EpisodeVisualMeta>> {
+        if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             val root = if (raw.trimStart().startsWith("[")) JSONArray(raw) else JSONObject(raw)
             val sources = when (root) {

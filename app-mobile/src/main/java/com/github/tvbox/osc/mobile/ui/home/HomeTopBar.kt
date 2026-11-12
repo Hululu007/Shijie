@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SendToMobile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,7 +45,7 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 /** 顶栏高度，不含状态栏 */
 val TopBarHeight = 56.dp
 
-/** 顶栏：接口入口 + 站源名 + 搜索/历史/收藏，对应 mode_shell_pro 的 AppBar actions */
+/** 顶栏：接口入口 + 站源名 + 推送/搜索/历史/收藏。 */
 @Composable
 fun HomeTopBar(
     sourceName: String,
@@ -53,6 +54,7 @@ fun HomeTopBar(
     onLogoLongClick: () -> Unit,
     onTitleClick: () -> Unit,
     onSearch: () -> Unit,
+    onPush: () -> Unit,
     onHistory: () -> Unit = {},
     onFavorite: () -> Unit = {},
 ) {
@@ -126,7 +128,15 @@ fun HomeTopBar(
                 modifier = Modifier.basicMarquee(velocity = 30.dp),
             )
         }
-        // PeekPro AppBar actions：搜索 / 历史 / 收藏（IconButton 样式）
+        Icon(
+            Icons.Rounded.SendToMobile,
+            contentDescription = "推送",
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(24.dp)
+                .clickable(onClick = onPush),
+        )
+        Spacer(Modifier.width(16.dp))
         Icon(
             Icons.Rounded.Search,
             contentDescription = "搜索",
