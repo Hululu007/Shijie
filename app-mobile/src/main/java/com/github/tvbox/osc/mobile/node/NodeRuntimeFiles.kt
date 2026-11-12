@@ -13,7 +13,8 @@ import okhttp3.Request
 
 /**
  * 每个 node 接口的运行目录：index.js / index.config.js / server_config.json / 运行时脚本。
- * 对齐 PeekPro：每个接口独立缓存时长，默认每次启动校验 MD5；有效期内直接复用。
+ * 每个接口独立缓存时长，默认每次启动校验 MD5；
+ * 有效期内直接复用。
  */
 object NodeRuntimeFiles {
     private const val TAG = "NodeRuntimeFiles"

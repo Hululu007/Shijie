@@ -92,7 +92,7 @@ fun FilterBar(
                 val canExpand = group.options.size > EXPAND_OPTION_THRESHOLD
                 val rowState = rememberLazyListState()
                 val selectedValue = selected[group.key].orEmpty()
-                // 面板选完/点 chip 后把选中项滚到行中央（PeekPro 同款）
+                // 面板选完/点 chip 后把选中项滚到行中央
                 var rowInit by remember { mutableStateOf(true) }
                 LaunchedEffect(selectedValue, group.options.size) {
                     val index = group.options.indexOfFirst { it.value == selectedValue }

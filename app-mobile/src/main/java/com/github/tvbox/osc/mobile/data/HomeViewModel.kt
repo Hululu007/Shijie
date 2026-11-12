@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-/** 首页数据，交互对齐 PeekPro mode_shell_pro 的首页逻辑 */
+/** 首页数据与交互状态 */
 class HomeViewModel : ViewModel() {
 
     private var source = SourceViewModel()
@@ -42,7 +42,7 @@ class HomeViewModel : ViewModel() {
     /** 推送仅等接口/爬虫初始化，不必等首页分类和推荐接口返回。 */
     val configurationReady: StateFlow<Boolean> = _configurationReady.asStateFlow()
 
-    /** spider 扩展动作的提示，对应 TV 端 actionResult 里的 msg，界面负责 Toast 后清掉 */
+    /** spider 扩展动作 actionResult 的 msg 提示，界面负责 Toast 后清掉 */
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
@@ -118,7 +118,7 @@ class HomeViewModel : ViewModel() {
     /** 选中分类，筛选项归零后重拉第一页；重复点当前分类等于刷新 */
     fun selectCategory(typeId: String) {
         val selected = sortDataList.firstOrNull { it.id == typeId }
-        // PeekPro routes URL type_name values before changing category state.
+        // Route URL type_name values before changing category state.
         if (selected?.name?.startsWith("http") == true) {
             com.github.tvbox.osc.mobile.node.NodeUiEvents.emitWebview(selected.name)
             return
@@ -704,13 +704,13 @@ class HomeViewModel : ViewModel() {
         )
     }
 
-    /** PeekPro 按当前分类读取 class.style；条目 style 只作为该分类的兜底。 */
+    /** 按当前分类读取 class.style；条目 style 只作为该分类的兜底。 */
     private fun categoryStyle(typeId: String, items: List<VodItem> = emptyList()): VodStyle? {
         val raw = sortDataList.firstOrNull { it.id == typeId }?.style
         return parseSourceStyle(raw) ?: items.firstOrNull { it.style != null }?.style
     }
 
-    /** 当前层的样式按 PeekPro 三级取：首条目 style → 站源 style → 分类 style；不吃上一层文件夹的样式 */
+    /** 当前层的样式按三级取：首条目 style → 站源 style → 分类 style；不吃上一层文件夹的样式 */
     private fun listStyle(items: List<VodItem>): VodStyle? =
         items.firstOrNull()?.style
             ?: declaredStyle
@@ -754,7 +754,7 @@ class HomeViewModel : ViewModel() {
     private fun showFiltersOf(sourceKey: String): Boolean =
         Hawk.get<Boolean>(showFiltersKey(sourceKey), true) ?: true
 
-    /** 对应 TV 端 initData：先 loadConfig，再 loadJar，都完成才能拉首页 */
+    /** 先 loadConfig，再 loadJar，都完成才能拉首页 */
     private suspend fun initConfig(activity: Activity, useCache: Boolean): Boolean {
         // NodeJS 接口（index.js.md5）：站点由 node 服务 /config 提供，不走 TVBox 配置解析
         val apiUrl = Hawk.get(HawkConfig.API_URL, "")
@@ -808,7 +808,7 @@ class HomeViewModel : ViewModel() {
             }, activity)
         }
 
-    /** jar 加载失败也继续，与 TV 端一致 */
+    /** jar 加载失败也继续 */
     private suspend fun loadJar(useCache: Boolean, spider: String): Boolean =
         suspendCancellableCoroutine { cont ->
             ApiConfig.get().loadJar(useCache, spider, object : ApiConfig.LoadConfigCallback {

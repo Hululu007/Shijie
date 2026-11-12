@@ -6,9 +6,10 @@ import com.google.gson.JsonParser
 import java.io.File
 
 /**
- * 配置中心存档。源侧自己把设置写进接口目录（wexfnwconfig.json / default.db.json），
- * 另存文件快照，仅在文件缺失时恢复；queryProfile 与 Peek 一样返回空对象，
- * 不用旧 profile 覆盖接口自己保存的数据库。手动清空当前接口缓存时一并删除快照。
+ * 配置中心存档。
+ * 源侧自己把设置写进接口目录（wexfnwconfig.json / default.db.json），另存文件快照，仅在文件缺失时恢复；
+ * queryProfile 返回空对象，不用旧 profile 覆盖接口自己保存的数据库。
+ * 手动清空当前接口缓存时一并删除快照。
  */
 object NodeProfileStore {
     private const val PROFILE_FILE = "profile.json"

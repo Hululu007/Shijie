@@ -57,8 +57,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 private data class SourceRow(val key: String, val name: String)
 
 /**
- * 站源 TMDB 匹配管理，一比一复刻 PeekPro TmdbSourceMatchSettingsView：
- * 搜索 + 统计 + 站源卡片（主开关 + 匹配失败提示子项）+ 批量菜单。
+ * 站源 TMDB 匹配管理：搜索 + 统计 + 站源卡片（主开关 + 匹配失败提示子项）+ 批量菜单。
  */
 @Composable
 fun TmdbSourceMatchScreen(onBack: () -> Unit) {

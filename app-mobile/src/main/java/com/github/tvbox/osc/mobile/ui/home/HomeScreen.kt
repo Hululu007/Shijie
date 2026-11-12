@@ -73,7 +73,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 /** 列表滚到离底还有这么多项时开始加载下一页 */
 private const val LOAD_MORE_AHEAD = 1
 
-/** 内容区左右边距，与参考实现的 _kProContentHorizontalPadding 一致 */
+/** 内容区左右边距 */
 private val ContentPadding = 16.dp
 
 /** 网格/列表底部的留白，避开底部导航 */
@@ -206,7 +206,7 @@ fun HomeScreen(
                 onFolderBack = onFolderBack,
                 onOpenDetail = onOpenDetail,
                 onItemLongPress = { item ->
-                    // PeekPro 长按卡片：震动 + 带片名跳搜索
+                    // 长按卡片：震动 + 带片名跳搜索
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onItemLongPress(item)
                 },
@@ -469,7 +469,7 @@ private fun PosterGrid(
                 (item.style == null && oval)
             PosterCard(
                 item,
-                // PeekPro 的 oval holder 始终按 1:1 裁切，不能沿用海报比例导致椭圆。
+                // oval holder 始终按 1:1 裁切，不能沿用海报比例导致椭圆。
                 ratio = if (itemOval) 1f else item.style?.ratio?.takeIf { it > 0f } ?: ratio,
                 oval = itemOval,
                 onClick = { onItemTap(item) },

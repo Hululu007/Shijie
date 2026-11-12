@@ -30,12 +30,10 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
 /**
- * 壁纸背景容器（一比一移植 PeekPro WallpaperBackground Widget）：
- * 未启用 → 普通主题底色；启用且有效 → 壁纸层(不透明度/模糊) + 深色遮罩 + 内容层，
- * 内容层的 MaterialTheme 覆写为壁纸配色（文字/图标深浅随 textMode 切换，
- * 卡片容器透明 + 描边走 outlineVariant），对应 PeekPro getWallpaperTextColor 系列取色。
- *
- * [hazeState] 传入时壁纸层注册为 Haze 源，玻璃组件的磨砂能取到壁纸。
+ * 壁纸背景容器：未启用时使用普通主题底色；
+ * 启用且有效时叠加壁纸层（不透明度/模糊）、深色遮罩和内容层。
+ * 内容层的 MaterialTheme 覆写为壁纸配色：文字/图标深浅随 textMode 切换，卡片容器透明，描边使用 outlineVariant。
+ * [hazeState] 传入时壁纸层注册为 Haze 源，使玻璃组件能采样壁纸。
  */
 @Composable
 fun WallpaperBackground(
@@ -51,11 +49,11 @@ fun WallpaperBackground(
         return
     }
 
-    // 有壁纸时状态栏/导航栏图标深浅随文字模式（PeekPro AnnotatedRegion overlayStyle）
+    // 有壁纸时状态栏/导航栏图标深浅随文字模式
     SystemBarIconClaim(lightIcons = state.useLightText)
 
     Box(modifier) {
-        // 加载中/图片缺失时的底色兜底（PeekPro frameBuilder 占位）
+        // 加载中/图片缺失时的底色兜底
         Box(Modifier.matchParentSize().background(scheme.background))
         Box(
             Modifier
@@ -145,10 +143,8 @@ private fun NetworkWallpaperImage(url: String, blur: Float, fit: ContentScale = 
 }
 
 /**
- * 壁纸主题覆写（PeekPro getSurfaceColor/getCardColor/getTextColor 的 Compose 等价物）：
- * 内容区 surface 全系透明（卡片浮在壁纸上，靠 outlineVariant 细描边分层，PeekPro
- * getCardDecoration 同款），文字/图标随深浅切换。弹窗/输入框等需要实底的组件用
- * [BaseThemeOverlay] 恢复原主题——PeekPro 的 Dialog 本就不吃壁纸配色。
+ * 壁纸主题覆写：内容区 surface 全系透明，卡片浮在壁纸上，靠 outlineVariant 细描边分层，文字/图标随深浅切换。
+ * 弹窗/输入框等需要实底的组件用 [BaseThemeOverlay] 恢复原主题。
  */
 private fun wallpaperScheme(
     base: ColorScheme,
@@ -158,7 +154,7 @@ private fun wallpaperScheme(
 ): ColorScheme {
     // 关键：用 base 色 copy(alpha=0) 而不是 Color.Transparent——Transparent 的 RGB 是纯黑，
     // 业务代码里大量 surface.copy(alpha=0.9f) 会泄出半透明黑块；保留原 RGB 则浅色主题
-    // 下自动呈白玻璃、深色主题黑玻璃（PeekPro 参考图的白玻璃信息卡同款观感）。
+    // 下自动呈白玻璃，深色主题呈黑玻璃。
     return base.copy(
         background = base.background.copy(alpha = 0f),
         onBackground = text,
@@ -180,8 +176,8 @@ private fun wallpaperScheme(
 val LocalWallpaperBaseScheme = androidx.compose.runtime.staticCompositionLocalOf<ColorScheme?> { null }
 
 /**
- * 恢复壁纸外的原主题：弹窗/输入框等需要实底可读的组件包这层（PeekPro 的 Dialog
- * 用 GetX 主题渲染、不吃壁纸配色，这是它的 Compose 等价物）。无壁纸时原样透传。
+ * 恢复壁纸外的原主题：弹窗/输入框等需要实底可读的组件包这层；
+ * 无壁纸时原样透传。
  */
 @Composable
 fun BaseThemeOverlay(content: @Composable () -> Unit) {
@@ -200,14 +196,14 @@ fun BaseThemeOverlay(content: @Composable () -> Unit) {
 
 // ──────── 取色辅助（供显式打补丁的组件使用） ────────
 
-/** 页面级底色：有壁纸时透明（PeekPro scaffold backgroundColor: hasWallpaper ? transparent : null） */
+/** 页面级底色：有壁纸时透明 */
 @Composable
 fun wallpaperSurface(fallback: Color): Color {
     val state by WallpaperStore.state.collectAsStateWithLifecycle()
     return if (state.isActive) Color.Transparent else fallback
 }
 
-/** 卡片描边：有壁纸时按深浅切白/黑细边（PeekPro getCardDecoration），无壁纸时无边 */
+/** 卡片描边：有壁纸时按深浅切白/黑细边，无壁纸时无边 */
 @Composable
 fun wallpaperCardBorder(): Color {
     val state by WallpaperStore.state.collectAsStateWithLifecycle()

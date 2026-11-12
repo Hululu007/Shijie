@@ -37,6 +37,7 @@ import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.Proxy;
 import com.github.tvbox.osc.util.VideoParseRuler;
+import com.github.tvbox.osc.util.WebSniffRules;
 import com.github.tvbox.osc.util.live.TxtSubscribe;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -759,6 +760,9 @@ public class ApiConfig {
     private void parseJson(String apiUrl, String jsonStr) {
         resetConfigData();
         JsonObject infoJson = gson.fromJson(jsonStr, JsonObject.class);
+        WebSniffRules.load(infoJson.has("rules") && infoJson.get("rules").isJsonArray()
+                ? infoJson.getAsJsonArray("rules") : null,
+                infoJson.has("ads") && infoJson.get("ads").isJsonArray() ? infoJson.getAsJsonArray("ads") : null);
         // spider
         spider = DefaultConfig.safeJsonString(infoJson, "spider", "");
         jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true");
@@ -829,6 +833,7 @@ public class ApiConfig {
                 ParseBean pb = new ParseBean();
                 pb.setName(obj.get("name").getAsString().trim());
                 pb.setUrl(obj.get("url").getAsString().trim());
+                pb.setClick(DefaultConfig.safeJsonString(obj, "click", ""));
                 String ext = obj.has("ext") ? obj.get("ext").getAsJsonObject().toString() : "";
                 pb.setExt(ext);
                 pb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
@@ -897,15 +902,19 @@ public class ApiConfig {
         //video parse rule for host
         if (infoJson.has("rules")) {
             VideoParseRuler.clearRule();
+        }
+        if (infoJson.has("rules") && infoJson.get("rules").isJsonArray()) {
             for(JsonElement oneHostRule : infoJson.getAsJsonArray("rules")) {
+                if (!oneHostRule.isJsonObject()) continue;
                 JsonObject obj = (JsonObject) oneHostRule;
                 //嗅探过滤规则
-                if (obj.has("host")) {
+                if (obj.has("host") && obj.get("host").isJsonPrimitive()) {
                     String host = obj.get("host").getAsString();
-                    if (obj.has("rule")) {
+                    if (obj.has("rule") && obj.get("rule").isJsonArray()) {
                         JsonArray ruleJsonArr = obj.getAsJsonArray("rule");
                         ArrayList<String> rule = new ArrayList<>();
                         for (JsonElement one : ruleJsonArr) {
+                            if (!one.isJsonPrimitive()) continue;
                             String oneRule = one.getAsString();
                             rule.add(oneRule);
                         }
@@ -913,10 +922,11 @@ public class ApiConfig {
                             VideoParseRuler.addHostRule(host, rule);
                         }
                     }
-                    if (obj.has("filter")) {
+                    if (obj.has("filter") && obj.get("filter").isJsonArray()) {
                         JsonArray filterJsonArr = obj.getAsJsonArray("filter");
                         ArrayList<String> filter = new ArrayList<>();
                         for (JsonElement one : filterJsonArr) {
+                            if (!one.isJsonPrimitive()) continue;
                             String oneFilter = one.getAsString();
                             filter.add(oneFilter);
                         }
@@ -926,32 +936,38 @@ public class ApiConfig {
                     }
                 }
                 //广告过滤规则
-                if (obj.has("hosts") && obj.has("regex")) {
+                if (obj.has("hosts") && obj.get("hosts").isJsonArray()
+                        && obj.has("regex") && obj.get("regex").isJsonArray()) {
                     ArrayList<String> rule = new ArrayList<>();
                     ArrayList<String> ads = new ArrayList<>();
                     JsonArray regexArray = obj.getAsJsonArray("regex");
                     for (JsonElement one : regexArray) {
+                        if (!one.isJsonPrimitive()) continue;
                         String regex = one.getAsString();
                         if (M3u8.isAd(regex)) ads.add(regex);
                         else rule.add(regex);
                     }
                     JsonArray array = obj.getAsJsonArray("hosts");
                     for (JsonElement one : array) {
+                        if (!one.isJsonPrimitive()) continue;
                         String host = one.getAsString();
                         VideoParseRuler.addHostRule(host, rule);
                         VideoParseRuler.addHostRegex(host, ads);
                     }
                 }
                 //嗅探脚本规则 如 click
-                if (obj.has("hosts") && obj.has("script")) {
+                if (obj.has("hosts") && obj.get("hosts").isJsonArray()
+                        && obj.has("script") && obj.get("script").isJsonArray()) {
                     ArrayList<String> scripts = new ArrayList<>();
                     JsonArray scriptArray = obj.getAsJsonArray("script");
                     for (JsonElement one : scriptArray) {
+                        if (!one.isJsonPrimitive()) continue;
                         String script = one.getAsString();
                         scripts.add(script);
                     }
                     JsonArray array = obj.getAsJsonArray("hosts");
                     for (JsonElement one : array) {
+                        if (!one.isJsonPrimitive()) continue;
                         String host = one.getAsString();
                         VideoParseRuler.addHostScript(host, scripts);
                     }
@@ -971,8 +987,9 @@ public class ApiConfig {
         OkGoHelper.setDnsList();
         LOG.i("echo-api-config-----------load");
         //追加的广告拦截
-        if(infoJson.has("ads")){
+        if(infoJson.has("ads") && infoJson.get("ads").isJsonArray()){
             for (JsonElement host : infoJson.getAsJsonArray("ads")) {
+                if (!host.isJsonPrimitive()) continue;
                 if(!AdBlocker.hasHost(host.getAsString())){
                     AdBlocker.addAdHost(host.getAsString());
                 }
@@ -1589,7 +1606,7 @@ public class ApiConfig {
         }
         JsonObject normalized = new JsonObject();
         normalized.add("sites", sites);
-        for (String key : new String[]{"parses", "flags", "logo", "spider", "wallpaper", "danmaku"}) {
+        for (String key : new String[]{"parses", "flags", "logo", "spider", "wallpaper", "danmaku", "rules", "ads"}) {
             if (root.has(key)) {
                 normalized.add(key, root.get(key));
             }
@@ -1599,7 +1616,7 @@ public class ApiConfig {
             String selected = Hawk.get(HawkConfig.HOME_API, "");
             resetConfigData();
             parseJson("node://local", normalized.toString());
-            // Peek matches saved keys with or without the nodejs_ prefix.
+            // Match saved keys with or without the nodejs_ prefix.
             String selectedKey = selected.startsWith("nodejs_") ? selected.substring(7) : selected;
             for (SourceBean source : sourceBeanList.values()) {
                 String key = source.getKey();

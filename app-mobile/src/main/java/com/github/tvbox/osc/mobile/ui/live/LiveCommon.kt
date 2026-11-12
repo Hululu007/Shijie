@@ -40,10 +40,10 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 
-/** 直播强调红（PeekPro _StatusPill accent #EE3552） */
+/** 直播强调红 #EE3552 */
 val LiveRed = Color(0xFFEE3552)
 
-/** 全屏暗色面板配色（PeekPro _PlayerLeftControlPanel 主题） */
+/** 全屏暗色面板配色 */
 object LiveDark {
     val Panel = Color(0xF00D131A)
     val Surface = Color(0xFF10161D)
@@ -57,7 +57,7 @@ object LiveDark {
 }
 
 /**
- * 台标：宽 = 高 × [widthFactor]，白底/黑底可切换（PeekPro T4IptvChannelLogo）。
+ * 台标：宽 = 高 × [widthFactor]，白底/黑底可切换。
  * 没有台标或加载失败时显示频道名首字。
  */
 @Composable

@@ -39,7 +39,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 
 /**
- * node 接口运行时（对齐 PeekPro NodeJsSpiderService）：
+ * node 接口运行时：
  * 1. 按 URL 准备 index.js（有缓存先启动，md5 只做限时检查）
  * 2. 复用常驻 libnode + service_manager，仅端口冲突时回收旧 Worker 并重试
  * 3. Worker 主动上报端口，/config 即就绪信号
@@ -69,7 +69,7 @@ object NodeJsSpiderEngine : NodePlugin {
 
     private fun localSpiderDispatcher(): Dispatcher = Dispatcher().apply {
         // OkHttp defaults to five requests per host. All Node calls target
-        // 127.0.0.1, so the default silently serialized Peek-style fan-out.
+        // 127.0.0.1, so the default silently serialized concurrent source requests.
         maxRequests = 64
         maxRequestsPerHost = 32
     }
@@ -870,7 +870,7 @@ object NodeJsSpiderEngine : NodePlugin {
                 if (url.isNotEmpty()) handleDanmuPush(url)
                 ok()
             }
-            // Match PeekPro: the source's on-disk database is authoritative.
+            // The source's on-disk database is authoritative.
             // Replaying an older shell snapshot can overwrite a newer local save.
             "queryProfile" -> JsonObject()
             "saveProfile" -> {

@@ -87,7 +87,7 @@ android {
     }
 
     // 原生库打进入包时压缩：libnode.so 90MB 不压缩就是 90MB 下载量
-    // 移动端不走 P2P/迅雷点播（TV 端专用），剔除对应 so 省体积
+    // 移动端不使用 P2P/迅雷点播，剔除对应 so 减小体积
     packaging {
         jniLibs {
             useLegacyPackaging true

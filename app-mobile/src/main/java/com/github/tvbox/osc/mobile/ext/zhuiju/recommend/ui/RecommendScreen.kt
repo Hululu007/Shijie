@@ -78,7 +78,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 追剧推荐页（PeekPro RecommendCalendarPage 一比一移植）：
+ * 追剧推荐页：
  * 沉浸式背景 + 豆瓣热播轮播（16:9 + TMDB 字标 + 8s 轮换）+ 七个热播分区（两行网格 + 查看更多）。
  * 简约风格不铺沉浸背景、跟随主题底色。
  */
@@ -94,7 +94,7 @@ fun RecommendScreen(
     val textColor = if (simple && !isDark) Color(0xDD000000) else Color.White
     val subTextColor = if (simple && !isDark) Color(0xFF616161) else Color.White.copy(alpha = 0.7f)
 
-    // 数据放 ViewModel：切 Tab / 进详情回来不重新加载（PeekPro KeepAlive 等价）
+    // 数据放 ViewModel：切 Tab / 进详情回来不重新加载
     val vm: RecommendViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val bannerItems = vm.bannerItems
     val bannerLoading = vm.bannerLoading
@@ -120,7 +120,7 @@ fun RecommendScreen(
         return
     }
 
-    // 系统栏图标跟随背景（PeekPro recommend_calendar：沉浸=浅色，简约竖屏=主题基调）
+    // 系统栏图标跟随背景：沉浸=浅色，简约竖屏=主题基调
     SystemBarIconClaim(lightIcons = if (simple) isDark else true)
 
     Box(
@@ -128,7 +128,7 @@ fun RecommendScreen(
             .fillMaxSize()
             .background(if (simple) scheme.background else Color.Black),
     ) {
-        // 沉浸式背景：当前轮播 backdrop 双层模糊（PeekPro ImmersiveBackground）
+        // 沉浸式背景：当前轮播 backdrop 双层模糊
         if (!simple && bannerItems.isNotEmpty()) {
             RecommendAmbientBackground(items = bannerItems, currentIndex = bannerIndex)
         }
@@ -259,7 +259,7 @@ private fun HeroBanner(
     onPrev: () -> Unit,
     onTap: (RecommendItem) -> Unit,
 ) {
-    // 8s 自动轮换（PeekPro _bannerTimer 8s）：切页由 VM 读最新 index，无闭包捕获问题
+    // 8s 自动轮换：切页由 VM 读最新 index，无闭包捕获问题
     LaunchedEffect(items.size) {
         while (items.size > 1) {
             delay(8000)
@@ -397,7 +397,7 @@ private fun HotErrorHint(message: String) {
     }
 }
 
-/** 分区头：竖条 + 标题 + 副标题 + 更多 chip（PeekPro HotSectionHeader） */
+/** 分区头：竖条 + 标题 + 副标题 + 更多 chip */
 @Composable
 private fun HotSectionHeader(
     title: String,
@@ -451,7 +451,7 @@ private fun HotSectionHeader(
     }
 }
 
-/** 评分标签：磨砂深色底 + 金色星（PeekPro HotRatingBadge） */
+/** 评分标签：磨砂深色底 + 金色星 */
 @Composable
 private fun HotRatingBadge(rating: Double, large: Boolean = false) {
     Row(
@@ -506,7 +506,7 @@ private fun parseCardSubtitle(subtitle: String?): CardSubtitleParts {
     )
 }
 
-/** 分区卡片：16:9 横图 + 角标 + 标题 + 信息 + 标签（PeekPro HotItemCard） */
+/** 分区卡片：16:9 横图 + 角标 + 标题 + 信息 + 标签 */
 @Composable
 private fun HotItemCard(
     item: RecommendItem,
@@ -651,7 +651,7 @@ private fun HotPosterCard(
     }
 }
 
-/** 分区内容：窄屏两列，最多六个，其余进「查看更多」（PeekPro HotSectionGrid） */
+/** 分区内容：窄屏两列，最多六个，其余进「查看更多」 */
 @Composable
 private fun HotSectionGrid(
     items: List<RecommendItem>,
@@ -713,7 +713,7 @@ private fun SectionSkeletonCard(width: androidx.compose.ui.unit.Dp) {
     }
 }
 
-/** 分区「查看更多」整页：竖屏三列竖版海报卡，滚动到底自动加载（PeekPro HotSectionPage） */
+/** 分区「查看更多」整页：竖屏三列竖版海报卡，滚动到底自动加载 */
 @Composable
 private fun HotSectionPageScreen(
     section: DoubanHotSectionDef,

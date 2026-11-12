@@ -47,7 +47,7 @@ object LocalConfig {
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
 
-    /** 绝对路径 → TV 端同款 clan://localhost/xxx；不在外部存储下返回 null */
+    /** 绝对路径 → clan://localhost/xxx；不在外部存储下返回 null */
     fun toApi(file: File): String? {
         val root = storageRoot.absolutePath.trimEnd('/')
         val path = file.absolutePath

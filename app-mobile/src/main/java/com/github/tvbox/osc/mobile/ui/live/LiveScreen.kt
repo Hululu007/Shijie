@@ -115,7 +115,7 @@ import kotlinx.coroutines.delay
 
 private enum class LiveSheet { None, Lines, Configs, Settings }
 
-/** 频道 Tab：竖屏播放器 + 正在播卡片 + 频道/节目单；点全屏横屏铺满（PeekPro T4IptvHomeView） */
+/** 频道 Tab：竖屏播放器 + 正在播卡片 + 频道/节目单；点全屏横屏铺满 */
 @Composable
 fun LiveScreen(
     onFullscreenChanged: (Boolean) -> Unit = {},

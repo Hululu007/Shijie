@@ -33,11 +33,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * TMDB 骨架屏光泽块，一比一移植 PeekPro TmdbShimmer：
- * 1.6s 线性循环，高光带 0.6 宽从左扫到右，斜角 (-1,-0.35)->(1,0.35)。
- * 注意 PeekPro 的 begin/end 是 Alignment（按盒子比例），Compose 的
- * Brush.linearGradient start/end 是像素坐标——必须在 drawBehind 里按
- * 实际尺寸换算，写死 Offset 会让渐变轴只有 1px、高光带不可见。
+ * TMDB 骨架屏光泽块：1.6s 线性循环，高光带 0.6 宽从左扫到右，斜角 (-1,-0.35)->(1,0.35)。
+ * 渐变端点按盒子比例定义，Compose 的 Brush.linearGradient start/end 使用像素坐标，必须在 drawBehind 里按实际尺寸换算；
+ * 写死 Offset 会让渐变轴只有 1px、高光带不可见。
  */
 @Composable
 fun TmdbShimmer(
@@ -90,7 +88,7 @@ fun TmdbShimmer(
     )
 }
 
-/** 宽度按比例的行骨架（FractionallySizedBox + centerLeft 等效），PeekPro _line 本身是光泽块 */
+/** 宽度按比例、靠左居中的行骨架，使用光泽块 */
 @Composable
 private fun ShimmerLine(factor: Float, height: Dp, radius: Dp = 6.dp) {
     Box(Modifier.fillMaxWidth()) {
@@ -131,7 +129,7 @@ private fun SectionTitleSkeleton() {
     Spacer(Modifier.height(12.dp))
 }
 
-/** 横滑区骨架：演员/剧照/推荐三段（PeekPro _buildSections） */
+/** 横滑区骨架：演员/剧照/推荐三段 */
 @Composable
 private fun SectionsSkeleton() {
     Column {
@@ -212,8 +210,8 @@ private fun TopBarSkeleton() {
 }
 
 /**
- * TMDB 详情页骨架。手机端两个变体（样式一/样式二），
- * 结构按 PeekPro TmdbDetailSkeleton.variantFor(width<=900)。
+ * TMDB 详情页骨架。
+ * 手机端两个变体（样式一/样式二），宽度阈值为 900。
  */
 @Composable
 fun TmdbDetailSkeleton(
@@ -228,7 +226,7 @@ fun TmdbDetailSkeleton(
             else minOf(maxOf(screenHeight * 0.72f, screenWidth * 1.5f), screenHeight * 0.88f)
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(heroHeight)) {
-                    // 主视觉位：整块扫光占位（PeekPro _heroBlock：base 5% / highlight 13%）
+                    // 主视觉位：整块扫光占位（base 5% / highlight 13%）
                     TmdbShimmer(
                         radius = 0.dp,
                         baseColor = Color.White.copy(alpha = 0.05f),

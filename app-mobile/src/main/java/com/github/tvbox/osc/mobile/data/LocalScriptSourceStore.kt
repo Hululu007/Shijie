@@ -14,7 +14,7 @@ import com.orhanobut.hawk.Hawk
 import java.io.File
 import java.security.MessageDigest
 
-/** PeekPro 自定义站源的本地脚本聚合存储。 */
+/** 自定义站源的本地脚本聚合存储。 */
 object LocalScriptSourceStore {
     private const val STORAGE_KEY = "koreplay_local_script_sources"
     private const val DIRECTORY = "Koreplay/peekpro_sources"

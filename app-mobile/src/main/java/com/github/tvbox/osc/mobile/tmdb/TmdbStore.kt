@@ -6,7 +6,6 @@ import com.orhanobut.hawk.Hawk
 
 /**
  * TMDB 本地存储：配置项 + 匹配记录 + 站源匹配开关。
- * key 与 PeekPro SettingBoxKey 一一对应。
  */
 object TmdbStore {
 
@@ -24,21 +23,21 @@ object TmdbStore {
     private const val KEY_SOURCE_MATCH_PROMPT = "t4_tmdb_match_prompt_config"
     /** 用户点过「清除配置」的哨兵：阻止默认 Token 再次自动生效 */
     private const val KEY_TOKEN_CLEARED = "tmdbAccessTokenCleared"
-    /** TMDB 页内选集面板样式：true=磨砂，false=透明（PeekPro tmdbInlineEpisodePanelFrosted） */
+    /** TMDB 页内选集面板样式：true=磨砂，false=透明 */
     private const val KEY_EPISODE_PANEL_FROSTED = "tmdbInlineEpisodePanelFrosted"
 
     /** 用户提供的默认 Token，首次启动预填，保存后以用户输入为准 */
     const val DEFAULT_ACCESS_TOKEN =
         ""
 
-    /** 推荐 API 代理（PeekPro TmdbConfigController.recommendedApiProxies） */
+    /** 推荐 API 代理 */
     val recommendedApiProxies = listOf(
         "官方地址" to "https://api.themoviedb.org",
         "Proxy 1" to "https://api.tmdb.org",
         "Proxy 2" to "https://tmdb.nastool.org",
     )
 
-    /** 推荐图片代理（PeekPro TmdbConfigController.recommendedImageProxies） */
+    /** 推荐图片代理 */
     val recommendedImageProxies = listOf(
         "官方地址" to "https://image.tmdb.org/t/p",
         "Proxy 1" to "https://images.tmdb.org/t/p",
@@ -69,7 +68,7 @@ object TmdbStore {
         get() = Hawk.get(KEY_INTEGRATION, true)
         set(value) { Hawk.put(KEY_INTEGRATION, value) }
 
-    /** TMDB 详情页内联播放（PeekPro 里这个 key 叫 tmdbDisableDetailJump） */
+    /** TMDB 详情页内联播放 */
     var inlinePlaybackEnabled: Boolean
         get() = Hawk.get(KEY_DISABLE_DETAIL_JUMP, false)
         set(value) { Hawk.put(KEY_DISABLE_DETAIL_JUMP, value) }
@@ -148,7 +147,7 @@ object TmdbStore {
 
     fun clearSavedMatches() = Hawk.put(KEY_SAVED_MATCHES, "{}")
 
-    // ---------- 站源匹配开关（默认启用，与 PeekPro 一致） ----------
+    // ---------- 站源匹配开关（默认启用） ----------
 
     private fun readMap(key: String): MutableMap<String, Boolean> =
         readTypedMap(key, Boolean::class.javaObjectType)
@@ -197,7 +196,7 @@ object TmdbStore {
     fun sourceMatchEnabledCount(sourceKeys: List<String>): Int =
         sourceKeys.count { isSourceMatchEnabled(it) }
 
-    /** 清除全部 TMDB 配置（保留匹配记录，与 PeekPro clearConfig 一致） */
+    /** 清除全部 TMDB 配置，保留匹配记录 */
     fun clearConfig() {
         Hawk.delete(KEY_ACCESS_TOKEN)
         Hawk.delete(KEY_API_PROXY)

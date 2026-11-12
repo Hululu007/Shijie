@@ -4,7 +4,7 @@ import com.orhanobut.hawk.Hawk
 
 /**
  * 追剧扩展的两项远程服务地址（设置页 → 高级配置）。
- * 键名与 PeekPro 后台下发的配置字段一一对应：追更日历 zhuiju_service_base / 豆瓣剧评 douban_review_service_base。
+ * 配置键为：追更日历 zhuiju_service_base / 豆瓣剧评 douban_review_service_base。
  * 壳子弹幕地址属于播放器，留在界面插件（ui.settings.DanmakuServiceConfig）。
  */
 object ServiceConfig {

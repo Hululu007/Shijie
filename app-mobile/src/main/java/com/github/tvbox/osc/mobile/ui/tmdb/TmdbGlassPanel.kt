@@ -21,8 +21,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 
 /**
- * TMDB 详情页的悬浮磨砂玻璃面板壳（PeekPro _showZhuijuPanel 的 showModalBottomSheet：
- * 无遮罩、竖屏 50% / 横屏 66% 高、圆角 28 白玻璃浮在页面上，点外部关闭）。
+ * TMDB 详情页的悬浮磨砂玻璃面板：无遮罩、竖屏 50% / 横屏 66% 高、圆角 28 白玻璃浮在页面上，点外部关闭。
  */
 @Composable
 fun TmdbGlassPanelSheet(

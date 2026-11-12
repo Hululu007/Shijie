@@ -146,7 +146,7 @@ class TmdbPlotViewModel : ViewModel() {
     }
 }
 
-// 剧情档案可读配色（PeekPro readableTheme）：黑玻璃容器 + 白字。
+// 剧情档案可读配色：黑玻璃容器 + 白字。
 // 详情 tab（沉浸海报背景）和播放器侧板（不透明深底）共用同一套，
 // 不吃外层主题——外层是浅色模式时白字贴浅底会整页看不见
 private val PlotReadableScheme = androidx.compose.material3.darkColorScheme(
@@ -170,8 +170,7 @@ private val PlotReadableScheme = androidx.compose.material3.darkColorScheme(
 private val PlotReadableContentColor = Color.White.copy(alpha = 0.94f)
 
 /**
- * VOD 详情页「剧情」Tab，一比一复刻 PeekPro 的
- * T4TmdbMovieContent / T4TmdbSeasonContent（Tab 内嵌模式，无标题栏）。
+ * VOD 详情页「剧情」Tab：电影 / 剧季档案的页签内嵌模式，无标题栏。
  */
 @Composable
 fun TmdbPlotTab(
@@ -644,9 +643,8 @@ private fun PlotAvatarSmall(url: String, name: String) {
 }
 
 /**
- * 全屏播放器的 TMDB 剧情侧边面板，一比一复刻 PeekPro T4TmdbSidePanel：
- * 右侧滑入（宽 40% 屏宽、300~450），95% 不透明底、左圆角 16、
- * 头部（电影/剧集图标 + 标题 + TMDB 档案副题 + 关闭），内容是电影/季档案。
+ * 全屏播放器的 TMDB 剧情侧边面板：右侧滑入（宽 40% 屏宽、300~450），95% 不透明底、左圆角 16。
+ * 头部显示电影/剧集图标、标题、TMDB 档案副题与关闭按钮，内容是电影/季档案。
  */
 @Composable
 fun TmdbPlotSidePanel(
@@ -684,7 +682,7 @@ fun TmdbPlotSidePanel(
         ) {
             // 面板底色固定深色不透明：盖在播放画面上（半透明会把画面弹幕透进来），
             // 且不能用外层主题 background——浅色模式下会是浅底白字，整页看不清。
-            // 0xFF16181D = PeekPro readableTheme 底色，同 TmdbPersonSheet.SheetBg
+            // 0xFF16181D 为可读主题底色，同 TmdbPersonSheet.SheetBg
             Box(
                 Modifier
                     .width(panelWidth)

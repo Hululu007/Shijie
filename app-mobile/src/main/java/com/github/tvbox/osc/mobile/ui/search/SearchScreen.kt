@@ -123,7 +123,7 @@ import com.github.tvbox.osc.mobile.data.visibleSources
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.orhanobut.hawk.Hawk
 
-/** PeekPro StyleString：safeSpace 12 / cardSpace 8 / mdRadius 12 / 卡片最大宽 240*0.6 */
+/** 搜索页尺寸：safeSpace 12 / cardSpace 8 / mdRadius 12 / 卡片最大宽 240*0.6 */
 private val SafeSpace = 12.dp
 private val CardSpace = 8.dp
 private val MdRadius = 12.dp
@@ -134,8 +134,8 @@ private val HistoryChipMaxWidth = 220.dp
 private val TrendingCategories = listOf(1 to "电影", 2 to "剧集", 3 to "综艺", 4 to "少儿")
 
 /**
- * 搜索页：一比一复刻 PeekPro T4SearchPagePro。
- * 无关键词时展示搜索历史 + 热搜（榜单A/B/C）；搜索后左右分栏（左站源/右结果）。
+ * 搜索页：无关键词时展示搜索历史 + 热搜（榜单A/B/C）；
+ * 搜索后左右分栏（左站源/右结果）。
  */
 @Composable
 fun SearchScreen(
@@ -339,7 +339,7 @@ private fun SearchTopBar(
     }
 }
 
-/** PeekPro _toolbarButtonSize = 40 的方形图标按钮 */
+/** 40dp 的方形工具栏图标按钮 */
 @Composable
 private fun ToolbarIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
@@ -528,7 +528,7 @@ private fun HistoryChipWrap(history: List<String>, onOpen: (String) -> Unit, onD
     }
 }
 
-/** 分类分段条 + 小类 chips + 计数（PeekPro _buildPortraitTrendingToolbar） */
+/** 分类分段条 + 小类 chips + 计数 */
 @Composable
 private fun TrendingToolbar(state: SearchUiState, vm: SearchViewModel) {
     val scheme = MaterialTheme.colorScheme
@@ -630,7 +630,7 @@ private fun currentTrendingItems(state: SearchUiState): List<TrendingItem> {
     return groups.firstOrNull { it.key == key }?.items ?: emptyList()
 }
 
-/** 切换分类时内容变暗 0.42 + 「正在切换分类」胶囊（PeekPro _buildTrendingContentSection） */
+/** 切换分类时内容变暗 0.42 + 「正在切换分类」胶囊 */
 @Composable
 private fun TrendingContentSection(state: SearchUiState, vm: SearchViewModel, isLandscape: Boolean) {
     val scheme = MaterialTheme.colorScheme
@@ -681,7 +681,7 @@ private fun trendingViewTooltip(mode: Int) = when (mode) {
 
 // ---- 热搜条目四种视图 ----
 
-/** PeekPro 热搜网格：floor(可用宽/144).coerceIn(2,4) 列，图 0.75 + 50dp 文字区 */
+/** 热搜网格：floor(可用宽/144).coerceIn(2,4) 列，图 0.75 + 50dp 文字区 */
 @Composable
 private fun TrendingGrid(items: List<TrendingItem>, vm: SearchViewModel, isLandscape: Boolean) {
     val density = LocalDensity.current
@@ -768,7 +768,7 @@ private fun TrendingGridCard(item: TrendingItem, vm: SearchViewModel) {
     }
 }
 
-/** 列表卡：80x100 封面 + 标题/短评/来源/热度（PeekPro _buildTrendingItem） */
+/** 列表卡：80x100 封面 + 标题/短评/来源/热度 */
 @Composable
 private fun TrendingListCard(item: TrendingItem, vm: SearchViewModel) {
     val scheme = MaterialTheme.colorScheme
@@ -808,7 +808,7 @@ private fun TrendingListCard(item: TrendingItem, vm: SearchViewModel) {
     }
 }
 
-/** 紧凑卡：48x64 封面 + 标题 + 热度（PeekPro _buildTrendingCompactItem） */
+/** 紧凑卡：48x64 封面 + 标题 + 热度 */
 @Composable
 private fun TrendingCompactCard(item: TrendingItem, vm: SearchViewModel) {
     val scheme = MaterialTheme.colorScheme
@@ -834,7 +834,7 @@ private fun TrendingCompactCard(item: TrendingItem, vm: SearchViewModel) {
     }
 }
 
-/** 仅标题行（PeekPro _buildTrendingTitleOnly） */
+/** 仅标题行 */
 @Composable
 private fun TrendingTitleRow(item: TrendingItem, vm: SearchViewModel) {
     val scheme = MaterialTheme.colorScheme
@@ -1035,7 +1035,7 @@ private fun LandscapeTrendingView(state: SearchUiState, vm: SearchViewModel, con
     }
 }
 
-/** 横屏历史 chips：圆角 20 胶囊（PeekPro _WallpaperSearchText） */
+/** 横屏历史 chips：圆角 20 胶囊 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LandscapeHistoryChips(history: List<String>, vm: SearchViewModel) {
@@ -1189,7 +1189,7 @@ private fun EmptyResultsView(message: String) {
     }
 }
 
-/** 左侧站源列表（PeekPro _buildPortraitSearchResults 左栏：选中左侧 3dp 主色条） */
+/** 左侧站源列表：选中时显示左侧 3dp 主色条 */
 @Composable
 private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
@@ -1268,7 +1268,7 @@ private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modi
     }
 }
 
-/** 右侧结果区：当前站源的网格/列表（PeekPro _buildSourceResultsContent） */
+/** 右侧结果区：当前站源的网格/列表 */
 @Composable
 private fun ResultsContent(
     state: SearchUiState,
@@ -1338,7 +1338,7 @@ private fun ResultsContent(
     }
 }
 
-/** 网格结果卡（PeekPro buildGridContent）：图 0.75 + 50dp 文字，右上年份、底部备注渐变 */
+/** 网格结果卡：图 0.75 + 50dp 文字，右上年份、底部备注渐变 */
 @Composable
 private fun ResultGridCard(
     item: VodItem,
@@ -1439,7 +1439,7 @@ private fun ResultGridCard(
     }
 }
 
-/** 列表结果卡（PeekPro buildListContent）：80x110 封面 + 标题/年份/备注 chip，两列排布 */
+/** 列表结果卡：80x110 封面 + 标题/年份/备注 chip，两列排布 */
 @Composable
 private fun ResultListCard(
     item: VodItem,
@@ -1641,7 +1641,7 @@ private fun LandscapeResultsView(state: SearchUiState, vm: SearchViewModel, onOp
     }
 }
 
-// ---- 指定搜索源弹窗（PeekPro _SourceFilterBottomSheet：自绘底部面板，0.78 屏高贴底） ----
+// ---- 指定搜索源弹窗：自绘底部面板，0.78 屏高贴底 ----
 
 @Composable
 private fun SourceFilterSheet(
@@ -1846,7 +1846,7 @@ private fun SourceFilterSheet(
     }
 }
 
-/** 紧凑开关（36x20，PeekPro 小开关比例；M3 原生 Switch 压不小） */
+/** 紧凑开关：36x20，M3 原生 Switch 无法缩小到该尺寸 */
 @Composable
 private fun CompactSwitch(
     checked: Boolean,
@@ -1876,5 +1876,5 @@ private fun CompactSwitch(
         )
     }
 }
-/** 去除 HTML 标签（PeekPro _stripHtml） */
+/** 去除 HTML 标签 */
 private fun stripHtml(text: String): String = text.replace(Regex("<[^>]*>"), "")

@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
 /** 豆瓣星级黄 */
 val DoubanStarColor = Color(0xFFF5A623)
 
-/** 五星评级，支持半星（PeekPro DoubanStars） */
+/** 五星评级，支持半星 */
 @Composable
 fun DoubanStars(count: Double, size: Int = 13, color: Color = DoubanStarColor) {
     val filled = count.toInt()
@@ -93,7 +93,7 @@ fun DoubanStars(count: Double, size: Int = 13, color: Color = DoubanStarColor) {
     }
 }
 
-/** 圆形头像（PeekPro DoubanReviewAvatar） */
+/** 圆形头像 */
 @Composable
 fun DoubanReviewAvatar(url: String, size: Int) {
     val scheme = MaterialTheme.colorScheme
@@ -117,7 +117,7 @@ fun DoubanReviewAvatar(url: String, size: Int) {
     }
 }
 
-/** 剧照/配图占位（PeekPro doubanReviewImage） */
+/** 剧照/配图占位 */
 @Composable
 fun DoubanReviewImage(url: String, width: Int, height: Int, radius: Int = 8) {
     val scheme = MaterialTheme.colorScheme
@@ -139,7 +139,7 @@ fun DoubanReviewImage(url: String, width: Int, height: Int, radius: Int = 8) {
     }
 }
 
-/** 分区标题：左边一小段竖线 + 文字（PeekPro DoubanReviewSectionTitle） */
+/** 分区标题：左边一小段竖线 + 文字 */
 @Composable
 fun DoubanReviewSectionTitle(title: String) {
     val scheme = MaterialTheme.colorScheme
@@ -160,8 +160,7 @@ private enum class ReviewTabState { Loading, Ready, Error, Searching, NotMatched
 private enum class ReviewFeed { Reviews, ShortComments }
 
 /**
- * 详情页「剧评」子页，一比一移植 PeekPro DoubanReviewTabView：
- * 豆瓣条目匹配 → 剧评/短评双页签 + 条目卡 + 分页。
+ * 详情页「剧评」子页：豆瓣条目匹配 → 剧评/短评双页签 + 条目卡 + 分页。
  */
 @Composable
 fun DoubanReviewTab(
@@ -458,7 +457,7 @@ fun DoubanReviewTab(
     }
 }
 
-/** 条目卡：海报 + 豆瓣评分 + 短评/剧评数量（PeekPro _buildSubjectHeader） */
+/** 条目卡：海报 + 豆瓣评分 + 短评/剧评数量 */
 @Composable
 private fun SubjectHeader(subject: DoubanReviewSubject, onChangeMatch: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -506,7 +505,7 @@ private fun SubjectHeader(subject: DoubanReviewSubject, onChangeMatch: () -> Uni
     }
 }
 
-/** 列表切换：剧评和短评，豆瓣式文字页签（PeekPro _buildListHeader） */
+/** 列表切换：剧评和短评，豆瓣式文字页签 */
 @Composable
 private fun ListHeader(feed: ReviewFeed, total: Int, onSetFeed: (ReviewFeed) -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -582,7 +581,7 @@ private fun EmptyState(subject: DoubanReviewSubject?, shortMode: Boolean, failed
     }
 }
 
-/** 剧评行（PeekPro _buildReviewRow） */
+/** 剧评行 */
 @Composable
 private fun ReviewRow(item: DoubanReviewItem, onOpen: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -643,7 +642,7 @@ private fun ReviewRow(item: DoubanReviewItem, onOpen: () -> Unit) {
     }
 }
 
-/** 短评行（PeekPro _buildShortCommentRow） */
+/** 短评行 */
 @Composable
 private fun ShortCommentRow(item: DoubanShortComment) {
     val scheme = MaterialTheme.colorScheme
@@ -724,7 +723,7 @@ private fun MessagePaneReviews(
     }
 }
 
-/** 手动挑条目（PeekPro _buildSearchList） */
+/** 手动挑条目 */
 @Composable
 private fun ReviewSearchPane(
     hint: String,

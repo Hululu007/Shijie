@@ -88,7 +88,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 
-/** 直播配置页（PeekPro T4IptvConfigPage）：增删改、设为当前、JSON 子配置 */
+/** 直播配置页：增删改、设为当前、JSON 子配置 */
 @Composable
 fun LiveConfigScreen(onBack: () -> Unit, onSaved: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -505,7 +505,7 @@ private fun EditorIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
 private data class ProbeResult(val format: String, val variants: List<String>, val error: String?)
 
 /**
- * 保存前先拉一次内容识别格式和子配置（PeekPro previewT4IptvSourceFromLocation）。
+ * 保存前先拉一次内容识别格式和子配置。
  * 本地文件、clan:// 和拉取失败都不拦截保存，交给频道页加载时由 core 兜底。
  */
 private fun probe(url: String, ua: String): ProbeResult {

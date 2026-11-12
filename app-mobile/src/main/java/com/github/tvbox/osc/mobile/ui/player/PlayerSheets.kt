@@ -96,7 +96,7 @@ internal fun PlayerSheet.isPagePanel(): Boolean = when (this) {
     else -> true
 }
 
-/** PeekPro 默认档位 */
+/** 默认档位 */
 private val SpeedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f)
 
 private val ScaleOptions = listOf(
@@ -130,7 +130,7 @@ internal fun PlayerSheets(
     episodeIndex: Int,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
-    /** 多画质（播放器选集面板里播放源下面一行，PeekPro 同款）；空则不显示 */
+    /** 多画质：播放器选集面板里播放源下面一行；空则不显示 */
     qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
     qualityIndex: Int = 0,
     onSelectQuality: (Int) -> Unit = {},
@@ -468,7 +468,7 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
     }
 }
 
-/** 弹幕设置：开关 + 带重置的滑条（对应 PeekPro _showSetDanmaku），拖动实时预览、松手持久化 */
+/** 弹幕设置：开关 + 带重置的滑条，拖动实时预览、松手持久化 */
 @Composable
 private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -606,7 +606,7 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
     }
 }
 
-/** 弹幕时延：提前/延后 + 分钟/秒微调 + 快捷档（对应 PeekPro t4_danmaku_delay_sheet） */
+/** 弹幕时延：提前/延后 + 分钟/秒微调 + 快捷档 */
 @Composable
 private fun DanmakuDelayContent(session: PlayerSession, onDismiss: () -> Unit) {
     if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {

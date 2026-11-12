@@ -44,8 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 投屏面板，照 PeekPro T4CastPage 的结构：
- * 视频信息卡 + 设备列表（DLNA 自动发现 + 局域网 Koreplay 推送）+ 搜索中/未发现态。
+ * 投屏面板：视频信息卡 + 设备列表（DLNA 自动发现 + 局域网 Koreplay 推送）+ 搜索中/未发现态。
  * 设备一栏点一下即投，正在投屏的设备置顶并给出断开。
  */
 @Composable

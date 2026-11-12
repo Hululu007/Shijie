@@ -20,7 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 简介里的分类超链接（PeekPro parseVodContent）：
+ * 简介里的分类超链接：
  * [a=cr:{"id":"…","filters":[{"key":"actor_id","value":"…"}]}/]演员名[/a]
  */
 data class VodLinkSpan(

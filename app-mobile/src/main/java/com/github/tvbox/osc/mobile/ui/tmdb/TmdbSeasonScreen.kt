@@ -103,8 +103,8 @@ class TmdbSeasonViewModel : ViewModel() {
 }
 
 /**
- * TMDB 季详情页，一比一复刻 PeekPro TmdbSeasonView 移动端布局：
- * 0.65 屏高海报头图 + 渐变 + 剧名/季名/年份/集数；简介 / 主演阵容 / 海报集 / 分集剧情(手风琴)。
+ * TMDB 季详情页：0.65 屏高海报头图 + 渐变 + 剧名/季名/年份/集数；
+ * 简介 / 主演阵容 / 海报集 / 分集剧情（手风琴）。
  */
 @Composable
 fun TmdbSeasonScreen(

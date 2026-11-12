@@ -14,7 +14,7 @@ import org.json.JSONTokener
 import java.util.concurrent.TimeUnit
 
 /**
- * WS 实时弹幕服务（PeekPro T4WsDanmakuService 一比一移植）：
+ * WS 实时弹幕服务：
  * 弹幕地址是 ws:// 或 wss://（允许 danmaku: 前缀）时，不走"拉取+解析"，
  * 而是连上 WebSocket 持续收弹幕，每条解码后立即推入弹幕层（addLiveDanmaku）。
  * 同地址已连接不重连；换集/换线路/释放播放器时 close。
@@ -24,7 +24,7 @@ class WsDanmakuService(
     private val onDanmaku: (content: String, mode: Int, color: Int, fontSize: Float) -> Unit,
     private val isActive: () -> Boolean = { true },
 ) {
-    /** 一条解码后的实时弹幕（PeekPro _buildDanmakuItem 四字段） */
+    /** 一条解码后的实时弹幕，包含四个字段 */
     private data class LiveItem(val content: String, val mode: Int, val color: Int, val fontSize: Float)
 
     private val client = OkHttpClient.Builder()
@@ -41,7 +41,7 @@ class WsDanmakuService(
     val isConnected: Boolean get() = webSocket != null
 
     companion object {
-        /** PeekPro normalizeWsDanmakuUrl：剥掉 danmaku: 前缀 */
+        /** 剥掉 danmaku: 前缀 */
         fun normalizeWsDanmakuUrl(url: String?): String? {
             if (url == null) return null
             val trimmed = url.trim()
@@ -55,8 +55,9 @@ class WsDanmakuService(
     }
 
     /**
-     * 连接（PeekPro connect 语义）：同地址已连接直接复用；换地址先关旧连接。
-     * PeekPro 默认 heartbeatMessage=null 不发心跳，这里同样默认不发。
+     * 连接：同地址已连接直接复用；
+     * 换地址先关旧连接。
+     * 默认 heartbeatMessage=null，不发心跳。
      */
     fun connect(
         rawUrl: String,
@@ -120,7 +121,7 @@ class WsDanmakuService(
         }
     }
 
-    // ---- 解码（PeekPro _decodeDanmakuItems/_collectDanmakuItems 递归遍历同款） ----
+    // ---- 递归遍历并解码弹幕消息 ----
 
     private fun collectDanmakuItems(raw: String): List<LiveItem> {
         val parsed = normalizeMessage(raw) ?: return emptyList()
@@ -158,7 +159,7 @@ class WsDanmakuService(
                 for (key in childKeys) {
                     if (!source.has(key)) continue
                     val child = source.opt(key)
-                    // 当前 map 已用该字符串字段当弹幕正文时不再重复递归同一字段（PeekPro 同注释语义）
+                    // 当前 map 已用该字符串字段当弹幕正文时不再重复递归同一字段
                     if (direct != null && key in directTextKeys && child is String) continue
                     collect(child, output, direct != null)
                 }
@@ -229,7 +230,7 @@ class WsDanmakuService(
         return null
     }
 
-    /** PeekPro _normalizeMode：只认 4 底部/5 顶部/7 特殊，其余归 1 滚动 */
+    /** 模式归一化：只认 4 底部/5 顶部/7 特殊，其余归 1 滚动 */
     private fun normalizeMode(mode: Int): Int =
         if (mode == 4 || mode == 5 || mode == 7) mode else 1
 }

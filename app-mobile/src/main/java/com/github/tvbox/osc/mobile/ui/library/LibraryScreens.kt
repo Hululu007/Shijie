@@ -72,8 +72,7 @@ private val MdRadius = 12.dp
 private const val CardMaxExtent = 144f
 
 /**
- * 收藏页：一比一复刻 PeekPro T4FavoritePage。
- * 数据是 TV 端 Room 的 vodCollect 表（RoomDataManger）。
+ * 收藏页，读取 Room 的 vodCollect 表（RoomDataManger）。
  */
 @Composable
 fun FavoriteScreen(
@@ -146,8 +145,7 @@ fun FavoriteScreen(
 }
 
 /**
- * 历史页：一比一复刻 PeekPro T4HistoryPage。
- * 数据是 TV 端 Room 的 vodRecord 表（VodRecord.dataJson = VodInfo，带播放进度）。
+ * 历史页，读取 Room 的 vodRecord 表（VodRecord.dataJson = VodInfo，带播放进度）。
  */
 @Composable
 fun HistoryScreen(
@@ -222,7 +220,7 @@ fun HistoryScreen(
 
 // ---- 共用组件 ----
 
-/** PeekPro Scaffold AppBar：返回 + 标题 + 右侧清空按钮 */
+/** 顶栏：返回 + 标题 + 右侧清空按钮 */
 @Composable
 private fun LibraryTopBar(title: String, showClear: Boolean, onBack: () -> Unit, onClear: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -263,7 +261,7 @@ private fun LibraryEmptyState(icon: androidx.compose.ui.graphics.vector.ImageVec
     }
 }
 
-/** PeekPro MediaGridDelegate：ceil((可用宽-间距)/(最大宽+间距)) 列，图 0.75 + 50dp 文字区 */
+/** 网格列数为 ceil((可用宽-间距)/(最大宽+间距))，图 0.75 + 50dp 文字区 */
 @Composable
 private fun RecordGrid(bottomPadding: androidx.compose.ui.unit.Dp, count: Int, item: @Composable (Int) -> Unit) {
     // 列数按网格实际宽度算（横屏让开挖孔后比屏宽窄）
@@ -286,7 +284,7 @@ private fun RecordGrid(bottomPadding: androidx.compose.ui.unit.Dp, count: Int, i
 }
 
 /**
- * 记录卡（PeekPro 收藏/历史共用样式）：
+ * 记录卡：
  * 封面 0.75 + 左上站源名 + 右上删除圆钮 + 左下进度/时间 chip + 50dp 标题区
  */
 @Composable
@@ -460,7 +458,7 @@ private fun ConfirmDialog(title: String, content: String? = null, onDismiss: () 
     }
 }
 
-/** PeekPro _formatTime：X天前 / X小时前 / X分钟前 / 刚刚 */
+/** 相对时间：X天前 / X小时前 / X分钟前 / 刚刚 */
 internal fun formatRelativeTime(timeMillis: Long): String {
     val diff = System.currentTimeMillis() - timeMillis
     val days = diff / (24 * 3600_000L)
@@ -474,7 +472,7 @@ internal fun formatRelativeTime(timeMillis: Long): String {
     }
 }
 
-/** PeekPro _formatDuration：秒 -> HH:MM:SS 或 MM:SS */
+/** 时长格式：秒 -> HH:MM:SS 或 MM:SS */
 internal fun formatDuration(seconds: Long): String {
     if (seconds < 0) return "00:00"
     val hours = seconds / 3600

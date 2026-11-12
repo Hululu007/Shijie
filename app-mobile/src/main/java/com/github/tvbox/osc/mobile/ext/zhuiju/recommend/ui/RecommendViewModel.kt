@@ -13,7 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * 推荐页状态（PeekPro AutomaticKeepAliveClientMixin 的等价物）：
+ * 推荐页状态：
  * 数据放在 ViewModel 里，切 Tab / 进详情回来不重新加载渲染。
  */
 class RecommendViewModel : ViewModel() {
@@ -30,7 +30,7 @@ class RecommendViewModel : ViewModel() {
 
     private var loadJob: Job? = null
 
-    /** 8s 自动轮换 + 手动切换（PeekPro _bannerTimer/_setBannerIndex）：在 VM 里读自己的最新 index，避免闭包捕获旧值 */
+    /** 8s 自动轮换 + 手动切换：在 VM 里读自己的最新 index，避免闭包捕获旧值 */
     fun nextBanner() {
         val size = bannerItems.size
         if (size > 1) bannerIndex = (bannerIndex + 1) % size

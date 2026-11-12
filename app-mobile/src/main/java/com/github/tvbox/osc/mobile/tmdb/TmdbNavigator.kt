@@ -3,7 +3,7 @@ package com.github.tvbox.osc.mobile.tmdb
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 点击影片时的 TMDB 匹配导航，一比一移植 PeekPro TmdbNavigator.navigateWithTmdb 的判定链。
+ * 点击影片时的 TMDB 匹配导航。
  * UI 层根据 [TmdbNavAction] 渲染加载态/弹窗/页面跳转。
  */
 sealed interface TmdbNavAction {
@@ -19,7 +19,7 @@ sealed interface TmdbNavAction {
 
 object TmdbNavigator {
 
-    /** 匹配超时，与 PeekPro 的 8 秒一致 */
+    /** 匹配超时为 8 秒 */
     private const val MATCH_TIMEOUT_MS = 8_000L
 
     /**

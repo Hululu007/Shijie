@@ -69,9 +69,9 @@ import java.io.File
 import kotlinx.coroutines.launch
 
 /**
- * 壁纸设置页（一比一移植 PeekPro WallpaperSettingView）：
+ * 壁纸设置页：
  * 启用开关 / 壁纸库入口 / 历史壁纸 / 类型选择（本地·网络·渐变）/ 效果调整 / 文字颜色模式。
- * 本页无壁纸背景，固定主题色（PeekPro 同款约束）；组件来自 SettingsKit。
+ * 本页无壁纸背景，固定主题色；组件来自 SettingsKit。
  */
 @Composable
 fun WallpaperSettingScreen(
@@ -418,7 +418,7 @@ fun WallpaperSettingScreen(
     }
 }
 
-/** 当前历史项是否是正在使用的壁纸（PeekPro _isCurrentWallpaper） */
+/** 当前历史项是否是正在使用的壁纸 */
 private fun isCurrentWallpaper(
     state: com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperState,
     item: WallpaperHistoryItem,

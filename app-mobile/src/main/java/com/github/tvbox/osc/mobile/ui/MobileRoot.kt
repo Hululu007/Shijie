@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.ui
 import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.pm.ActivityInfo
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -11,6 +12,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -73,6 +76,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,6 +147,8 @@ import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -202,6 +208,7 @@ fun MobileRoot() {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
+    val backupActions = com.github.tvbox.osc.mobile.ui.settings.rememberBackupActions()
 
     var page by remember { mutableStateOf(Page.Tabs) }
     // 每页的 rememberSaveable 状态（列表滚动位置等）：切换 page 后是否保留记忆。
@@ -210,7 +217,7 @@ fun MobileRoot() {
     val pageStateHolder = rememberSaveableStateHolder()
     // Tab 切换（首页/推荐/设置…）同理：切走再切回要保留该 tab 的滚动位置
     val tabStateHolder = rememberSaveableStateHolder()
-    // 扩展 tab 可以要求启动时直接进入（追剧推荐「启动时显示推荐页」，PeekPro recommendStartupTab）
+    // 扩展 tab 可以要求启动时直接进入
     var tab by remember {
         mutableStateOf(
             Tab.all.firstOrNull { t -> t.extension?.let { it.visible() && it.openAtStartup() } == true } ?: Tab.Home,
@@ -221,7 +228,8 @@ fun MobileRoot() {
     var liveFullscreen by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showApiPicker by remember { mutableStateOf(false) }
-    var showPush by remember { mutableStateOf(false) }
+    var showPush by rememberSaveable { mutableStateOf(false) }
+    var pendingLocalVideo by rememberSaveable { mutableStateOf<String?>(null) }
     // NodeJS：配置页 + 内置 WebView（配置中心）
     var nodeWebviewUrl by remember { mutableStateOf<String?>(null) }
     var nodeWebviewTitle by remember { mutableStateOf<String?>(null) }
@@ -245,7 +253,7 @@ fun MobileRoot() {
     var tmdbNetworkError by remember { mutableStateOf<TmdbNavAction.NetworkError?>(null) }
     var tmdbEditMatchFor by remember { mutableStateOf<TmdbRoute.Detail?>(null) }
     var personSheet by remember { mutableStateOf<Pair<Int, String?>?>(null) }
-    // 简介超链接的分类页（PeekPro navigateToCategory）：站源 + 链接
+    // 简介超链接的分类页：站源 + 链接
     var vodLinkCategory by remember { mutableStateOf<Pair<String, com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan>?>(null) }
     // 从链接列表点进详情：详情盖在列表上，返回先回列表，不退到首页
     var vodLinkUnderDetail by remember { mutableStateOf(false) }
@@ -302,7 +310,7 @@ fun MobileRoot() {
         runCatching { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.runAppStart(context) }
     }
 
-    // 其它应用通过“打开方式”把 .py/.js 交给 Koreplay/Peek 时，直接进入
+    // 其它应用通过“打开方式”把 .py/.js 交给 Koreplay 时，直接进入
     // 自定义站源聚合导入流程，不要求用户先手动打开接口配置页。
     LaunchedEffect(activity) {
         val host = activity ?: return@LaunchedEffect
@@ -369,7 +377,7 @@ fun MobileRoot() {
         if (page != Page.Detail) detailVm.cancelOpening()
     }
 
-    // 搜索只在搜索页跑：进详情/离开就暂停，回来续跑（TV 端 pauseSearchTasks / onResume）
+    // 搜索只在搜索页跑：进详情/离开就暂停，回来续跑
     LaunchedEffect(page) {
         if (page == Page.Search) searchVm.resumeSearch() else searchVm.pauseSearch()
     }
@@ -396,7 +404,7 @@ fun MobileRoot() {
     }
 
     val openVodDetail: (VodItem) -> Unit = { item ->
-        // 进详情先让搜索让路，详情才有车道（TV 端 openSearchVideo → pauseSearchTasks）
+        // 进详情先让搜索让路，详情才有车道
         searchVm.pauseSearch()
         // 秒进：立刻进详情页（页面自身显示加载态），数据到了再填
         detailItem = item
@@ -406,6 +414,21 @@ fun MobileRoot() {
             detailVm.sourceNameOf(item.sourceKey),
             onReady = {},
             onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+        )
+    }
+
+    fun openPlaybackItem(item: VodItem) {
+        tmdbStack = emptyList()
+        tmdbPlotPanel = null
+        vodLinkCategory = null
+        showApiPicker = false
+        searchVm.pauseSearch()
+        detailItem = item
+        enterDetail()
+        detailVm.open(
+            item, detailVm.sourceNameOf(item.sourceKey), onReady = {},
+            onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+            requestedAutoplay = true,
         )
     }
 
@@ -421,24 +444,34 @@ fun MobileRoot() {
             Toast.makeText(context, "正在加载线路，完成后继续推送", Toast.LENGTH_SHORT).show()
             return
         }
-        val config = com.github.tvbox.osc.api.ApiConfig.get()
-        val key = config.pushSourceBean.key
-        tmdbStack = emptyList()
-        tmdbPlotPanel = null
-        vodLinkCategory = null
-        showApiPicker = false
-        val item = VodItem(
+        openPlaybackItem(VodItem(
             id = value, name = "推送播放", pic = "", note = "", year = 0,
-            type = "", area = "", sourceKey = key, tag = "",
-        )
-        searchVm.pauseSearch()
-        detailItem = item
-        enterDetail()
-        detailVm.open(
-            item, detailVm.sourceNameOf(key), onReady = {},
-            onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
-            requestedAutoplay = true,
-        )
+            type = "", area = "", sourceKey = com.github.tvbox.osc.api.ApiConfig.get().pushSourceBean.key, tag = "",
+        ))
+    }
+
+    // 注册在弹窗之外，系统文件选择器返回/Activity 重建后仍能收到结果。
+    val localVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingLocalVideo = uri.toString()
+    }
+    // 关闭弹窗即取消读取；保存 URI 让系统重建 Activity 后能继续打开文件。
+    LaunchedEffect(pendingLocalVideo) {
+        val uri = pendingLocalVideo ?: return@LaunchedEffect
+        val item = try {
+            withContext(Dispatchers.IO) {
+                com.github.tvbox.osc.mobile.data.push.localVideoItem(context, android.net.Uri.parse(uri))
+            }
+        } catch (error: java.io.IOException) {
+            if (pendingLocalVideo != uri) return@LaunchedEffect
+            pendingLocalVideo = null
+            Toast.makeText(context, error.message ?: "无法打开视频，请重新选择文件", Toast.LENGTH_SHORT).show()
+            return@LaunchedEffect
+        }
+        if (pendingLocalVideo != uri) return@LaunchedEffect
+        pendingLocalVideo = null
+        showPush = false
+        // 本地文件始终直接播放，不依赖接口加载或远端推送解析器。
+        openPlaybackItem(item)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -503,13 +536,13 @@ fun MobileRoot() {
         tmdbStack = tmdbStack + TmdbRoute.Detail(tmdbId, isMovie, vodRef)
     }
 
-    // 绑定站源快搜多结果选择弹窗（PeekPro _showSearchResultsDialog）
+    // 绑定站源快搜多结果选择弹窗
     var boundSearchResults by remember { mutableStateOf<List<VodItem>?>(null) }
     var boundSearchTitle by remember { mutableStateOf("") }
     var boundSearchSourceName by remember { mutableStateOf("") }
     var boundSearchMeta by remember { mutableStateOf<TmdbPlayMeta?>(null) }
 
-    /** 播放选中的绑定源结果：跳该源 VOD 详情页（带 TMDB 信息，PeekPro _playSearchResult） */
+    /** 播放选中的绑定源结果：跳该源 VOD 详情页 */
     val playBoundResult: (VodItem, TmdbPlayMeta) -> Unit = { item, meta ->
         detailItem = item
         tmdbStack = emptyList()
@@ -529,7 +562,7 @@ fun MobileRoot() {
         tmdbStack = tmdbStack.dropLast(1)
     }
 
-    /** 长按卡片快搜（PeekPro _handleItemLongPress）：带片名直接进搜索页开搜 */
+    /** 长按卡片快搜：带片名直接进搜索页开搜 */
     val openQuickSearch: (VodItem) -> Unit = { item ->
         if (item.name.isNotBlank()) {
             searchVm.onInput(item.name)
@@ -627,7 +660,7 @@ fun MobileRoot() {
             item.sourceKey.ifEmpty { homeState.sourceKey }, item.pic, item.id,
         )
         when {
-            // PeekPro resolves baseset QR/proxy pictures before action/folder/search.
+            // Resolve baseset QR/proxy pictures before action, folder, or search handling.
             configPage != null -> {
                 detailVm.cancelOpening()
                 enterWebview(configPage, item.name)
@@ -664,13 +697,13 @@ fun MobileRoot() {
                 detailVm.cancelOpening()
                 onFolder(item)
             }
-            // PeekPro _handleItemTap：indexs=1 的源专门用来搜索，msearch: 项同理，点一下直接跳搜索
+            // indexs=1 的源专门用来搜索，msearch: 项同理，点一下直接跳搜索
             item.id.contains("msearch:") ||
                 com.github.tvbox.osc.api.ApiConfig.get()
                     .getSource(item.sourceKey)?.indexs == 1 -> openQuickSearch(item)
             else -> {
                 android.util.Log.i("MobileVodClick", "dispatch=detail-request id=${item.id} name=${item.name}")
-                // TMDB 匹配链（PeekPro TmdbNavigator）：未配置/关闭时直接 VOD 详情
+                // TMDB 匹配链：未配置/关闭时直接 VOD 详情
                 val tmdbActive = TmdbApi.isConfigured &&
                     TmdbStore.integrationEnabled &&
                     TmdbStore.isSourceMatchEnabled(item.sourceKey) &&
@@ -703,7 +736,7 @@ fun MobileRoot() {
 
     val openItem: (VodItem) -> Unit = { openVodItem(it) }
 
-    // spider 扩展动作的提示（对应 TV 端 actionResult 的 msg Toast）
+    // spider 扩展动作的提示
     val actionMessage by homeVm.actionMessage.collectAsStateWithLifecycle()
     LaunchedEffect(actionMessage) {
         actionMessage?.let {
@@ -819,7 +852,7 @@ fun MobileRoot() {
             // 用 SaveableStateProvider 按 page 归档每页状态，返回上一级时滚动位置等自动恢复
             pageStateHolder.SaveableStateProvider(current) {
             when (current) {
-                // 主壳子包壁纸层（PeekPro mode_shell_pro：hasWallpaper → WallpaperBackground(Scaffold)）
+                // 主壳子包壁纸层
             Page.Tabs -> WallpaperBackground(
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
@@ -881,7 +914,7 @@ fun MobileRoot() {
                                 },
                                 onPush = { showPush = true },
                                 onSearch = {
-                                    // PeekPro 每次进搜索页都是新实例：清掉上一次的关键词，回到热搜视图
+                                    // 每次进入搜索页时，清掉上一次的关键词，回到热搜视图
                                     searchVm.clearInput()
                                     navForward = true
                                     page = Page.Search
@@ -911,6 +944,8 @@ fun MobileRoot() {
                             )
 
                             Tab.Settings -> SettingsScreen(
+                                onLocalBackup = backupActions.backup,
+                                onLocalRestore = backupActions.restore,
                                 onPluginManager = { (activity as? com.github.tvbox.osc.mobile.MainActivity)?.openPluginManager() },
                                 onCacheCleared = {
                                     // 爬虫包清掉后按新接口重新拉一遍，不然首页还是旧数据
@@ -1168,7 +1203,7 @@ fun MobileRoot() {
                 })
             }
 
-            // 壁纸设置/壁纸库页本体不铺壁纸（PeekPro 同款约束），仅保持主题底色
+            // 壁纸设置/壁纸库页本体不铺壁纸，仅保持主题底色
             Page.WallpaperSetting -> Box(
                 Modifier
                     .fillMaxSize()
@@ -1314,7 +1349,7 @@ fun MobileRoot() {
                             openVodDetail(item)
                         },
                         onPlayVod = { vodRef, meta ->
-                            // 非内联模式：进 VOD 详情页（PeekPro Get.offNamedUntil 的等效）
+                            // 非内联模式：进 VOD 详情页
                             scope.launch {
                                 val item = VodItem(
                                     id = vodRef.vodId,
@@ -1342,7 +1377,7 @@ fun MobileRoot() {
                         },
                         onOpenPersonSheet = { personId, name -> personSheet = personId to name },
                         onPlayWithoutSource = { meta ->
-                            // 无关联站源（PeekPro _searchWithBoundSourceOrFallback）：
+                            // 无关联站源：
                             // 有绑定站源→只在该源快搜，1 个结果直接进 VOD 详情播放、多个弹窗选、
                             // 0 个/失败跳多站源搜索自动搜；无绑定站源→直接跳搜索页自动搜
                             val preferred = com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.preferredPlaySource()
@@ -1395,7 +1430,7 @@ fun MobileRoot() {
         }
     }
 
-    // Peek's loading overlay is global, including a fresh application launch.
+    // Show the loading overlay globally, including a fresh application launch.
     // ApiList presents the same dialog for its activation transaction.
     if (page != Page.ApiList &&
         (nodeState.phase == com.github.tvbox.osc.mobile.node.NodePhase.Preparing ||
@@ -1434,8 +1469,17 @@ fun MobileRoot() {
 
     if (showPush) {
         com.github.tvbox.osc.mobile.ui.push.PushDialog(
-            onDismiss = { showPush = false },
+            onDismiss = { pendingLocalVideo = null; showPush = false },
+            openingLocalVideo = pendingLocalVideo != null,
+            onLocalVideo = {
+                try {
+                    localVideoPicker.launch(arrayOf("video/*"))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "未找到系统文件选择器", Toast.LENGTH_SHORT).show()
+                }
+            },
             onConfirm = { content ->
+                pendingLocalVideo = null
                 showPush = false
                 playPush(content)
             },
@@ -1450,7 +1494,7 @@ fun MobileRoot() {
             vodId = tmdbPendingItem?.id.orEmpty(),
             onDismiss = { tmdbMatchFailed = null },
             onSkip = {
-                // 跳过：直接进 VOD 详情页（PeekPro _goToT4Detail）
+                // 跳过：直接进 VOD 详情页
                 tmdbPendingItem?.let { openVodDetail(it) }
             },
             onMatched = { tmdbId, isMovie ->
@@ -1494,7 +1538,7 @@ fun MobileRoot() {
             onDismiss = { tmdbEditMatchFor = null },
             onMatched = { tmdbId, isMovie ->
                 tmdbEditMatchFor = null
-                // PeekPro Get.off：编辑匹配后替换当前详情页
+                // 编辑匹配后替换当前详情页
                 tmdbStack = tmdbStack.dropLast(1) + TmdbRoute.Detail(tmdbId, isMovie, route.vodRef)
             },
         )
@@ -1541,7 +1585,7 @@ fun MobileRoot() {
         )
     }
 
-    // 简介超链接的分类列表（PeekPro navigateToCategory）
+    // 简介超链接的分类列表
     vodLinkCategory?.takeIf { !(vodLinkUnderDetail && page == Page.Detail) }?.let { (sourceKey, span) ->
         com.github.tvbox.osc.mobile.ui.detail.VodLinkCategoryScreen(
             state = vodLinkState,
@@ -1556,7 +1600,7 @@ fun MobileRoot() {
         )
     }
 
-    // 绑定站源快搜多结果选择弹窗（PeekPro _showSearchResultsDialog）
+    // 绑定站源快搜多结果选择弹窗
     boundSearchResults?.let { results ->
         BoundSourceResultSheet(
             results = results,
@@ -1662,10 +1706,10 @@ private fun TmdbDetailWithPlay(
             episodeSheetMounted = false
         }
     }
-    // 内联播放器：默认半屏停靠页面顶部（PeekPro 内嵌 T4DetailPage 的 16:9 播放器），
+    // 内联播放器：默认半屏停靠页面顶部，
     // 全屏由播放器控制条切换；返回键先退全屏、再退详情
     var inlineFullscreen by remember { mutableStateOf(false) }
-    // 0 跟随画面，1 强制横屏，2 强制竖屏（DetailScreen 同款）
+    // 0 跟随画面，1 强制横屏，2 强制竖屏
     var inlineForceOrientation by remember { mutableIntStateOf(0) }
     var inlinePlayerSheet by remember {
         mutableStateOf(com.github.tvbox.osc.mobile.ui.player.PlayerSheet.None)
@@ -1685,7 +1729,7 @@ private fun TmdbDetailWithPlay(
         onDispose { session?.release() }
     }
 
-    // 全屏时隐藏系统栏 + 方向跟随画面横竖比（DetailScreen 同款逻辑）
+    // 全屏时隐藏系统栏 + 方向跟随画面横竖比
     LaunchedEffect(inlineFullscreen, inlineForceOrientation, session?.videoAspect) {
         android.util.Log.i("TmdbInline", "orient effect fullscreen=$inlineForceOrientation-force/${inlineFullscreen} aspect=${session?.videoAspect}")
         val activity = context as? Activity ?: return@LaunchedEffect
@@ -1724,7 +1768,7 @@ private fun TmdbDetailWithPlay(
             genres = (state.movie?.genres ?: state.tv?.genres).orEmpty().take(3).joinToString(" / ") { it.name },
         )
         if (ref == null) {
-            // 无关联站源：PeekPro _onPlayButtonTap → _searchWithBoundSourceOrFallback（实现在根作用域）
+            // 无关联站源时在根作用域搜索（实现在根作用域）
             onPlayWithoutSource(meta)
             return
         }
@@ -1870,11 +1914,11 @@ private fun TmdbDetailWithPlay(
                         vm.selectInlineQuality(index)
                         val quality = inline.qualities.getOrNull(index) ?: return@PlayerHost
                         val base = vm.lastInlineRequest ?: return@PlayerHost
-                        // 同集换地址（PeekPro _playWithNewQuality），PlayerSession 保进度
+                        // 同集换地址，PlayerSession 保进度
                         session.play(base.copy(url = quality.url))
                     },
                     tmdbLogoUrl = TmdbApi.getImageUrl(state.logoPath, "original"),
-                    // 全屏播放左下角头像条（DetailScreen 同款）：数据来自 TMDB 详情的 credits
+                    // 全屏播放左下角头像条：数据来自 TMDB 详情的 credits
                     tmdbCast = state.credits?.cast.orEmpty().take(12).map {
                         com.github.tvbox.osc.mobile.data.DetailTmdbCast(it.id, it.name, it.profilePath)
                     },
@@ -1938,7 +1982,7 @@ private fun TmdbDetailWithPlay(
                     vm.selectInlineQuality(index)
                     val quality = inline.qualities.getOrNull(index) ?: return@InlineEpisodeSheet
                     val base = vm.lastInlineRequest ?: return@InlineEpisodeSheet
-                    // 同集换地址（PeekPro _playWithNewQuality），PlayerSession 保进度
+                    // 同集换地址，PlayerSession 保进度
                     session?.play(base.copy(url = quality.url))
                 },
                 onDismiss = { episodeSheetOpen = false },
@@ -1948,7 +1992,7 @@ private fun TmdbDetailWithPlay(
 }
 
 /**
- * TMDB 页内选集面板，一比一复刻 PeekPro _showInlineEpisodeSheet + _buildInlineEpisodeSheetShell：
+ * TMDB 页内选集面板：
  * 悬浮圆角 28 面板（四周 12dp 边距），磨砂=白渐变玻璃+描边，透明=仅描边阴影；
  * 右上磨砂/透明切换按钮持久化；高度 = 屏高减播放器后与 50% 屏高中的小者。
  */
@@ -2002,7 +2046,7 @@ private fun InlineEpisodeSheet(
                 .clip(panelShape)
                 .then(
                     if (frosted) {
-                        // 真毛玻璃：Haze 取 TMDB 页实时内容的背景模糊（PeekPro BackdropFilter 28）
+                        // 真毛玻璃：Haze 取 TMDB 页实时内容的背景模糊
                         Modifier
                             .hazeBlur(
                                 HazeInput.Sources(hazeState),
@@ -2029,7 +2073,7 @@ private fun InlineEpisodeSheet(
                 // 面板空白处的点击不落到遮罩上（否则点面板空白会关闭）
                 .clickable(remember { MutableInteractionSource() }, indication = null) {},
         ) {
-            // PeekPro：壳内直接嵌 T4EpisodePanel(glassMode)，磨砂切换挂面板工具栏（toolbarActions）；
+            // 壳内直接嵌选集面板，磨砂切换挂面板工具栏（toolbarActions）；
             // 配色随壳切换：磨砂=白玻璃配深字，透明=黑玻璃配白字
             androidx.compose.material3.MaterialTheme(
                 colorScheme = if (frosted) {
@@ -2140,7 +2184,7 @@ private fun BottomNavBar(
         return
     }
     val shape = com.github.tvbox.osc.mobile.ui.theme.themedShape(30.dp)
-    // 壁纸模式下玻璃胶囊配色随文字模式反切（PeekPro 悬浮胶囊栏：浅字模式=白玻璃深图标）
+    // 壁纸模式下玻璃胶囊配色随文字模式反切
     val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
         .collectAsStateWithLifecycle()
     val wallpaperActive = wallpaperState.isActive
@@ -2184,7 +2228,7 @@ private fun BottomNavBar(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 扩展 tab 按扩展自己的条件显示（追剧推荐的 PeekPro _isRecommendEnabled/_isWeeklyEnabled）
+                // 扩展 tab 按扩展自己的条件显示
                 val navEntries = visibleTabs(shortDramaAvailable)
                 navEntries.forEach { entry ->
                     val selected = entry == current
@@ -2462,7 +2506,7 @@ private fun LiquidNavItem(entry: Tab, selected: Boolean, tint: Color, showLabel:
 }
 
 /**
- * 绑定站源快搜多结果选择弹窗（PeekPro _showSearchResultsDialog）：
+ * 绑定站源快搜多结果选择弹窗：
  * 海报 + 标题(去HTML) + 年份 + 备注 chip + 播放图标；头部带「多站源搜索」兜底。
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -2478,9 +2522,9 @@ private fun BoundSourceResultSheet(
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = scheme.surface,
-        // skipPartiallyExpanded：去掉 M3 两段式展开，列表到顶下滑直接收面板（DetailScreen/FilterBar 同款）
+        // skipPartiallyExpanded：去掉 M3 两段式展开，列表到顶下滑直接收面板
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        // 关掉 M3 默认把手，用 PeekPro 的 40×4 指示条，避免顶部出现两根条
+        // 关掉 M3 默认把手，用 40×4 指示条，避免顶部出现两根条
         dragHandle = null,
     ) {
         Column(Modifier.fillMaxWidth()) {

@@ -36,7 +36,7 @@ data class ApiLine(val name: String, val url: String, val raw: String) {
     val isNode: Boolean get() = NodeJsApiStore.isNodeUrl(url)
 }
 
-/** 接口配置列表，交互对齐 T4ApiConfigPage；node 接口与普通接口共用一份列表 */
+/** 接口配置列表；node 接口与普通接口共用一份列表 */
 class ApiConfigViewModel : ViewModel() {
     // Shared across page/view-model recreation. A late stop/rollback must never
     // tear down a service started by a subsequent selection.
@@ -62,7 +62,7 @@ class ApiConfigViewModel : ViewModel() {
         }
     }
 
-    /** 批量导入本地 py/js，并生成 PeekPro 同款聚合“自定义站源”接口。 */
+    /** 批量导入本地 py/js，并生成聚合的“自定义站源”接口。 */
     fun importLocalScripts(
         activity: Activity,
         uris: List<Uri>,

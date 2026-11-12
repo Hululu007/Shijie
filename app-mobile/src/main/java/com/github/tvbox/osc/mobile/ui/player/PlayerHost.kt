@@ -146,7 +146,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.VideoView
 
-/** PeekPro pro 控件显隐节奏：3 秒 */
+/** 播放器控件自动隐藏延迟：3 秒 */
 private const val HIDE_DELAY = 3000L
 
 private val IconShadow = Color(0x80000000)
@@ -160,9 +160,8 @@ internal data class GestureHud(val icon: ImageVector, val label: String, val pro
 
 /**
  * 播放器宿主：内嵌和全屏共用同一个 [PlayerSession]。
- * 控件照 PeekPro pro 版一比一还原：
- * 非全屏 = 图标行内按钮 + 悬浮中央键；全屏 = 双行头部（时钟/网速/电量 + 标题/操作条）、
- * 玻璃侧栏、进度行 + 影片快照卡 + dock 图标组，锁定时只留左下「已锁定」胶囊。
+ * 非全屏 = 图标行内按钮 + 悬浮中央键；
+ * 全屏 = 双行头部（时钟/网速/电量 + 标题/操作条）、玻璃侧栏、进度行 + 影片快照卡 + dock 图标组，锁定时只留左下「已锁定」胶囊。
  */
 @Composable
 fun PlayerHost(
@@ -192,7 +191,7 @@ fun PlayerHost(
     onToggleOrientation: () -> Unit,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
-    /** 多画质（选集面板播放源下面一行，PeekPro 同款）；空则不显示 */
+    /** 多画质：选集面板播放源下面一行；空则不显示 */
     qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
     qualityIndex: Int = 0,
     onSelectQuality: (Int) -> Unit = {},
@@ -312,7 +311,7 @@ fun PlayerHost(
     // 影院样式的 ⋯ 菜单打开期间不自动隐藏控件
     var chromeMenuOpen by remember { mutableStateOf(false) }
     LaunchedEffect(session.playing, controls, dragging, fullscreen, locked, pip, chromeMenuOpen) {
-        // 暂停时也要自动隐藏，PeekPro 不区分播放状态
+        // 暂停时也要自动隐藏
         if (controls && !locked && dragging < 0f && !pip && !chromeMenuOpen) {
             delay(HIDE_DELAY)
             controls = false
@@ -498,7 +497,7 @@ fun PlayerHost(
                 }
             }
 
-            // 侧栏与锁定态无关：锁定后左侧只剩锁定按钮，PeekPro 行为
+            // 侧栏与锁定态无关：锁定后左侧只剩锁定按钮
             if (fullscreen && !pip) {
                 val toggleLock = {
                     locked = !locked
@@ -541,7 +540,7 @@ fun PlayerHost(
             }
         }
 
-        // 长按控件的标题气泡（PeekPro Tooltip 同款）
+        // 长按控件的标题气泡
         PeekTooltipOverlay()
 
         if (session.message.isNotBlank() && !pip && cinema) {
@@ -591,7 +590,7 @@ fun PlayerHost(
             BackHandler { onOpenSheet(PlayerSheet.None) }
         }
         val sheetContent: @Composable () -> Unit = {
-            // 播放器全部弹层恢复实底主题（PeekPro showModalBottomSheet 不吃壁纸配色）
+            // 播放器全部弹层恢复实底主题，不使用壁纸配色
             com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
             PlayerSheets(
                 sheet = shownSheet,
@@ -852,7 +851,7 @@ private fun InlineChrome(
             onNext = onNext,
         )
 
-        // 画中画入口（PeekPro：非全屏中央右侧 38/22）
+        // 画中画入口：非全屏中央右侧，按钮/图标尺寸为 38/22
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
@@ -910,7 +909,7 @@ private fun InlineChrome(
     }
 }
 
-/** 非全屏中央：悬浮两侧键 + 播放暂停（PeekPro _Floating*Button） */
+/** 非全屏中央：悬浮两侧键 + 播放暂停 */
 @Composable
 private fun InlineTransport(
     session: PlayerSession,
@@ -1153,8 +1152,8 @@ private fun FullscreenChrome(
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // 左下角：有 TMDB 匹配时是「logo + 演员头像条」（PeekPro pro 控件
-                // _buildTmdbVisualRow），否则回退源站快照卡
+                // 左下角：有 TMDB 匹配时是「logo + 演员头像条」，
+                // 否则回退源站快照卡
                 val isPortraitFs = config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
                 val previewMaxWidth = (config.screenWidthDp * (if (isPortraitFs) 0.42f else 0.34f))
                     .coerceIn(120f, if (isPortraitFs) 280f else 420f).dp
@@ -1218,7 +1217,7 @@ private fun FullscreenChrome(
                         label = "倍速 ${formatSpeedLabel(session.speed)}",
                         compact = compact,
                     ) { onOpen(PlayerSheet.Speed) }
-                    // 有 TMDB 匹配时的剧情按钮（PeekPro pro 控件：倍速和画面之间）
+                    // 有 TMDB 匹配时的剧情按钮，放在倍速和画面之间
                     if (tmdbId != 0) {
                         DockIcon(Icons.Rounded.Info, "剧情", compact) { onOpenTmdbPlot() }
                     }
@@ -1234,7 +1233,7 @@ private fun FullscreenChrome(
     }
 }
 
-/** 全屏中央：两侧 42/23 + 主键 58（PeekPro _TransportButton/_PrimaryButton） */
+/** 全屏中央：两侧 42/23 + 主键 58 */
 @Composable
 private fun FullscreenTransport(
     session: PlayerSession,
@@ -1324,7 +1323,7 @@ private fun SideRails(
     onScreenshot: () -> Unit,
     onRotate: () -> Unit,
 ) {
-    // PeekPro：viewPadding.side > 0 ? side + 8 : 10 —— 横屏时避开挖孔/状态栏
+    // viewPadding.side > 0 ? side + 8 : 10 —— 横屏时避开挖孔/状态栏
     val systemBars = WindowInsets.systemBars.asPaddingValues()
     val cutout = WindowInsets.displayCutout.asPaddingValues()
     val sysLeft = systemBars.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
@@ -1446,7 +1445,7 @@ private fun LockPill(navBottom: Dp, onClick: () -> Unit, modifier: Modifier = Mo
 
 // ---------------------------------------------------------------- 部件
 
-/** 带阴影的纯图标按钮（非全屏行内按钮，PeekPro _PlainInlineIconFace） */
+/** 带阴影的纯图标按钮，用于非全屏行内按钮 */
 @Composable
 private fun ShadowIcon(
     icon: ImageVector,
@@ -1473,7 +1472,7 @@ private fun ShadowIcon(
     }
 }
 
-/** 黑 20% 底衬的圆形图标按钮（全屏头部，PeekPro _OverlayIconButton） */
+/** 黑 20% 底衬的圆形图标按钮，用于全屏头部 */
 @Composable
 private fun OverlayCircle(
     icon: ImageVector,
@@ -1507,7 +1506,7 @@ private fun OverlayCircle(
     }
 }
 
-/** 弹幕开关专用：图标直接用 PeekPro 的 custom_icon 字体（dm_on / dm_off） */
+/** 弹幕开关专用：图标使用 custom_icon 字体（dm_on / dm_off） */
 @Composable
 private fun OverlayCircleDm(
     danmakuOn: Boolean,
@@ -1538,7 +1537,7 @@ private fun OverlayCircleDm(
     }
 }
 
-/** 非全屏悬浮圆键（PeekPro _FloatingTransportButton） */
+/** 非全屏悬浮圆键 */
 @Composable
 private fun FloatCircle(
     icon: ImageVector,
@@ -1566,7 +1565,7 @@ private fun FloatCircle(
     }
 }
 
-/** 底部 dock 图标：只显示图标，label 仅语义；active 时蓝紫渐变（PeekPro _DockAction） */
+/** 底部 dock 图标：只显示图标，label 仅语义；active 时蓝紫渐变 */
 @Composable
 private fun DockIcon(
     icon: ImageVector,
@@ -1602,7 +1601,7 @@ private fun DockIcon(
 }
 
 /**
- * 左下角 TMDB 快照行（PeekPro pro 控件 _buildTmdbVisualRow）：
+ * 左下角 TMDB 快照行：
  * 50 高一行 = inset + 标题 logo（无 logo 时显示文字标题）+ gap + 圆形演员头像条；
  * 头像放不下时从尾部裁剪，logo 宽度在 [minLogoWidth, maxLogoWidthWithActors] 内自适应。
  */
@@ -1624,7 +1623,7 @@ internal fun TmdbSnapshotRow(
     val inset = if (compact) 6.dp else 8.dp
     val showInlineTitle = logoUrl.isEmpty() && title.isNotEmpty()
 
-    // 头像按剩余宽度裁剪（PeekPro while 循环逐个去掉最后一个）
+    // 头像按剩余宽度裁剪，逐个去掉最后一个
     var actors = cast
     fun avatarsWidth(list: List<com.github.tvbox.osc.mobile.data.DetailTmdbCast>): Dp =
         if (list.isEmpty()) 0.dp else (avatarSize.value * list.size + avatarGap.value * (list.size - 1)).dp
@@ -1700,7 +1699,7 @@ internal fun TmdbSnapshotRow(
     }
 }
 
-/** TMDB 标题 logo：上层原图 + 下层黑色剪影模糊投影（PeekPro T4TmdbLogoArt） */
+/** TMDB 标题 logo：上层原图 + 下层黑色剪影模糊投影 */
 @Composable
 private fun TmdbPlayerLogoArt(
     logoUrl: String,
@@ -1745,7 +1744,7 @@ private fun TmdbPlayerLogoArt(
     }
 }
 
-/** 演员头像：圆形 + 白描边 + 投影，点击打开人物弹窗（PeekPro _TmdbCastAvatarStrip） */
+/** 演员头像：圆形 + 白描边 + 投影，点击打开人物弹窗 */
 @Composable
 private fun TmdbCastAvatar(
     actor: com.github.tvbox.osc.mobile.data.DetailTmdbCast,
@@ -1781,7 +1780,7 @@ private fun TmdbCastAvatar(
     }
 }
 
-/** 底部左侧影片快照卡（PeekPro 源站信息卡） */
+/** 底部左侧影片快照卡 */
 @Composable
 private fun DetailSnapshotCard(title: String, episode: String, meta: String) {    Row(
         Modifier
@@ -1833,7 +1832,7 @@ private fun DetailSnapshotCard(title: String, episode: String, meta: String) {  
     }
 }
 
-/** 自绘电量指示：百分比 + 电池框（PeekPro _BatteryStatus） */
+/** 自绘电量指示：百分比 + 电池框 */
 @Composable
 private fun BatteryIndicator(level: Int) {
     val isLow = level in 1..19
@@ -2138,7 +2137,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBoundary(
     drawLine(color, Offset(x, centerY - laneHalf - 2.dp.toPx()), Offset(x, centerY + laneHalf + 2.dp.toPx()), 1.8.dp.toPx())
 }
 
-/** 轨道上方的片头/片尾时刻胶囊（PeekPro _SkipBoundaryLabel） */
+/** 轨道上方的片头/片尾时刻胶囊 */
 @Composable
 private fun SkipBoundaryLabel(
     label: String,
@@ -2240,7 +2239,7 @@ private fun GestureLayer(
                 detectTapGestures(
                     onTap = { onToggleControls() },
                     onDoubleTap = { offset ->
-                        // 双击模式 1：左三分之一快退、右三分之一快进，中间播放/暂停（B 站/YouTube 同款）
+                        // 双击模式 1：左三分之一快退、右三分之一快进，中间播放/暂停
                         val third = size.width / 3f
                         when {
                             PlaybackPrefs.doubleTap == 1 && offset.x < third -> {
@@ -2601,7 +2600,7 @@ internal fun formatSpeedLabel(value: Float): String =
 
 private val SpeedUnits = listOf("B/s", "KB/s", "MB/s", "GB/s")
 
-/** 头部网速：PeekPro 头部格式，单位前带空格，>=100 取整否则一位小数；0 时不显示 */
+/** 头部网速：单位前带空格，>=100 取整否则一位小数；0 时不显示 */
 internal fun formatHeaderSpeed(bytesPerSecond: Long): String? {
     if (bytesPerSecond <= 0L) return null
     var speed = bytesPerSecond.toFloat()
@@ -2613,7 +2612,7 @@ internal fun formatHeaderSpeed(bytesPerSecond: Long): String? {
     return "${if (speed >= 100f) "%.0f".format(speed) else "%.1f".format(speed)} ${SpeedUnits[unit]}"
 }
 
-/** 屏显网速：PeekPro OSD 格式，无空格，<1 两位小数、<10 一位、其余取整；0 显示 0B/s */
+/** 屏显网速：无空格，<1 两位小数、<10 一位、其余取整；0 显示 0B/s */
 internal fun formatOsdSpeed(bytesPerSecond: Long): String {
     if (bytesPerSecond <= 0L) return "0B/s"
     var speed = bytesPerSecond.toFloat()

@@ -178,7 +178,7 @@ class PluginEntry : MobileExtension {
             },
         )
 
-        // 追更进度同步（PeekPro _saveZhuijuFollowProgress）：已追更的剧把播放进度写进追更条目，周历里能接着看
+        // 追更进度同步：已追更的剧把播放进度写进追更条目，周历里能接着看
         val lastSync = AtomicLong(0)
         registry.playbackListener(PlaybackListener { progress ->
             if (progress.position <= 0) return@PlaybackListener
@@ -208,14 +208,14 @@ class PluginEntry : MobileExtension {
             )
         })
 
-        // 追剧推荐绑定站源：TMDB 影片无关联站源时先在这个源里搜（PeekPro _searchWithBoundSourceOrFallback）
+        // 追剧推荐绑定站源：TMDB 影片无关联站源时先在这个源里搜
         registry.playSource {
             RecommendStore.boundSourceKey.takeIf { it.isNotEmpty() }
                 ?.let { PlaySourcePreference(it, RecommendStore.boundSourceName) }
         }
     }
 
-    /** 追更周历「继续看」（PeekPro zhuijuResume）：绑定的源还在就直接开详情，否则跳搜索自动搜 */
+    /** 追更周历「继续看」：绑定的源还在就直接开详情，否则跳搜索自动搜 */
     private fun resume(navigator: ExtensionNavigator, follow: ZhuijuFollow) {
         val target = follow.lastPlay ?: follow.bindings.firstOrNull()?.let {
             ZhuijuPlayRecord(

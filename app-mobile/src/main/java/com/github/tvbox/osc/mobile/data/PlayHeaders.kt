@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /**
  * playerContent 的请求头：header / headers 可能是对象、对象数组，
- * 也可能是序列化好的 JSON 字符串（TV 端 PlayFragment.appendHeaders 同款）。
+ * 也可能是序列化好的 JSON 字符串。
  */
 fun playHeaders(json: JSONObject): Map<String, String> {
     val headers = LinkedHashMap<String, String>()

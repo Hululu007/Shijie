@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 直播配置列表（PeekPro t4IptvConfigs / t4CurrentIptvConfigId）。
- * 当前项同步写进 TV 端的 LIVE_API_URL / LIVE_API_HISTORY，加载链路完全走 core 的 ApiConfig。
+ * 直播配置列表。
+ * 当前项同步写进 LIVE_API_URL / LIVE_API_HISTORY，加载链路走 core 的 ApiConfig。
  */
 object LiveConfigStore {
     private const val KEY_CONFIGS = "mobile_live_configs"
@@ -142,7 +142,7 @@ object LiveConfigStore {
     private val _variantIndexes = MutableStateFlow<Map<String, Int>>(emptyMap())
     val variantIndexes: StateFlow<Map<String, Int>> = _variantIndexes.asStateFlow()
 
-    /** JSON 根配置里 lives[] 的子项下标（TV 端「多源切换」同一个键，按地址分开存） */
+    /** JSON 根配置里 lives[] 的子项下标，按地址分开存 */
     fun setVariantIndex(entry: LiveConfigEntry, index: Int) {
         if (variantIndex(entry) == index) return
         Hawk.put(HawkConfig.LIVE_GROUP_INDEX + "_" + entry.url, index)
@@ -176,7 +176,7 @@ object LiveConfigStore {
                 ?.filter { it.url.isNotBlank() }
                 ?.let { return it }
         }
-        // 首次进入：把 TV 端已有的直播地址/历史迁成配置项
+        // 首次进入：把已有的直播地址/历史迁成配置项
         val current = Hawk.get(HawkConfig.LIVE_API_URL, "").orEmpty().trim()
         val history = runCatching { Hawk.get(HawkConfig.LIVE_API_HISTORY, ArrayList<String>()) }.getOrNull().orEmpty()
         val urls = (listOf(current) + history).map { it.trim() }.filter { it.isNotEmpty() }.distinct()

@@ -72,7 +72,7 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.borderColor
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbShimmer
 import kotlinx.coroutines.launch
 
-/** 面板配色：沉浸详情用深色玻璃，浅色主题跟随主题（PeekPro ZhuijuStyle 的移动端两态） */
+/** 面板配色：沉浸详情用深色玻璃，浅色主题跟随主题 */
 data class ZhuijuStyle(
     val panel: Color,
     val panelStrong: Color,
@@ -84,7 +84,7 @@ data class ZhuijuStyle(
     val accent: Color,
 ) {
     companion object {
-        /** 壁纸态（PeekPro ZhuijuStyle.wallpaperStyle）：不铺底只留描边，文字随壁纸文字模式 */
+        /** 壁纸态：不铺底只留描边，文字随壁纸文字模式 */
         fun ofWallpaper(
             wallpaper: com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperState,
             scheme: androidx.compose.material3.ColorScheme,
@@ -129,7 +129,7 @@ data class ZhuijuStyle(
     }
 }
 
-/** 海报占位，统一圆角与占位底色（PeekPro zhuijuImage） */
+/** 海报占位，统一圆角与占位底色 */
 @Composable
 fun ZhuijuImage(url: String, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, radius: androidx.compose.ui.unit.Dp = 8.dp) {
     val scheme = MaterialTheme.colorScheme
@@ -154,8 +154,7 @@ fun ZhuijuImage(url: String, width: androidx.compose.ui.unit.Dp, height: android
 private enum class ZhuijuTabState { Loading, Ready, NotMatched, Error, Searching }
 
 /**
- * 详情页「追更」子页，一比一移植 PeekPro ZhuijuTabView：
- * 匹配（记忆 → 自动 → 手动搜索）+ 日历卡（下一集/后续更新）+ 添加追更。
+ * 详情页「追更」子页：匹配（记忆 → 自动 → 手动搜索）+ 日历卡（下一集/后续更新）+ 添加追更。
  */
 @Composable
 fun ZhuijuTab(
@@ -378,7 +377,7 @@ fun ZhuijuTab(
     }
 }
 
-/** 已匹配后的追更内容（PeekPro ZhuijuCalendarBody） */
+/** 已匹配后的追更内容 */
 @Composable
 private fun ZhuijuCalendarBody(
     calendar: ZhuijuCalendar,
@@ -716,7 +715,7 @@ private fun MessagePane(
     }
 }
 
-/** 手动搜索面板（未匹配/手动模式共用，PeekPro _buildSearch） */
+/** 手动搜索面板，未匹配和手动模式共用 */
 @Composable
 private fun SearchPane(
     style: ZhuijuStyle,

@@ -1,7 +1,7 @@
 // Node.js mobile runtime bridge: starts/stops the embedded libnode runtime in
-// a dedicated thread. PeekPro reached the same entry through a Dart-FFI wrapper
-// so; we dlopen libnode and call node::Start(int, char**) directly — the
-// mangled name _ZN4node5StartEiPPc is stable across Node 18..24.
+// a dedicated thread. Load libnode with dlopen and call node::Start(int, char**)
+// directly; the mangled name _ZN4node5StartEiPPc is stable across Node 18..24.
+// The runtime stays in this process until shutdown.
 #include <jni.h>
 #include <android/log.h>
 #include <dlfcn.h>

@@ -47,11 +47,11 @@ import com.github.tvbox.osc.mobile.data.DetailArticle
 import com.github.tvbox.osc.mobile.data.DetailArticleBlock
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 
-/** 图文视频块定位键：源 + 播放地址（PeekPro _articleVideoKeyFor） */
+/** 图文视频块定位键：源 + 播放地址 */
 fun articleVideoKey(block: DetailArticleBlock): String = "${block.source}|${block.mediaUrl}"
 
 /**
- * 图文详情页（PeekPro _buildArticleDetailPage）：源返回 vod_content_json 时整页换成
+ * 图文详情页：源返回 vod_content_json 时整页换成
  * 标题 + 内容块（正文/小标题/配图/视频），不铺播放器、不显示页签。
  */
 @Composable
@@ -173,7 +173,7 @@ private fun ArticleBlockView(
                     .then(if (active) Modifier else Modifier.clickable { onPlayVideo(block) })
                     .onGloballyPositioned { coords -> onVideoBounds(articleVideoKey(block), coords.boundsInWindow()) },
             ) {
-                // 选中那块由浮层播放器盖住，其余块只留黑底 + 标题（Peek 的 _buildArticleVideoBlock）
+                // 选中那块由浮层播放器盖住，其余块只留黑底 + 标题
                 val poster = block.poster.ifBlank { block.url }
                 if (poster.isNotBlank() && poster != block.url) {
                     AsyncImage(
@@ -239,7 +239,7 @@ private fun ArticleBlockView(
     }
 }
 
-/** 正文配图整屏查看（PeekPro PageUtils.imageView） */
+/** 正文配图整屏查看 */
 @Composable
 fun ArticleImageViewer(url: String, alt: String, onDismiss: () -> Unit) {
     Dialog(

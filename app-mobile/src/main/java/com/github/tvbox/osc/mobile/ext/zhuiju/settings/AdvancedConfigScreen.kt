@@ -36,8 +36,9 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuCalendarService
 import kotlinx.coroutines.launch
 
 /**
- * 高级配置：追更、剧评两项远程服务地址（PeekPro 由后台下发，这里手动填）。
- * 壳子弹幕地址属于播放器，在设置 → 弹幕外观里填。视觉与设置页一致，组件来自 SettingsKit。
+ * 高级配置：手动填写追更、剧评两项远程服务地址。
+ * 壳子弹幕地址属于播放器，在设置 → 弹幕外观里填。
+ * 视觉与设置页一致，组件来自 SettingsKit。
  */
 @Composable
 fun AdvancedConfigScreen(onBack: () -> Unit) {

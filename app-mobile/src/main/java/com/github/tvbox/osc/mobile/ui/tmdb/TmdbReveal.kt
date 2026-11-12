@@ -18,8 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
 
 /**
- * 内容区块依次浮现：延迟 = index * 55ms，400ms easeOutCubic，
- * 同时淡入 + 上浮 16dp。一比一移植 PeekPro TmdbStaggeredReveal。
+ * 内容区块依次浮现：延迟 = index * 55ms，400ms easeOutCubic，同时淡入 + 上浮 16dp。
  */
 @Composable
 fun TmdbStaggeredReveal(

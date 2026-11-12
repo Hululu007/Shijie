@@ -120,9 +120,8 @@ class TmdbPersonViewModel : ViewModel() {
 }
 
 /**
- * TMDB 人物详情页，一比一复刻 PeekPro TmdbPersonView 移动端布局：
- * 0.6 屏高头像头图 + 五段渐变遮罩 + 底部姓名；基础信息 / 简介(可展开) /
- * 外部链接 / 相册 / 影视作品（出演/制作 + 全部/电影/剧集筛选）。
+ * TMDB 人物详情页：头像头图 + 五段渐变遮罩 + 底部姓名；
+ * 基础信息 / 简介（可展开）/ 外部链接 / 相册 / 影视作品（出演/制作 + 全部/电影/剧集筛选）。
  */
 @Composable
 fun TmdbPersonScreen(

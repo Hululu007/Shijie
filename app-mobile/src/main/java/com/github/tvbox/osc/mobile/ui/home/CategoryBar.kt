@@ -84,11 +84,11 @@ fun CategoryBar(
     onOpenPicker: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // 壁纸模式：行底透明、图标切壁纸色（PeekPro getSurfaceColor/getWallpaperIconColor）
+    // 壁纸模式：行底透明、图标切壁纸色
     val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
     val hasWallpaper = wallpaper.isActive
     val listState = rememberLazyListState()
-    // 切页回来组合重建时直接就位（无动画）；选分类时把选中 chip 滚到行中央（PeekPro 同款）
+    // 切页回来组合重建时直接就位（无动画）；选分类时把选中 chip 滚到行中央
     var firstLayout by remember { mutableStateOf(true) }
 
     LaunchedEffect(selectedTypeId, classes.size) {
@@ -181,7 +181,7 @@ fun CategoryBar(
 @Composable
 private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    // 壁纸模式：PeekPro 分类 chip 果冻玻璃配方（mode_shell_pro 3895-3975）
+    // 壁纸模式：分类 chip 使用半透明玻璃样式
     val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
     val hasWallpaper = wallpaper.isActive
     val shape = RoundedCornerShape(20.dp)
@@ -211,7 +211,7 @@ private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
         selected -> scheme.onPrimaryContainer
         else -> scheme.onSurface
     }
-    // 壁纸白字加轻阴影（PeekPro：浅色区域也清晰；仅白字时加）
+    // 壁纸白字加轻阴影：浅色区域也清晰；仅白字时加
     val whiteTextShadow = hasWallpaper && (useLightText != selected)
     Box(
         Modifier
@@ -246,7 +246,7 @@ private fun CategoryChip(name: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text = name,
             fontSize = 15.sp,
-            // 裁掉 CJK 字体上下边距：文字视觉大小和右侧 20dp 图标成 PeekPro 的比例
+            // 裁掉 CJK 字体上下边距，使文字视觉大小与右侧 20dp 图标协调
             style = androidx.compose.ui.text.TextStyle(
                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
                 shadow = if (whiteTextShadow) {
@@ -275,7 +275,7 @@ fun styleIcon(style: ListDisplayStyle): ImageVector = when (style) {
     ListDisplayStyle.Card -> Icons.Rounded.CropLandscape
 }
 
-/** 把 index 项滚到视口中央（PeekPro ensureVisible alignment 0.5 的等价物） */
+/** 把 index 项滚到视口中央 */
 internal suspend fun centerLazyItem(listState: androidx.compose.foundation.lazy.LazyListState, index: Int, animate: Boolean) {
     val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
     val viewport = listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset

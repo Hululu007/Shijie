@@ -36,7 +36,7 @@ data class FolderBrowseState(
 
 /**
  * 搜索/列表里的文件夹浏览：按条目自己的站源拉分类，返回上一层直接还原列表，
- * 不回源头重拉（TV SearchActivity 的 folderHistory 同款）。
+ * 不回源头重拉。
  */
 class FolderBrowseViewModel : ViewModel() {
 

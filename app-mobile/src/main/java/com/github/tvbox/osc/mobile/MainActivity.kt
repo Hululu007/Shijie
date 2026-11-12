@@ -49,7 +49,7 @@ private val PLUGIN_MIME_TYPES = setOf(
 
 /**
  * spider 的弹幕自动匹配（wexautodanmu）通过本地代理的 /media 接口反向查询
- * 壳子当前播放的片名/集数（TV 端 DetailActivity 同款实现）。
+ * 壳子当前播放的片名/集数。
  * 不实现 MediaInfoProvider、不注册 AppManager，接口的弹幕匹配就拿不到
  * 上下文、永远返回空。
  */

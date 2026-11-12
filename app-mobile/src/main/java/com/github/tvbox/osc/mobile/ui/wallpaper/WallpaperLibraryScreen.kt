@@ -66,7 +66,7 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.launch
 
 /**
- * 壁纸库页（一比一移植 PeekPro WallpaperLibraryView）：
+ * 壁纸库页：
  * 分类 Tab（远程配置 + 内置默认）+ 壁纸网格 + 滚动翻页，点卡片直接设为壁纸。
  */
 @Composable
@@ -164,7 +164,7 @@ fun WallpaperLibraryScreen(
         loadFirstPage()
     }
 
-    // 滚动接近底部翻页（PeekPro _onScroll 200px 提前量）
+    // 滚动距离底部 200px 时提前翻页
     val gridState = rememberLazyGridState()
     val nearEnd by remember {
         derivedStateOf {
@@ -290,7 +290,7 @@ fun WallpaperLibraryScreen(
     }
 }
 
-/** 网格卡片：候选 URL 依次尝试 + 底部标题渐变 + 右上设壁纸角标（PeekPro _WallpaperNetworkImage） */
+/** 网格卡片：候选 URL 依次尝试 + 底部标题渐变 + 右上设壁纸角标 */
 @Composable
 private fun LibraryWallpaperCard(
     item: JsonElement,

@@ -99,7 +99,7 @@ val ModernHeart = Color(0xFFFF375F)
 /** 排行前三名的配色：金 / 银 / 铜 */
 val ModernRankColors = listOf(Color(0xFFFF9F0A), Color(0xFF8E8E93), Color(0xFFC1814D))
 
-/** 设置面板的图标底色（iOS 设置页同款的彩色方块） */
+/** 设置面板的图标底色，使用彩色方块 */
 object ModernTileColors {
     val Orange = Color(0xFFFF9500)
     val Blue = Color(0xFF0A84FF)

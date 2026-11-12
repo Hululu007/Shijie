@@ -535,7 +535,7 @@ internal fun CinemaLockPill(navBottom: Dp, onClick: () -> Unit, modifier: Modifi
     }
 }
 
-/** 手势提示：iOS 音量浮层同款横向胶囊，图标 · 细条 · 数值 */
+/** 手势提示：横向胶囊，图标 · 细条 · 数值 */
 @Composable
 internal fun CinemaHud(hud: GestureHud) {
     val icon = when {
@@ -884,7 +884,7 @@ private fun TimeText(
     )
 }
 
-/** 剩余时间（iOS 右侧时间同款：-12:34） */
+/** 剩余时间，例如 -12:34 */
 private fun remainingLabel(position: Long, duration: Long): String =
     if (duration <= 0L) "--:--" else "-" + formatTime((duration - position).coerceAtLeast(0L))
 

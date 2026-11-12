@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SendToMobile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 
 /** 顶栏高度，不含状态栏 */
@@ -129,7 +129,7 @@ fun HomeTopBar(
             )
         }
         Icon(
-            Icons.Rounded.SendToMobile,
+            ModernIcons.Push,
             contentDescription = "推送",
             tint = scheme.onSurfaceVariant,
             modifier = Modifier

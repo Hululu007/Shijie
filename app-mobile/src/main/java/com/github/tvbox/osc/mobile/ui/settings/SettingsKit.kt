@@ -88,7 +88,7 @@ import kotlin.math.roundToInt
  * 未选中的块用半透明的 onSurface 叠色，壁纸上和实底上都看得见。
  */
 
-/** 图标块配色（iOS 设置同款），浅色、深色底上都够亮 */
+/** 图标块配色，浅色、深色底上都够亮 */
 object SettingsTint {
     val Blue = Color(0xFF3B82F6)
     val Red = Color(0xFFEF4444)

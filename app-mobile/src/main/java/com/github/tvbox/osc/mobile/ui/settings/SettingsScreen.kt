@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.foundation.layout.Spacer
@@ -76,6 +78,8 @@ fun SettingsScreen(
     onChangelog: () -> Unit = {},
     onCacheCleared: () -> Unit = {},
     onPluginManager: () -> Unit = {},
+    onLocalBackup: () -> Unit = {},
+    onLocalRestore: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -184,6 +188,10 @@ fun SettingsScreen(
 
             SettingsGroup("服务与存储") {
                 ExtensionRows("服务与存储", before = true)
+                SettingsRow(icon = Icons.Rounded.Backup, iconColor = SettingsTint.Blue, title = "本地备份",
+                    value = "接口、收藏、历史与设置", onClick = onLocalBackup)
+                SettingsRow(icon = Icons.Rounded.Restore, iconColor = SettingsTint.Green, title = "本地恢复",
+                    value = "从备份文件恢复", onClick = onLocalRestore)
                 SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Gray, title = "清除缓存",
                     value = cacheSize ?: "计算中…",
                     onClick = {
@@ -339,7 +347,7 @@ fun SettingsScreen(
     }
 }
 
-/** 壁纸入口副标题（PeekPro _buildWallpaperSubtitle）：已启用 · 类型 / 未启用 */
+/** 壁纸入口副标题：已启用 · 类型 / 未启用 */
 private fun wallpaperSubtitle(
     state: com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperState,
 ): String =

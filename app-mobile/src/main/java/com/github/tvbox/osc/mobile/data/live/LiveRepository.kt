@@ -30,8 +30,7 @@ data class LiveLoadResult(
 )
 
 /**
- * 直播源加载，逐步对齐 TV 端 LivePlayActivity：
- * loadLiveConfig → initLiveObj → (占位代理分组) loadProxyLives → TxtSubscribe + ApiConfig.loadLives。
+ * 直播源加载：loadLiveConfig → initLiveObj → (占位代理分组) loadProxyLives → TxtSubscribe + ApiConfig.loadLives。
  */
 object LiveRepository {
 
@@ -58,7 +57,7 @@ object LiveRepository {
         )
     }
 
-    /** TV 端「多源切换」：选 lives[] 的另一项重新走 loadLiveApi */
+    /** 多源切换：选 lives[] 的另一项重新走 loadLiveApi */
     suspend fun switchVariant(index: Int): Result<LiveLoadResult> = withContext(Dispatchers.IO) {
         val list = liveGroupList()
         if (index !in 0 until list.size()) return@withContext Result.failure(IllegalArgumentException("子配置不存在"))
@@ -84,7 +83,7 @@ object LiveRepository {
         )
     }
 
-    /** TV 端 liveChannelHeader：LIVE_WEB_HEADER + 频道头 + TVBox-Format；配置项 UA 兜底 */
+    /** 直播请求头：LIVE_WEB_HEADER + 频道头 + TVBox-Format；配置项 UA 兜底 */
     fun playHeaders(channel: LiveChannel, fallbackUa: String): Map<String, String> {
         val header = LinkedHashMap<String, String>()
         if (fallbackUa.isNotBlank()) header["User-Agent"] = fallbackUa
@@ -125,7 +124,7 @@ object LiveRepository {
         }
     }
 
-    /** TV 端 initLiveObj 的 type=3 分支：把直播 spider 设为当前 */
+    /** type=3 时把直播 spider 设为当前 */
     private fun initLiveJar(obj: JsonObject?) {
         obj ?: return
         val type = runCatching { obj.get("type").asString }.getOrDefault("0")
@@ -146,7 +145,7 @@ object LiveRepository {
         runCatching { ApiConfig.get().setLiveJar(jar) }
     }
 
-    /** TV 端 loadProxyLives：本地代理地址解出真实源，py/js 走 spider.liveContent，其余直接拉 */
+    /** 本地代理地址解出真实源，py/js 走 spider.liveContent，其余直接拉 */
     private suspend fun loadProxyLives(proxyUrl: String): List<LiveChannelGroup>? {
         val body = liveSourceBody(proxyUrl) ?: run {
             android.util.Log.i("echo-live", "no live body: $proxyUrl")

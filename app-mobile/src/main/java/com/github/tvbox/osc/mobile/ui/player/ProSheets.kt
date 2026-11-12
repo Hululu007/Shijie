@@ -50,10 +50,8 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 /**
- * PeekPro pro 控件的小面板组件。
- *
- * ProMenuPopover：贴着触发按钮的最小弹出菜单（倍速/画面/切换播放器这类单项选择），
- * 深色 0xF014171B、圆角 18，一行一项，克制到只装得下内容本身。
+ * 播放器控件的小面板组件。
+ * ProMenuPopover：贴着触发按钮的最小弹出菜单（倍速/画面/切换播放器这类单项选择），深色 0xF014171B、圆角 18，一行一项，宽度适应内容。
  * ProSettingRow/ProSettingSlider：弹幕设置面板的开关行和滑条行。
  */
 
@@ -61,10 +59,8 @@ import kotlin.math.roundToInt
 internal val ProSelectedBlue = Color(0xFF8EC5FF)
 
 /**
- * 最小弹出菜单：不占满屏、不带遮罩，点空白处关闭。
- * 对应 PeekPro 播放器头部 PopupMenu 的观感（深色圆角 18）。
- * 横屏全屏屏高只有 360dp：菜单限高可滚动（修从顶部溢出），
- * 选项多且屏够宽时排两列，避免一列竖条顶出屏幕。
+ * 最小弹出菜单：不占满屏、不带遮罩，点空白处关闭，采用深色、圆角 18。
+ * 横屏全屏屏高只有 360dp：菜单限高可滚动，选项多且屏够宽时排两列，避免一列竖条顶出屏幕。
  */
 @Composable
 internal fun ProMenuPopover(
@@ -187,7 +183,7 @@ internal data class ProOption(
     val icon: ImageVector? = null,
 )
 
-/** 设置面板里的开关行（对应 PeekPro SetSwitchItem） */
+/** 设置面板里的开关行 */
 @Composable
 internal fun ProSwitchRow(
     title: String,
@@ -226,8 +222,8 @@ internal fun ProSwitchRow(
 
 /**
  * 设置面板里的滑条行：标签（含当前值）+ 重置，下面是粗轨道滑条。
- * trackHeight 10、滑块半径 6，对应 PeekPro 弹幕设置面板的 SliderTheme。
- * 拖动全程连续无档位吸附（丝滑），onChange 实时预览，onCommit 松手/点按才提交。
+ * trackHeight 10、滑块半径 6。
+ * 拖动全程连续无档位吸附，onChange 实时预览，onCommit 松手/点按才提交。
  */
 @Composable
 internal fun ProSettingSlider(

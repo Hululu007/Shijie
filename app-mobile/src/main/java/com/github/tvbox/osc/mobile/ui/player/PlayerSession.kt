@@ -91,7 +91,7 @@ class PlayerSession(context: Context) {
     private var boundSubtitlePlayer: Any? = null
     private var danmuController: DanmuLoadController? = null
 
-    /** WS 实时弹幕（PeekPro T4WsDanmakuService）：弹幕地址为 ws:// 时起连接，逐条推入弹幕层 */
+    /** WS 实时弹幕：弹幕地址为 ws:// 时起连接，逐条推入弹幕层 */
     private var wsDanmaku: WsDanmakuService? = null
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -233,7 +233,7 @@ class PlayerSession(context: Context) {
 
     /**
      * spider 的弹幕匹配是异步的：匹配完成后通过
-     * /action?do=refresh&type=danmaku 发事件通知壳子用新地址重新加载（TV 端同款）。
+     * /action?do=refresh&type=danmaku 发事件通知壳子用新地址重新加载。
      */
     @Subscribe(threadMode = ThreadMode.MAIN)
     fun onRefreshEvent(event: RefreshEvent) {
@@ -356,7 +356,7 @@ class PlayerSession(context: Context) {
                 }
                 // 预置画面：doikki 的 pause 只有真在播时才吃，没吃住就等下一次
                 if (pauseOnPrepared && videoView.isPlaying) finishPrime()
-                // TV 端同款：每次状态变化都推进一次弹幕加载。check() 若发生在起播前
+                // 每次状态变化都推进一次弹幕加载。check() 若发生在起播前
                 // （切集/搜索/自动匹配都是），pendingPrepare 要等到真正播放才开始，
                 // 这里不补刀的话弹幕永远出不来
                 danmuController?.startIfReady()
@@ -420,7 +420,7 @@ class PlayerSession(context: Context) {
         } else {
             0L
         }
-        // 切画质（PeekPro _playWithNewQuality）：同集只换地址，起播前记住进度，
+        // 切画质：同集只换地址，起播前记住进度，
         // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段。
         // 带续播定位（startPositionMs）时以续播为准，不被"当前进度"覆盖。
         if (request.startPositionMs <= 0 && previous != null && previous.title == request.title &&
@@ -438,7 +438,7 @@ class PlayerSession(context: Context) {
         videoView.setEnableAudioFocus(PlaybackPrefs.audioFocus)
         hintMeteredNetwork(request.url)
         // 本地代理和 spider 的弹幕自动匹配（wexautodanmu → /media）都从
-        // App.getVodInfo() 读当前片名/集数，必须在起播前注入（TV 端 DetailActivity 同款）
+        // App.getVodInfo() 读当前片名/集数，必须在起播前注入
         runCatching {
             val info = com.github.tvbox.osc.bean.VodInfo()
             info.name = request.title.substringBefore(" · ").trim()
@@ -472,14 +472,14 @@ class PlayerSession(context: Context) {
         if (pauseOnPrepared) videoView.setMute(true)
         // 只预置画面：缓冲期 pause 会被忽略，按拍轮询到真压住为止（最多约 5 秒）
         if (pauseOnPrepared) primePause(0)
-        // spider 的 wexautodanmu 匹配依赖 title/episode 上下文（TV 端传 mVodInfo.name + series.name），
+        // spider 的 wexautodanmu 匹配依赖 title/episode 上下文，分别使用片名和集名，
         // 必须分开传，episode 传空会导致接口匹配拿不到剧名集数而返回空
         loadDanmaku(
             danmu = request.danmaku,
             title = request.title.substringBefore(" · ").trim(),
             episode = request.title.substringAfter(" · ", "").trim(),
             onFailed = {
-                // 接口推送的弹幕加载失败（空结果/0 条）→ 回退自动匹配（TV 端同款）
+                // 接口推送的弹幕加载失败（空结果/0 条）→ 回退自动匹配
                 if (this@PlayerSession.request === captured) autoMatchDanmaku(captured, fromFallback = true)
             },
             onLoaded = { count ->
@@ -511,8 +511,8 @@ class PlayerSession(context: Context) {
     }
 
     /**
-     * 弹幕加载统一入口（PeekPro _loadCurrentDanmakuFor* 分支等价物）：
-     * 地址是 ws:// / danmaku: 前缀 → 走 WS 实时弹幕连接（PeekPro T4WsDanmakuService）；
+     * 弹幕加载统一入口：
+     * 地址是 ws:// / danmaku: 前缀 → 走 WS 实时弹幕连接；
      * 其余照旧 check→Parser 拉取解析。切集/换线路时旧连接在这里统一断开。
      */
     private fun loadDanmaku(
@@ -588,7 +588,7 @@ class PlayerSession(context: Context) {
         }, 300)
     }
 
-    /** 起连 WS 实时弹幕；每条消息解码后立即推入弹幕层（PeekPro _pushWsDanmakuItem） */
+    /** 起连 WS 实时弹幕；每条消息解码后立即推入弹幕层 */
     private fun connectWsDanmaku(url: String) {
         val context = appContext
         if (wsDanmaku == null) {
@@ -936,7 +936,7 @@ class PlayerSession(context: Context) {
         })
     }
 
-    /** 选中一条搜索结果，拉下弹幕再挂上（PeekPro 弹幕搜索面板同款文案） */
+    /** 选中一条搜索结果，下载并装载弹幕 */
     fun useDanmaku(result: DanmuSearchResult) {
         DanmakuApi.loadSearchResult(result, object : DanmakuApi.SearchResultCallback {
             override fun onSuccess(danmu: String) {
@@ -958,9 +958,9 @@ class PlayerSession(context: Context) {
     }
 
     /**
-     * 弹幕搜索面板：直接喂一整段弹幕 XML。
-     * 记下原文，弹幕时延改变时在 XML 层平移时间再重挂，不碰弹幕引擎。
-     * 装载前先开弹幕（PeekPro _ensureDanmakuEnabledBeforeLoad：关着弹幕直接 check 不解析）。
+     * 弹幕搜索面板：直接装载一整段弹幕 XML。
+     * 记下原文，弹幕时延改变时在 XML 层平移时间再装载，不修改弹幕引擎。
+     * 装载前先开弹幕，因为关闭弹幕时直接 check 不会解析。
      */
     fun loadDanmakuXml(xml: String) {
         if (xml.isBlank()) {
@@ -981,10 +981,9 @@ class PlayerSession(context: Context) {
     }
 
     /**
-     * node 接口推来的弹幕地址（danmuPush）。播放器还没起播时返回 false，
-     * 让服务端保留挂起推送，等详情页起播后再补发。
-     * PeekPro _handleExternalDanmuPush 同款：存 t4DanmakuUrl、强制开弹幕、
-     * 先提示「正在加载弹幕...」，装载完成按条数提示「已自动加载 N 条弹幕」。
+     * node 接口推来的弹幕地址（danmuPush）。
+     * 播放器还没起播时返回 false，让服务端保留挂起推送，等详情页起播后再补发。
+     * 保存 t4DanmakuUrl、强制开弹幕、先提示「正在加载弹幕...」，装载完成按条数提示「已自动加载 N 条弹幕」。
      */
     fun applyPushedDanmaku(url: String): Boolean {
         if (url.isBlank()) return false
@@ -1011,7 +1010,7 @@ class PlayerSession(context: Context) {
         danmakuOffsetMs = ms.coerceIn(-7_200_000L, 7_200_000L)
         Hawk.put("mobile_danmaku_offset", danmakuOffsetMs)
         request?.danmaku?.let { xml ->
-            // WS 实时弹幕没有 XML 时间轴可平移，时延不适用（PeekPro 同款只作用于静态弹幕）
+            // WS 实时弹幕没有 XML 时间轴可平移，时延不适用
             if (xml.isNotBlank() && !xml.startsWith("http") && !DanmuLoadController.isWsDanmakuUrl(xml)) {
                 danmuController?.check(applyDanmakuOffset(xml), title, "")
             }
@@ -1045,9 +1044,8 @@ class PlayerSession(context: Context) {
     }
 
     /**
-     * 接口没带弹幕时自动匹配：先走 node 源自带的 danmuSearchUrl（PeekPro 同款，
-     * 不受壳子自动匹配开关影响），没有再落到壳子的 LogVar 接口。
-     * 全部落空提示「未找到匹配的弹幕」（PeekPro _showAutoMatchToastOnce 同款去重）。
+     * 接口没带弹幕时自动匹配：先走 node 源自带的 danmuSearchUrl，不受壳子自动匹配开关影响，没有再落到壳子的 LogVar 接口。
+     * 全部落空提示「未找到匹配的弹幕」，同一集的相同提示去重。
      */
     private fun autoMatchDanmaku(request: PlayRequest, fromFallback: Boolean = false) {
         if (!fromFallback && request.danmaku.isNotBlank()) return
@@ -1108,7 +1106,7 @@ class PlayerSession(context: Context) {
         )
     }
 
-    /** 自动匹配提示去重（PeekPro _showAutoMatchToastOnce：同一集同一文案只弹一次） */
+    /** 自动匹配提示去重：同一集同一文案只弹一次 */
     private var lastAutoMatchToastKey: String? = null
 
     private fun showAutoMatchToastOnce(key: String?, message: String) {
@@ -1122,7 +1120,7 @@ class PlayerSession(context: Context) {
     }
 
     /**
-     * 弹幕加载成功提示（PeekPro 文案）：地址加载「已自动加载」，
+     * 弹幕加载成功提示：地址加载「已自动加载」，
      * 自动匹配/搜索选中「已加载」；0 条不提示。
      */
     private fun showLoadedToast(count: Int, autoLoad: Boolean = false) {

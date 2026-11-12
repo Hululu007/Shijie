@@ -90,8 +90,7 @@ import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 
 /**
- * TMDB 详情页（手机布局）：样式一（沉浸海报）/ 样式二（居中沉浸），
- * 一比一复刻 PeekPro TmdbDetailView 的 _buildMobileLayout / _buildMobileLayoutStyle2。
+ * TMDB 详情页（手机布局）：样式一（沉浸海报）/ 样式二（居中沉浸）。
  * 状态栏白字，背景为海报底色接缝 + 压暗渐变。
  */
 @Composable
@@ -111,7 +110,7 @@ fun TmdbDetailScreen(
     hazeState: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val vm: TmdbDetailViewModel = viewModel(key = "tmdb_$tmdbId")
-    // 沉浸海报整页深色底（样式一/二同语言），系统栏图标固定浅色（PeekPro 状态栏白字）
+    // 沉浸海报整页深色底（样式一/二同语言），系统栏图标固定浅色
     SystemBarIconClaim(lightIcons = true)
     LaunchedEffect(tmdbId, isMovie, vodRef) { vm.start(tmdbId, isMovie, vodRef) }
 
@@ -123,7 +122,7 @@ fun TmdbDetailScreen(
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val style2 = TmdbStore.style2Enabled
 
-    // 扩展插件的玻璃面板（例如追更/剧评，PeekPro _showZhuijuPanel 的 showModalBottomSheet）
+    // 扩展插件的玻璃面板，例如追更/剧评
     val tmdbActions = remember { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.tmdbActions }
     var openAction by remember { mutableStateOf<com.github.tvbox.osc.mobile.extension.TmdbAction?>(null) }
     var panelOverlay by remember { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
@@ -338,7 +337,7 @@ fun TmdbDetailScreen(
                     Spacer(Modifier.height(40.dp))
                 } else {
                     Spacer(Modifier.height(16.dp))
-                    // 播放按钮行：内联模式右侧带「选集」和扩展插件的玻璃按钮（PeekPro _buildInlineEpisodeButton/_buildInlineZhuijuButton）
+                    // 播放按钮行：内联模式右侧带「选集」和扩展插件的玻璃按钮
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             FrostedPlayButton(
@@ -348,7 +347,7 @@ fun TmdbDetailScreen(
                         }
                         if (inlineCanShowEpisodes) {
                             Spacer(Modifier.width(8.dp))
-                            // PeekPro FittedBox(scaleDown) 等效：放不下时整组等比缩小，不溢出不挤播放键
+                            // 放不下时整组等比缩小，不溢出不挤播放键
                             BoxWithConstraints {
                                 var fitScale by androidx.compose.runtime.mutableFloatStateOf(1f)
                                 Row(
@@ -422,7 +421,7 @@ fun TmdbDetailScreen(
         )
 
         // 顶栏（仅样式一）：毛玻璃图标 + 收起后的模糊标题栏；
-        // PeekPro 样式二没有顶栏按钮（操作在播放胶囊旁的图标胶囊里），返回靠系统手势
+        // 样式二没有顶栏按钮（操作在播放胶囊旁的图标胶囊里），返回靠系统手势
         if (!style2) {
             TopBar(
                 isPinned = isPinned,
@@ -438,7 +437,7 @@ fun TmdbDetailScreen(
         }
         } // 竖屏版式
 
-        // 扩展面板（PeekPro TmdbZhuijuPanel：无遮罩悬浮磨砂玻璃，竖屏 50% 高）
+        // 扩展面板：无遮罩悬浮磨砂玻璃，竖屏 50% 高
         openAction?.let { action ->
             TmdbGlassPanelSheet(onDismiss = { openAction = null }) {
                 action.panel(
@@ -683,7 +682,7 @@ private fun MetaRow(state: TmdbDetailUiState, center: Boolean) {
             color = Color.White.copy(alpha = 0.75f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            // PeekPro 用 Flexible 包 meta 文本：占满剩余空间才省略，评分徽标不被挤出屏
+            // meta 文本占满剩余空间才省略，评分徽标不被挤出屏
             modifier = Modifier.weight(1f, fill = false),
         )
         state.vote?.takeIf { it > 0 }?.let {
@@ -740,7 +739,7 @@ private fun InlineEpisodeButton(onClick: () -> Unit) {
     InlineGlassButton(Icons.Rounded.ViewList, "选集", onClick)
 }
 
-/** 选集与扩展按钮同款玻璃按钮（PeekPro _buildInlineZhuijuButton：event_available 18dp + 16sp 白 85%） */
+/** 选集与扩展共用的玻璃按钮：event_available 18dp + 16sp 白 85% */
 @Composable
 private fun InlineGlassButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -923,7 +922,7 @@ internal fun SeasonPickerDropdown(
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
-    // PeekPro _showStyle2SeasonPicker：深色 0xFF1C1C1E 底部小抽屉，白字 + 浅蓝对勾
+    // 季选择器：深色 0xFF1C1C1E 底部小抽屉，白字 + 浅蓝对勾
     ModalBottomSheetDialog(onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth()) {
             Box(
@@ -991,7 +990,7 @@ internal fun SeasonPickerDropdown(
     }
 }
 
-/** PeekPro 季选择抽屉容器：深色 0xFF1C1C1E、顶部圆角 16、内容自适应高度 */
+/** 季选择抽屉容器：深色 0xFF1C1C1E、顶部圆角 16、内容自适应高度 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun ModalBottomSheetDialog(

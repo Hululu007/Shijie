@@ -27,7 +27,7 @@ data class ActionDialogState(
 )
 
 /**
- * 首页/动作卡片的 TVBox action 协议（PeekPro T4ActionHandler）：
+ * 首页/动作卡片的 TVBox action 协议：
  * action 是 JSON 时弹交互框，是普通字符串时调爬虫的 action；
  * 返回 JSON 里的 toast/actionId 再决定刷新、跳详情、跳搜索或继续弹下一层。
  */

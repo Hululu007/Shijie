@@ -57,7 +57,7 @@ import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.launch
 
 /**
- * 单篇剧评：全文 + 回复，一比一移植 PeekPro DoubanReviewDetailPage。
+ * 单篇剧评：全文 + 回复。
  * preview 是列表带过来的摘要，先渲染避免白屏。
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -111,7 +111,7 @@ fun DoubanReviewDetailScreen(
 
     LaunchedEffect(reviewId) { load() }
 
-    // 实底主题页（PeekPro DoubanReviewDetailPage 纯 Scaffold 不铺壁纸）：
+    // 实底主题页：
     // BaseThemeOverlay 恢复原主题底色/文字，声明主题基调图标防止底页浅色声明踩踏
     BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme

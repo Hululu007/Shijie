@@ -52,7 +52,7 @@ public class DanmuLoadController {
     public volatile int lastDanmakuCount;
     private volatile int seekGeneration;
     private volatile long pendingSeekPosition = -1;
-    /** WS 实时弹幕模式下已推入的条数（PeekPro 连上即算成功，无总量概念） */
+    /** WS 实时弹幕模式下已推入的条数；连接成功即可加载，没有预知的总量 */
     public volatile int liveDanmakuCount;
     /** WS 实时弹幕模式：danmaku 地址是 ws:// 或 danmaku: 前缀时置位 */
     private volatile boolean liveMode;
@@ -90,7 +90,7 @@ public class DanmuLoadController {
         applyStroke(DanmuHelper.getStroke());
         danmakuContext.setDanmakuMargin(DanmuHelper.getMargin());
         applyStyle();
-        // WS 实时弹幕没有数据体可重载，参数直接生效即可（PeekPro 设置实时作用于弹幕层）
+        // WS 实时弹幕没有数据体可重载，参数直接生效即可
         if (reload && !liveMode && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()) {
             prepare(danmuText);
         }
@@ -216,7 +216,7 @@ public class DanmuLoadController {
         });
     }
 
-    /** danmaku 地址是否为 WS 实时弹幕（ws:// 或 wss://，允许 danmaku: 前缀；PeekPro T4WsDanmakuService 同判据） */
+    /** danmaku 地址是否为 WS 实时弹幕：ws:// 或 wss://，允许 danmaku: 前缀 */
     public static boolean isWsDanmakuUrl(String url) {
         if (TextUtils.isEmpty(url)) return false;
         String trimmed = url.trim();
@@ -232,7 +232,7 @@ public class DanmuLoadController {
     }
 
     /**
-     * 推入一条 WS 实时弹幕（PeekPro _pushWsDanmakuItem 等价物）：
+     * 推入一条 WS 实时弹幕：
      * progress=0 表示立即显示，用弹幕引擎当前时间定时；mode 映射 b 站类型，
      * 颜色/字号来自消息字段，随机/渐变配色由 StyledCacheStuffer 在绘制时套用。
      */
@@ -248,7 +248,7 @@ public class DanmuLoadController {
                 case 7: type = BaseDanmaku.TYPE_SPECIAL; break;
                 default: type = BaseDanmaku.TYPE_SCROLL_RL; break;
             }
-            if (type == BaseDanmaku.TYPE_SPECIAL) return; // 引擎特殊弹幕需要运动轨迹，WS 简报里没有，跳过（PeekPro 才有 SpecialDanmakuContentItem）
+            if (type == BaseDanmaku.TYPE_SPECIAL) return; // 引擎特殊弹幕需要运动轨迹，WS 简报里没有，跳过
             BaseDanmaku item = danmakuContext.mDanmakuFactory.createDanmaku(type, danmakuContext);
             if (item == null) return;
             float density = danmuView.getResources().getDisplayMetrics().density;

@@ -21,7 +21,7 @@ import java.util.regex.Matcher
 import java.util.regex.Pattern
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** 节目单 + 台标解析，逐行对齐 TV 端 LivePlayActivity.getEpg / requestEpg / parse*Epg */
+/** 节目单 + 台标解析 */
 object LiveEpg {
     const val DEFAULT_EPG_ADDRESS = "http://epg.51zmt.top:8000/api/diyp/?ch={name}&date={date}"
     private const val REPLAY_DAYS = 7
@@ -264,7 +264,7 @@ object LiveEpg {
     private val CCTV: Pattern = Pattern.compile("(?i)^(CCTV\\d+(?:\\+|K)?)(?:[\\u4e00-\\u9fa5].*|$)")
 }
 
-/** 回看地址，TV 端 canCurrentChannelCatchup / buildCatchupUrl 同款 */
+/** 生成回看地址 */
 object LiveCatchup {
     private val TOKEN: Pattern = Pattern.compile("(\\$?\\{[^}]*\\})")
     private val TAG: Pattern = Pattern.compile("\\{([^}]*)\\}")

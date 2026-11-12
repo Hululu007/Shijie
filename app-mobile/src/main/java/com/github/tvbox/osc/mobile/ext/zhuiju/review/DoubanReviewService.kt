@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
-/** 9月18日，跨年补上年份（PeekPro doubanReviewDateText） */
+/** 9月18日，跨年补上年份 */
 fun doubanReviewDateText(date: String): String {
     val match = Regex("""^(\d{4})-(\d{2})-(\d{2})""").find(date.trim()) ?: return date
     val year = match.groupValues[1].toIntOrNull() ?: 0
@@ -354,7 +354,7 @@ data class DoubanReviewSearchResult(
     }
 }
 
-/** 剧评服务客户端，地址来自设置页高级配置（PeekPro 后台下发的 douban_review_service_base） */
+/** 剧评服务客户端，地址来自设置页高级配置的 douban_review_service_base */
 object DoubanReviewService {
 
     private const val TAG = "DoubanReview"
@@ -484,7 +484,7 @@ object DoubanReviewService {
     }
 }
 
-/** 用户确认过的豆瓣匹配，key 为 sourceKey:vodId（PeekPro DoubanReviewMatchStore） */
+/** 用户确认过的豆瓣匹配，key 为 sourceKey:vodId */
 object DoubanReviewMatchStore {
 
     private const val STORAGE_KEY = "douban_review_matches"

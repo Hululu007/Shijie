@@ -113,7 +113,7 @@ internal fun ModernSettingsRoot(
                 PanelChip("网速", session.osdSpeed) { session.setOsd(speed = !session.osdSpeed) }
                 PanelChip("进度", session.osdProgress) { session.setOsd(progress = !session.osdProgress) }
                 PanelChip("标题", session.osdTitle) { session.setOsd(title = !session.osdTitle) }
-                // PeekPro 范围 8-24，+2 循环
+                // 范围 8-24，以 2 为步长循环
                 PanelChip("字号 ${session.osdFontSize}", selected = false) {
                     session.updateOsdFontSize(if (session.osdFontSize >= 24) 8 else session.osdFontSize + 2)
                 }

@@ -62,7 +62,7 @@ import kotlinx.coroutines.delay
 internal val LocalPlayerPanelInline = staticCompositionLocalOf { false }
 
 /**
- * 播放器所有弹层的统一外壳（照 PeekPro videoPanel 的呈现规则）：
+ * 播放器所有弹层的统一外壳：
  * 竖屏从底部升起、占屏高 70%；横屏贴右、占半屏宽。
  * - title 非 null：显示标准标题栏；scrollable = true 时内容区自动加滚动和边距。
  * - title = null：面板自带工具栏和滚动（选集、弹幕搜索），内容区整块给出。
@@ -76,7 +76,7 @@ internal fun PlayerPanel(
     maxPanelHeight: Dp? = null,
     /** 锚定在播放器下缘时，从屏幕顶端到面板上沿的距离。 */
     anchorTop: Dp? = null,
-    /** PeekPro 的 showModalBottomSheet 类面板（时延等）：横屏也从底部升，不做右抽屉 */
+    /** 底部弹层（时延等）：横屏也从底部升，不做右抽屉 */
     alwaysBottom: Boolean = false,
     /** 进出动画开关（配合宿主两段式关闭，统一 320ms 规范） */
     visible: Boolean = true,
@@ -201,7 +201,7 @@ internal fun PlayerPanel(
                 .background(scheme.surface)
                 .padding(bottom = navBottom),
         ) {
-            // 影院样式：底部面板顶上的抓手条（iOS sheet 同款）
+            // 影院样式：底部面板顶上的抓手条
             if (cinema && useBottom) {
                 Box(
                     Modifier

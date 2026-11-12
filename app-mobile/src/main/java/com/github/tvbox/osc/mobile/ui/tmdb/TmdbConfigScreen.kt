@@ -56,7 +56,7 @@ import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 
 /**
- * TMDB 配置页（PeekPro TmdbConfigView）：功能开关 → 站源匹配管理 → Access Token → 代理设置 → 底部按钮。
+ * TMDB 配置页：功能开关 → 站源匹配管理 → Access Token → 代理设置 → 底部按钮。
  * 改动只在点「保存配置」时写入。
  */
 @Composable
@@ -79,7 +79,7 @@ fun TmdbConfigScreen(
     var style2 by rememberSaveable { mutableStateOf(TmdbStore.style2Enabled) }
     var autoScrape by rememberSaveable { mutableStateOf(TmdbStore.autoScrapeEnabled) }
     var silentSkip by rememberSaveable { mutableStateOf(TmdbStore.silentSkipEnabled) }
-    // 打开集成时自动纠正依赖关系（PeekPro onInit 同款）
+    // 打开集成时自动纠正依赖关系
     if (!integration && inlinePlay) inlinePlay = false
 
     val matchCount = remember(integration) { TmdbStore.sourceMatchEnabledCount(sources.map { it.key }) }

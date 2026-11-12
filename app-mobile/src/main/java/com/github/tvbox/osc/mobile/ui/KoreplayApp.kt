@@ -18,7 +18,7 @@ import com.github.tvbox.osc.mobile.ui.theme.SystemBarIcons
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.theme.isDark
 
-/** 主题外壳：沉浸页声明栈顶优先（PeekPro AnnotatedRegion），无声明跟随深浅模式 */
+/** 主题外壳：沉浸页声明栈顶优先，无声明跟随深浅模式 */
 @Composable
 fun KoreplayApp(onDecline: () -> Unit = {}) {
     val config by ThemeState.config.collectAsStateWithLifecycle()
@@ -28,7 +28,7 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
 
     LaunchedEffect(lightIcons) {
         val activity = context as? ComponentActivity ?: return@LaunchedEffect
-        // 透明底 + 图标亮度：浅色图标 = SystemBarStyle.dark（PeekPro iconBrightness 语义）
+        // 透明底 + 图标亮度：浅色图标 = SystemBarStyle.dark
         val style = if (lightIcons) {
             SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         } else {

@@ -64,7 +64,7 @@ import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 
-/** 弹窗内强制暗色（PeekPro Sheet 主题覆盖的对应色板） */
+/** 弹窗内强制暗色 */
 private val SheetBg = Color(0xFF16181D)
 private val SheetOnSurface = Color.White.copy(alpha = 0.94f)
 private val SheetOnVariant = Color.White.copy(alpha = 0.72f)
@@ -73,8 +73,7 @@ private val SheetPrimary = Color.White.copy(alpha = 0.92f)
 private val SheetContainerHighest = Color.White.copy(alpha = 0.08f)
 
 /**
- * TMDB 人物底部弹窗，一比一复刻 PeekPro T4TmdbPersonSheet：
- * 85% 屏高、顶部圆角 20、强制暗色 0xFF16181D。
+ * TMDB 人物底部弹窗：85% 屏高、顶部圆角 20、强制暗色 0xFF16181D。
  * 播放详情页/剧情页点演员头像弹出。
  */
 @OptIn(ExperimentalMaterial3Api::class)

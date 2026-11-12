@@ -1146,8 +1146,9 @@ private suspend fun pageProbe(view: WebView): Pair<Int, Boolean> =
     }
 
 /**
- * AndroidAutoSize 会把应用 density 改成 360dp 设计宽度；WebView 如果跟着用，
- * CSS 视口会比 Chrome/Peek 窄（字更大、布局少一截）。浏览器页固定用设备原始密度。
+ * AndroidAutoSize 会把应用 density 改成 360dp 设计宽度；
+ * WebView 如果跟着用，CSS 视口会变窄（字更大、布局少一截）。
+ * 浏览器页固定用设备原始密度。
  */
 private class BrowserDensityContext(base: Context, private val resources: Resources) :
     ContextWrapper(base) {

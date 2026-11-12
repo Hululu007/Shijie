@@ -43,7 +43,7 @@ class DetailViewModel : ViewModel() {
     private val pushRedirects = LinkedHashSet<String>()
     private var quickSession = 0
 
-    /** 快搜/搜索页共用的多站源并发上限（TVBox 同款 10 并发） */
+    /** 快搜/搜索页共用的多站源并发上限为 10 */
     private val searchSemaphore = kotlinx.coroutines.sync.Semaphore(10)
 
     /** 快搜「搜索中」最多亮这么久，没回完的源在后台继续补结果 */
@@ -52,7 +52,7 @@ class DetailViewModel : ViewModel() {
     /** 单站源快搜等回包的时长 */
     private val quickSourceTimeoutMillis = 15_000L
 
-    // 选集布局记忆（PeekPro t4InlineEpisodeLayout）：切剧不重置
+    // 选集布局记忆：切剧不重置
     private val episodeGridPref = com.orhanobut.hawk.Hawk.get("detailEpisodeGrid", true)
 
     private val _state = MutableStateFlow(DetailUiState(episodeGrid = episodeGridPref))
@@ -63,7 +63,7 @@ class DetailViewModel : ViewModel() {
 
     /**
      * 界面立刻进详情页（秒进，页面自身显示加载态），数据到了再填。
-     * resumeFlag/resumeIndex：从播放历史进来时定位到上次的线路和集（PeekPro episodeIndex 传参）。
+     * resumeFlag/resumeIndex：从播放历史进来时定位到上次的线路和集。
      */
     fun open(
         item: VodItem,
@@ -117,7 +117,7 @@ class DetailViewModel : ViewModel() {
     /** TMDB 元数据（从 TMDB 详情页带入），详情加载成功后并入 state */
     private var pendingTmdbMeta: DetailTmdbInfo? = null
 
-    /** 详情加载出的完整 VodInfo，收藏/历史（TV 端 Room 逻辑）都以它为载体 */
+    /** 详情加载出的完整 VodInfo，收藏/历史记录都以它为载体 */
     private var lastVodInfo: VodInfo? = null
 
     /** 进详情时从 Room 记录恢复的续播进度（毫秒）与对应集号；play() 起播这一集时消费 */
@@ -131,7 +131,7 @@ class DetailViewModel : ViewModel() {
     private val tmdbAmbientCache = HashMap<String, Pair<List<String>, List<String>>>()
     private val linkedDetailCache = HashMap<String, DetailInfo>()
 
-    /** 拉详情页沉浸背景（PeekPro _buildTmdbAmbientBackground：backdrops w1280，取 8 张轮换） */
+    /** 拉详情页沉浸背景：backdrops w1280，取 8 张轮换 */
     private fun loadTmdbAmbient(info: DetailTmdbInfo) {
         val key = "${if (info.isMovie) "movie" else "tv"}:${info.tmdbId}"
         tmdbAmbientCache[key]?.let { (portrait, landscape) ->
@@ -145,7 +145,7 @@ class DetailViewModel : ViewModel() {
                 } else {
                     com.github.tvbox.osc.mobile.tmdb.TmdbApi.getTvImages(info.tmdbId, allLanguages = true)
                 }
-                // 竖屏优先海报轮换（PeekPro _collectTmdbAmbientBackdropPaths preferPortrait）：
+                // 竖屏优先海报轮换：
                 // 海报（匹配海报 + posters 前 4）不足 2 张再退回背景图
                 val paths = LinkedHashSet<String>()
                 fun add(path: String?) {
@@ -345,7 +345,7 @@ class DetailViewModel : ViewModel() {
                     }
                     .filter { it.episodes.isNotEmpty() }
 
-                // 收藏/历史记录用的完整 VodInfo（TV 端同款：setVideo 建剧集表）
+                // 收藏/历史记录用的完整 VodInfo，通过 setVideo 建立剧集表
                 lastVodInfo = VodInfo().apply {
                     setVideo(video)
                     this.sourceKey = resolvedSourceKey
@@ -353,7 +353,7 @@ class DetailViewModel : ViewModel() {
                     // 历史记录落库就没有 vodId，再从历史点进来就是空 id 详情请求
                     if (id.isNullOrEmpty()) id = vodId
                 }
-                // 续播定位（对齐 TV DetailActivity.initChecked 的步骤）：优先用调用方传入的
+                // 续播定位：优先用调用方传入的
                 // flag/index（历史页），否则读 Room 里的播放记录兜底（收藏页/其它入口进来，
                 // 与 TV 收藏/历史都靠 RoomDataManger.getVodInfo 恢复线路+集完全一致）。
                 val vId = video.id.orEmpty().ifEmpty { vodId }
@@ -423,13 +423,13 @@ class DetailViewModel : ViewModel() {
                         ),
                     )
                 }
-                // 有匹配时拉演员头像（播放器左下角头像条，PeekPro 取前 12 个）+ 沉浸背景剧照
+                // 有匹配时拉演员头像（播放器左下角头像条，取前 12 个）+ 沉浸背景剧照
                 _state.value.tmdb?.let {
                     loadTmdbCast(it)
                     loadTmdbAmbient(it)
                 }
                 loadLinkedDisplayDetail(resumeSource)
-                // 每集 TMDB 元数据按线路匹配（PeekPro _ensureTmdbEpisodeMetadata）
+                // 每集 TMDB 元数据按线路匹配
                 ensureEpisodeMeta()
                 checkFavorite()
                 _openingItem.value = null
@@ -500,14 +500,14 @@ class DetailViewModel : ViewModel() {
     }
 
     /**
-     * 快搜：全站源并发搜索、按源分组（PeekPro _loadQuickSearchData：所有可搜索源，
-     * 首页当前源排最前），结果按返回顺序追加，源 chips 切换查看。
+     * 快搜：所有可搜索源并发搜索、按源分组，首页当前源排最前；
+     * 结果按返回顺序追加，源 chips 切换查看。
      */
     fun quickSearchMulti(keywordRaw: String?) {
         val info = _state.value.info ?: return
         val word = (keywordRaw ?: info.name).trim()
         if (word.isEmpty()) return
-        // 同关键词且已在搜/已有结果时不重复发（PeekPro _hasLoadedQuickSearch 标记）
+        // 同关键词且已在搜/已有结果时不重复发
         val current = _state.value
         if (word == current.quickKeyword && (current.quickSearching || current.quickResults.isNotEmpty())) return
         val mySession = ++quickSession
@@ -618,7 +618,7 @@ class DetailViewModel : ViewModel() {
             )
         }
         loadLinkedDisplayDetail(index)
-        // 换线路重新对齐每集元数据（PeekPro 的 key 含线路名）
+        // 换线路重新对齐每集元数据，缓存 key 包含线路名
         ensureEpisodeMeta()
         // 内置推送的两条线路只是同一地址的播放方式，切换时直接重试当前集。
         if (previous.info?.sourceKey == "push_fallback" && previous.episodeIndex >= 0 &&
@@ -627,7 +627,7 @@ class DetailViewModel : ViewModel() {
         }
     }
 
-    /** PeekPro displayDetail：vod_play_detail 为每条线路关联另一条详情时，简介区动态切换。 */
+    /** vod_play_detail 为每条线路关联另一条详情时，简介区动态切换。 */
     private fun loadLinkedDisplayDetail(sourceIndex: Int) {
         val snapshot = _state.value
         val base = snapshot.info ?: return
@@ -739,7 +739,7 @@ class DetailViewModel : ViewModel() {
                     _state.update { it.copy(message = "没有拿到播放地址") }
                     return@launch
                 }
-                // 多画质（PeekPro T4PlayUrlResponse.fromMap / TV 端 publishQuality 同判据）：
+                // 多画质：
                 // url 是 ["画质名","url",...] 成对数组时拆成画质列表，默认播第一个
                 var (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
                 if (playUrl.startsWith("push://")) {
@@ -758,22 +758,21 @@ class DetailViewModel : ViewModel() {
                     ), requestedAutoplay = autoplay)
                     return@launch
                 }
-                var headers = parseHeaders(result)
-                if (result.optInt("parse", 0) == 1) {
-                    val sniffed = com.github.tvbox.osc.mobile.data.push.MobileWebSniffer.resolve(
-                        result.optString("playUrl") + playUrl, headers,
-                    )
-                    if (requestId != playRequestId) return@launch
-                    playUrl = sniffed.url
-                    headers = sniffed.headers
-                    qualities = emptyList()
+                val resolved = com.github.tvbox.osc.mobile.data.push.MobilePlayResolver.resolve(
+                    result, sourceInfo.sourceKey, playSource.flag, playUrl, parseHeaders(result),
+                )
+                if (requestId != playRequestId) return@launch
+                playUrl = resolved.url
+                val headers = resolved.headers
+                qualities = if (resolved.parsed) emptyList() else qualities.map {
+                    it.copy(url = result.optString("playUrl") + it.url)
                 }
                 val extra = result.optJSONObject("extra")
                 val responseLrc = result.optString("lrc").ifBlank {
                     result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
                 }
                 // 续播：只有要起的这一集正好是进页面时从 Room 恢复的那一集，才带起播定位，
-                // 用一次即清，手动切集不会带着旧进度（对齐 TV getSavedProgress + playNote）。
+                // 用一次即清，手动切集不会带着旧进度。
                 val resumeAt = if (pendingResumePosition > 0 && pendingResumeEpisode == episodeIndex) {
                     pendingResumePosition
                 } else {
@@ -794,7 +793,7 @@ class DetailViewModel : ViewModel() {
                             title = "${sourceInfo.name} · ${episode.name}",
                             url = playUrl,
                             headers = headers,
-                            // PeekPro T4PlayUrlResponse：弹幕优先顶层 danmaku，其次 extra.danmaku
+                            // 弹幕优先顶层 danmaku，其次 extra.danmaku
                             danmaku = result.optString("danmaku").ifBlank {
                                 result.optJSONObject("extra")?.optString("danmaku").orEmpty()
                             },
@@ -828,8 +827,8 @@ class DetailViewModel : ViewModel() {
         }
     }
     /**
-     * 切画质：PeekPro switchQuality 同款——不重新请求 spider，直接换当前集的
-     * 播放地址重新起播（TV 端 selectQuality 同款），换线路/换集时列表会重置
+     * 切画质：不重新请求 spider，直接换当前集的播放地址重新起播；
+     * 换线路/换集时列表会重置。
      */
     fun selectQuality(index: Int) {
         val current = _state.value
@@ -844,9 +843,8 @@ class DetailViewModel : ViewModel() {
     }
 
     /**
-     * playerContent 的 url 数组解析（PeekPro T4PlayUrlResponse.fromMap + TV 端 firstUrlByArray）：
-     * 偶数长度 ≥4 的 ["画质名","url",...] 成对数组 = 多画质，返回画质列表并播第一个；
-     * 其余数组形态（含不成对/单项）按 TV firstUrlByArray 兜底取第一个含 http 的项直接播
+     * playerContent 的 url 数组解析：偶数长度 ≥4 的 ["画质名","url",...] 成对数组为多画质，返回画质列表并播第一个；
+     * 其余数组形态（含不成对/单项）取第一个含 http 的项直接播。
      */
     private fun parsePlayUrlAndQualities(rawUrl: String): Pair<String, List<QualityItem>> {
         if (!rawUrl.startsWith("[") || !rawUrl.endsWith("]")) return rawUrl to emptyList()
@@ -894,7 +892,7 @@ class DetailViewModel : ViewModel() {
         val cover: String = "",
     )
 
-    /** PeekPro vodFlags/vod_flags：每条线路的 episodes 保留源自带的副标题和分级图片。 */
+    /** vodFlags/vod_flags：每条线路的 episodes 保留源自带的副标题和分级图片。 */
     private fun parseEpisodeVisualMetadata(raw: String?): List<List<EpisodeVisualMeta>> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
@@ -947,7 +945,7 @@ class DetailViewModel : ViewModel() {
     /** 站源名，详情页头部标签用 */
     fun sourceNameOf(key: String): String = ApiConfig.get().getSource(key)?.name.orEmpty()
 
-    // ---- 收藏 / 播放历史（TV 端 Room 逻辑：RoomDataManger） ----
+    // ---- 收藏 / 播放历史（RoomDataManger） ----
 
     private fun checkFavorite() {
         val info = _state.value.info ?: return
@@ -982,7 +980,7 @@ class DetailViewModel : ViewModel() {
         }
     }
 
-    /** 起播就写一条历史（TV DetailActivity autoPlay 同款 insertVodRecord） */
+    /** 起播就通过 insertVodRecord 写一条历史 */
     private fun saveHistory() {
         val info = _state.value.info ?: return
         val current = _state.value.currentSource ?: return
@@ -1014,7 +1012,7 @@ class DetailViewModel : ViewModel() {
         }
     }
 
-    /** 播放器进度回调：把进度回写进历史记录（PeekPro updateFavoriteProgress/addHistory 的进度部分） */
+    /** 播放器进度回调：把进度回写进历史记录 */
     fun updateHistoryProgress(position: Long, duration: Long) {
         val info = _state.value.info ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -1039,7 +1037,7 @@ class DetailViewModel : ViewModel() {
         action = action,
     )
 
-    // ==================== 每集 TMDB 元数据匹配（PeekPro _ensureTmdbEpisodeMetadata） ====================
+    // ==================== 每集 TMDB 元数据匹配 ====================
 
 /** 季分集缓存：tmdbId_season -> episodes */
 private val seasonEpisodeCache = HashMap<String, List<com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail>>()
@@ -1076,7 +1074,7 @@ fun ensureEpisodeMeta() {
     }
 }
 
-/** 集数与某一季正好对得上就只取那季，否则各季拼起来按顺序对齐（PeekPro _fetchTmdbSeasonEpisodes） */
+/** 集数与某一季正好对得上就只取那季，否则各季拼起来按顺序对齐 */
 private suspend fun fetchSeasonEpisodes(tmdbId: Int, sourceCount: Int): List<com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail> {
     val seasons = tvSeasonCache[tmdbId] ?: run {
         val tv = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getTvDetail(tmdbId)
@@ -1097,7 +1095,7 @@ private suspend fun fetchSeasonEpisodes(tmdbId: Int, sourceCount: Int): List<com
     return batches.flatten()
 }
 
-/** 按集号对齐，解析不出集号的退回按顺序对齐（PeekPro _alignTmdbEpisodes） */
+/** 按集号对齐，解析不出集号的退回按顺序对齐 */
 private fun alignEpisodes(
     episodes: List<com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail>,
     sourceEpisodes: List<Episode>,

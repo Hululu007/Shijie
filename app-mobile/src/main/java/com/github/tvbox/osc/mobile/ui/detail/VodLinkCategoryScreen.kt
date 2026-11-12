@@ -47,7 +47,7 @@ import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
- * 简介超链接的分类列表（PeekPro navigateToCategory → T4SearchPagePro 分类模式）：
+ * 简介超链接的分类列表：
  * 只查当前站源的 categoryContent(tid, pg, extend)，不走关键词搜索。
  */
 @Composable

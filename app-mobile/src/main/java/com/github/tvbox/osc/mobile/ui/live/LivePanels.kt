@@ -129,7 +129,7 @@ private val LiveDarkBase = LivePalette(
 
 /**
  * 分组侧栏 + 频道列表（竖屏主页面与全屏抽屉共用）。
- * 浏览分组与播放分组分离：点分组只换列表，点频道才换台（PeekPro selectGroupWithPrompt）。
+ * 浏览分组与播放分组分离：点分组只换列表，点频道才换台。
  */
 @Composable
 fun ChannelBrowser(
@@ -421,7 +421,7 @@ private fun lineHost(url: String): String {
 /**
  * 时间轴节目单：顶部按天切换（今天 / 昨天 / 具体日期），
  * 左侧状态色条 + 时间列 + 标题，当前节目带进度；
- * 支持回看时已结束节目可点（PeekPro _ProgramTimelineTile）。
+ * 支持回看时已结束节目可点。
  */
 @Composable
 fun ProgramList(

@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 
-/** 一个站源的搜索结果（TVBox 逻辑：先返回的先显示） */
+/** 一个站源的搜索结果，先返回的先显示 */
 data class SourceSearchEntry(
     val key: String,
     val name: String,
@@ -52,7 +52,7 @@ data class SourceSearchEntry(
     val hasResults: Boolean get() = items.isNotEmpty()
 }
 
-/** 热榜条目（PeekPro T4TrendingItem 的 UI 字段） */
+/** 热榜条目 */
 data class TrendingItem(
     val title: String,
     val cover: String,
@@ -63,7 +63,7 @@ data class TrendingItem(
 
 data class TrendingGroup(val key: String, val label: String, val items: List<TrendingItem>)
 
-/** 热榜分类：1 电影 / 2 剧集 / 3 综艺 / 4 少儿（PeekPro trendingCategories） */
+/** 热榜分类：1 电影 / 2 剧集 / 3 综艺 / 4 少儿 */
 data class TrendingState(
     val loading: Boolean = true,
     val error: Boolean = false,
@@ -75,16 +75,16 @@ data class SearchUiState(
     val input: String = "",
     val keyword: String = "",
     val searching: Boolean = false,
-    /** 左栏站源页签：第一位是「全部」聚合（TVBox 逻辑） */
+    /** 左栏站源页签：第一位是「全部」聚合 */
     val tabs: List<Pair<String, String>> = emptyList(),
     val selectedTab: Int = 0,
     val results: Map<String, SourceSearchEntry> = emptyMap(),
     val aggregated: List<VodItem> = emptyList(),
-    /** 搜索历史（TV 端 Hawk SEARCH_HISTORY，HistoryHelper 维护） */
+    /** 搜索历史，使用 Hawk SEARCH_HISTORY，由 HistoryHelper 维护 */
     val history: List<String> = emptyList(),
-    /** 0 网格 / 1 列表（PeekPro searchResultViewMode） */
+    /** 0 网格 / 1 列表 */
     val resultViewMode: Int = Hawk.get("mobile_search_view_mode", 0),
-    /** 热榜显示样式：0 网格 / 1 列表 / 2 紧凑 / 3 仅标题（PeekPro trendingViewMode） */
+    /** 热榜显示样式：0 网格 / 1 列表 / 2 紧凑 / 3 仅标题 */
     val trendingViewMode: Int = Hawk.get("mobile_trending_view_mode", 0),
     val trendingCat: Int = 1,
     val trendingGroupKey: String = "",
@@ -103,8 +103,8 @@ data class SearchUiState(
 }
 
 /**
- * 搜索页：多站源并发搜索走 core 的 SourceViewModel.getSearch（TV 端搜索能力）。
- * 并发调度与 TV 端 SearchActivity 一致：6 个起步、3 秒让位、15 秒单源超时、
+ * 搜索页：多站源并发搜索走 core 的 SourceViewModel.getSearch。
+ * 并发调度为 6 个起步、3 秒让位、15 秒单源超时；
  * 离开搜索页暂停、回来续跑，迟到的回包按 token 丢弃。
  */
 class SearchViewModel : ViewModel() {
@@ -166,7 +166,7 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    /** 搜索建议：爱奇艺 + 腾讯视频联想词（PeekPro 同款两个公开接口） */
+    /** 搜索建议：爱奇艺 + 腾讯视频联想词两个公开接口 */
     private suspend fun fetchSuggestions(keyword: String) {
         _state.update { it.copy(suggestionsLoading = true, showSuggestions = true) }
         val merged = LinkedHashSet<String>()
@@ -231,7 +231,7 @@ class SearchViewModel : ViewModel() {
 
     // ---- 搜索 ----
 
-    /** 一轮搜索里的单个站源任务（对应 TV 端 SearchActivity.SearchTask） */
+    /** 一轮搜索里的单个站源任务 */
     private class SearchTask(
         val sourceKey: String,
         val sourceName: String,
@@ -258,7 +258,7 @@ class SearchViewModel : ViewModel() {
         beginSearch(word, restrictSourceKey)
     }
 
-    /** 起一轮新搜索：掐掉上一轮（TV 端 searchResult 的 shutdownNow + cancel）后重新排队 */
+    /** 起一轮新搜索：通过 shutdownNow + cancel 停止上一轮后重新排队 */
     private fun beginSearch(word: String, restrictSourceKey: String?) {
         stopSearchRuntime()
         cancelNetwork()
@@ -274,7 +274,7 @@ class SearchViewModel : ViewModel() {
             .filter { it.isSearchable() }
         val current = _state.value
         val toSearch = if (restrictSourceKey != null) {
-            // 追剧推荐绑定站源：只在绑定的源里搜（PeekPro _searchWithBoundSourceOrFallback）
+            // 追剧推荐绑定站源：只在绑定的源里搜
             beans.filter { it.key == restrictSourceKey }
         } else if (current.onlyDefaultSource) {
             val home = ApiConfig.get().homeSourceBean
@@ -282,7 +282,7 @@ class SearchViewModel : ViewModel() {
         } else {
             val homeKey = ApiConfig.get().homeSourceBean?.key
             val enabled = beans.filter { it.key !in current.blockedSources }
-            // 首页选中的源优先（PeekPro 首页源优先逻辑）
+            // 首页选中的源优先
             enabled.sortedByDescending { bean -> bean.key == homeKey }
         }
         if (toSearch.isEmpty()) {
@@ -301,7 +301,7 @@ class SearchViewModel : ViewModel() {
     }
 
     /**
-     * 追剧推荐绑定站源快搜（PeekPro T4Api.search quick:true 的等价物）：
+     * 追剧推荐绑定站源快搜：
      * 只搜指定源，不走搜索页状态，结果交给调用方（1个直接开详情/多个弹窗选）。
      */
     suspend fun quickSearch(word: String, sourceKey: String): List<VodItem> {
@@ -335,7 +335,7 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    /** 离开搜索页时暂停（TV 端 openSearchVideo → pauseSearchTasks） */
+    /** 离开搜索页时暂停 */
     fun pauseSearch() {
         if (searchPaused) return
         val running = pendingKeys.isNotEmpty()
@@ -347,7 +347,7 @@ class SearchViewModel : ViewModel() {
         _state.update { it.copy(searching = false) }
     }
 
-    /** 回到搜索页继续跑没搜完的源（TV 端 onResume → resumePausedSearches） */
+    /** 回到搜索页继续跑没搜完的源 */
     fun resumeSearch() {
         if (!searchPaused) return
         searchPaused = false
@@ -372,7 +372,7 @@ class SearchViewModel : ViewModel() {
         startBatch(token)
     }
 
-    /** TV 端 startNextSearchBatch：窗口从 6 个源起步，之后逐个补位 */
+    /** 窗口从 6 个源起步，之后逐个补位 */
     private fun startBatch(token: String) {
         for (i in 0 until SEARCH_BATCH_SIZE) {
             if (!startNextTask(token)) return
@@ -418,7 +418,7 @@ class SearchViewModel : ViewModel() {
         return true
     }
 
-    /** 单源跑完：丢迟到回包 → 记账 → 出结果 → 补下一个（TV 端 searchData 的顺序） */
+    /** 单源跑完：丢迟到回包 → 记账 → 出结果 → 补下一个 */
     private suspend fun runSource(task: SearchTask) {
         if (task.token != currentToken || !pendingKeys.contains(task.sourceKey)) return
         val items = fetchSourceItems(task.sourceKey, task.word, task.token)
@@ -431,12 +431,12 @@ class SearchViewModel : ViewModel() {
         finishIfDone(task.token)
     }
 
-    /** 单站源搜索：core 的 getSearch（TV 端搜索），失败静默按空结果处理（PeekPro 同款） */
+    /** 单站源搜索：core 的 getSearch，失败静默按空结果处理 */
     private suspend fun fetchSourceItems(sourceKey: String, word: String, token: String): List<VodItem> = try {
         val source = SourceViewModel()
         // 爬虫调用放搜索专用线程池，不占 Dispatchers.IO（详情要用那条）
         val crawler = searchDispatcher ?: Dispatchers.IO
-        // searchResult 的回包只走 EventBus（TV 端订阅事件拿结果），LiveData 上没有值；
+        // searchResult 的回包只走 EventBus，LiveData 上没有值；
         // detailFallbackSearchResult 是同一条搜索链路里正经 postValue 的通道
         val xml = source.detailFallbackSearchResult.request {
             withContext(crawler) { source.getDetailFallbackSearch(sourceKey, word, token) }
@@ -472,7 +472,7 @@ class SearchViewModel : ViewModel() {
             val results = st.results.toMutableMap()
             results[task.sourceKey] = SourceSearchEntry(task.sourceKey, task.sourceName, loading = false, items = items)
             val tabs = st.tabs.toMutableList()
-            // TVBox 逻辑：先返回且有结果的站源先追加，「全部」始终第一位
+            // 先返回且有结果的站源先追加，「全部」始终第一位
             if (items.isNotEmpty() && tabs.none { it.first == task.sourceKey }) {
                 tabs.add(task.sourceKey to task.sourceName)
             }
@@ -484,13 +484,13 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    /** 这个源算结束了（TV 端 markSearchFinished）：已结束或 token 变了都返回 false，回包直接丢 */
+    /** 这个源算结束了：已结束或 token 变了都返回 false，回包直接丢 */
     private fun markFinished(sourceKey: String, token: String): Boolean {
         if (token != currentToken || sourceKey.isEmpty()) return false
         return synchronized(pendingKeys) { pendingKeys.remove(sourceKey) }
     }
 
-    /** 3 秒让位：源还在跑，但先把窗口让给下一个（TV 端 scheduleSearchAdvance） */
+    /** 3 秒让位：源还在跑，但先把窗口让给下一个 */
     private fun scheduleAdvance(task: SearchTask) {
         val scheduler = searchScheduler ?: return
         runCatching {
@@ -502,7 +502,7 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    /** 15 秒单源超时：释放窗口、补下一个，回包作废（TV 端 scheduleSearchTimeout） */
+    /** 15 秒单源超时：释放窗口、补下一个，回包作废 */
     private fun scheduleTimeout(task: SearchTask) {
         val scheduler = searchScheduler ?: return
         runCatching {
@@ -602,7 +602,7 @@ class SearchViewModel : ViewModel() {
         _state.update { it.copy(trendingViewMode = mode) }
     }
 
-    // ---- 搜索历史（TV 端 Hawk SEARCH_HISTORY） ----
+    // ---- 搜索历史（Hawk SEARCH_HISTORY） ----
 
     private fun searchHistory(): List<String> =
         Hawk.get<ArrayList<String>>(HawkConfig.SEARCH_HISTORY, ArrayList()) ?: emptyList()
@@ -619,7 +619,7 @@ class SearchViewModel : ViewModel() {
         _state.update { it.copy(history = emptyList()) }
     }
 
-    // ---- 热榜（PeekPro 公开源：komect/豆瓣/夸克 → 榜单A/B/C） ----
+    // ---- 热榜（公开源：komect/豆瓣/夸克 → 榜单A/B/C） ----
 
     fun selectTrendingCat(cat: Int) {
         if (_state.value.trendingCat == cat) return
@@ -787,7 +787,7 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    // ---- 指定搜索源（PeekPro _SourceFilterBottomSheet） ----
+    // ---- 指定搜索源 ----
 
     fun toggleSourceBlocked(key: String) {
         val blocked = blockedSources().toMutableSet()
@@ -839,7 +839,7 @@ class SearchViewModel : ViewModel() {
         1 -> "电影"; 2 -> "剧集"; 3 -> "综艺"; 4 -> "少儿"; else -> ""
     }
 
-    /** 「播放/热度 1.2万」（PeekPro _formatTrendingStat） */
+    /** 「播放/热度 1.2万」 */
     private fun formatStat(prefix: String, value: Double): String {
         if (value <= 0.0) return ""
         val text = when {
@@ -875,7 +875,7 @@ class SearchViewModel : ViewModel() {
         /** core 搜索请求的 OkGo tag，暂停/换词时按它掐断 */
         private const val SEARCH_REQUEST_TAG = "detail_fallback_search"
 
-        // 与 TV 端 SearchActivity 同一套阈值
+        // 并发搜索调度阈值
         private const val SEARCH_BATCH_SIZE = 6
         private const val SEARCH_ADVANCE_MILLIS = 3_000L
         private const val SEARCH_SITE_TIMEOUT_MILLIS = 15_000L

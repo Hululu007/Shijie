@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * 列表自动刮削：分类/筛选数据到齐后在后台匹配 TMDB，命中即写入匹配记忆。
- * 一比一移植 PeekPro TmdbAutoScraper：并发 2、间隔 300ms、延迟 500ms 启动。
+ * 并发 2、间隔 300ms、延迟 500ms 启动。
  */
 object TmdbAutoScraper {
 

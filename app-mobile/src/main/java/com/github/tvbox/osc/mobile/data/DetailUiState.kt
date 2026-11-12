@@ -1,6 +1,6 @@
 package com.github.tvbox.osc.mobile.data
 
-/** 一集；源可能额外返回副标题/简介/分级图片（PeekPro T4Episode） */
+/** 一集；源可能额外返回副标题/简介/分级图片 */
 data class Episode(
     val name: String,
     val url: String,
@@ -18,11 +18,11 @@ data class Episode(
 data class PlaySource(
     val flag: String,
     val episodes: List<Episode>,
-    /** PeekPro vod_play_detail 关联的展示详情 ID；切线路时简介区会动态切换。 */
+    /** vod_play_detail 关联的展示详情 ID；切线路时简介区会动态切换。 */
     val linkedDetailId: String = "",
 )
 
-/** 一个画质档（PeekPro T4QualityItem：playerContent 返回的 url 成对数组拆出） */
+/** 一个画质档，由 playerContent 返回的 url 成对数组拆出 */
 data class QualityItem(val name: String, val url: String)
 
 /** 详情页要展示的影片信息 */
@@ -44,7 +44,7 @@ data class DetailInfo(
     val article: DetailArticle? = null,
 )
 
-/** 图文详情里的一个内容块（PeekPro T4ArticleBlock） */
+/** 图文详情里的一个内容块 */
 data class DetailArticleBlock(
     val type: String,
     val text: String = "",
@@ -62,7 +62,7 @@ data class DetailArticleBlock(
     val mediaUrl: String get() = play.ifEmpty { url }
 }
 
-/** 图文详情（PeekPro T4ArticleContent：title + blocks） */
+/** 图文详情：title + blocks */
 data class DetailArticle(
     val title: String,
     val blocks: List<DetailArticleBlock>,
@@ -134,11 +134,11 @@ data class PlayRequest(
     var singer: String = "",
     /** 源明确标记为音频或其它无画面媒体 */
     var audioOnly: Boolean = false,
-    /** false = 只预置画面（停在首帧）不自动播；图文正文视频同 PeekPro autoplay:false */
+    /** false = 只预置画面（停在首帧）不自动播；图文正文视频默认不自动播放 */
     val autoplay: Boolean = true,
     /**
      * 起播定位（毫秒）：从历史/收藏续播时用 Room 记录里的 playPosition。
-     * 与 doikki 的 URL 进度缓存互为兜底，缓存丢了也能真正续播（对齐 TV getSavedProgress + playNote）。
+     * 与 doikki 的 URL 进度缓存互为兜底，缓存丢了也能真正续播。
      */
     val startPositionMs: Long = 0,
     /** 每次主动播放都更新；切线路得到相同 URL 时也需要重新起播。 */
@@ -160,10 +160,10 @@ data class DetailTmdbInfo(
     val directors: String? = null,
 )
 
-/** 播放器左下角演员头像条的一枚头像（PeekPro _tmdbCastPreviewFuture 取前 12 个） */
+/** 播放器左下角演员头像条的一枚头像，取前 12 位演员 */
 data class DetailTmdbCast(val id: Int, val name: String, val profilePath: String?)
 
-/** 刮削对齐后的每集 TMDB 元数据（PeekPro _alignTmdbEpisodes 的产物） */
+/** 刮削对齐后的每集 TMDB 元数据 */
 data class EpisodeMeta(
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
@@ -175,7 +175,7 @@ data class EpisodeMeta(
     val airDate: String? = null,
 )
 
-/** 快搜单站源结果（PeekPro QuickSearchSourceResult） */
+/** 快搜单站源结果 */
 data class QuickSourceResult(
     val sourceKey: String,
     val sourceName: String,
@@ -193,7 +193,7 @@ data class DetailUiState(
     /** 实际已经交给播放器播放的线路与集；切换线路时只在该线路恢复选中态。 */
     val playingSourceIndex: Int = -1,
     val playingEpisodeIndex: Int = -1,
-    /** 当前集的多画质列表（playerContent url 成对数组，TV 端 publishQuality 同判据：偶数长度且 ≥4） */
+    /** 当前集的多画质列表：playerContent url 为偶数长度且 ≥4 的成对数组 */
     val qualities: List<QualityItem> = emptyList(),
     val qualityIndex: Int = 0,
     val reversed: Boolean = false,
@@ -218,13 +218,13 @@ data class DetailUiState(
     val tmdbAmbient: List<String> = emptyList(),
     /** 横屏用的横版剧照（backdrops），沉浸背景按窗口方向二选一 */
     val tmdbAmbientLandscape: List<String> = emptyList(),
-    /** 当前线路每集对齐后的 TMDB 元数据（无则空表；PeekPro _ensureTmdbEpisodeMetadata） */
+    /** 当前线路每集对齐后的 TMDB 元数据，无则空表 */
     val episodeMeta: List<EpisodeMeta?> = emptyList(),
-    /** 当前播放线路关联的详情展示数据（PeekPro displayDetail），播放列表仍保留基础详情。 */
+    /** 当前播放线路关联的详情展示数据，播放列表仍保留基础详情。 */
     val displayInfo: DetailInfo? = null,
-    /** 已收藏（TV 端 RoomDataManger.isVodCollect） */
+    /** 已收藏 */
     val isFavorite: Boolean = false,
-    /** 快搜：全站源并发结果按源分组（PeekPro _quickSearchState） */
+    /** 快搜：全站源并发结果按源分组 */
     val quickKeyword: String = "",
     val quickSearching: Boolean = false,
     val quickResults: List<QuickSourceResult> = emptyList(),
@@ -255,7 +255,7 @@ data class DetailUiState(
             )
         }
 
-    /** 当前选中的画质（PeekPro currentQualityName：无选择时取第一个） */
+    /** 当前选中的画质：无选择时取第一个 */
     val currentQuality: QualityItem? get() = qualities.getOrNull(qualityIndex) ?: qualities.firstOrNull()
 
     /** 倒序只影响展示顺序，返回的是原始下标 */

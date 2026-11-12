@@ -7,6 +7,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MobileWebSniffRulesTest {
+    @Test fun keepsLegacyPageScriptsAndModernCssSelectorsDistinct() {
+        assertEquals("document.querySelector('#play').click();", MobileWebSniffRules.pageScript(
+            "example.com;document.querySelector('#play').click();", "https://example.com/watch",
+        ))
+        assertNull(MobileWebSniffRules.pageScript("example.com;play();", "https://other.test/watch"))
+        assertEquals("window.a=1;play();", MobileWebSniffRules.pageScript("window.a=1;play();", "https://other.test/watch"))
+        listOf("#play", "[data-id='play']", "button:nth-child(1)", ".player > button").forEach {
+            assertTrue(it, MobileWebSniffRules.isClickSelector(it))
+        }
+        listOf("play()", "player.play()", "document.querySelector('#play').click()", "window.a=1;").forEach {
+            assertFalse(it, MobileWebSniffRules.isClickSelector(it))
+        }
+    }
+
+    @Test fun acceptsRtmpOnlyAsACandidateAndNeverAsAWebDocument() {
+        val stream = "rtmp://stream.example/live/channel"
+        assertNull(MobileWebSniffRules.httpUrl(stream))
+        assertEquals(stream, MobileWebSniffRules.mediaUrl(stream))
+        assertTrue(MobileWebSniffRules.hasMediaExtension(stream))
+        assertNull(MobileWebSniffRules.mediaUrl("rtmp://user:secret@stream.example/live"))
+    }
+
     @Test
     fun recognizesExplicitMediaResponseTypesWithoutGuessingFromGenericOrPageTypes() {
         listOf("video/mp4", "VIDEO/X-MATROSKA; charset=UTF-8", "audio/aac", "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml").forEach {

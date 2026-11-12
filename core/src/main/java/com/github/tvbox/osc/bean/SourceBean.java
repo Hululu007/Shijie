@@ -10,7 +10,7 @@ public class SourceBean {
     private int searchable; // 是否可搜索
     private int quickSearch; // 是否可以快速搜索
     private int push; // 接口声明的推送站点（传统 push_agent 无需显式声明）
-    private int indexs; // 1 = 该源只用于搜索：首页点卡片直接跳搜索不进详情（PeekPro 对齐）
+    private int indexs; // 1 = 该源只用于搜索：首页点卡片直接跳搜索不进详情
     private int changeable = 1;
     private int filterable; // 是否可以站点选择
     private String playerUrl; // 站点解析Url

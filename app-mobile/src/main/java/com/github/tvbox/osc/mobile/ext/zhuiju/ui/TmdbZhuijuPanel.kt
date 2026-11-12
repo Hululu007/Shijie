@@ -63,7 +63,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCleanTitle
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuFollowKey
 import kotlinx.coroutines.launch
 
-// PeekPro TmdbZhuijuPanel 的固定配色：白玻璃上白字 + 强调色（深底取值）
+// 追更面板固定配色：白玻璃上白字 + 强调色（深底取值）
 private val PanelCardColor = Color(0x14FFFFFF)
 private val PanelHairline = Color(0x24FFFFFF)
 private val PanelDivider = Color(0x14FFFFFF)
@@ -76,8 +76,7 @@ private val PanelAccent: Color
     get() = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark
 
 /**
- * TMDB 详情页专用追更面板，一比一移植 PeekPro TmdbZhuijuPanel：
- * 候选匹配（自动取第一个）→ 剧目卡 + 下一集卡 + 后续更新列表 + 添加追更。
+ * TMDB 详情页专用追更面板：候选匹配（自动取第一个）→ 剧目卡 + 下一集卡 + 后续更新列表 + 添加追更。
  */
 @Composable
 fun TmdbZhuijuPanelContent(

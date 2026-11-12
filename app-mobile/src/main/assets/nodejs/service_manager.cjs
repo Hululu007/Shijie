@@ -1,6 +1,6 @@
 // Service manager: the single long-lived Node program started by NodeRuntime.
 // One control HTTP server on 127.0.0.1; every spider package runs in its own
-// Worker Thread. Mirrors PeekPro's service_manager.cjs plus diagnostics.
+// Worker Thread, with diagnostics collected by the manager.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');

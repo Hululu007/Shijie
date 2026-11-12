@@ -85,7 +85,7 @@ public class AbsJson implements Serializable {
         public String vod_rel_art; //: ""
         public String vod_rel_vod; //: ""
         public String vod_remarks; //: "共30集,更新至12集"
-        /** 非标准 JSON 源常用的备注别名；PeekPro 会按 remarks/note 兜底。 */
+        /** 非标准 JSON 源常用的备注别名，按 remarks/note 兜底。 */
         public String remarks;
         public String note;
         public String vod_reurl; //: ""
@@ -214,7 +214,7 @@ public class AbsJson implements Serializable {
             }
         }
 
-        /** PeekPro T4 的 vod_flags/vodFlags 完整选集格式；没有传统 vod_play_url 时也要生成播放源。 */
+        /** vod_flags/vodFlags 完整选集格式；没有传统 vod_play_url 时也要生成播放源。 */
         private void applyVodFlagEpisodes(Movie.Video video, Object raw) {
             if (raw == null) return;
             try {
@@ -282,7 +282,7 @@ public class AbsJson implements Serializable {
             }
         }
 
-        /** 解析 PeekPro 的 vod_play_detail：每条播放线路对应一个可展示详情 ID。 */
+        /** 解析 vod_play_detail：每条播放线路对应一个可展示详情 ID。 */
         private void applyPlayDetailTargets(Movie.Video video, Object raw) {
             if (raw == null || video.urlBean == null || video.urlBean.infoList == null) return;
             try {

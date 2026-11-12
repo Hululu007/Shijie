@@ -12,7 +12,7 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * 壁纸库 API 客户端（一比一移植 PeekPro utils/wallpaper_library_api.dart）：
+ * 壁纸库 API 客户端：
  * 内置完整签名与请求算法，逆向自 wallpaper.soutushenqi.com。
  */
 object WallpaperLibraryApi {
@@ -145,7 +145,7 @@ object WallpaperLibraryApi {
             }.getOrElse { WallpaperApiResult(false, -1, it.message ?: it.toString(), null) }
         }
 
-    // ──────── 业务接口（与 PeekPro 端点一致） ────────
+    // ──────── 业务接口 ────────
 
     /** 首页分类配置 */
     suspend fun getCategories() = post("/v1/config/queryConfig", mapOf("config_key" to "yqbz_android_home_category_v6"))
@@ -199,7 +199,7 @@ object WallpaperLibraryApi {
         ),
     )
 
-    /** 壁纸库分类配置（PeekPro WallpaperLibraryCategory） */
+    /** 壁纸库分类配置 */
     data class LibraryCategory(
         val name: String,
         val dataSource: String,
@@ -256,7 +256,7 @@ object WallpaperLibraryApi {
         ),
     )
 
-    /** 按分类请求壁纸列表，自动根据 requestMethod 选择 POST/GET（PeekPro getFeedByCategory） */
+    /** 按分类请求壁纸列表，自动根据 requestMethod 选择 POST/GET */
     suspend fun getFeedByCategory(
         category: LibraryCategory,
         page: Int,
@@ -275,7 +275,7 @@ object WallpaperLibraryApi {
         }
     }
 
-    /** 远程分类配置解析（PeekPro _loadCategories）：data 可能是 List 或 JSON 字符串 */
+    /** 远程分类配置解析：data 可能是 List 或 JSON 字符串 */
     fun parseCategories(data: JsonElement?): List<LibraryCategory> {
         var raw: JsonElement = data ?: return emptyList()
         if (raw.isJsonPrimitive) {
@@ -310,7 +310,7 @@ object WallpaperLibraryApi {
         return parsed
     }
 
-    // ──────── 图片 URL 处理（与 PeekPro 一致） ────────
+    // ──────── 图片 URL 处理 ────────
 
     private val deadHosts = listOf("huaban.com", "huabanimg.com", "aicdn.com")
 
@@ -338,12 +338,12 @@ object WallpaperLibraryApi {
         return null
     }
 
-    /** 从列表项中提取图片 URL（大图优先，PeekPro extractImageUrl） */
+    /** 从列表项中提取图片 URL，大图优先 */
     fun extractImageUrl(item: JsonElement?): String? = item?.let {
         fieldOf(it, listOf("largeUrl", "largeImage", "url", "imageUrl", "imgUrl", "bigImgUrl", "thumbUrl", "smallImage"))
     }
 
-    /** 展示候选 URL（按优先级去重，失败可依次尝试，PeekPro getDisplayUrlCandidates） */
+    /** 展示候选 URL：按优先级去重，失败可依次尝试 */
     fun getDisplayUrlCandidates(item: JsonElement?): List<String> {
         if (item == null || !item.isJsonObject) return emptyList()
         val order = listOf(
@@ -373,7 +373,7 @@ object WallpaperLibraryApi {
         "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/96.0.4664.104 Mobile Safari/537.36"
 
-    /** 根据图片 URL 域名返回请求头，解决防盗链 403（PeekPro getImageHeaders） */
+    /** 根据图片 URL 域名返回请求头，解决防盗链 403 */
     fun getImageHeaders(url: String): Map<String, String> {
         val host = runCatching { Uri.parse(url).host }.getOrNull() ?: ""
         return when {
@@ -402,7 +402,7 @@ object WallpaperLibraryApi {
 
     private val imgExtInPath = Regex("\\.(jpeg|jpg|png|gif)(?:\\?|$)", RegexOption.IGNORE_CASE)
 
-    /** 原图 URL 转缩略图 URL（堆糖 thumb.300_0 / 自有 CDN TOS 缩放，PeekPro transformToThumbUrl） */
+    /** 原图 URL 转缩略图 URL，支持堆糖 thumb.300_0 和自有 CDN TOS 缩放 */
     fun transformToThumbUrl(url: String): String {
         if (url.isEmpty()) return url
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url

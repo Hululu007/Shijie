@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** 收藏条目（TV 端 VodCollect 表） */
+/** 收藏条目，对应 VodCollect 表 */
 data class FavoriteItem(
     val rowId: Int,
     val vodId: String,
@@ -82,7 +82,7 @@ data class LibraryUiState(
     val historyLoading: Boolean = true,
 )
 
-/** 收藏页/历史页：TV 端 Room 逻辑（RoomDataManger + 两个 DAO） */
+/** 收藏页/历史页的 Room 存储（RoomDataManger + 两个 DAO） */
 class LibraryViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())

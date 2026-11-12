@@ -1052,7 +1052,7 @@ public class SourceViewModel extends ViewModel {
         AbsXml data = xmlFormat ? xml(null, text, source.getKey()) : json(null, text, source.getKey());
         if (!hasPlayableDetail(data) && source.isPush() && containsHttpPushUrl(id)) {
             data = createPushDetail(id, PUSH_FALLBACK);
-            // TV 端用外层 key 过滤过期回包，实际播放源由 Video.sourceKey 携带。
+            // 用外层 key 过滤过期回包，实际播放源由 Video.sourceKey 携带。
             data.sourceKey = source.getKey();
         }
         if (data == null) {

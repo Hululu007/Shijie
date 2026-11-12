@@ -102,8 +102,7 @@ class TmdbSearchSheetViewModel : ViewModel() {
 }
 
 /**
- * 匹配失败弹窗，一比一复刻 PeekPro _TmdbMatchFailedSheet：
- * 上半「未找到匹配 + 跳过/手动搜索」，下半 85% 屏高搜索列表，选中即保存匹配并进 TMDB 详情。
+ * 匹配失败弹窗：上半「未找到匹配 + 跳过/手动搜索」，下半 85% 屏高搜索列表，选中即保存匹配并进 TMDB 详情。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -267,8 +266,7 @@ fun TmdbMatchFailedSheet(
 }
 
 /**
- * 编辑匹配弹窗，一比一复刻 PeekPro _TmdbEditMatchSheet：
- * 默认词自动搜，类型 chips（综合/电影/电视剧），选中保存并跳转新 TMDB 详情。
+ * 编辑匹配弹窗：默认词自动搜，类型 chips（综合/电影/电视剧），选中保存并跳转新 TMDB 详情。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

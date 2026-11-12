@@ -1,7 +1,7 @@
 package com.github.tvbox.osc.mobile.node
 
 /**
- * 嵌入式 Node.js 运行时的 JNI 桥（对应 PeekPro flutter_node 的 node_bindings）。
+ * 嵌入式 Node.js 运行时的 JNI 桥。
  *
  * libnode 的 node::Start 一旦进入事件循环就不会返回，同进程内也无法二次启动；
  * 因此 [start] 只保证一次成功调用，重启 worker 不需要重启运行时。

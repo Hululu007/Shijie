@@ -46,7 +46,7 @@ fun ApiEditDialog(
     val clipboard = LocalClipboardManager.current
     var name by remember(original) { mutableStateOf(original?.name.orEmpty()) }
     var url by remember(original) { mutableStateOf(original?.url.orEmpty()) }
-    // 本地配置包：TV 端同款，存储权限 + 文件浏览，原地引用 clan://localhost/
+    // 本地配置包：存储权限 + 文件浏览，原地引用 clan://localhost/
     val pickLocal = com.github.tvbox.osc.mobile.ui.local.rememberLocalConfigPicker("选择点播配置文件") { api, fileName ->
         url = api
         if (name.isBlank()) name = fileName

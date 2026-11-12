@@ -95,7 +95,7 @@ internal object CinemaIcons {
         }
     }
 
-    /** 投屏：AirPlay 视频同款，屏幕底边开口 + 三角 */
+    /** 投屏图标：屏幕底边开口 + 三角 */
     val Cast: ImageVector by lazy {
         icon("Cast") {
             line {

@@ -3,8 +3,8 @@ package com.github.tvbox.osc.mobile.ui.settings
 import com.orhanobut.hawk.Hawk
 
 /**
- * 壳子弹幕服务地址（设置页 → 弹幕外观）。键名与 PeekPro 后台下发的 danmaku_shell_base 一致，
- * 以前放在「高级配置」里，搬家后已填的地址不受影响。
+ * 壳子弹幕服务地址（设置页 → 弹幕外观），配置键为 danmaku_shell_base。
+ * 以前放在「高级配置」里，迁移后已填的地址不受影响。
  */
 object DanmakuServiceConfig {
 

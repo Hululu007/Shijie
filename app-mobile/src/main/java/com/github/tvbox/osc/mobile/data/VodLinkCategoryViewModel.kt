@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 简介超链接的分类列表（PeekPro navigateToCategory：走源自己的分类接口，带 extend 筛选） */
+/** 简介超链接的分类列表：走源自己的分类接口，带 extend 筛选 */
 data class VodLinkCategoryState(
     val title: String = "",
     val items: List<VodItem> = emptyList(),

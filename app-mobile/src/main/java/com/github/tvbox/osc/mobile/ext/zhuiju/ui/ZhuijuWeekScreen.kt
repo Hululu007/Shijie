@@ -79,7 +79,7 @@ import java.util.Calendar
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 
 /**
- * 追更周历（PeekPro 周历 Tab / ZhuijuWeekView）：
+ * 追更周历：
  * 窄屏选中一天看更新，左右滑切周；点击条目续播，长按弹操作。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,7 +152,7 @@ fun ZhuijuWeekScreen(
         }
         refreshing = true
         scope.launch {
-            // 低并发刷新排期：2 个 worker、每个间隔 300ms（PeekPro _refreshWorkers/_refreshGap）
+            // 低并发刷新排期：2 个 worker、每个间隔 300ms
             val mutex = Mutex()
             val cursor = AtomicInteger(0)
             coroutineScope {
@@ -490,7 +490,7 @@ private fun DayStrip(
     }
 }
 
-/** 窄屏当天的条目（PeekPro _buildEntryCard） */
+/** 窄屏当天的条目 */
 @Composable
 private fun EntryCard(
     style: ZhuijuStyle,
@@ -585,7 +585,7 @@ private fun EmptyDay(style: ZhuijuStyle, week: ZhuijuWeek) {
     }
 }
 
-/** 暂无排期的追更（PeekPro _buildUndated） */
+/** 暂无排期的追更 */
 @Composable
 private fun UndatedSection(style: ZhuijuStyle, undated: List<ZhuijuFollow>, onActions: (ZhuijuFollow) -> Unit) {
     Column {

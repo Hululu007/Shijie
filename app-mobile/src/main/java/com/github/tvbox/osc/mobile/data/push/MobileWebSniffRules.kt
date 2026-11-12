@@ -27,8 +27,37 @@ internal object MobileWebSniffRules {
         return text
     }
 
+    fun mediaUrl(value: String): String? {
+        httpUrl(value)?.let { return it }
+        val text = value.trim()
+        if (text.any { it.code < 32 || it.code == 127 }) return null
+        val uri = runCatching { URI(text) }.getOrNull() ?: return null
+        return text.takeIf {
+            (uri.scheme.equals("rtmp", true) || uri.scheme.equals("rtmps", true)) &&
+                !uri.host.isNullOrBlank() && uri.rawUserInfo == null
+        }
+    }
+
+    /** 兼容旧站点的 host;script，普通含分号的 JS 不作域名条件截断。 */
+    fun pageScript(value: String, pageUrl: String): String? {
+        val script = value.trim().removePrefix("javascript:").trim()
+        if (script.isEmpty()) return null
+        val condition = script.substringBefore(';')
+        if (';' in script && condition.matches(Regex("(?:https?://)?[A-Za-z0-9*.-]+(?::[0-9]+)?(?:/[^; ]*)?")) &&
+            ('.' in condition || condition == "*" || condition == "localhost")) {
+            if (condition != "*" && !pageUrl.contains(condition, ignoreCase = true)) return null
+            return script.substringAfter(';').trim().takeIf(String::isNotEmpty)
+        }
+        return script
+    }
+
+    fun isClickSelector(value: String): Boolean =
+        !value.contains(';') && !value.contains('{') && !value.contains('}') &&
+            !value.startsWith("javascript:") &&
+            !Regex("^(?:(?:window|document|location|self|top)\\b|(?:var|let|const|function|return|if)\\s|\\(|[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\()").containsMatchIn(value.trim())
+
     fun allowsMediaCandidate(value: String): Boolean {
-        val url = httpUrl(value) ?: return false
+        val url = mediaUrl(value) ?: return false
         val uri = URI(url)
         val path = uri.path.orEmpty().lowercase(Locale.ROOT)
         if (path.substringAfterLast('/').substringAfterLast('.', "") in excludedExtensions) return false
@@ -39,6 +68,7 @@ internal object MobileWebSniffRules {
 
     fun hasMediaExtension(value: String): Boolean {
         if (!allowsMediaCandidate(value)) return false
+        if (value.startsWith("rtmp://", true) || value.startsWith("rtmps://", true)) return true
         val path = URI(value.trim()).path.orEmpty().lowercase(Locale.ROOT)
         return path.substringAfterLast('/').substringAfterLast('.', "") in mediaExtensions
     }

@@ -15,7 +15,7 @@ import coil3.request.crossfade
 import coil3.size.Scale
 import com.google.gson.JsonParser
 
-/** 按域名补 Referer：豆瓣、腾讯、优酷这些图源都有防盗链（PeekPro T4ImageLoader._getAutoReferer） */
+/** 按域名补 Referer：豆瓣、腾讯、优酷这些图源都有防盗链 */
 private fun autoReferer(url: String): String? {
     val lower = url.lowercase()
     return when {

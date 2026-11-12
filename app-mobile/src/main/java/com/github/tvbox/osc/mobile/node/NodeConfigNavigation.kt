@@ -3,7 +3,7 @@ package com.github.tvbox.osc.mobile.node
 import android.net.Uri
 import android.util.Base64
 
-/** Same baseset routing as PeekPro's mode_shell_pro._handleItemTap. */
+/** Routes baseset items before normal folder, action, and detail handling. */
 object NodeConfigNavigation {
     fun itemUrl(sourceKey: String, picture: String, id: String): String? {
         if (!sourceKey.contains("baseset")) return null

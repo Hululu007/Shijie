@@ -137,6 +137,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".bootstrap.RestoreRestartActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":restore_restart"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".ui.player.BackgroundPlaybackService"
             android:exported="false"

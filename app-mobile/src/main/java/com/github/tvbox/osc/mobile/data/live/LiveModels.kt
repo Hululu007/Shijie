@@ -131,11 +131,11 @@ data class LivePlayback(
     val headers: Map<String, String>,
     val title: String,
     val replay: Boolean,
-    /** TV 端 switchLivePlayerAndReplay：换一次解码内核重播同一地址 */
+    /** 换一次解码内核重播同一地址 */
     val switchDecoder: Boolean = false,
 )
 
-/** 用户添加的直播配置（PeekPro T4IptvConfig） */
+/** 用户添加的直播配置 */
 data class LiveConfigEntry(
     val id: String,
     val name: String,

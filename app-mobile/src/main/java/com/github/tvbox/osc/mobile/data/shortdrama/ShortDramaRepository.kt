@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.data.shortdrama
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.mobile.data.playHeaders
+import com.github.tvbox.osc.mobile.data.push.MobilePlayResolver
 import com.github.tvbox.osc.mobile.data.network.awaitTextResponse
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
@@ -142,7 +143,7 @@ object ShortDramaRepository {
                     }.filter { it.url.isNotBlank() })
             }.filter { it.episodes.isNotEmpty() }
         }
-        // PeekPro's vodFlags separates the displayed line name from the backend play flag.
+        // vodFlags separates the displayed line name from the backend play flag.
         val rawFlags = data.optJSONArray("vodFlags") ?: data.optJSONArray("vod_flags")
             ?: optionalArray(data.text("vodFlags")) ?: optionalArray(data.text("vod_flags"))
         val flagSources = rawFlags.objects().mapIndexed { index, source ->
@@ -169,10 +170,15 @@ object ShortDramaRepository {
             if (ApiConfig.isNodeJsSource(source)) NodeJsSpiderService.serverBaseUrl else "", flag, id)
         val result = playRequests.get(key) {
             check(scope() == requestScope) { "接口已切换" }
-            val json = if (source.type == 0 || source.type == 1) JSONObject().put("url", id)
+            val json = if (source.type == 0 || source.type == 1) JSONObject().put("url", id).put("playUrl", source.playerUrl).put("flag", flag)
                 else call(sourceKey, "play", mapOf("id" to id, "flag" to flag), expectedScope = requestScope)
             check(scope() == requestScope && ApiConfig.get().getSource(sourceKey)?.let(::sourceIdentity) == key.sourceIdentity) { "短剧源已更新，请重试" }
-            parsePlay(json, source)
+            val play = parsePlay(json, source)
+            val resolved = MobilePlayResolver.resolve(json, sourceKey, flag, play.url, play.headers)
+            play.copy(url = normalizeUrl(resolved.url, source), headers = resolved.headers,
+                qualities = if (resolved.parsed) emptyList() else play.qualities.map {
+                    it.copy(url = normalizeUrl(json.optString("playUrl") + it.url, source))
+                })
         }
         currentCoroutineContext().ensureActive()
         check(scope() == requestScope) { "接口已切换" }

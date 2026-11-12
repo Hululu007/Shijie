@@ -32,8 +32,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /**
- * 长按控件显示标题气泡，PeekPro 的 Tooltip 同款逻辑：
- * 长按按钮 400ms 出提示，按住保持、抬手消失，且不触发按钮自身的点击。
+ * 长按控件显示标题气泡：长按按钮 400ms 出提示，按住保持、抬手消失，且不触发按钮自身的点击。
  */
 internal object PeekTooltipState {
     var visible by mutableStateOf(false)

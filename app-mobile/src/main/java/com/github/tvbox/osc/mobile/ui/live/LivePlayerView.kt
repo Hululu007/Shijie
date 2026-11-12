@@ -138,7 +138,7 @@ private data class Hud(val icon: ImageVector, val label: String, val progress: F
 
 /**
  * 直播播放器宿主：内嵌和全屏共用同一个 [LivePlayer]，只换外层尺寸和控件层。
- * 控件布局照 PeekPro T4IptvPlayerView 的紧凑（手机）形态重做。
+ * 控件采用紧凑的手机布局。
  */
 @Composable
 fun LivePlayerView(

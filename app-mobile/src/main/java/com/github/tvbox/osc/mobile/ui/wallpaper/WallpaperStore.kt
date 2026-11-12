@@ -19,7 +19,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-/** 壁纸类型（PeekPro WallpaperType：本地图片/网络图片/渐变色） */
+/** 壁纸类型：本地图片 / 网络图片 / 渐变色 */
 enum class WallpaperType(val value: Int, val label: String) {
     LOCAL(0, "本地图片"),
     NETWORK(1, "网络图片"),
@@ -31,7 +31,7 @@ enum class WallpaperType(val value: Int, val label: String) {
     }
 }
 
-/** 渐变方向（PeekPro GradientDirection） */
+/** 渐变方向 */
 enum class GradientDirection(val value: Int, val label: String) {
     TOP_TO_BOTTOM(0, "从上到下"),
     LEFT_TO_RIGHT(1, "从左到右"),
@@ -44,7 +44,7 @@ enum class GradientDirection(val value: Int, val label: String) {
     }
 }
 
-/** 壁纸历史记录项（PeekPro WallpaperHistoryItem） */
+/** 壁纸历史记录项 */
 data class WallpaperHistoryItem(
     val id: String,
     val type: Int,
@@ -56,7 +56,7 @@ data class WallpaperHistoryItem(
     val typeName: WallpaperType get() = WallpaperType.fromValue(type)
 }
 
-/** 壁纸全部状态（PeekPro WallpaperService 的响应式字段） */
+/** 壁纸全部状态 */
 data class WallpaperState(
     val enabled: Boolean = false,
     val type: WallpaperType = WallpaperType.LOCAL,
@@ -77,8 +77,8 @@ data class WallpaperState(
 )
 
 /**
- * 壁纸服务（一比一移植 PeekPro utils/wallpaper_service.dart）：
- * 类型/效果/历史/持久化全部对齐；状态走 StateFlow，Hawk 持久化。
+ * 壁纸服务：管理类型、效果、历史与持久化；
+ * 状态走 StateFlow，Hawk 持久化。
  */
 object WallpaperStore {
     private const val KEY_ENABLED = "wallpaperEnabled"
@@ -121,7 +121,7 @@ object WallpaperStore {
                 TypeToken.getParameterized(List::class.java, WallpaperHistoryItem::class.java).type,
             )
         }.getOrNull().orEmpty().filter { item ->
-            // 过滤掉已经不存在的文件（PeekPro _loadHistory）
+            // 过滤掉已经不存在的文件
             item.typeName == WallpaperType.GRADIENT || File(item.path).exists()
         }
         return WallpaperState(
@@ -192,7 +192,7 @@ object WallpaperStore {
 
     /**
      * 设置本地壁纸：pickedUri 复制到持久化 wallpaper_cache 目录，
-     * 防止清理缓存时被删（PeekPro setLocalPath 复制逻辑）。
+     * 防止清理缓存时被删。
      */
     suspend fun setLocalImage(context: Context, pickedUri: Uri): Boolean = withContext(Dispatchers.IO) {
         val dir = cacheDir(context)
@@ -222,20 +222,20 @@ object WallpaperStore {
         )
     }
 
-    /** 清除本地壁纸（PeekPro setLocalPath('')） */
+    /** 清除本地壁纸 */
     fun resetLocalPath() {
         update { it.copy(localPath = "") }
         Hawk.put(KEY_LOCAL_PATH, "")
     }
 
-    /** 清除网络壁纸（PeekPro setNetworkUrl('')） */
+    /** 清除网络壁纸 */
     fun resetNetworkUrl() {
         update { it.copy(networkUrl = "", cachedNetworkPath = "") }
         Hawk.put(KEY_NETWORK_URL, "")
         Hawk.put(KEY_CACHED_PATH, "")
     }
 
-    /** 设置网络壁纸 URL 并缓存（PeekPro setNetworkUrl：有缓存先用缓存，否则下载） */
+    /** 设置网络壁纸 URL 并缓存：有缓存先用缓存，否则下载 */
     suspend fun setNetworkUrl(context: Context, url: String, name: String? = null) =
         withContext(Dispatchers.IO) {
             if (url.isEmpty()) {
@@ -304,7 +304,7 @@ object WallpaperStore {
         url.substringBefore('?').substringAfterLast('/').substringBefore('.')
             .ifEmpty { "网络壁纸" }
 
-    // ──────── 历史（PeekPro _addToHistory / switch / remove / clear） ────────
+    // ──────── 历史 ────────
 
     private fun addToHistory(item: WallpaperHistoryItem) {
         val current = _state.value.history.toMutableList()
@@ -323,7 +323,7 @@ object WallpaperStore {
         saveHistory(current)
     }
 
-    /** 从历史切换壁纸：文件存在才切，切完自动启用（PeekPro switchToHistoryItem） */
+    /** 从历史切换壁纸：文件存在才切，切完自动启用 */
     fun switchToHistoryItem(item: WallpaperHistoryItem) {
         if (!File(item.path).exists()) {
             val current = _state.value.history.filterNot { it.id == item.id }
@@ -371,7 +371,7 @@ object WallpaperStore {
         Hawk.put(KEY_HISTORY, gson.toJson(history))
     }
 
-    /** 重置为默认（PeekPro resetToDefault） */
+    /** 重置为默认 */
     fun resetToDefault() {
         setEnabled(false)
         setType(WallpaperType.LOCAL)
@@ -415,12 +415,12 @@ object WallpaperStore {
     )).toLong() and 0xFFFFFFFFL
 }
 
-// ──────── 派生态（PeekPro getters，顶层扩展供全局取色） ────────
+// ──────── 派生态（顶层扩展供全局取色） ────────
 
 /** 是否使用浅色文字（深色壁纸模式） */
 val WallpaperState.useLightText: Boolean get() = textMode == 0
 
-/** 检查当前壁纸是否有效（PeekPro hasValidWallpaper） */
+/** 检查当前壁纸是否有效 */
 val WallpaperState.hasValidWallpaper: Boolean
     get() = when (type) {
         WallpaperType.LOCAL -> localPath.isNotEmpty() && File(localPath).exists()
@@ -432,15 +432,15 @@ val WallpaperState.hasValidWallpaper: Boolean
 
 val WallpaperState.isActive: Boolean get() = enabled && hasValidWallpaper
 
-/** 壁纸模式主文字色：浅色文字=白 / 深色文字=黑（PeekPro getWallpaperTextColor） */
+/** 壁纸模式主文字色：浅色文字=白 / 深色文字=黑 */
 fun WallpaperState.textColor(alpha: Float = 1f): Color =
     if (useLightText) Color.White.copy(alpha = alpha) else Color.Black.copy(alpha = alpha)
 
-/** 壁纸模式次要文字色（PeekPro getWallpaperSecondaryTextColor） */
+/** 壁纸模式次要文字色 */
 fun WallpaperState.secondaryTextColor(): Color =
     if (useLightText) Color.White.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.54f)
 
-/** 壁纸模式主/次图标色（PeekPro getWallpaperIconColor） */
+/** 壁纸模式主/次图标色 */
 fun WallpaperState.iconColor(isPrimary: Boolean = true): Color =
     if (useLightText) {
         if (isPrimary) Color.White else Color.White.copy(alpha = 0.7f)
@@ -448,11 +448,11 @@ fun WallpaperState.iconColor(isPrimary: Boolean = true): Color =
         if (isPrimary) Color.Black.copy(alpha = 0.87f) else Color.Black.copy(alpha = 0.54f)
     }
 
-/** 壁纸模式边框色（PeekPro getBorderColor） */
+/** 壁纸模式边框色 */
 fun WallpaperState.borderColor(): Color =
     if (useLightText) Color.White.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.2f)
 
-/** 壁纸模式卡片描边色（PeekPro getCardDecoration 的 border） */
+/** 壁纸模式卡片描边色 */
 fun WallpaperState.cardBorderColor(): Color =
     if (useLightText) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.15f)
 
@@ -475,7 +475,7 @@ fun WallpaperState.gradientBrush(size: Size): Brush {
     )
 }
 
-/** 预设方案（PeekPro WallpaperPresets） */
+/** 预设方案 */
 object WallpaperPresets {
     data class GradientPreset(val name: String, val colors: List<Color>)
     data class NetworkPreset(val name: String, val url: String)

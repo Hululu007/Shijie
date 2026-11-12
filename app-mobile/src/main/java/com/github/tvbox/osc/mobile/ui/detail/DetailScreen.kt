@@ -174,7 +174,7 @@ import kotlinx.coroutines.launch
 /** 扩展插件登记的详情页签：插在「简介/剧情」和「推荐/快搜」之间 */
 private val extensionDetailTabs by lazy { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.detailTabs }
 
-/** 沉浸内容区配色（PeekPro 沉浸分支）：容器全透明贴海报，chips 只有微玻璃 */
+/** 沉浸内容区配色：容器全透明贴海报，chips 只有微玻璃 */
 private val ImmersiveColorScheme = androidx.compose.material3.darkColorScheme(
     background = Color.Transparent,
     surface = Color.Transparent,
@@ -240,10 +240,10 @@ fun DetailScreen(
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
-    // 用户壁纸：PeekPro _shouldUsePosterWallpaperBackground 有壁纸时海报沉浸背景让位
+    // 用户壁纸：有壁纸时海报沉浸背景让位
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
     val wallpaperActive = wallpaper.isActive
-    // TMDB 沉浸模式：有氛围背景时整页切玻璃深色风格（PeekPro hasWallpaper 分支）
+    // TMDB 沉浸模式：有氛围背景时整页切玻璃深色风格
     // 没开 TMDB 时，「壁纸背景 → 沉浸式详情」开关用详情页封面当氛围背景，版式不变
     // 横屏用横版剧照铺满，竖屏用竖版海报（比例对得上，不会只剩中间一截）
     val landscapeAmbient = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
@@ -271,7 +271,7 @@ fun DetailScreen(
         WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() /
             screenConfig.screenHeightDp.dp.toPx().coerceAtLeast(1f)
     }
-    // 系统栏图标跟随背景（PeekPro _wrapDetailSystemUi）：壁纸=文字模式，沉浸=按顶部亮度取深浅，普通=主题基调
+    // 系统栏图标跟随背景：壁纸=文字模式，沉浸=按顶部亮度取深浅，普通=主题基调
     val ambientLightIcons = rememberBackdropLightIcons(
         url = ambientUrl.takeIf { immersive },
         topFraction = statusBandFraction,
@@ -286,7 +286,7 @@ fun DetailScreen(
             else -> scheme.background.isDarkTone()
         },
     )
-    // 有 TMDB 匹配时在「简介」后插入「剧情」（PeekPro 详情页 Tab 结构）
+    // 有 TMDB 匹配时在「简介」后插入「剧情」
     val tabs = remember(state.tmdb) {
         listOfNotNull("简介", if (state.tmdb != null) "剧情" else null) +
             extensionDetailTabs.map { it.title } + listOf("推荐", "快搜")
@@ -298,7 +298,7 @@ fun DetailScreen(
     var tab by remember(tabs) { mutableIntStateOf(0) }
     var posterOpen by remember { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
-    // 扩展页签推入的整页（例如单篇剧评详情，PeekPro DoubanReviewDetailPage 整页推入）
+    // 扩展页签推入的整页，例如单篇剧评详情
     var extensionOverlay by remember { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
     // 画中画：进出由播放器回调，pip 中整页只留视频
     var pip by remember { mutableStateOf(false) }
@@ -412,10 +412,10 @@ fun DetailScreen(
         }
     }
 
-    // 状态栏高度：PeekPro 详情页外层用 0 高 AppBar 承接状态栏，视频从状态栏下方开始
+    // 状态栏高度：视频从状态栏下方开始
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    // 结构化图文详情（PeekPro _buildArticleDetailPage）：整页换成标题+内容块，不铺播放器
+    // 结构化图文详情：整页换成标题+内容块，不铺播放器
     val article = state.effectiveInfo?.article?.takeIf { it.isNotEmpty }
     var articleImage by remember { mutableStateOf<Pair<String, String>?>(null) }
     // 图文里选中的视频块：那块原地播（全程只有一个播放器实例，浮层按块的位置摆过去）
@@ -458,7 +458,7 @@ fun DetailScreen(
         return true
     }
 
-    // 进图文页先把第一块正文视频预置成暂停画面（PeekPro _articleVideoPrimeScheduled：autoplay:false）
+    // 进图文页先把第一块正文视频预置成暂停画面（autoplay:false）
     LaunchedEffect(article) {
         if (article == null || articleVideoKey != null) return@LaunchedEffect
         val first = article.blocks.firstOrNull { it.type == "video" && it.mediaUrl.isNotBlank() } ?: return@LaunchedEffect
@@ -575,7 +575,7 @@ fun DetailScreen(
     }
 
     Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
-        // 沉浸背景（PeekPro _buildTmdbAmbientBackground）：TMDB 用剧照，开关模式用封面
+        // 沉浸背景：TMDB 用剧照，开关模式用封面
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
         if (immersive) {
             AmbientBackground(url = ambientUrl)
@@ -624,7 +624,7 @@ fun DetailScreen(
             androidx.compose.material3.MaterialTheme(
                 colorScheme = if (immersive) ImmersiveColorScheme else scheme,
             ) {
-                // PeekPro readableTheme 的 textTheme.apply(bodyColor: 白94%)：
+                // 可读文字主题：正文使用白色 94% 不透明度
                 // 裸 Text/Icon 读 LocalContentColor（默认黑）而不是 colorScheme，
                 // 沉浸时不补这层，没显式给色的文字在海报背景上就是黑的
                 CompositionLocalProvider(
@@ -661,7 +661,7 @@ fun DetailScreen(
                             .fillMaxSize()
                             .clipToBounds()
                             .then(
-                                // PeekPro _buildTmdbReadableTab：同照片背景，只叠 6% 黑色调；
+                                // 剧情页签沿用照片背景，只叠 6% 黑色调；
                                 // 白字白玻璃由外层暗色 MaterialTheme 提供
                                 if (tab != 0 && immersive) Modifier.background(Color.Black.copy(alpha = 0.06f)) else Modifier,
                             ),
@@ -932,7 +932,7 @@ fun DetailScreen(
         }
     }
 
-    // 扩展页签推入的整页覆盖（PeekPro Get.to 推入，统一页面推入动画）
+    // 扩展页签推入的整页覆盖，使用统一页面推入动画
     androidx.activity.compose.BackHandler(enabled = extensionOverlay != null) { extensionOverlay = null }
     AnimatedContent(
         targetState = extensionOverlay,
@@ -1006,7 +1006,7 @@ private fun IntroTab(
                             onToggle = onToggleSummary,
                             onShowPoster = onShowPoster,
                             onOpenLink = onOpenLink,
-                            // 两套模式共用 PeekPro 沉浸分支的边距 LTRB(8,6,8,4)
+                            // 两套模式共用沉浸分支的边距 LTRB(8,6,8,4)
                             modifier = Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp),
                         )
                     }
@@ -1057,7 +1057,7 @@ private fun IntroTab(
                                 .onGloballyPositioned(gate::setLimit),
                         )
                     }
-                    // 画质行（PeekPro t4_detail_view：播放源下面一行，多画质才显示）
+                    // 画质行：播放源下面一行，多画质才显示
                     if (!modern && state.qualities.size > 1) {
                         QualitySelector(
                             immersive = immersive,
@@ -1240,7 +1240,7 @@ private fun ItemGridTab(
     }
 }
 
-/** 快搜：PeekPro _buildQuickSearchTab —— 胶囊输入框+圆形搜索按钮 / 站源 chips / 按源分组小卡网格 */
+/** 快搜：胶囊输入框+圆形搜索按钮 / 站源 chips / 按源分组小卡网格 */
 @Composable
 private fun QuickSearchTab(
     state: DetailUiState,
@@ -1420,7 +1420,7 @@ private fun QuickSearchTab(
                 }
             }
         }
-        // 结果网格（PeekPro 小卡：ratio 0.72、备注右上角徽标、28dp 文字区）
+        // 结果网格：ratio 0.72、备注右上角徽标、28dp 文字区
         Box(Modifier.weight(1f)) {
             val selected = state.quickResults.getOrNull(state.quickSelected)
             when {
@@ -1464,7 +1464,7 @@ private fun QuickSearchTab(
     }
 }
 
-/** 快搜小卡（PeekPro T4QuickSearchCard）：封面 0.72 + 右上备注徽标 + 单行标题 */
+/** 快搜小卡：封面 0.72 + 右上备注徽标 + 单行标题 */
 @Composable
 private fun QuickSearchCard(item: VodItem, onOpen: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -1584,7 +1584,7 @@ private fun DetailTabRow(
                         .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) }),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // PeekPro：文字在 36dp 行内居中，指示条贴 bar 底部（距底 4dp）
+                    // 文字在 36dp 行内居中，指示条贴 bar 底部（距底 4dp）
                     Box(Modifier.height(36.dp), contentAlignment = Alignment.Center) {
                         // 两状态同字重：这台设备粗体 CJK 字形的垂直度量与常规体不同，
                         // 行高裁剪也压不平，唯有同字重才能保证基线一致；选中靠颜色+指示条区分
@@ -1609,7 +1609,7 @@ private fun DetailTabRow(
                 }
             }
         }
-        // PeekPro 详情页 bar：弹幕搜索在左，弹幕开关在右（dm_on/dm_off 字体图标）。
+        // 详情页 bar：弹幕搜索在左，弹幕开关在右（dm_on/dm_off 字体图标）。
         // 图标中心对齐页签文字中心（36dp 行），而不是整个 44dp bar
         Box(Modifier.height(36.dp)) {
             Row(
@@ -1631,7 +1631,7 @@ private fun DetailTabRow(
                         DmOffIcon(iconSize = 22.dp, tint = if (immersive) Color.White.copy(alpha = 0.8f) else scheme.onSurfaceVariant, label = "开启弹幕")
                     }
                 }
-                // PeekPro：弹幕开关右侧是收藏星标，已收藏时用 error 色
+                // 弹幕开关右侧是收藏星标，已收藏时用 error 色
                 IconButton(onClick = onToggleFavorite, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
@@ -1657,7 +1657,7 @@ private fun IntroCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // 用户壁纸：直接贴上去（PeekPro _buildIntroHeader hasWallpaper 提前 return：
+    // 用户壁纸：直接贴上去（有壁纸时提前 return：
     // Padding(8,6,8,4)+Row[海报,元数据]，无卡片无底色无边框无海报水印）
     val wallpaperActive by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
         .collectAsStateWithLifecycle()
@@ -1747,7 +1747,7 @@ private fun IntroCard(
                         text = summaryW.joinToString("\n"),
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
-                        // PeekPro metadataWidget：摘要 = secondaryTextColor（壁纸模式比 outline 深得多）
+                        // 元数据摘要 = secondaryTextColor（壁纸模式比 outline 深得多）
                         color = wallpaper.secondaryTextColor(),
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
@@ -1759,9 +1759,9 @@ private fun IntroCard(
         return
     }
     val shape = RoundedCornerShape(22.dp)
-    // 沉浸模式：PeekPro hasWallpaper 分支的黑玻璃卡（black 0.24 + 白 0.08 边框）
+    // 沉浸模式：黑玻璃卡（black 0.24 + 白 0.08 边框）
     val immersiveCard = tmdbAmbientActive
-    // TMDB 匹配时：海报/简介/年份优先用 TMDB（PeekPro applyRuntimeTmdbMetadata）
+    // TMDB 匹配时：海报/简介/年份优先用 TMDB
     val posterUrl = tmdb?.posterPath
         ?.takeIf { it.isNotEmpty() }
         ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w500") }
@@ -1827,7 +1827,7 @@ private fun IntroCard(
                     .testTag("detailIntroInfo")
                     .clickable(onClick = onToggle),
             ) {
-                // 有 TMDB logo 时标题行换成 logo 图（PeekPro _buildIntroHeader logoWidget：h38 + 投影）
+                // 有 TMDB logo 时标题行换成 logo 图（h38 + 投影）
                 val logoUrl = tmdb?.logoPath?.takeIf { it.isNotEmpty() }
                     ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "original") }.orEmpty()
                 if (logoUrl.isNotEmpty()) {
@@ -1870,7 +1870,7 @@ private fun IntroCard(
                 }
                 Spacer(Modifier.height(8.dp))
                 if (info.sourceName.isNotBlank()) {
-                    // 沉浸时白玻璃白字（PeekPro hasWallpaper 分支），普通模式保持主色样式
+                    // 沉浸时白玻璃白字，普通模式保持主色样式
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -2124,8 +2124,8 @@ private fun SourceSelector(
 }
 
 /**
- * 画质行（PeekPro t4_detail_view 画质选择：播放源下面一行，「画质」标题 + 32dp 横排 chips，
- * 选中高亮；点击直接换地址重播，不重新请求 spider）
+ * 画质行：播放源下面一行，「画质」标题 + 32dp 横排 chips，选中高亮；
+ * 点击直接换地址重播，不重新请求 spider。
  */
 @Composable
 private fun QualitySelector(
@@ -2467,9 +2467,7 @@ private fun detailMeta(state: DetailUiState): String {
 }
 
 /**
- * 沉浸背景，一比一复刻 PeekPro _buildTmdbAmbientBackground：
- * 双层大图（清晰 0.28 + 模糊 24dp 0.74 放大 1.12），
- * 黑色遮罩组（8% 纯色 + 纵向/横向/径向渐变），换图 1800ms 交叉淡入（轮换在调用方）。
+ * 沉浸背景：双层大图（清晰 0.28 + 模糊 24dp 0.74 放大 1.12），黑色遮罩组（8% 纯色 + 纵向/横向/径向渐变），换图 1800ms 交叉淡入（轮换在调用方）。
  */
 @Composable
 private fun AmbientBackground(url: String) {
@@ -2479,7 +2477,7 @@ private fun AmbientBackground(url: String) {
             animationSpec = tween(1800),
             label = "ambient",
         ) { current ->
-            // PeekPro 配方：同一张图两层——底层原图清晰 28%，
+            // 同一张图两层：底层原图清晰 28%，
             // 上层模糊 24dp 74% 放大 1.12 浮在清晰层上（不是糊在黑底上），
             // 视觉上"看得清又柔和"就是这么来的
             Box(Modifier.fillMaxSize()) {
@@ -2508,7 +2506,7 @@ private fun AmbientBackground(url: String) {
                 )
             }
         }
-        // PeekPro 遮罩组：纯黑8% + 纵向 2/8/16/26% + 横向 8/0/5% + 径向 primary 泛光
+        // 遮罩组：纯黑8% + 纵向 2/8/16/26% + 横向 8/0/5% + 径向 primary 泛光
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.08f)))
         Box(
             Modifier.fillMaxSize().background(
@@ -2550,7 +2548,7 @@ private fun AmbientBackground(url: String) {
     }
 }
 
-/** 详情页内嵌选集的富集卡：剧照 + 第X集标题 + 简介（PeekPro 带 TMDB 元数据的卡片样式） */
+/** 详情页内嵌选集的富集卡：剧照 + 第X集标题 + 简介 */
 @Composable
 private fun InlineRichEpisodeCell(
     episode: Episode,

@@ -547,7 +547,7 @@ fun LargeCard(
     }
 }
 
-/** 卡片副标题：年份 + 类型，参考实现放的是年份和源名 */
+/** 卡片副标题：年份 + 类型 */
 private fun metaLine(item: VodItem, separator: String = "  "): String {
     val parts = ArrayList<String>(2)
     if (item.yearText.isNotBlank()) parts.add(item.yearText) else if (item.year > 0) parts.add("${item.year}")

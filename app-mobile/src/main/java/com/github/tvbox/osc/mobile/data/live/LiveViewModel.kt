@@ -83,9 +83,8 @@ private const val MAX_STALL_ROUNDS = 1
 private const val STABLE_PLAY_MS = 60_000L
 
 /**
- * 频道页状态机，语义照 PeekPro T4IptvController：
- * 浏览分组 / 播放分组分离、按频道记线路、失败依次换线、看门狗重连、回看。
- * 解析、请求头、EPG、回看拼地址全部走 TV 端同款实现（LiveRepository / LiveEpg / LiveCatchup）。
+ * 频道页状态机：浏览分组 / 播放分组分离、按频道记线路、失败依次换线、看门狗重连、回看。
+ * 解析、请求头、EPG、回看地址由 LiveRepository / LiveEpg / LiveCatchup 处理。
  */
 class LiveViewModel : ViewModel() {
     private val _state = MutableStateFlow(LiveUiState())
@@ -326,7 +325,7 @@ class LiveViewModel : ViewModel() {
         }
     }
 
-    /** 起播成功（PeekPro notifyPlaybackStarted）：清失败记录，记住本频道线路 */
+    /** 起播成功：清失败记录，记住本频道线路 */
     fun onPlaybackStarted() {
         val st = _state.value
         if (st.replay != null) return
@@ -463,7 +462,7 @@ class LiveViewModel : ViewModel() {
         }
         _state.update { it.copy(epgLoading = true, programs = emptyList()) }
         epgJob = viewModelScope.launch {
-            // TV 端 EPG_LOAD_DELAY：快速连续换台时不为每一台都发请求
+            // 快速连续换台时不为每一台都发 EPG 请求
             delay(800)
             val programs = withContext(Dispatchers.IO) {
                 LiveEpg.fetch(channel, tagName, LiveConfigStore.current?.epg.orEmpty())

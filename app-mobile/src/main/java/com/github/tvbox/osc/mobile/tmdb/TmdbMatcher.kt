@@ -21,7 +21,7 @@ sealed class TmdbMatchOutcome {
 }
 
 /**
- * TMDB 智能匹配，一比一移植 PeekPro TmdbMatcher 的打分逻辑。
+ * TMDB 智能匹配与候选评分。
  */
 object TmdbMatcher {
 

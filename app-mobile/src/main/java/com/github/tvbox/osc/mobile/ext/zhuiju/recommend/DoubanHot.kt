@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** 豆瓣热播榜条目（PeekPro DoubanHotItem） */
+/** 豆瓣热播榜条目 */
 data class DoubanHotItem(
     val id: String = "",
     val type: String = "",
@@ -122,7 +122,7 @@ data class DoubanHotPage(
     }
 }
 
-/** 推荐条目：豆瓣热播榜映射后的统一模型（PeekPro RecommendItem 的移动端裁剪版） */
+/** 推荐条目：豆瓣热播榜映射后的统一模型 */
 data class RecommendItem(
     val id: String,
     val tmdbId: Int? = null,
@@ -162,7 +162,7 @@ data class DoubanHotSectionDef(
     val color: Long,
 )
 
-/** 豆瓣热播榜，走高级配置里的豆瓣剧评服务（PeekPro DoubanHotApi 的 /hot 接口） */
+/** 豆瓣热播榜，走高级配置里的豆瓣剧评服务 /hot 接口 */
 object DoubanHotApi {
 
     private const val TAG = "DoubanHot"
@@ -241,7 +241,7 @@ object DoubanHotApi {
     }
 }
 
-/** 豆瓣热播条目 → 推荐项（PeekPro DoubanHotMapper：服务端映射优先，客户端 IMDb/标题搜索兜底） */
+/** 豆瓣热播条目 → 推荐项：服务端映射优先，客户端 IMDb/标题搜索兜底 */
 object DoubanHotMapper {
 
     private const val TAG = "DoubanHot"
@@ -440,7 +440,7 @@ object DoubanHotMapper {
     )
 }
 
-/** 客户端映射结果缓存，键是豆瓣 id（PeekPro DoubanHotMapCache，最多 400 条） */
+/** 客户端映射结果缓存，键是豆瓣 id，最多 400 条 */
 object DoubanHotMapCache {
 
     private const val TAG = "DoubanHot"

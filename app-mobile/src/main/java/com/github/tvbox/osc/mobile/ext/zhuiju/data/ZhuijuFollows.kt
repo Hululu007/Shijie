@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
 
-/** 站源快照，够重新打开这部剧（PeekPro ZhuijuSourceSnapshot 的移动端精简版） */
+/** 站源快照，够重新打开这部剧 */
 data class ZhuijuSourceSnapshot(
     val sourceName: String? = null,
     val sourceKey: String? = null,
@@ -117,7 +117,7 @@ data class ZhuijuBinding(
     }
 }
 
-/** 追更条目：按内容身份保存，站源只是绑定（PeekPro ZhuijuFollow） */
+/** 追更条目：按内容身份保存，站源只是绑定 */
 data class ZhuijuFollow(
     val key: String,
     val title: String,
@@ -232,7 +232,7 @@ data class ZhuijuFollow(
     }
 }
 
-/** 追更身份键：tmdb > 追更服务 id > 标题+年份（PeekPro zhuijuFollowKey） */
+/** 追更身份键：tmdb > 追更服务 id > 标题+年份 */
 fun zhuijuFollowKey(tmdbId: String?, zhuijuId: String?, title: String, year: String?): String {
     val tmdb = tmdbId?.trim().orEmpty()
     if (tmdb.isNotEmpty()) return "tmdb:$tmdb"
@@ -247,7 +247,7 @@ fun zhuijuFollowKey(tmdbId: String?, zhuijuId: String?, title: String, year: Str
 fun zhuijuNormalizeTitle(raw: String): String =
     zhuijuCleanTitle(raw).lowercase().replace(Regex("""[^0-9a-z一-龥]"""), "")
 
-/** 追更列表，全局一份，不随接口配置切换（PeekPro ZhuijuFollowStore） */
+/** 追更列表，全局一份，不随接口配置切换 */
 object ZhuijuFollowStore {
 
     private const val TAG = "Zhuiju"
@@ -442,7 +442,7 @@ fun zhuijuWeekStart(date: Calendar): Calendar {
     return day
 }
 
-/** 把追更排期摊进一周（PeekPro buildZhuijuWeek） */
+/** 把追更排期摊进一周 */
 fun buildZhuijuWeek(follows: List<ZhuijuFollow>, weekStart: Calendar): ZhuijuWeek {
     val days = mutableListOf<ZhuijuWeekDay>()
     for (i in 0 until 7) {
@@ -478,7 +478,7 @@ fun buildZhuijuWeek(follows: List<ZhuijuFollow>, weekStart: Calendar): ZhuijuWee
 /** 没有任何排期的追更（新剧/未定档） */
 fun zhuijuFollowsWithoutSchedule(follows: List<ZhuijuFollow>): List<ZhuijuFollow> = follows.filterNot { it.hasSchedule }
 
-/** 用户确认过的追更匹配，key 为 sourceKey:vodId（PeekPro ZhuijuMatchStore） */
+/** 用户确认过的追更匹配，key 为 sourceKey:vodId */
 object ZhuijuMatchStore {
 
     private const val STORAGE_KEY = "zhuiju_saved_matches"

@@ -69,7 +69,7 @@ import com.github.tvbox.osc.mobile.data.PlaySource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
-/** 每页 50 集，和 PeekPro 选集面板一致 */
+/** 每页 50 集 */
 private const val EpisodesPerPage = 50
 
 /**
@@ -95,10 +95,9 @@ internal fun episodeCellMinWidth(
 }
 
 /**
- * 选集面板，照 PeekPro T4EpisodePanel 一比一还原：
- * 工具栏（合集 + 倒序/跳顶部/跳底部/跳当前/关闭）→ 播放源 chips → 分页 chips → 集数网格。
+ * 选集面板：工具栏（合集 + 倒序/跳顶部/跳底部/跳当前/关闭）→ 播放源 chips → 分页 chips → 集数网格。
  * 网格列数按最长集名的目标宽度自适应（60/72/88/104dp），格子高 54、圆角 10。
- * TMDB 或源自带集元数据时改用带剧照/标题/简介的富卡片列表（PeekPro T4Episode 样式）。
+ * 有 TMDB 或源自带集元数据时改用带剧照/标题/简介的富卡片列表。
  */
 @Composable
 internal fun EpisodePanel(
@@ -110,7 +109,7 @@ internal fun EpisodePanel(
     onDismiss: () -> Unit,
     episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
     toolbarActions: @Composable () -> Unit = {},
-    /** 多画质（PeekPro T4EpisodePanel：播放源条下面一行画质 chips），空则不显示 */
+    /** 多画质：播放源条下面一行画质 chips，空则不显示 */
     qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
     qualityIndex: Int = 0,
     onSelectQuality: (Int) -> Unit = {},
@@ -233,7 +232,7 @@ internal fun EpisodePanel(
             }
         }
 
-        // 画质行（PeekPro T4EpisodePanel：播放源条下面，同款条形 chips；单画质不显示）
+        // 画质行：播放源条下面的条形 chips；单画质不显示
         if (qualities.size > 1) {
             Row(
                 Modifier
@@ -322,14 +321,14 @@ internal fun EpisodePanel(
             return@Column
         }
 
-        // PeekPro 紧凑网格：每格至少 82dp，集名太长（网盘文件名）时按最长那条放宽
+        // 紧凑网格：每格至少 82dp，集名太长（网盘文件名）时按最长那条放宽
         androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
         ) {
-            // 有 TMDB 每集元数据 = 富卡片单列（PeekPro 带介绍卡片样式）；否则自适应网格
+            // 有 TMDB 每集元数据 = 富卡片单列；否则自适应网格
             val hasMeta = episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata }
             val columns = if (hasMeta) 1 else {
                 val cap = (maxWidth * 0.64f).coerceAtLeast(82.dp)
@@ -485,7 +484,7 @@ private fun ToolbarIcon(
 }
 
 
-/** 带剧照/标题/简介的富集卡（PeekPro 有 TMDB 元数据时的卡片样式） */
+/** 带剧照/标题/简介的富集卡 */
 @Composable
 private fun RichEpisodeCell(
     episode: Episode,

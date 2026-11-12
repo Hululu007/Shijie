@@ -6,9 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 
 /**
- * NodeSpider 的注册表：core 的 getCSP 需要同步 Spider 对象，这里缓存每个站点的
- * NodeSpider 实例（同 PeekPro 的 _initializedSources 语义——首次调用时各自触发
- * node 服务的 /init）。
+ * NodeSpider 的注册表：core 的 getCSP 需要同步 Spider 对象，这里缓存每个站点的 NodeSpider 实例，首次调用时各自触发 node 服务的 /init。
  */
 object NodeSpiderRegistry {
 

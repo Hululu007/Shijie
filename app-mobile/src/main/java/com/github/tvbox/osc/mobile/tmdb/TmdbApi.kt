@@ -8,8 +8,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * TMDB API 服务，一比一移植 PeekPro 的 TmdbApi：
- * Bearer Access Token 认证，支持 API/图片代理，language 固定 zh-CN。
+ * TMDB API 服务：Bearer Access Token 认证，支持 API/图片代理，language 固定 zh-CN。
  */
 object TmdbApi {
 
@@ -78,7 +77,7 @@ object TmdbApi {
     suspend fun searchTv(query: String, page: Int = 1) =
         TmdbListResponse.fromJson(request("/search/tv", mapOf("query" to query, "page" to page.toString())))
 
-    /** IMDb id 反查（PeekPro TmdbApi.findByImdb）：/find 外部 id，返回对应类型的首个命中 */
+    /** IMDb id 反查：/find 外部 id，返回对应类型的首个命中 */
     suspend fun findByImdb(imdbId: String, isMovie: Boolean): TmdbItem? {
         val j = request("/find/$imdbId", mapOf("external_source" to "imdb_id"))
         val key = if (isMovie) "movie_results" else "tv_results"

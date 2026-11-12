@@ -38,7 +38,7 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.SourceBean
 
 /**
- * 追剧推荐设置（PeekPro RecommendCalendarSetting 一比一）：
+ * 追剧推荐设置：
  * 启用剧集推荐（显示推荐 Tab）/ 绑定站源 / 启动时显示推荐页 / 布局风格。
  */
 object RecommendStore {
@@ -181,7 +181,7 @@ fun RecommendSettingScreen(onBack: () -> Unit) {
     }
 }
 
-/** 绑定站源选择底部弹层（PeekPro _showSourceBindingDialog 的等价物） */
+/** 绑定站源选择底部弹层 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SourcePickerSheet(
@@ -251,7 +251,7 @@ private fun SourcePickerSheet(
     }
 }
 
-/** 布局风格选择（PeekPro _showPortraitStyleSelector） */
+/** 布局风格选择 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun StylePickerSheet(

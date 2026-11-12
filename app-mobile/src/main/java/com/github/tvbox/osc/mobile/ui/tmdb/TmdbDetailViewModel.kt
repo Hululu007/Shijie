@@ -27,6 +27,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbVideos
 import com.github.tvbox.osc.mobile.tmdb.TmdbListResponse
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -408,7 +409,7 @@ class TmdbDetailViewModel : ViewModel() {
         }
     }
 
-    /** 海报可见底部一条的平均色，按 PeekPro 系数压暗偏暖 */
+    /** 海报可见底部一条的平均色，压暗并增加暖色 */
     private suspend fun averageBottomColor(url: String, fraction: Float, context: Context): Color? {
         val bitmap = loadBitmap(url, context, width = 48) ?: return null
         return withContext(Dispatchers.Default) {
@@ -505,7 +506,7 @@ class TmdbDetailViewModel : ViewModel() {
         _inline.update { it.copy(sourceIndex = index, episodeIndex = 0, qualities = emptyList(), qualityIndex = 0) }
     }
 
-    /** 切画质（PeekPro switchQuality）：只换地址重新起播，进度由 PlayerSession 保留 */
+    /** 切画质：只换地址重新起播，进度由 PlayerSession 保留 */
     fun selectInlineQuality(index: Int) {
         _inline.update { it.copy(qualityIndex = index) }
     }
@@ -529,14 +530,20 @@ class TmdbDetailViewModel : ViewModel() {
             val result = source.playResult.request {
                 withContext(Dispatchers.IO) { source.getPlay(key, flag, "", episodeUrl, "") }
             } ?: return null
-            if (result.optInt("parse", 0) == 1) return null
             val rawUrl = result.optString("url", "")
             if (rawUrl.isEmpty()) return null
             val headers = com.github.tvbox.osc.mobile.data.playHeaders(result).toMutableMap()
             // ExoMediaSourceHelper 靠这个内部头识别 HLS/DASH，spider 的 format 转过来
             val format = result.optString("format").trim()
             if (format.isNotEmpty()) headers[xyz.doikki.videoplayer.exo.ExoMediaSourceHelper.HEADER_FORMAT] = format
-            val (url, qualities) = parsePlayUrlAndQualities(rawUrl)
+            val (initialUrl, initialQualities) = parsePlayUrlAndQualities(rawUrl)
+            val resolved = com.github.tvbox.osc.mobile.data.push.MobilePlayResolver.resolve(
+                result, key, flag, initialUrl, headers,
+            )
+            val url = resolved.url
+            val qualities = if (resolved.parsed) emptyList() else initialQualities.map {
+                it.copy(url = result.optString("playUrl") + it.url)
+            }
             val extra = result.optJSONObject("extra")
             val responseLrc = result.optString("lrc").ifBlank {
                 result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
@@ -544,7 +551,7 @@ class TmdbDetailViewModel : ViewModel() {
             com.github.tvbox.osc.mobile.data.PlayRequest(
                 title = "",
                 url = url,
-                headers = headers,
+                headers = resolved.headers,
                 danmaku = result.optString("danmaku"),
                 subtitle = subtitleUrlOf(result),
                 poster = result.optString("pic").ifBlank {
@@ -554,6 +561,8 @@ class TmdbDetailViewModel : ViewModel() {
                 singer = result.optString("singer").ifBlank { extra?.optString("singer").orEmpty() },
                 audioOnly = isAudioPlayback(result, url) || responseLrc.isNotBlank(),
             ) to qualities
+        } catch (error: CancellationException) {
+            throw error
         } catch (_: Exception) {
             null
         }

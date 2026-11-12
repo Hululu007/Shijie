@@ -16,18 +16,17 @@ import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 import xyz.doikki.videoplayer.player.VideoView
 
-/** 画面比例，顺序与 TV 端 LiveSettingGroup「画面比例」一致（VideoView.SCREEN_SCALE_*） */
+/** 画面比例选项，对应 VideoView.SCREEN_SCALE_* */
 val LiveScaleLabels = listOf("默认", "16:9", "4:3", "填充", "原始", "裁剪")
 
-/** 解码，顺序与 TV 端 LivePlayerManager.changeLivePlayerType 一致 */
+/** 解码选项顺序与 LivePlayerManager.changeLivePlayerType 一致 */
 val LiveDecoderLabels = listOf("IJK 硬解", "IJK 软解", "EXO")
 
 /** 超时换源，LIVE_CONNECT_TIMEOUT 0..5 → 5s..30s */
 val LiveTimeoutLabels = listOf("5s", "10s", "15s", "20s", "25s", "30s")
 
 /**
- * 直播播放器：只包一层 MyVideoView，内核配置走 TV 端 LivePlayerManager，
- * 起播 / 复用 / 超时换源判定与 LivePlayActivity.playChannel + playStateChanged 同款。
+ * 直播播放器：包装 MyVideoView，内核配置通过 LivePlayerManager 管理，并处理起播、复用和超时换源。
  */
 class LivePlayer(context: Context) {
     val host = FrameLayout(context)
@@ -150,7 +149,7 @@ class LivePlayer(context: Context) {
         videoView.setSpeed(speed)
     }
 
-    /** TV 端 switchLivePlayerAndReplay：ijk/exo 互换后重播同一地址 */
+    /** ijk/exo 互换后重播同一地址 */
     fun switchDecoderAndReplay(): Boolean {
         if (url.isBlank()) return false
         started = false

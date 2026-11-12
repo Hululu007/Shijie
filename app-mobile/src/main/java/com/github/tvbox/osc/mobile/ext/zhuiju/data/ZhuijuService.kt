@@ -10,7 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** 追更服务返回的候选剧集（PeekPro ZhuijuCandidate） */
+/** 追更服务返回的候选剧集 */
 data class ZhuijuCandidate(
     val id: String,
     val name: String,
@@ -155,7 +155,7 @@ data class ZhuijuCalendar(
     }
 }
 
-/** 把源站标题清成适合搜索的名字（PeekPro zhuijuCleanTitle） */
+/** 把源站标题清成适合搜索的名字 */
 fun zhuijuCleanTitle(raw: String): String {
     val source = raw.trim()
     if (source.isEmpty()) return source
@@ -173,7 +173,7 @@ fun zhuijuCleanTitle(raw: String): String {
     return text.ifEmpty { source }
 }
 
-/** 追更服务客户端，地址来自设置页高级配置（PeekPro 后台下发的 zhuiju_service_base） */
+/** 追更服务客户端，地址来自设置页高级配置的 zhuiju_service_base */
 object ZhuijuCalendarService {
 
     private const val TAG = "Zhuiju"
@@ -186,7 +186,7 @@ object ZhuijuCalendarService {
 
     val available: Boolean get() = ServiceConfig.zhuijuBase.isNotEmpty()
 
-    /** base 里可能带 ?key=xxx，这里统一并进查询串（PeekPro _endpoint） */
+    /** base 里可能带 ?key=xxx，这里统一并进查询串 */
     private fun endpoint(path: String, query: Map<String, String>): String {
         val raw = ServiceConfig.zhuijuBase
         val queryPart = query.entries.joinToString("&") { (k, v) ->

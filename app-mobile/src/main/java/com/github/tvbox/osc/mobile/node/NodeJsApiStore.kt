@@ -21,7 +21,7 @@ object NodeJsApiStore {
 
     private fun cachePolicyKey(url: String) = "nodejs_cache_duration_${md5(normalizeUrlForCache(url))}"
 
-    // PeekPro default: validate remote MD5 on every launch. Reuse without
+    // By default, validate remote MD5 on every launch. Reuse without
     // network access only for the duration explicitly chosen for this entry.
     fun cacheDurationMinutes(url: String): Int = Hawk.get(cachePolicyKey(url), 0).coerceAtLeast(0)
 
@@ -66,8 +66,9 @@ object NodeJsApiStore {
     fun nameOf(url: String): String =
         list().firstOrNull { it.url == url }?.name ?: url
 
-    /** Peek keeps the saved source if present, otherwise uses list order.
-     * indexs=1 and baseset are valid home sources, not reasons to skip a source.
+    /**
+     * Keep the saved source if present, otherwise use list order. indexs=1 and baseset are valid home
+     * sources, not reasons to skip a source.
      */
     fun preferredSource(): com.github.tvbox.osc.bean.SourceBean? {
         val nodes = com.github.tvbox.osc.api.ApiConfig.get().getSwitchSourceBeanList()

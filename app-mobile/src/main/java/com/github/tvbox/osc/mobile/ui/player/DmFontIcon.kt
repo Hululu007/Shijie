@@ -18,8 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * PeekPro 的 custom_icon.ttf 字体图标，直接用原字体渲染，
- * 和 Flutter 端 CustomIcons 一个像素都不差。
+ * 使用 custom_icon.ttf 渲染字体图标。
  * 弹幕开关：dm_on = U+E802，dm_off = U+E801。
  */
 private const val DmOnCode = "\uE802"

@@ -18,7 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** 简介超链接标记的解析与点击（PeekPro parseVodContent / navigateToCategory）。 */
+/** 简介超链接标记的解析与点击。 */
 class VodLinkTest {
 
     @get:Rule val compose = createComposeRule()

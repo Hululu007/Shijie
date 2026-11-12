@@ -84,7 +84,7 @@ internal fun ShortDramaDanmaku(
     }
 }
 
-/** The same 100 ms timeline, 600 ms catch-up window and 12-item cap as PeekPro. */
+/** Uses a 100 ms timeline, a 600 ms catch-up window and a 12-item cap. */
 private class ShortDramaDanmakuRenderer(context: Context) {
     private data class Flying(val item: DramaDanmakuItem, var x: Float, val y: Float, val width: Float, val velocity: Float, val seed: Int)
     private var items: List<DramaDanmakuItem> = emptyList()

@@ -64,7 +64,7 @@ internal val DramaAccent: Color
 
 private data class DramaPlayerRoute(val detail: DramaDetail, val episode: Int, val source: Int)
 
-/** PeekPro's short-drama tab is an independent shell with its own five-item bottom bar. */
+/** The short-drama tab is an independent shell with its own five-item bottom bar. */
 @Composable
 fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit) {
     if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")) {

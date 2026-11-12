@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * TVBox Spider 抽象的 NodeJS 实现：把 core 的 homeContent/categoryContent/...
- * 调用翻译成 Node 本地服务的 POST {api}/{method}（PeekPro T4Api 的方法映射）。
+ * 调用翻译成 Node 本地服务的 POST {api}/{method}。
  *
  * T4Api 传给 node 的参数：分类 {id, tid, page, pg, filters, extend}，
  * 详情 {id}，播放 {flag, id}，搜索 {wd, page, quick}。
@@ -25,11 +25,10 @@ public class NodeSpider extends Spider {
     private final String configUrl;
 
     /**
-     * Node source calls must not share TVBox's single script lane. Search can
-     * fan out across many sources, and a timed out request must not starve a
-     * subsequent home/category request. Keep a bounded elastic pool so the
-     * embedded worker can serve concurrent HTTP calls without creating an
-     * unbounded number of Java threads.
+     * Node source calls must not share the single script lane. Search can fan out across many sources, and
+     * a timed out request must not starve a subsequent home/category request. Keep a bounded elastic pool
+     * so the embedded worker can serve concurrent HTTP calls without creating an unbounded number of Java
+     * threads.
      */
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(20, runnable -> {
         Thread thread = new Thread(runnable, "node-spider");

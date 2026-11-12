@@ -46,8 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 internal enum class SettingsPage { Root, Sleep, Url, Repeat, Skip, LongPressSpeed, BottomProgress, PlayerInfo, Engine, Style }
 
 /**
- * 「更多设置」：照 PeekPro 旧版高级设置面板的清单与顺序。
- * 子项在同一个面板里下钻，不再叠 alert。
+ * 「更多设置」面板：子项在同一个面板里下钻，不再叠 alert。
  */
 @Composable
 internal fun PlayerSettingsPanel(
@@ -168,7 +167,7 @@ internal fun PlayerSettingsPanel(
                 PanelChip("进度", session.osdProgress) { session.setOsd(progress = !session.osdProgress) }
                 PanelChip("标题", session.osdTitle) { session.setOsd(title = !session.osdTitle) }
                 PanelChip("字号 ${session.osdFontSize}", selected = false) {
-                    // PeekPro 范围 8-24，+2 循环
+                    // 范围 8-24，以 2 为步长循环
                     val next = if (session.osdFontSize >= 24) 8 else session.osdFontSize + 2
                     session.updateOsdFontSize(next)
                 }

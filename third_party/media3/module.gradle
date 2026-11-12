@@ -1,4 +1,4 @@
-// Source-controlled mobile fork: official Media3 1.11.1 + pinned FongMi patches.
+// Source-controlled mobile playback modules.
 apply plugin: 'com.android.library'
 
 def module = projectDir.name
@@ -60,7 +60,7 @@ if (module == 'decoder_ffmpeg') {
         version '3.22.1'
     }
     android.defaultConfig.externalNativeBuild.cmake {
-        // Static libc++: the prebuilt libavcodec/... from FongMi's NDK r29 build do not ship a
+        // Static libc++: the prebuilt libavcodec/... binaries built with NDK r29 do not ship a
         // matching libc++_shared, and a mismatched one makes dlopen fail on devices
         // (cannot locate __ndk1 symbols). Statically linking avoids the runtime pairing entirely.
         arguments '-DANDROID_STL=c++_static'

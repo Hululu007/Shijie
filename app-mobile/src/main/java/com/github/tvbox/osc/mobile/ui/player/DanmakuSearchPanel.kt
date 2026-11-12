@@ -97,9 +97,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * 弹幕搜索面板，照 PeekPro「自定义」tab 一比一还原：
- * 弹幕源多选 chips（内置 LogVar 接口 + 自建接口）→ 搜索结果（source 过滤）→
- * 左侧窄列表 + 右侧集数网格（30/页、简洁/完整标题切换）→ 点集加载弹幕。
+ * 弹幕搜索面板：弹幕源多选 chips（内置 LogVar 接口 + 自建接口）→ 搜索结果（source 过滤）→ 左侧窄列表 + 右侧集数网格（30/页、简洁/完整标题切换）→ 点集加载弹幕。
  */
 internal data class DanmakuApiSource(val id: String, val name: String, val url: String)
 
@@ -118,7 +116,7 @@ internal data class DanmakuSearchItem(
     /** 多个接口允许同名，使用地址区分相同剧目与集数。 */
     val listKey: String get() = "$apiUrl:${animeId}_$source"
 
-    /** "类型 · N集 · source · [接口名]"，和 PeekPro 的备注格式一致 */
+    /** 备注格式：类型 · N集 · source · [接口名] */
     val remarks: String
         get() = "${typeDescription.ifBlank { "剧集" }} · ${episodeCount}集 · $source · [$apiName]"
 }
@@ -129,7 +127,7 @@ internal data class DanmakuSearchEpisode(
     val number: String,
 )
 
-/** 壳子弹幕搜索条目（PeekPro T4DanmakuSearchItem） */
+/** 壳子弹幕搜索条目 */
 internal data class ShellDanmakuItem(
     val vodId: String,
     val name: String,
@@ -153,7 +151,7 @@ internal data class ShellDanmakuItem(
 internal data class ShellDanmakuEpisode(val name: String, val url: String)
 
 /**
- * 壳子弹幕服务客户端（PeekPro T4Api 的 danmaku 段）：
+ * 壳子弹幕服务客户端：
  * /search?source=爱&key=… → /detail?source=…&id=… → /dm?url=…&format=xml
  */
 internal object ShellDanmakuApi {
@@ -327,7 +325,7 @@ internal object DanmakuSearchApi {
 }
 
 /**
- * 弹幕搜索面板的记忆态（对齐 PeekPro T4DanmakuSearchPanelController 的 permanent 单例）：
+ * 弹幕搜索面板的记忆态：
  * 关闭面板后关键词、结果、选中的剧/集、接口多选、标题格式都保留，
  * 同一部剧再次打开原样恢复；换剧才清空并预填新剧名。
  */
@@ -342,7 +340,7 @@ internal object DanmakuSearchMemory {
     var selectedEpisodeKey: String? = null
     var useSimpleTitle: Boolean = false
 
-    // 壳子源分支：tab 和单字源跨剧保留（PeekPro clearAll 不清 selectedTab/selectedSource），
+    // 壳子源分支：tab 和单字源跨剧保留，清空结果时保留 selectedTab/selectedSource，
     // 搜索结果和选中详情同剧保留、换剧清空
     var apiTab: Boolean = true
     var shellTab: Boolean = true
@@ -372,7 +370,7 @@ internal object DanmakuSearchMemory {
 /** 每页集数（DanmakuSearchDetail 分页同值，恢复记忆态时用来定位选中集所在页） */
 private const val DANMAKU_EPISODES_PER_PAGE = 30
 
-/** 自定义接口源恢复定位：episodeId 是接口自带 ID，按列表匹配找下标（PeekPro setSelectedItemAndDetail 的 currentEpisodePage 逻辑） */
+/** 自定义接口源恢复定位：episodeId 是接口自带 ID，按列表匹配找下标 */
 private fun locateEpisodePage(key: String?, episodes: List<DanmakuSearchEpisode>?): Int {
     if (key == null || episodes.isNullOrEmpty()) return 0
     val id = key.substringAfterLast('#').toIntOrNull() ?: return 0
@@ -423,7 +421,7 @@ internal fun DanmakuSearchSheet(
     var useSimpleTitle by remember { mutableStateOf(DanmakuSearchMemory.useSimpleTitle) }
     var manageOpen by remember { mutableStateOf(false) }
 
-    // 接口源（PeekPro hasApiSourceTab）：node /config 带 video.danmuSearchUrl 才有
+    // 接口源：node /config 带 video.danmuSearchUrl 才有
     var apiUrl by remember { mutableStateOf(com.github.tvbox.osc.mobile.node.NodeJsSpiderService.danmuSearchUrl().orEmpty()) }
     val apiAvailable = apiUrl.isNotBlank()
     LaunchedEffect(Unit) {
@@ -432,7 +430,7 @@ internal fun DanmakuSearchSheet(
         }
     }
 
-    // 壳子源（PeekPro hasShellSourceTab）：服务地址配了才有这个 tab，tab/单字源/结果走记忆态
+    // 壳子源：服务地址配了才有这个 tab，tab/单字源/结果走记忆态
     val shellAvailable = com.github.tvbox.osc.mobile.ui.settings.DanmakuServiceConfig.danmakuShellAvailable
     var apiTab by remember { mutableStateOf(apiAvailable && DanmakuSearchMemory.apiTab) }
     var shellTab by remember {
@@ -470,7 +468,7 @@ internal fun DanmakuSearchSheet(
         shellEpisodePage = locateShellEpisodePage(DanmakuSearchMemory.shellEpisodeKey, DanmakuSearchMemory.shellEpisodes)
     }
 
-    // 状态变化即写回记忆态（对应 PeekPro 永久 controller 的自动保留）
+    // 状态变化即写回记忆态
     LaunchedEffect(keyword) { DanmakuSearchMemory.keyword = keyword }
     LaunchedEffect(allResults) { DanmakuSearchMemory.results = allResults }
     LaunchedEffect(selectedSource) { DanmakuSearchMemory.selectedSource = selectedSource }
@@ -584,7 +582,7 @@ internal fun DanmakuSearchSheet(
         }
     }
 
-    /** 壳子源：点结果取集数（PeekPro _onResultTap 壳子分支） */
+    /** 壳子源：点结果取集数 */
     fun openShellDetail(item: ShellDanmakuItem) {
         shellSelected = item
         shellEpisodes = null
@@ -606,7 +604,7 @@ internal fun DanmakuSearchSheet(
         }
     }
 
-    /** 壳子源：点集数拉 /dm XML 并装载（PeekPro _loadDanmakuForEpisode 壳子分支） */
+    /** 壳子源：点集数拉 /dm XML 并装载 */
     fun loadShellEpisode(item: ShellDanmakuItem, episode: ShellDanmakuEpisode) {
         val index = shellEpisodes?.indexOfFirst { it.url == episode.url } ?: -1
         shellEpisodeKey = "${item.toSearchItem(shellSource, shellEpisodes?.size ?: 0).listKey}#$index"
@@ -614,7 +612,7 @@ internal fun DanmakuSearchSheet(
             try {
                 DanmakuToast.show(context, "正在加载弹幕...")
                 val xml = ShellDanmakuApi.danmakuXml(episode.url)
-                // PeekPro 会把弹幕地址存进设置（t4DanmakuUrl）
+                // 把弹幕地址存进设置（t4DanmakuUrl）
                 Hawk.put(
                     "t4_danmaku_url",
                     "${com.github.tvbox.osc.mobile.ui.settings.DanmakuServiceConfig.danmakuShellBase}/dm?url=" +
@@ -651,7 +649,7 @@ internal fun DanmakuSearchSheet(
     val results = if (selectedSource.isBlank()) allResults else allResults.filter { it.source == selectedSource }
 
     Column(Modifier.fillMaxSize()) {
-        // 搜索输入行：PeekPro 密集样式（32dp 高、圆角 6、字号 14）；接口源搜在网页里
+        // 搜索输入行：密集样式（32dp 高、圆角 6、字号 14）；接口源搜在网页里
         if (!apiTab) Row(
             Modifier
                 .fillMaxWidth()
@@ -715,7 +713,7 @@ internal fun DanmakuSearchSheet(
             }
         }
 
-        // Tab 切换：接口源 / 壳子源 / 自定义（PeekPro _buildTabButton，可用 tab 多于一个才出现）
+        // Tab 切换：接口源 / 壳子源 / 自定义；可用 tab 多于一个才出现
         if (apiAvailable || shellAvailable) {
             Row(
                 Modifier
@@ -742,7 +740,7 @@ internal fun DanmakuSearchSheet(
             }
         }
 
-        // 壳子源：单字源选择条（PeekPro T4Api.danmakuSearchSources）
+        // 壳子源：单字源选择条
         if (shellAvailable && !apiTab && shellTab) {
             Row(
                 Modifier
@@ -813,7 +811,7 @@ internal fun DanmakuSearchSheet(
                             )
                             .clickable {
                                 if (api.id in selectedApiIds) {
-                                    // 至少保留一个，和 PeekPro 一致
+                                    // 至少保留一个
                                     if (selectedApiIds.size > 1) selectedApiIds.remove(api.id)
                                 } else {
                                     selectedApiIds += api.id
@@ -1027,7 +1025,7 @@ internal fun DanmakuSearchSheet(
 
 /** 懒加载的横向滚动 Row 修饰 */
 
-/** 接口源：接口自带的弹幕搜索页（PeekPro _buildApiSourceWebView），搜索和选剧都在网页里完成 */
+/** 接口源：接口自带的弹幕搜索页，搜索和选剧都在网页里完成 */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun InterfaceSourceWebView(url: String, keyword: String) {
@@ -1229,7 +1227,7 @@ private fun danmakuPrefillScript(keyword: String): String {
 """
 }
 
-/** 壳子源/自定义 tab 按钮（PeekPro _buildTabButton：16 圆角 chip，选中 primary） */
+/** 壳子源/自定义 tab 按钮：16 圆角 chip，选中 primary */
 @Composable
 private fun ShellTabChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -1369,7 +1367,7 @@ private fun DanmakuResultRow(item: DanmakuSearchItem, onClick: () -> Unit) {
     }
 }
 
-/** 详情态：左 90dp 结果窄列表 + 右侧集数网格（PeekPro _buildDetailLayout） */
+/** 详情态：左 90dp 结果窄列表 + 右侧集数网格 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DanmakuSearchDetail(
@@ -1526,7 +1524,7 @@ private fun DanmakuSearchDetail(
     }
 }
 
-/** 集数按钮流：2-6 列自适应，每格最小宽 60，长标题独占一行（PeekPro _buildEpisodesGrid） */
+/** 集数按钮流：2-6 列自适应，每格最小宽 60，长标题独占一行 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodeButtonFlow(
@@ -1548,7 +1546,7 @@ private fun EpisodeButtonFlow(
             episodes.forEach { episode ->
                 val isLongTitle = episode.title.length > 10
                 val display = if (useSimpleTitle && episode.number.isNotBlank()) episode.number else episode.title
-                // 记忆态高亮：当前剧 + 当前集（PeekPro selectedEpisodeUrl 的等价物）
+                // 记忆态高亮：当前剧 + 当前集
                 val isSelected = selectedEpisodeKey != null &&
                     currentItemKey != null &&
                     selectedEpisodeKey == "$currentItemKey#${episode.episodeId}"

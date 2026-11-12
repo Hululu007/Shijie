@@ -9,6 +9,7 @@ import coil3.SingletonImageLoader
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.base.App
+import com.github.tvbox.osc.mobile.bootstrap.RestoreRestartActivity
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.node.NodeJsSpiderService
 import com.github.tvbox.osc.mobile.node.NodeSpiderRegistry
@@ -36,6 +37,7 @@ class MobileApp : App() {
 
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
+        if (RestoreRestartActivity.isRestartProcess(base)) return
         try {
             com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.install(this)
         } catch (error: Exception) {
@@ -46,6 +48,7 @@ class MobileApp : App() {
     }
 
     override fun onCreate() {
+        if (RestoreRestartActivity.isRestartProcess(this)) return
         if (ReleaseIntegrity.failure != null) return
         if (!ReleaseIntegrity.initialize(this)) return
         ExecutionGuard.install { ReleaseIntegrity.requireCapability(it) }
@@ -95,7 +98,7 @@ class MobileApp : App() {
     }
 
     /**
-     * NodeJS 爬虫源接入（PeekPro parity）：api 为 /spider/{key}/{type} 相对路径的
+     * NodeJS 爬虫源接入：api 为 /spider/{key}/{type} 相对路径的
      * 站点由 core getCSP 路由到 NodeSpider。
      */
     private fun setupNodeSpiderBridge() {
