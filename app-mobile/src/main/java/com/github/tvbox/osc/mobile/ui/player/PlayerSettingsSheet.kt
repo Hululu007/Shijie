@@ -229,10 +229,18 @@ internal fun PlayerSettingsPanel(
             }
         }
 
-        SettingsPage.Url -> PlayerPanel("播放地址", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.Url -> PlayerPanel("播放地址", subtitle = "点地址可复制", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
+            val context = LocalContext.current
+            val address = session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty()
             PanelInfo("影片", session.title)
             PanelDivider()
-            PanelInfo("地址", session.playerInfo().firstOrNull { it.first == "地址" }?.second.orEmpty())
+            CopyablePanelInfo("地址", address) {
+                if (address.isNotBlank()) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("播放地址", address))
+                    Toast.makeText(context, "播放地址已复制", Toast.LENGTH_SHORT).show()
+                }
+            }
             val headers = session.requestHeaders()
             if (headers.isNotEmpty()) {
                 PanelDivider()

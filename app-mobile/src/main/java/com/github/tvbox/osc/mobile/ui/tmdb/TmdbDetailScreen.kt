@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbCastMember
 import com.github.tvbox.osc.mobile.tmdb.TmdbCrewMember
@@ -695,9 +696,16 @@ private fun MetaRow(state: TmdbDetailUiState, center: Boolean) {
 /** 评分标识：官方 TMDB 渐变字标（assets/tmdb.svg 原文件，Coil SvgDecoder 渲染）+ 分数 */
 @Composable
 private fun ScoreBadge(score: String) {
+    val appContext = LocalContext.current.applicationContext
+    val logoRequest = remember(appContext) {
+        // 正式包的 SVG 位于 UI 插件，只有 Application 的 AssetManager 挂载了插件资源。
+        ImageRequest.Builder(appContext)
+            .data("file:///android_asset/tmdb.svg")
+            .build()
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        coil3.compose.AsyncImage(
-            model = "file:///android_asset/tmdb.svg",
+        AsyncImage(
+            model = logoRequest,
             contentDescription = "TMDB",
             modifier = Modifier.height(16.dp),
         )
