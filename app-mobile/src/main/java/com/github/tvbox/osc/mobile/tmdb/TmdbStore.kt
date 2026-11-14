@@ -25,6 +25,10 @@ object TmdbStore {
     private const val KEY_TOKEN_CLEARED = "tmdbAccessTokenCleared"
     /** TMDB 页内选集面板样式：true=磨砂，false=透明 */
     private const val KEY_EPISODE_PANEL_FROSTED = "tmdbInlineEpisodePanelFrosted"
+    private const val KEY_PLAYER_WATERMARK = "tmdbPlayerWatermark"
+    private const val KEY_WATERMARK_CORNER = "tmdbPlayerWatermarkCorner"
+    private const val KEY_WATERMARK_SIZE = "tmdbPlayerWatermarkSize"
+    private const val KEY_WATERMARK_ALPHA = "tmdbPlayerWatermarkAlpha"
 
     /** 用户提供的默认 Token，首次启动预填，保存后以用户输入为准 */
     const val DEFAULT_ACCESS_TOKEN =
@@ -90,6 +94,26 @@ object TmdbStore {
     var inlineEpisodePanelFrosted: Boolean
         get() = Hawk.get(KEY_EPISODE_PANEL_FROSTED, false)
         set(value) { Hawk.put(KEY_EPISODE_PANEL_FROSTED, value) }
+
+    /** 全屏播放控件收起后的 logo 水印 */
+    var playerWatermarkEnabled: Boolean
+        get() = Hawk.get(KEY_PLAYER_WATERMARK, false)
+        set(value) { Hawk.put(KEY_PLAYER_WATERMARK, value) }
+
+    /** 水印位置：0 左下，1 左上，2 右下，3 右上 */
+    var playerWatermarkCorner: Int
+        get() = Hawk.get(KEY_WATERMARK_CORNER, 0).coerceIn(0, 3)
+        set(value) { Hawk.put(KEY_WATERMARK_CORNER, value.coerceIn(0, 3)) }
+
+    /** 水印高度，dp */
+    var playerWatermarkSize: Int
+        get() = Hawk.get(KEY_WATERMARK_SIZE, 46).coerceIn(16, 120)
+        set(value) { Hawk.put(KEY_WATERMARK_SIZE, value.coerceIn(16, 120)) }
+
+    /** 水印不透明度，百分比 */
+    var playerWatermarkAlpha: Int
+        get() = Hawk.get(KEY_WATERMARK_ALPHA, 55).coerceIn(5, 100)
+        set(value) { Hawk.put(KEY_WATERMARK_ALPHA, value.coerceIn(5, 100)) }
 
     /** 用户上次选中的季：tvId -> seasonNumber */
     private fun selectedSeasons(): MutableMap<String, Int> =

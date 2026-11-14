@@ -134,6 +134,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.util.PlayerHelper
 import java.text.SimpleDateFormat
@@ -523,6 +524,23 @@ fun PlayerHost(
 
             if (!controls && !locked && !pip) {
                 OsdCorners(session = session)
+            }
+
+            // 控件收起后的 logo 水印，没有 logo 就整块不出现
+            val watermarkCorner = TmdbStore.playerWatermarkCorner
+            AnimatedVisibility(
+                visible = fullscreen && !controls && !locked && !pip &&
+                    tmdbLogoUrl.isNotEmpty() && TmdbStore.playerWatermarkEnabled,
+                enter = fadeIn(androidx.compose.animation.core.tween(480)),
+                exit = fadeOut(androidx.compose.animation.core.tween(220)),
+                modifier = Modifier.align(watermarkAlignment(watermarkCorner)),
+            ) {
+                TmdbLogoWatermark(
+                    logoUrl = tmdbLogoUrl,
+                    statusTop = statusTop,
+                    navBottom = navBottom,
+                    corner = watermarkCorner,
+                )
             }
             if (locked && !pip) {
                 val unlock = {
@@ -1738,6 +1756,67 @@ private fun TmdbPlayerLogoArt(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+}
+
+/** 水印位置：0 左下，1 左上，2 右下，3 右上 */
+internal fun watermarkAlignment(corner: Int): Alignment = when (corner) {
+    1 -> Alignment.TopStart
+    2 -> Alignment.BottomEnd
+    3 -> Alignment.TopEnd
+    else -> Alignment.BottomStart
+}
+
+/** 全屏控件收起后的 logo 水印：位置、大小、深浅来自 TMDB 设置 */
+@Composable
+private fun TmdbLogoWatermark(
+    logoUrl: String,
+    statusTop: Dp,
+    navBottom: Dp,
+    corner: Int,
+) {
+    val onTop = corner == 1 || corner == 3
+    TmdbWatermarkLogo(
+        logoUrl = logoUrl,
+        height = TmdbStore.playerWatermarkSize.dp,
+        opacity = TmdbStore.playerWatermarkAlpha / 100f,
+        modifier = Modifier
+            .padding(horizontal = 20.dp)
+            .padding(top = if (onTop) statusTop + 24.dp else 0.dp, bottom = if (onTop) 0.dp else navBottom + 28.dp),
+    )
+}
+
+/** 水印 logo：原图 + 一层淡黑影，宽度跟着图片比例走 */
+@Composable
+internal fun TmdbWatermarkLogo(
+    logoUrl: String,
+    height: Dp,
+    opacity: Float,
+    modifier: Modifier = Modifier,
+) {
+    val model = rememberPicModel(logoUrl)
+    Box(modifier) {
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            colorFilter = ColorFilter.tint(Color.Black, BlendMode.SrcIn),
+            modifier = Modifier
+                .height(height)
+                .graphicsLayer {
+                    translationY = 2.dp.toPx()
+                    alpha = opacity * 0.55f
+                }
+                .blur(6.dp),
+        )
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier
+                .height(height)
+                .graphicsLayer { alpha = opacity },
+        )
     }
 }
 

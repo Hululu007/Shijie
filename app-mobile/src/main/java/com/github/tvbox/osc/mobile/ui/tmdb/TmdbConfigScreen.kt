@@ -3,13 +3,19 @@ package com.github.tvbox.osc.mobile.ui.tmdb
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Dns
@@ -29,20 +35,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbAutoScraper
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
+import com.github.tvbox.osc.mobile.ui.player.TmdbWatermarkLogo
+import com.github.tvbox.osc.mobile.ui.player.watermarkAlignment
 import com.github.tvbox.osc.mobile.ui.settings.SettingsBlock
 import com.github.tvbox.osc.mobile.ui.settings.SettingsChoices
 import com.github.tvbox.osc.mobile.ui.settings.SettingsGroup
@@ -50,10 +65,12 @@ import com.github.tvbox.osc.mobile.ui.settings.SettingsPage
 import com.github.tvbox.osc.mobile.ui.settings.SettingsPrimaryButton
 import com.github.tvbox.osc.mobile.ui.settings.SettingsRow
 import com.github.tvbox.osc.mobile.ui.settings.SettingsSecondaryButton
+import com.github.tvbox.osc.mobile.ui.settings.SettingsSlider
 import com.github.tvbox.osc.mobile.ui.settings.SettingsSwitchRow
 import com.github.tvbox.osc.mobile.ui.settings.SettingsTextField
 import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
+import kotlin.math.roundToInt
 
 /**
  * TMDB 配置页：功能开关 → 站源匹配管理 → Access Token → 代理设置 → 底部按钮。
@@ -79,10 +96,22 @@ fun TmdbConfigScreen(
     var style2 by rememberSaveable { mutableStateOf(TmdbStore.style2Enabled) }
     var autoScrape by rememberSaveable { mutableStateOf(TmdbStore.autoScrapeEnabled) }
     var silentSkip by rememberSaveable { mutableStateOf(TmdbStore.silentSkipEnabled) }
+    var watermark by rememberSaveable { mutableStateOf(TmdbStore.playerWatermarkEnabled) }
+    var watermarkCorner by rememberSaveable { mutableIntStateOf(TmdbStore.playerWatermarkCorner) }
+    var watermarkSize by rememberSaveable { mutableIntStateOf(TmdbStore.playerWatermarkSize) }
+    var watermarkAlpha by rememberSaveable { mutableIntStateOf(TmdbStore.playerWatermarkAlpha) }
     // 打开集成时自动纠正依赖关系
     if (!integration && inlinePlay) inlinePlay = false
 
     val matchCount = remember(integration) { TmdbStore.sourceMatchEnabledCount(sources.map { it.key }) }
+    // 预览用已匹配影片的 Logo，一条都没匹配过就用占位提示
+    val previewLogo = remember {
+        TmdbStore.allSavedMatches().values
+            .mapNotNull { it.logoPath?.takeIf { path -> path.isNotEmpty() } }
+            .firstOrNull()
+            ?.let { TmdbApi.getImageUrl(it, "w500") }
+            .orEmpty()
+    }
 
     SettingsPage(
         title = "TMDB 配置",
@@ -113,6 +142,10 @@ fun TmdbConfigScreen(
                             TmdbStore.style2Enabled = style2
                             TmdbStore.autoScrapeEnabled = autoScrape
                             TmdbStore.silentSkipEnabled = silentSkip
+                            TmdbStore.playerWatermarkEnabled = watermark
+                            TmdbStore.playerWatermarkCorner = watermarkCorner
+                            TmdbStore.playerWatermarkSize = watermarkSize
+                            TmdbStore.playerWatermarkAlpha = watermarkAlpha
                             TmdbAutoScraper.reset()
                             Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
                             onBack()
@@ -173,6 +206,51 @@ fun TmdbConfigScreen(
                 enabled = integration,
                 onCheckedChange = { silentSkip = it },
             )
+            SettingsSwitchRow(
+                title = "播放水印",
+                icon = Icons.AutoMirrored.Rounded.BrandingWatermark,
+                iconColor = SettingsTint.Indigo,
+                subtitle = if (integration) "全屏播放控件隐藏后显示影片 Logo，可调位置、大小和深浅；没有 Logo 的不显示" else "需先启用 TMDB 集成",
+                checked = watermark,
+                enabled = integration,
+                onCheckedChange = { watermark = it },
+            )
+            if (integration && watermark) {
+                SettingsBlock(title = "效果预览") {
+                    WatermarkPreview(
+                        logoUrl = previewLogo,
+                        corner = watermarkCorner,
+                        heightDp = watermarkSize,
+                        alphaPercent = watermarkAlpha,
+                    )
+                }
+                SettingsBlock(title = "水印位置") {
+                    SettingsChoices(
+                        options = listOf(0 to "左下", 1 to "左上", 2 to "右下", 3 to "右上"),
+                        selected = watermarkCorner,
+                        onSelect = { watermarkCorner = it },
+                        columns = 4,
+                    )
+                }
+                SettingsBlock(title = "水印大小", hint = "Logo 显示高度") {
+                    SettingsSlider(
+                        title = "高度",
+                        valueLabel = "$watermarkSize dp",
+                        value = watermarkSize.toFloat(),
+                        onValueChange = { watermarkSize = it.roundToInt() },
+                        range = 24f..96f,
+                    )
+                }
+                SettingsBlock(title = "水印深浅", hint = "数值越大越清楚，越小越淡") {
+                    SettingsSlider(
+                        title = "不透明度",
+                        valueLabel = "$watermarkAlpha%",
+                        value = watermarkAlpha.toFloat(),
+                        onValueChange = { watermarkAlpha = it.roundToInt() },
+                        range = 10f..100f,
+                    )
+                }
+            }
             SettingsRow(
                 title = "站源匹配管理",
                 icon = Icons.Rounded.Source,
@@ -256,6 +334,42 @@ fun TmdbConfigScreen(
                 dismissButton = {
                     TextButton(onClick = { confirmClear = false }) { Text("取消") }
                 },
+            )
+        }
+    }
+}
+
+/** 水印预览：深色底上按当前的位置、大小、深浅画一遍 */
+@Composable
+private fun WatermarkPreview(
+    logoUrl: String,
+    corner: Int,
+    heightDp: Int,
+    alphaPercent: Int,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(112.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF23262B), Color(0xFF0E1013)))),
+    ) {
+        if (logoUrl.isEmpty()) {
+            Text(
+                text = "还没有匹配到带 Logo 的影片，播放时以实际影片为准",
+                fontSize = 12.sp,
+                color = Color(0xFF9AA0A6),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp),
+            )
+        } else {
+            TmdbWatermarkLogo(
+                logoUrl = logoUrl,
+                height = heightDp.coerceAtMost(72).dp,
+                opacity = alphaPercent / 100f,
+                modifier = Modifier
+                    .align(watermarkAlignment(corner))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             )
         }
     }
