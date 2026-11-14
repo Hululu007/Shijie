@@ -18,7 +18,7 @@
 
 自动 Release 标签的流水号从当前软件版本对应的最高正式标签递增；清空该版本全部 Release 和标签后，下一次发布从 `build.1` 重新开始。流水号与本体、插件的语义版本独立。
 
-本地与 CI 发布统一使用 Temurin JDK `21.0.13+9`、`SOURCE_DATE_EPOCH=0` 和 `PYTHONHASHSEED=0`。前者消除 Python `.pyc` 的源码时间戳变化，后者固定 Python 3.10 对集合常量的序列化顺序，避免无内容变化也误增 Python 插件版本。Windows 本地可通过 `JAVA_HOME` 指定 JDK；脚本会在 `.jdks` 和 Eclipse Adoptium 默认安装目录中查找。不要改变这些构建参数。
+本地与 CI 发布统一使用 Temurin JDK `21.0.13+9`、`SOURCE_DATE_EPOCH=0` 和 `PYTHONHASHSEED=0`。前者消除 Python `.pyc` 的源码时间戳变化，后者固定 Python 3.10 对集合常量的序列化顺序，避免无内容变化也误增 Python 插件版本。CI 打 `jsonpath` wheel 时固定 `pip==26.2`、`setuptools==84.1.0` 并关闭构建隔离；否则 pip 会自动安装最新 setuptools，wheel 字节随 runner 镜像漂移，同样会误增 Python 插件版本。Windows 本地可通过 `JAVA_HOME` 指定 JDK；脚本会在 `.jdks` 和 Eclipse Adoptium 默认安装目录中查找。不要改变这些构建参数。
 
 插件管理页显示本体版本及已安装插件的语义版本和 ABI。`versionCode`、`versionName`、`hostApi`、`pluginApi` 与发布版本各自用途不同，勿混为一谈。
 
