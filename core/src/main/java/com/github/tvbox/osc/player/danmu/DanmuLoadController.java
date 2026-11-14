@@ -62,7 +62,7 @@ public class DanmuLoadController {
         this.controller = controller;
         this.danmuView = danmuView;
         this.danmakuContext = DanmakuContext.create();
-        this.danmakuContext.setCacheStuffer(new StyledCacheStuffer(), null);
+        this.danmakuContext.setCacheStuffer(new EffectCacheStuffer(), null);
         if (this.videoView != null) {
             this.videoView.setDanmuView(this.danmuView);
             this.videoView.setDanmuSeekListener(this::onDanmuSeek);

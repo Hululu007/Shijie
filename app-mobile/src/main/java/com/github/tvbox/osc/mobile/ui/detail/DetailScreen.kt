@@ -813,6 +813,11 @@ fun DetailScreen(
         }
         }
 
+        // 进播放器前把演员头像抓好
+        LaunchedEffect(state.tmdbCast) {
+            com.github.tvbox.osc.mobile.ui.danmaku.warmDanmakuAvatars(context, state.tmdbCast)
+        }
+
         PlayerHost(
             session = session,
             fullscreen = fullscreen || pip,

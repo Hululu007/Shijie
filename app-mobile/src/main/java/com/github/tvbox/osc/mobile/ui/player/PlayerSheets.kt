@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
+import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuEffectsSettings
 import com.github.tvbox.osc.player.TrackInfoBean
 import com.github.tvbox.osc.util.DanmuHelper
 import com.github.tvbox.osc.util.PlayerHelper
@@ -517,6 +518,7 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
             icon = androidx.compose.material.icons.Icons.Rounded.Palette,
             onClick = onOpenStyle,
         )
+        DanmakuEffectsSettings(onChanged = { session.refreshDanmakuStyle() })
 
         ProSettingSlider(
             label = "显示行数",

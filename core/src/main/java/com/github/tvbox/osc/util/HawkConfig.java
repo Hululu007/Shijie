@@ -78,6 +78,14 @@ public class HawkConfig {
     public static final String DANMU_FONT = "danmu_font";
     public static final String DANMU_BOLD = "danmu_bold";
     public static final String DANMU_STROKE_STYLE = "danmu_stroke_style";
+    public static final String DANMU_EFFECT_ENABLED = "danmu_effect_enabled";
+    public static final String DANMU_EFFECT_STEP = "danmu_effect_step";
+    public static final String DANMU_EFFECT_HEART = "danmu_effect_heart";
+    public static final String DANMU_EFFECT_BLOSSOM = "danmu_effect_blossom";
+    public static final String DANMU_EFFECT_BADGE = "danmu_effect_badge";
+    public static final String DANMU_EFFECT_AURORA = "danmu_effect_aurora";
+    public static final String DANMU_EFFECT_CANDY = "danmu_effect_candy";
+    public static final String DANMU_EFFECT_SWORD = "danmu_effect_sword";
     public static final String DANMU_API = "danmu_api";
     public static boolean hotVodDelete;
 }

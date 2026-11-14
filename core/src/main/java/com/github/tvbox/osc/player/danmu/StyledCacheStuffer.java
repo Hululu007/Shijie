@@ -68,6 +68,8 @@ public class StyledCacheStuffer extends SimpleTextCacheStuffer {
 
     /** 返回这条弹幕要用的颜色（Integer）或渐变（int[]）；保持原色返回 null */
     private Object resolve(BaseDanmaku danmaku) {
+        // 特效弹幕自带配色，不进随机/渐变池，皮肤标记也不能被覆盖
+        if (DanmuEffect.of(danmaku) != null) return null;
         DanmuStyle style = DanmuStyle.current();
         if (!style.recolors(danmaku.textColor)) {
             danmaku.tag = null;

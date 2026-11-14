@@ -177,6 +177,91 @@ public class DanmuHelper {
         DanmuStyle.invalidate();
     }
 
+    /** 特效弹幕总开关：关掉后所有弹幕都按普通样式画 */
+    public static boolean isEffectEnabled() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_ENABLED, true);
+    }
+
+    public static void setEffectEnabled(boolean enabled) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_ENABLED, enabled);
+        DanmuStyle.invalidate();
+    }
+
+    /** 每 step 条普通滚动弹幕挑一条带皮肤，按条数算，弹幕密集时特效也跟着密 */
+    public static int getEffectStep() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_STEP, 4);
+    }
+
+    public static void setEffectStep(int step) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_STEP, clamp(step, 2, 12));
+        DanmuStyle.invalidate();
+    }
+
+    public static boolean effectHeart() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_HEART, true);
+    }
+
+    public static void setEffectHeart(boolean on) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_HEART, on);
+        DanmuStyle.invalidate();
+    }
+
+    public static boolean effectBlossom() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_BLOSSOM, true);
+    }
+
+    public static void setEffectBlossom(boolean on) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_BLOSSOM, on);
+        DanmuStyle.invalidate();
+    }
+
+    public static boolean effectBadge() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_BADGE, true);
+    }
+
+    public static void setEffectBadge(boolean on) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_BADGE, on);
+        DanmuStyle.invalidate();
+    }
+
+    public static boolean effectAurora() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_AURORA, true);
+    }
+
+    public static void setEffectAurora(boolean on) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_AURORA, on);
+        DanmuStyle.invalidate();
+    }
+
+    public static boolean effectCandy() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_CANDY, true);
+    }
+
+    public static void setEffectCandy(boolean on) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_CANDY, on);
+        DanmuStyle.invalidate();
+    }
+
+    public static boolean effectSword() {
+        return Hawk.get(HawkConfig.DANMU_EFFECT_SWORD, true);
+    }
+
+    public static void setEffectSword(boolean on) {
+        Hawk.put(HawkConfig.DANMU_EFFECT_SWORD, on);
+        DanmuStyle.invalidate();
+    }
+
+    public static void resetEffects() {
+        setEffectEnabled(true);
+        setEffectStep(4);
+        setEffectHeart(true);
+        setEffectBlossom(true);
+        setEffectBadge(true);
+        setEffectAurora(true);
+        setEffectCandy(true);
+        setEffectSword(true);
+    }
+
     /** 恢复默认配色与字体（不动行数/速度等显示参数） */
     public static void resetStyle() {
         Hawk.put(HawkConfig.DANMU_RANDOM_COLOR, false);
