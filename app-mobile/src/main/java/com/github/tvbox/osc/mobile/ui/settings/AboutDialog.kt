@@ -4,16 +4,24 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -22,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 
 private const val ProjectUrl = "https://github.com/ingriddaleusag-dotcom/Koreplay"
+private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-site"
 
 @Composable
 internal fun AboutDialog(version: String, onDismiss: () -> Unit) {
@@ -48,6 +57,7 @@ internal fun AboutDialog(version: String, onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    AboutSiteRow(SiteUrl, openLink)
                     AboutSection(
                         title = "版本 $version",
                         body = "面向 Android 手机与平板的原生媒体播放器\n© 2026 劈卡",
@@ -75,6 +85,34 @@ internal fun AboutDialog(version: String, onDismiss: () -> Unit) {
                 TextButton(onClick = onDismiss) { Text("我知道了") }
             },
         )
+    }
+}
+
+@Composable
+private fun AboutSiteRow(url: String, onOpen: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = { onOpen(url) },
+        shape = RoundedCornerShape(12.dp),
+        color = scheme.primary.copy(alpha = 0.12f),
+        contentColor = scheme.primary,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("官网主页", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.primary.copy(alpha = 0.8f),
+                )
+            }
+        }
     }
 }
 
