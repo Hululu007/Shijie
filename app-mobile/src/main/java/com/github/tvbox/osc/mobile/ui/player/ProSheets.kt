@@ -4,8 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -279,25 +281,42 @@ internal fun ProSettingSlider(
                 .fillMaxWidth()
                 .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
                 .height(36.dp)
+                .testTag("proSettingSliderTrack")
                 .pointerInput(range) {
-                    detectTapGestures { offset ->
-                        val v = fractionToValue(offset.x / size.width, range)
-                        onChange(v)
-                        onCommit(v)
-                    }
-                }
-                .pointerInput(range) {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            onChange(fractionToValue(offset.x / size.width, range))
-                        },
-                        onDragEnd = { onCommit(value) },
-                        onDragCancel = { },
-                        onDrag = { change, _ ->
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var latest = value
+                        var dragging = false
+                        val slop = viewConfiguration.touchSlop
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            // 面板滚动已经接管这次手势，滑条让路
+                            if (event.changes.any { it.isConsumed }) return@awaitEachGesture
+                            if (!change.pressed) {
+                                val moved = (change.position - down.position).getDistance()
+                                if (dragging) {
+                                    onCommit(latest)
+                                } else if (moved <= slop) {
+                                    latest = fractionToValue(change.position.x / size.width, range)
+                                    onChange(latest)
+                                    onCommit(latest)
+                                }
+                                return@awaitEachGesture
+                            }
+                            if (!dragging) {
+                                val dx = abs(change.position.x - down.position.x)
+                                val dy = abs(change.position.y - down.position.y)
+                                // 只有横向领先才归滑条，竖直方向留给滚动
+                                if (dx <= slop || dx <= dy) continue
+                                dragging = true
+                            }
                             change.consume()
-                            onChange(fractionToValue(change.position.x / size.width, range))
-                        },
-                    )
+                            latest = fractionToValue(change.position.x / size.width, range)
+                            onChange(latest)
+                        }
+                        if (dragging) onCommit(latest)
+                    }
                 },
         ) {
             val centerY = size.height / 2f
