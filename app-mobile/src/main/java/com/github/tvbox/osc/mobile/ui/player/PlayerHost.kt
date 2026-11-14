@@ -235,9 +235,6 @@ fun PlayerHost(
             if (session.backgroundPlayback) BackgroundPlaybackService.disable(context, session)
         }
     }
-    LaunchedEffect(session.title, session.playing, session.position, session.duration, session.backgroundPlayback) {
-        if (session.backgroundPlayback) BackgroundPlaybackService.update(session)
-    }
     // 画中画进出：系统栏由系统接管，界面只留视频。
     // PipController.inPip 由 Activity 回调即时更新（变化时重启这里，控件立刻收起）；
     // 轮询兜底多窗口等不回调的场景

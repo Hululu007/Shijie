@@ -12,6 +12,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -112,6 +113,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -236,6 +238,8 @@ fun DetailScreen(
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
     onHistoryProgress: (Long, Long) -> Unit = { _, _ -> },
+    /** 播放控制直接收集源状态，后台不依赖页面的生命周期收集与重组。 */
+    playbackState: StateFlow<DetailUiState>? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -308,6 +312,16 @@ fun DetailScreen(
     var forceOrientation by remember { mutableIntStateOf(0) }
 
     val session = remember(context) { PlayerSession(context) }
+    val currentState by rememberUpdatedState(state)
+    val currentOnPlay by rememberUpdatedState(onPlay)
+    val currentOnHistoryProgress by rememberUpdatedState(onHistoryProgress)
+    fun latestPlaybackState() = playbackState?.value ?: currentState
+    fun playAdjacentEpisode(offset: Int) {
+        val latest = latestPlaybackState()
+        val episodes = latest.visibleEpisodes
+        val at = episodes.indexOfFirst { it.first == latest.episodeIndex }
+        if (at >= 0) episodes.getOrNull(at + offset)?.let { currentOnPlay(it.first) }
+    }
     // node 源的 danmuPush：详情页负责接手，播放器没起播时先留在服务端挂起
     LaunchedEffect(showKey) {
         kotlinx.coroutines.coroutineScope {
@@ -324,18 +338,19 @@ fun DetailScreen(
     }
     // 播放进度交给扩展插件（例如追更进度同步，周历里能接着看）
     session.onHistoryProgress = { position, duration ->
-        onHistoryProgress(position, duration)
-        val info = state.info
+        currentOnHistoryProgress(position, duration)
+        val latest = latestPlaybackState()
+        val info = latest.info
         if (info != null && position > 0) {
             val progress = com.github.tvbox.osc.mobile.extension.PlaybackProgress(
-                tmdbId = state.tmdb?.tmdbId?.toString(),
+                tmdbId = latest.tmdb?.tmdbId?.toString(),
                 title = info.name,
                 sourceKey = info.sourceKey,
                 sourceName = info.sourceName,
                 vodId = info.id,
                 pic = info.pic,
-                episodeName = state.currentEpisode?.name,
-                episodeIndex = state.episodeIndex.takeIf { it >= 0 },
+                episodeName = latest.currentEpisode?.name,
+                episodeIndex = latest.episodeIndex.takeIf { it >= 0 },
                 position = position,
                 duration = duration,
             )
@@ -345,27 +360,31 @@ fun DetailScreen(
             }
         }
     }
-    LaunchedEffect(state.inlinePlay) {
-        state.inlinePlay?.let {
-            session.play(it)
-            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+    // 该协程随页面释放，但不会在 Activity STOP 时暂停；切集和播完续集均走这里。
+    // 切换剧集先停止旧播放，再处理新请求，避免两个独立 effect 互相覆盖。
+    LaunchedEffect(session, showKey, playbackState) {
+        session.stopForSwitch()
+        var lastRequest: com.github.tvbox.osc.mobile.data.PlayRequest? = null
+        val states = playbackState ?: snapshotFlow { currentState }
+        states.collect { latest ->
+            session.updateEpisodeTitle(latest.currentEpisode?.name.orEmpty())
+            val request = latest.inlinePlay
+            if (request != lastRequest) {
+                lastRequest = request
+                if (request != null) {
+                    session.play(request)
+                    com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+                }
+            }
         }
     }
-    // 换剧（不同 sourceKey/id 的详情页）：立刻停掉上一部的播放与弹幕，
-    // 避免新剧起播前 16:9 区域还在放旧剧
-    LaunchedEffect(showKey) {
-        session.stopForSwitch()
-    }
-    DisposableEffect(Unit) {
+    DisposableEffect(session) {
         onDispose { session.release() }
     }
     SideEffect {
-        val episodes = state.visibleEpisodes
-        val at = episodes.indexOfFirst { it.first == state.episodeIndex }
-        session.updateEpisodeTitle(state.currentEpisode?.name.orEmpty())
         session.onCompleted = {
-            val next = episodes.getOrNull(at + 1)
-            if (next != null) onPlay(next.first)
+            // 手动切集正在解析时，旧流刚好播完不能再多跳一集。
+            if (!latestPlaybackState().resolving) playAdjacentEpisode(1)
         }
     }
 
@@ -809,18 +828,15 @@ fun DetailScreen(
             episodeName = state.currentEpisode?.name.orEmpty(),
             title = state.effectiveInfo?.name.orEmpty(),
             meta = detailMeta(state),
-            hasPrev = state.visibleEpisodes.any { it.first < state.episodeIndex },
-            hasNext = state.visibleEpisodes.any { it.first > state.episodeIndex },
+            hasPrev = state.visibleEpisodes.indexOfFirst { it.first == state.episodeIndex } > 0,
+            hasNext = state.visibleEpisodes.let { episodes ->
+                val at = episodes.indexOfFirst { it.first == state.episodeIndex }
+                at >= 0 && at < episodes.lastIndex
+            },
             onPlay = { onPlay(state.episodeIndex.coerceAtLeast(0)) },
             onBack = { if (fullscreen) fullscreen = false else onBack() },
-            onPrev = {
-                val prev = state.visibleEpisodes.lastOrNull { it.first < state.episodeIndex }
-                if (prev != null) onPlay(prev.first)
-            },
-            onNext = {
-                val next = state.visibleEpisodes.firstOrNull { it.first > state.episodeIndex }
-                if (next != null) onPlay(next.first)
-            },
+            onPrev = { playAdjacentEpisode(-1) },
+            onNext = { playAdjacentEpisode(1) },
             onToggleFullscreen = { fullscreen = !fullscreen },
             onToggleOrientation = {
                 val portrait = context.resources.configuration.orientation ==

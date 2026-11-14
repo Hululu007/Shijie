@@ -34,11 +34,12 @@ internal class BackgroundPlaybackService : Service() {
                     MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
             )
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = activePlayer()?.play() ?: Unit
-                override fun onPause() = activePlayer()?.pause() ?: Unit
-                override fun onSkipToNext() = nextEpisode?.invoke() ?: Unit
-                override fun onSkipToPrevious() = previousEpisode?.invoke() ?: Unit
-                override fun onSeekTo(pos: Long) = activePlayer()?.seekTo(pos) ?: Unit
+                override fun onPlay() = updatePlayback { activePlayer()?.play() }
+                override fun onPause() = updatePlayback { activePlayer()?.pause() }
+                override fun onSkipToNext() = updatePlayback { nextEpisode?.invoke() }
+                override fun onSkipToPrevious() = updatePlayback { previousEpisode?.invoke() }
+                override fun onSeekTo(pos: Long) = updatePlayback { activePlayer()?.seekTo(pos) }
+                override fun onStop() = stopPlayback()
             })
             setSessionActivity(openAppIntent())
             isActive = true
@@ -50,10 +51,9 @@ internal class BackgroundPlaybackService : Service() {
             ACTION_TOGGLE -> activePlayer()?.togglePlay()
             ACTION_NEXT -> nextEpisode?.invoke()
             ACTION_PREVIOUS -> previousEpisode?.invoke()
-            ACTION_STOP -> activePlayer()?.updateBackgroundPlayback(false)
+            ACTION_STOP -> stopPlayback()
         }
         if (intent?.action == ACTION_STOP) {
-            stopSelf()
             return START_NOT_STICKY
         }
         val notification = buildNotification()
@@ -79,6 +79,7 @@ internal class BackgroundPlaybackService : Service() {
     }
 
     private fun refreshNotification() {
+        mainHandler.removeCallbacks(refresh)
         if (!::mediaSession.isInitialized) return
         val player = activePlayer() ?: return
         val actions = PlaybackStateCompat.ACTION_PLAY or
@@ -105,6 +106,21 @@ internal class BackgroundPlaybackService : Service() {
                 .build(),
         )
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+        // Activity 停止后 Compose 不再重组；系统媒体状态由服务自己同步。
+        mainHandler.postDelayed(refresh, 1_000L)
+    }
+
+    private fun updatePlayback(action: () -> Unit) {
+        action()
+        refreshNotification()
+    }
+
+    private fun stopPlayback() {
+        activePlayer()?.let {
+            it.pause()
+            it.updateBackgroundPlayback(false)
+        }
+        stopSelf()
     }
 
     private fun buildNotification(): Notification {
@@ -187,15 +203,6 @@ internal class BackgroundPlaybackService : Service() {
             context.stopService(Intent(context, BackgroundPlaybackService::class.java))
         }
 
-        fun update(session: PlayerSession) {
-            if (player === session) service?.scheduleRefresh()
-        }
-
         private fun activePlayer(): PlayerSession? = player
-    }
-
-    private fun scheduleRefresh() {
-        mainHandler.removeCallbacks(refresh)
-        mainHandler.postDelayed(refresh, 500)
     }
 }

@@ -636,13 +636,13 @@ class PlayerSession(context: Context) {
     }
 
     fun toggleBackgroundPlayback() {
-        backgroundPlayback = !backgroundPlayback
-        Hawk.put("mobile_bg_play", backgroundPlayback)
+        updateBackgroundPlayback(!backgroundPlayback)
     }
 
     fun updateBackgroundPlayback(enabled: Boolean) {
         backgroundPlayback = enabled
         Hawk.put("mobile_bg_play", enabled)
+        if (!enabled) BackgroundPlaybackService.disable(appContext, this)
     }
 
     fun seekTo(ms: Long) {
