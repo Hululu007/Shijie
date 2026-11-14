@@ -1,0 +1,537 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package com.github.tvbox.osc.mobile.ui.navigation
+
+import android.content.Context
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.ui.theme.*
+import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
+import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
+import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
+import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.HazeState
+import kotlin.math.abs
+import kotlin.math.floor
+
+data class NavigationItem(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+    val activeIcon: ImageVector = icon,
+    val available: Boolean = true,
+    val unavailableReason: String? = null,
+    /** 用户选的图片图标，非空时优先于矢量图标 */
+    val imageModel: Any? = null,
+)
+
+/** 应用自定义简称与图标：模块图标借条目矢量，图片图标走本地文件，其余按内置名字解析 */
+internal fun NavigationItem.withOverride(override: NavItemOverride?, pool: List<NavigationItem>, context: Context): NavigationItem {
+    if (override == null) return this
+    val label = override.label.takeIf { it.isNotBlank() } ?: this.label
+    val ref = override.icon
+    if (ref.isEmpty()) return copy(label = label)
+    NavigationIconImages.fileOf(context, ref)?.let { return copy(label = label, imageModel = it) }
+    if (NavigationIconImages.isModule(ref)) {
+        val target = pool.firstOrNull { it.key == ref.removePrefix(NavigationIconImages.MODULE_PREFIX) }
+        if (target != null) return copy(label = label, icon = target.icon, activeIcon = target.activeIcon, imageModel = null)
+    }
+    val icons = navigationIcons(ref) ?: return copy(label = label)
+    return copy(label = label, icon = icons.first, activeIcon = icons.second, imageModel = null)
+}
+
+/** Shared by the shell and preview so enlarged fonts reserve the same space as the actual bar. */
+@Composable
+fun navigationBarHeight(config: NavigationConfig): Dp {
+    val labelHeight = with(LocalDensity.current) { (config.labelSizeSp + 3).sp.toDp() }
+    val content = if (config.labels == NavLabels.NEVER) config.iconSizeDp.dp
+        else if (config.horizontalLabels) maxOf(config.iconSizeDp.dp, labelHeight)
+        else config.iconSizeDp.dp + config.labelGapDp.dp + labelHeight
+    return maxOf(48.dp, config.heightDp.dp, content + 20.dp + navMarkerSpace(config))
+}
+
+private fun navMarkerSpace(config: NavigationConfig): Dp {
+    val thickness = when (config.indicator) { NavIndicator.LINE -> 3f; NavIndicator.DOT -> 4f; else -> return 0.dp }
+    return (config.indicatorInsetDp + thickness + config.indicatorBorder * 2 - 2).coerceAtLeast(0f).dp
+}
+
+@Composable
+fun SharedNavigationBar(
+    items: List<NavigationItem>,
+    selectedKey: String,
+    config: NavigationConfig,
+    hazeState: HazeState,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    vertical: Boolean = false,
+    onQuickAction: (NavQuickAction) -> Unit = {},
+    onEdit: () -> Unit = {},
+    preview: Boolean = false,
+) {
+    val height = navigationBarHeight(config)
+    val palette = navigationPalette(config)
+    val theme = LocalThemeConfig.current
+    val haptics = LocalHapticFeedback.current
+    val systemMotion = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    val animate = theme.motion != MotionSpeed.OFF && config.motion != NavMotion.OFF && systemMotion > 0f
+    val duration = when (config.motion) {
+        NavMotion.OFF -> 0
+        NavMotion.SOFT -> 360
+        NavMotion.LIVELY -> 180
+        NavMotion.STANDARD -> 260
+        NavMotion.FOLLOW -> (260 * theme.motion.factor).toInt()
+    }
+    val context = LocalContext.current
+    val available = remember(items, config.order, config.hidden, config.itemOverrides, context) {
+        val positions = config.order.withIndex().associate { it.value to it.index }
+        items.distinctBy { it.key }.filter { it.key !in config.hidden || it.key == "settings" || it.key == "home" }
+            .sortedBy { positions[it.key] ?: (config.order.size + items.indexOf(it)) }
+            .map { item -> item.withOverride(config.itemOverrides[item.key], items, context) }
+    }
+    val choose: (String) -> Unit = { key ->
+        if (!preview && config.haptics && theme.haptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onSelect(key)
+    }
+    val quick: (NavQuickAction) -> Unit = { action ->
+        if (!preview && config.haptics && theme.haptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onQuickAction(action)
+    }
+    var overflowOpen by remember { mutableStateOf(false) }
+    val more = NavigationItem("__more", "更多", Icons.Rounded.MoreHoriz)
+    val eligible = available.filter { it.available }
+    val swipeItems = eligible
+    val swipeThreshold = with(LocalDensity.current) { 40.dp.toPx() }
+    val swipe: (Float) -> Unit = { distance ->
+        val index = swipeItems.indexOfFirst { it.key == selectedKey }
+        if (index >= 0 && abs(distance) > swipeThreshold) {
+            val next = (index + if (distance < 0) 1 else -1).coerceIn(0, swipeItems.lastIndex)
+            if (next != index) choose(swipeItems[next].key)
+        }
+    }
+    val latestSwipe by rememberUpdatedState(swipe)
+    val swipeModifier = if (config.swipeToSwitch) Modifier.pointerInput(selectedKey, swipeItems, vertical) {
+        var dragged = 0f
+        // Keep vertical drags available for scrolling a tall side rail on short landscape screens.
+        detectHorizontalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = { latestSwipe(dragged) }) { change, amount ->
+            change.consume(); dragged += amount
+        }
+    } else Modifier
+    val shape = navShape(config)
+
+    if (vertical) {
+        val railHeight = navigationBarHeight(config.copy(horizontalLabels = false))
+        val railPadding = minOf(5.dp, ((config.railWidthDp.dp - 48.dp) / 2).coerceAtLeast(0.dp))
+        val direct = eligible.filter { it.key !in config.overflow }.take(config.maxVisibleItems)
+        val menu = available.filter { item -> direct.none { it.key == item.key } }
+        // 只有可用项目被挤掉才给“更多”
+        val entries = if (menu.any { it.available }) direct + more else direct
+        val selectedIndex = entries.indexOfFirst { it.key == selectedKey }.let { if (it < 0 && menu.any { e -> e.key == selectedKey }) entries.lastIndex else it }
+        val lensY by androidx.compose.animation.core.animateDpAsState(
+            5.dp + (railHeight + config.itemGapDp.dp) * selectedIndex.coerceAtLeast(0),
+            if (animate) tween(duration) else snap(), label = "railLensY")
+        Box(modifier.width(config.railWidthDp.dp).then(swipeModifier)) {
+            NavGlassSurface(config, palette.glass, hazeState, palette.background, palette.gradientEnd,
+                palette.border, palette.light, shape, Modifier.matchParentSize())
+            Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            if (config.indicator == NavIndicator.LENS && selectedIndex >= 0) {
+                val lensShape = RoundedCornerShape(config.cornerDp.dp.coerceAtLeast(8.dp))
+                Box(Modifier.fillMaxWidth().offset(y = lensY).height(railHeight).padding(horizontal = railPadding)
+                    .padding(config.indicatorInsetDp.dp).clip(lensShape)
+                    .background(palette.indicator.copy(alpha = config.indicatorOpacity))
+                    .border(config.indicatorBorder.dp, palette.indicator.copy(alpha = (config.indicatorOpacity + 0.12f).coerceAtMost(1f)), lensShape))
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = railPadding, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(config.itemGapDp.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                entries.forEach { item ->
+                    val isMore = item.key == more.key
+                    Box {
+                        NavButton(item, if (isMore) menu.any { it.key == selectedKey } else item.key == selectedKey,
+                            config.copy(horizontalLabels = false, expandSelected = false), palette, animate, duration,
+                            Modifier.fillMaxWidth().height(railHeight), sharedLens = config.indicator == NavIndicator.LENS,
+                            onClick = { if (isMore) overflowOpen = true else choose(item.key) },
+                            onLongClick = onEdit)
+                        if (isMore) NavigationOverflow(overflowOpen, menu, selectedKey, onDismiss = { overflowOpen = false },
+                            onSelect = { overflowOpen = false; choose(it) })
+                    }
+                }
+                if (config.layout == NavLayout.SPLIT) NavButton(quickItem(config.quickAction), false, config.copy(labels = NavLabels.NEVER),
+                    palette, animate, duration, Modifier.fillMaxWidth().height(railHeight),
+                    onClick = { quick(config.quickAction) }, onLongClick = onEdit)
+            }
+            }
+        }
+        return
+    }
+
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val minimum = if (config.layout == NavLayout.SPLIT) height + 64.dp else 56.dp
+        val margin = if (config.layout == NavLayout.DOCKED) 0.dp else minOf(config.sideMarginDp.dp, ((maxWidth - minimum) / 2).coerceAtLeast(0.dp))
+        val availableWidth = (maxWidth - margin * 2).coerceAtLeast(0.dp)
+        val width = if (config.layout == NavLayout.DOCKED) availableWidth else
+            (minOf(availableWidth, config.maxWidthDp.dp) * (config.widthPercent / 100f)).coerceIn(minOf(minimum, availableWidth), availableWidth)
+        val showSplit = config.layout == NavLayout.SPLIT && width >= height + 64.dp
+        val splitWidth = if (showSplit) height + 8.dp else 0.dp
+        val mainWidth = (width - splitWidth).coerceAtLeast(48.dp)
+        val expansion = if (config.expandSelected && config.horizontalLabels) 0.75f else 0f
+        // 每项最低 40dp：和经典底栏一样能把 7 项塞进 360dp 的手机，再挤才收进“更多”
+        val itemUnit = 40f
+        val capacity = floor((mainWidth.value - 8f + config.itemGapDp - itemUnit * expansion) / (itemUnit + config.itemGapDp)).toInt().coerceAtLeast(1)
+        // 摆得下就全摆出来，摆不下才留最后一格给“更多”
+        val wanted = eligible.filter { it.key !in config.overflow }.take(config.maxVisibleItems)
+        val direct = if (wanted.size <= capacity) wanted else wanted.take((capacity - 1).coerceAtLeast(1))
+        val menu = available.filter { item -> direct.none { it.key == item.key } }
+        // 只有可用项目被挤掉才给“更多”
+        val entries = if (menu.any { it.available }) direct + more else direct
+        // 靠左、靠右时栏宽收到内容宽度
+        val naturalWidth = 44.dp * entries.size + config.itemGapDp.dp * (entries.size - 1).coerceAtLeast(0) + 8.dp
+        val rowWidth = if (config.layout != NavLayout.DOCKED && config.alignment != NavAlignment.CENTER && config.widthPercent >= 100) {
+            minOf(width, naturalWidth)
+        } else {
+            width
+        }
+        val expandedIndex = entries.indexOfFirst { it.key == selectedKey }.takeIf { it >= 0 }
+        val animatedWeights = entries.indices.map { index ->
+            val weight by animateFloatAsState(if (config.expandSelected && config.horizontalLabels && index == expandedIndex) 1.75f else 1f,
+                if (animate) tween(duration) else snap(), label = "navigationItemWidth")
+            weight
+        }
+        // Rapid selections can overlap easing curves. Keep their total expansion within the capacity budget.
+        val animatedExpansion = animatedWeights.sum() - animatedWeights.size
+        val expansionScale = if (animatedExpansion > 0f) minOf(1f, expansion / animatedExpansion) else 0f
+        val weights = animatedWeights.map { 1f + (it - 1f) * expansionScale }
+        val alignment = when (config.alignment) { NavAlignment.START -> Alignment.CenterStart; NavAlignment.END -> Alignment.CenterEnd; NavAlignment.CENTER -> Alignment.Center }
+        Row(Modifier.align(alignment).padding(horizontal = margin).width(rowWidth).height(height).then(swipeModifier),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                val segmentation = if (config.layout == NavLayout.ISLANDS) Modifier.clip(IslandsShape(weights, config.itemGapDp.dp, config.cornerDp.dp)) else Modifier
+                NavGlassSurface(config, palette.glass, hazeState, palette.background, palette.gradientEnd,
+                    palette.border, palette.light, shape, Modifier.matchParentSize().then(segmentation), segmented = config.layout == NavLayout.ISLANDS)
+                val selectedIndex = entries.indexOfFirst { it.key == selectedKey }.let { if (it < 0 && menu.any { e -> e.key == selectedKey }) entries.lastIndex else it }
+                if (config.indicator == NavIndicator.LENS && selectedIndex >= 0 && config.layout != NavLayout.ISLANDS) {
+                    SlidingLens(selectedIndex, weights, config, palette, animate, duration, Modifier.matchParentSize())
+                }
+                val innerVerticalPadding = ((height - 48.dp) / 2).coerceIn(0.dp, 4.dp)
+                Row(Modifier.fillMaxSize().padding(horizontal = if (config.layout == NavLayout.ISLANDS) 0.dp else 4.dp,
+                    vertical = if (config.layout == NavLayout.ISLANDS) 0.dp else innerVerticalPadding),
+                    horizontalArrangement = Arrangement.spacedBy(config.itemGapDp.dp)) {
+                    entries.forEachIndexed { index, item ->
+                        val isMore = item.key == more.key
+                        Box(Modifier.weight(weights[index]).fillMaxHeight()) {
+                            NavButton(item, index == selectedIndex, config, palette, animate, duration,
+                                Modifier.fillMaxSize(), sharedLens = config.indicator == NavIndicator.LENS && config.layout != NavLayout.ISLANDS,
+                                onClick = { if (isMore) overflowOpen = true else choose(item.key) },
+                                onLongClick = onEdit)
+                            if (isMore) NavigationOverflow(overflowOpen, menu, selectedKey, onDismiss = { overflowOpen = false },
+                                onSelect = { overflowOpen = false; choose(it) },
+                                quickAction = config.quickAction.takeIf { config.layout == NavLayout.SPLIT && !showSplit },
+                                onQuickAction = { overflowOpen = false; quick(it) })
+                        }
+                    }
+                }
+            }
+            if (showSplit) {
+                Box(Modifier.size(height)) {
+                    NavGlassSurface(config, palette.glass, hazeState, palette.background, palette.gradientEnd, palette.border,
+                        palette.light, RoundedCornerShape(50), Modifier.matchParentSize())
+                    NavButton(quickItem(config.quickAction), false, config.copy(labels = NavLabels.NEVER), palette, animate, duration,
+                        Modifier.fillMaxSize(), onClick = { quick(config.quickAction) }, onLongClick = onEdit)
+                }
+            }
+        }
+    }
+}
+
+private data class NavPalette(val background: Color, val gradientEnd: Color, val selected: Color, val inactive: Color,
+    val selectedLabel: Color, val label: Color, val indicator: Color, val border: Color, val glass: NavGlass, val light: Boolean,
+    val selectedProtection: Color, val inactiveProtection: Color)
+
+@Composable
+private fun navigationPalette(config: NavigationConfig): NavPalette {
+    val scheme = MaterialTheme.colorScheme
+    val theme = LocalThemeConfig.current
+    val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
+    val dark = theme.isDark()
+    val colors = if (dark) config.darkColors else config.lightColors
+    val glass = if (dark) config.darkGlass ?: config.glass else config.glass
+    val wallpaperLight = wallpaper.isActive && wallpaper.useLightText
+    val base = when (config.colorMode) {
+        NavColorMode.THEME -> scheme.surface
+        NavColorMode.WALLPAPER -> if (wallpaper.isActive) { if (wallpaperLight) Color(0xFFF0F1F4) else Color(0xFF1B1D23) } else scheme.surface
+        NavColorMode.CUSTOM -> colors.background?.let(::Color) ?: scheme.surface
+    }
+    val light = base.luminance() > 0.45f
+    return remember(config, scheme, base, colors, glass, light) {
+    val readable = if (light) Color(0xFF1B1D23) else Color(0xFFF6F7FA)
+    fun pick(value: Int?, fallback: Color) = if (config.colorMode == NavColorMode.CUSTOM) value?.let(::Color) ?: fallback else fallback
+    val gradientEnd = pick(colors.gradientEnd, scheme.primaryContainer)
+    val requestedSelected = pick(colors.selected, scheme.primary)
+    val requestedInactive = pick(colors.inactive, readable.copy(alpha = 0.68f))
+    val indicator = pick(colors.indicator, requestedSelected)
+    // The captured wallpaper is dynamic. Bound its possible brightness instead of claiming to sample its pixels.
+    val backgrounds = when (config.material) {
+        NavMaterial.SOLID -> listOf(base.compositeOver(scheme.background))
+        NavMaterial.GRADIENT -> (0..4).map { lerp(base, gradientEnd, it / 4f).compositeOver(scheme.background) }
+        else -> {
+            val tintAlpha = (1f - glass.transmission * (1f - glass.tintStrength)).coerceIn(0f, 1f)
+            val tint = base.copy(alpha = tintAlpha)
+            ((0..8).map { step -> Color(step / 8f, step / 8f, step / 8f) } + scheme.background).flatMap { backdrop ->
+                val composite = tint.compositeOver(backdrop)
+                if (config.material == NavMaterial.TRANSLUCENT) listOf(composite) else listOf(composite,
+                    Color.White.copy(alpha = glass.highlight * 0.22f).compositeOver(composite),
+                    Color.Black.copy(alpha = glass.innerShadow * 0.22f).compositeOver(composite))
+            }
+        }
+    }
+    val selectedBackgrounds = if (config.indicator != NavIndicator.NONE)
+        backgrounds + backgrounds.map { indicator.copy(alpha = config.indicatorOpacity).compositeOver(it) } else backgrounds
+    val active = resolveForeground(requestedSelected, pick(colors.selectedLabel, requestedSelected), selectedBackgrounds, config.autoContrast, light)
+    val idle = resolveForeground(requestedInactive, pick(colors.label, requestedInactive), backgrounds, config.autoContrast, light)
+    NavPalette(base, gradientEnd, active.icon, idle.icon, active.label, idle.label,
+        indicator, pick(colors.border, if (light) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f)),
+        glass, light, active.protection, idle.protection)
+    }
+}
+
+private data class ReadableForeground(val icon: Color, val label: Color, val protection: Color)
+
+private fun contrastRatio(foreground: Color, background: Color): Float {
+    val visible = foreground.compositeOver(background).luminance()
+    val backdrop = background.luminance()
+    return (maxOf(visible, backdrop) + 0.05f) / (minOf(visible, backdrop) + 0.05f)
+}
+
+/** Retain authored hues where possible; a small local surface handles incompatible background ranges. */
+private fun resolveForeground(icon: Color, label: Color, backgrounds: List<Color>, enabled: Boolean, light: Boolean): ReadableForeground {
+    if (!enabled) return ReadableForeground(icon, label, Color.Transparent)
+    fun adjust(color: Color, threshold: Float, surfaces: List<Color>): Color? {
+        if (surfaces.all { contrastRatio(color, it) >= threshold }) return color
+        for (step in 1..20) {
+            for (target in listOf(if (light) Color.Black else Color.White, if (light) Color.White else Color.Black)) {
+                val candidate = lerp(color, target, step / 20f)
+                if (surfaces.all { contrastRatio(candidate, it) >= threshold }) return candidate
+            }
+        }
+        return null
+    }
+    val protectiveSurface = if (light) Color.White else Color.Black
+    for (opacity in listOf(0f, 0.12f, 0.24f, 0.36f, 0.48f, 0.60f)) {
+        val protection = protectiveSurface.copy(alpha = opacity)
+        val surfaces = backgrounds.map { protection.compositeOver(it) }
+        val adjustedIcon = adjust(icon, 3f, surfaces)
+        val adjustedLabel = adjust(label, 4.5f, surfaces)
+        if (adjustedIcon != null && adjustedLabel != null) return ReadableForeground(adjustedIcon, adjustedLabel, protection)
+    }
+    // Opaque local fallback is bounded to the glyph area, never the entire navigation background.
+    val fallback = if (light) Color.Black else Color.White
+    return ReadableForeground(fallback, fallback, protectiveSurface.copy(alpha = 0.85f))
+}
+
+private fun navShape(config: NavigationConfig): RoundedCornerShape = when (config.layout) {
+    NavLayout.CAPSULE, NavLayout.SPLIT -> RoundedCornerShape(50)
+    NavLayout.DOCKED -> RoundedCornerShape(topStart = config.cornerDp.dp, topEnd = config.cornerDp.dp)
+    else -> RoundedCornerShape(config.cornerDp.dp)
+}
+
+@Composable
+private fun NavButton(item: NavigationItem, selected: Boolean, config: NavigationConfig, palette: NavPalette,
+    animate: Boolean, duration: Int, modifier: Modifier, sharedLens: Boolean = false, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val iconColor by animateColorAsState(if (selected) palette.selected else palette.inactive,
+        animationSpec = if (animate) tween(duration) else snap(), label = "navIconColor")
+    val labelColor by animateColorAsState(if (selected) palette.selectedLabel else palette.label,
+        animationSpec = if (animate) tween(duration) else snap(), label = "navLabelColor")
+    val scale by animateFloatAsState(if (!config.animateIcons || !animate || selected) 1f else 0.93f,
+        animationSpec = if (animate) tween(duration) else snap(), label = "navIconScale")
+    val showLabel = config.labels == NavLabels.ALWAYS || config.labels == NavLabels.SELECTED && selected
+    val icon = when (config.iconStyle) { NavIconStyle.ADAPTIVE -> if (selected) item.activeIcon else item.icon; NavIconStyle.FILLED -> item.activeIcon; NavIconStyle.OUTLINED -> item.icon }
+    val innerShape = RoundedCornerShape(config.cornerDp.dp.coerceAtLeast(8.dp))
+    val islandBorder = if (config.layout == NavLayout.ISLANDS && config.borderWidthDp > 0f)
+        Modifier.border(config.borderWidthDp.dp, palette.border, innerShape) else Modifier
+    Box(modifier.clip(innerShape).then(islandBorder).semantics { this.selected = selected; contentDescription = item.label }
+        .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
+            onClick = onClick, onLongClickLabel = "自定义导航栏", onLongClick = onLongClick), contentAlignment = Alignment.Center) {
+        if (selected && !sharedLens && config.indicator != NavIndicator.NONE) {
+            val indicatorFill = palette.indicator.copy(alpha = config.indicatorOpacity)
+            val indicatorStroke = palette.indicator.copy(alpha = (config.indicatorOpacity + 0.12f).coerceAtMost(1f))
+            when (config.indicator) {
+                NavIndicator.LINE -> Box(Modifier.align(Alignment.BottomCenter).padding(bottom = (2 + config.indicatorInsetDp).dp)
+                    .width((config.iconSizeDp + 12 - config.indicatorInsetDp * 2).coerceAtLeast(4).dp)
+                    .height((3f + config.indicatorBorder * 2).dp).clip(CircleShape)
+                    .background(indicatorFill).border(config.indicatorBorder.dp, indicatorStroke, CircleShape))
+                NavIndicator.DOT -> Box(Modifier.align(Alignment.BottomCenter).padding(bottom = (2 + config.indicatorInsetDp).dp)
+                    .size((4f + config.indicatorBorder * 2).dp).clip(CircleShape)
+                    .background(indicatorFill).border(config.indicatorBorder.dp, indicatorStroke, CircleShape))
+                NavIndicator.CIRCLE -> BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                    val diameter = (minOf(maxWidth, maxHeight) - config.indicatorInsetDp.dp * 2).coerceAtLeast(4.dp)
+                    Box(Modifier.size(diameter).clip(CircleShape).background(indicatorFill)
+                        .border(config.indicatorBorder.dp, indicatorStroke, CircleShape))
+                }
+                else -> {
+                    Box(Modifier.matchParentSize().padding(config.indicatorInsetDp.dp).clip(innerShape)
+                        .background(indicatorFill).border(config.indicatorBorder.dp, indicatorStroke, innerShape))
+                }
+            }
+        }
+        val protection = if (selected) palette.selectedProtection else palette.inactiveProtection
+        val contentModifier = Modifier.padding(horizontal = 3.dp).padding(bottom = navMarkerSpace(config))
+            .clip(RoundedCornerShape(8.dp)).background(protection)
+            .padding(horizontal = if (protection.alpha > 0f) 3.dp else 0.dp, vertical = if (protection.alpha > 0f) 2.dp else 0.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+        val iconContent: @Composable () -> Unit = {
+            val model = item.imageModel
+            if (model != null) {
+                AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(config.iconSizeDp.dp))
+            } else {
+                Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(config.iconSizeDp.dp))
+            }
+        }
+        val textContent: @Composable () -> Unit = {
+            if (showLabel) Text(item.label, color = labelColor, fontSize = config.labelSizeSp.sp, lineHeight = (config.labelSizeSp + 3).sp,
+                fontWeight = if (selected && config.boldSelected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (config.horizontalLabels) Row(contentModifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            iconContent(); if (showLabel) Spacer(Modifier.width(config.labelGapDp.dp)); textContent()
+        } else Column(contentModifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            iconContent(); if (showLabel) Spacer(Modifier.height(config.labelGapDp.dp)); textContent()
+        }
+    }
+}
+
+@Composable
+private fun SlidingLens(selectedIndex: Int, weights: List<Float>, config: NavigationConfig, palette: NavPalette,
+    animate: Boolean, duration: Int, modifier: Modifier) {
+    BoxWithConstraints(modifier.padding(4.dp)) {
+        val gaps = config.itemGapDp.dp * (weights.size - 1)
+        val unit = (maxWidth - gaps) / weights.sum()
+        val targetX = unit * weights.take(selectedIndex).sum() + config.itemGapDp.dp * selectedIndex
+        val targetWidth = unit * weights[selectedIndex]
+        val x by androidx.compose.animation.core.animateDpAsState(targetX, if (animate) tween(duration) else snap(), label = "navLensX")
+        val width by androidx.compose.animation.core.animateDpAsState(targetWidth, if (animate) tween(duration) else snap(), label = "navLensWidth")
+        val shape = RoundedCornerShape(config.cornerDp.dp.coerceAtLeast(8.dp))
+        Box(Modifier.offset(x = x).width(width).fillMaxHeight().padding(config.indicatorInsetDp.dp)
+            .clip(shape).background(palette.indicator.copy(alpha = config.indicatorOpacity))
+            .border(config.indicatorBorder.dp, palette.indicator.copy(alpha = (config.indicatorOpacity + 0.12f).coerceAtMost(1f)), shape))
+    }
+}
+
+@Composable
+private fun NavigationOverflow(expanded: Boolean, items: List<NavigationItem>, selectedKey: String,
+    onDismiss: () -> Unit, onSelect: (String) -> Unit,
+    quickAction: NavQuickAction? = null, onQuickAction: (NavQuickAction) -> Unit = {}) {
+    DropdownMenu(expanded, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = 420.dp)) {
+        items.forEach { item ->
+            DropdownMenuItem(text = { Column { Text(item.label, fontWeight = if (item.key == selectedKey) FontWeight.Bold else FontWeight.Normal)
+                if (!item.available) Text(item.unavailableReason ?: "暂不可用", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+                leadingIcon = {
+                    val model = item.imageModel
+                    if (model != null) {
+                        AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(24.dp))
+                    } else {
+                        Icon(if (item.key == selectedKey) item.activeIcon else item.icon, contentDescription = null)
+                    }
+                },
+                enabled = item.available, onClick = { onSelect(item.key) })
+        }
+        quickAction?.let { action ->
+            DropdownMenuItem(text = { Text(action.label) }, leadingIcon = { Icon(quickItem(action).icon, null) }, onClick = { onQuickAction(action) })
+        }
+    }
+}
+
+private class IslandsShape(private val weights: List<Float>, private val gap: Dp, private val corner: Dp) : Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
+        val path = Path()
+        val unit = (size.width - gap.toPx() * (weights.size - 1)).coerceAtLeast(0f) / weights.sum()
+        var x = 0f
+        weights.forEach { weight ->
+            val width = unit * weight
+            val left = if (layoutDirection == LayoutDirection.Rtl) size.width - x - width else x
+            val radius = minOf(corner.toPx(), width / 2f, size.height / 2f)
+            path.addRoundRect(RoundRect(Rect(left, 0f, left + width, size.height), CornerRadius(radius)))
+            x += width + gap.toPx()
+        }
+        Outline.Generic(path)
+    }
+}
+
+private fun quickItem(action: NavQuickAction): NavigationItem = NavigationItem("__quick", action.label, when (action) {
+    NavQuickAction.SEARCH -> Icons.Rounded.Search; NavQuickAction.HISTORY -> Icons.Rounded.History
+    NavQuickAction.FAVORITES -> Icons.Rounded.Favorite; NavQuickAction.PUSH -> Icons.Rounded.Send
+})
+
+private fun navigationIcons(key: String): Pair<ImageVector, ImageVector>? = when (key) {
+    "home" -> Icons.Outlined.Home to Icons.Rounded.Home
+    "tv" -> Icons.Outlined.LiveTv to Icons.Rounded.LiveTv
+    "movie" -> Icons.Outlined.Movie to Icons.Rounded.Movie
+    "star" -> Icons.Outlined.StarBorder to Icons.Rounded.Star
+    "calendar" -> Icons.Outlined.CalendarMonth to Icons.Rounded.CalendarMonth
+    "settings" -> Icons.Outlined.Settings to Icons.Rounded.Settings
+    "search" -> Icons.Outlined.Search to Icons.Rounded.Search
+    "history" -> Icons.Outlined.History to Icons.Rounded.History
+    "favorite" -> Icons.Outlined.FavoriteBorder to Icons.Rounded.Favorite
+    "play" -> Icons.Outlined.PlayCircleOutline to Icons.Rounded.PlayCircle
+    else -> null
+}

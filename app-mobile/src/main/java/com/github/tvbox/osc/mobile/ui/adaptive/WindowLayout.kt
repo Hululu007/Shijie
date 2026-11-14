@@ -108,20 +108,29 @@ fun posterColumns(available: Dp, portrait: Int = 3, cell: Dp = 120.dp): Int =
  */
 val LocalNavRailInset = compositionLocalOf { 0.dp }
 
+/** End-side rail and measured bottom clearance are provided by the root shell. */
+val LocalNavRailEndInset = compositionLocalOf { 0.dp }
+val LocalBottomNavigationInset = compositionLocalOf<Dp?> { null }
+val LocalTabPaddingApplied = compositionLocalOf { false }
+
 /**
  * Tab 页内容区的左右让位：有侧边导航时左边让出导航栏、右边让出挖孔/三键导航，
  * 没有侧边导航时只让安全区。背景不要挂这个，挂在内容层上。
  */
 @Composable
 fun Modifier.tabContentPadding(): Modifier {
+    if (LocalTabPaddingApplied.current) return this
     val rail = LocalNavRailInset.current
-    return if (rail > 0.dp) padding(start = rail, end = safeEndInset()) else horizontalSafePadding()
+    val endRail = LocalNavRailEndInset.current
+    return if (rail > 0.dp || endRail > 0.dp) {
+        padding(start = if (rail > 0.dp) rail else safeStartInset(), end = if (endRail > 0.dp) endRail else safeEndInset())
+    } else horizontalSafePadding()
 }
 
 /** 列表底部给悬浮底栏留的空：横屏导航在侧边，只留系统导航栏的高度 */
 @Composable
 fun bottomNavClearance(portrait: Dp): Dp =
-    if (LocalNavRailInset.current > 0.dp) {
+    LocalBottomNavigationInset.current ?: if (LocalNavRailInset.current > 0.dp || LocalNavRailEndInset.current > 0.dp) {
         16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     } else {
         portrait

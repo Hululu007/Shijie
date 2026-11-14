@@ -122,6 +122,8 @@ fun RecommendScreen(
 
     // 系统栏图标跟随背景：沉浸=浅色，简约竖屏=主题基调
     SystemBarIconClaim(lightIcons = if (simple) isDark else true)
+    val navigationListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(navigationListState)
 
     Box(
         Modifier
@@ -142,6 +144,7 @@ fun RecommendScreen(
         ) {
             LazyColumn(
                 Modifier.fillMaxSize(),
+                state = navigationListState,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                     bottom = bottomNavClearance(100.dp + bottomInset.calculateBottomPadding()),
                 ),

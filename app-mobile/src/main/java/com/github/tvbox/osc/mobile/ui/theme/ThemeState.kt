@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.theme
 
+import android.content.Context
+import com.github.tvbox.osc.mobile.ui.navigation.NavigationIconEmbed
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -68,6 +70,8 @@ data class ThemeConfig(
     val motion: MotionSpeed = MotionSpeed.NORMAL,
     val haptics: Boolean = true,
     val navLabels: Boolean = true,
+    val navigation: NavigationConfig = NavigationConfig(),
+    val navigationPresets: List<SavedNavigationPreset> = emptyList(),
     /** 短剧（红橙）与直播全屏面板（蓝）保留各自品牌色；关闭后统一用强调色 */
     val brandColors: Boolean = true,
     /** 最近用过的自定义颜色，新的在前 */
@@ -88,6 +92,7 @@ object ThemeState {
 
     private val _config = MutableStateFlow(load())
     val config: StateFlow<ThemeConfig> = _config.asStateFlow()
+    private var persistedCode: String = ThemeCodec.encode(_config.value)
 
     /**
      * Activity 创建时写进资源配置的字体倍率（MainActivity.attachBaseContext）。
@@ -97,16 +102,46 @@ object ThemeState {
     var appliedFontFactor: Float = 1f
 
     fun update(transform: (ThemeConfig) -> ThemeConfig) {
-        val next = transform(_config.value).let {
-            it.copy(
-                detailTitleSizeSp = it.detailTitleSizeSp?.coerceIn(ThemeConfig.DETAIL_TITLE_SIZE_RANGE),
-                homeCategorySpacingDp = it.homeCategorySpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
-                filterItemSpacingDp = it.filterItemSpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
-            )
-        }
-        if (next == _config.value) return
-        _config.value = next
-        Hawk.put(KEY, ThemeCodec.encode(next))
+        _config.value = normalizeTheme(transform(_config.value))
+        persistCurrent()
+    }
+
+    fun updateNavigation(transform: (NavigationConfig) -> NavigationConfig) =
+        update { it.copy(navigation = transform(it.navigation)) }
+
+    /** Slider frames are visible immediately; commit once when the interaction finishes. */
+    fun previewNavigation(config: NavigationConfig) {
+        _config.value = _config.value.copy(navigation = normalizeNavigation(config))
+    }
+
+    fun persistNavigation() = persistCurrent()
+
+    fun resetNavigation() = update { it.copy(navigation = legacyNavigationConfig(it.uiStyle, it.navLabels)) }
+
+    fun saveNavigationPreset(name: String): Boolean {
+        val current = _config.value
+        val presets = savedNavigationPresets(current.navigationPresets, name, current.navigation,
+            java.util.UUID.randomUUID().toString()) ?: return false
+        update { it.copy(navigationPresets = presets) }
+        return true
+    }
+
+    fun deleteNavigationPreset(id: String) = update { theme ->
+        theme.copy(navigationPresets = theme.navigationPresets.filterNot { it.id == id })
+    }
+
+    fun exportNavigationCode(context: Context): String =
+        NavigationCodec.encode(NavigationIconEmbed.inline(context, _config.value.navigation))
+
+    fun importNavigationCode(context: Context, code: String): Boolean {
+        val navigation = NavigationCodec.decode(code) ?: return false
+        update { it.copy(navigation = NavigationIconEmbed.materialize(context, navigation)) }
+        return true
+    }
+
+    private fun persistCurrent() {
+        val encoded = ThemeCodec.encode(_config.value)
+        if (encoded != persistedCode && Hawk.put(KEY, encoded)) persistedCode = encoded
     }
 
     /** 选定强调色；[remember] 为 true 时记入最近自定义颜色 */
@@ -120,18 +155,14 @@ object ThemeState {
         )
     }
 
-    fun reset() = update { ThemeConfig(customColors = it.customColors) }
+    fun reset() = update { ThemeConfig(customColors = it.customColors, navigationPresets = it.navigationPresets) }
 
-    fun exportCode(): String = ThemeCodec.encode(_config.value)
+    fun exportCode(context: Context): String = ThemeCodec.encode(NavigationIconEmbed.inlineTheme(context, _config.value))
 
-    /** 导入主题代码，格式不对返回 false；本机的最近自定义颜色保留并合并 */
-    fun importCode(code: String): Boolean {
+    /** 导入主题代码，格式不对返回 false；保留并合并本机的最近颜色和导航预设。 */
+    fun importCode(context: Context, code: String): Boolean {
         val parsed = ThemeCodec.decode(code) ?: return false
-        update {
-            parsed.copy(
-                customColors = (parsed.customColors + it.customColors).distinct().take(MAX_CUSTOM_COLORS),
-            )
-        }
+        update { mergeImportedTheme(it, NavigationIconEmbed.materializeTheme(context, parsed)) }
         return true
     }
 
@@ -142,14 +173,31 @@ object ThemeState {
     }
 }
 
+/** Existing presets win ID/name conflicts; incoming presets fill remaining slots in their saved order. */
+internal fun mergeImportedTheme(current: ThemeConfig, imported: ThemeConfig): ThemeConfig = imported.copy(
+    customColors = (imported.customColors + current.customColors).distinct().take(ThemeState.MAX_CUSTOM_COLORS),
+    navigationPresets = normalizeNavigationPresets(current.navigationPresets + imported.navigationPresets),
+)
+
+internal fun normalizeTheme(config: ThemeConfig): ThemeConfig = config.copy(
+    tint = config.tint.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
+    detailTitleSizeSp = config.detailTitleSizeSp?.coerceIn(ThemeConfig.DETAIL_TITLE_SIZE_RANGE),
+    homeCategorySpacingDp = config.homeCategorySpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
+    filterItemSpacingDp = config.filterItemSpacingDp.coerceIn(ThemeConfig.ITEM_SPACING_RANGE),
+    navigation = normalizeNavigation(config.navigation),
+    navigationPresets = normalizeNavigationPresets(config.navigationPresets),
+    customColors = config.customColors.distinct().take(ThemeState.MAX_CUSTOM_COLORS),
+)
+
 /**
  * 主题代码编解码。手写 JSON 而不用 Gson 反射：反射建对象不走 Kotlin 默认值，
  * 旧代码/手改代码里缺的字段会变成 null；这里缺什么就回落默认值。
  */
 internal object ThemeCodec {
 
-    fun encode(c: ThemeConfig): String = JsonObject().apply {
-        addProperty("v", 1)
+    fun encode(config: ThemeConfig): String = JsonObject().apply {
+        val c = normalizeTheme(config)
+        addProperty("v", 2)
         addProperty("uiStyle", c.uiStyle.name)
         addProperty("mode", c.mode.name)
         addProperty("accent", c.accent.toHexColor())
@@ -164,17 +212,23 @@ internal object ThemeCodec {
         addProperty("motion", c.motion.name)
         addProperty("haptics", c.haptics)
         addProperty("navLabels", c.navLabels)
+        add("navigation", NavigationCodec.encodeObject(c.navigation))
+        add("navigationPresets", NavigationCodec.encodePresets(c.navigationPresets))
         addProperty("brandColors", c.brandColors)
         add("customColors", JsonArray().apply { c.customColors.forEach { add(it.toHexColor()) } })
     }.toString()
 
     /** 必须是带 accent 的 JSON 对象，否则视为无效（防止误粘贴任意文本） */
     fun decode(text: String): ThemeConfig? = runCatching {
+        if (text.length > 524_288) return null
         val o = JsonParser.parseString(text.trim()).asJsonObject
         val accent = o.string("accent")?.let(::parseHexColor) ?: return null
         val d = ThemeConfig()
-        ThemeConfig(
-            uiStyle = o.enumOf("uiStyle", d.uiStyle),
+        val style = o.enumOf("uiStyle", d.uiStyle)
+        val navLabels = o.bool("navLabels", d.navLabels)
+        val legacyNavigation = legacyNavigationConfig(style, navLabels)
+        normalizeTheme(ThemeConfig(
+            uiStyle = style,
             mode = o.enumOf("mode", d.mode),
             accent = accent,
             dynamicColor = o.bool("dynamicColor", d.dynamicColor),
@@ -190,13 +244,16 @@ internal object ThemeCodec {
             corner = o.enumOf("corner", d.corner),
             motion = o.enumOf("motion", d.motion),
             haptics = o.bool("haptics", d.haptics),
-            navLabels = o.bool("navLabels", d.navLabels),
+            navLabels = navLabels,
+            navigation = o.get("navigation")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.let { NavigationCodec.decodeObject(it, legacyNavigation) } ?: legacyNavigation,
+            navigationPresets = NavigationCodec.decodePresets(o.get("navigationPresets")),
             brandColors = o.bool("brandColors", d.brandColors),
             customColors = o.get("customColors")?.takeIf { it.isJsonArray }?.asJsonArray
                 ?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive }?.asString?.let(::parseHexColor) }
                 ?.distinct()?.take(ThemeState.MAX_CUSTOM_COLORS)
                 .orEmpty(),
-        )
+        ))
     }.getOrNull()
 
     private fun JsonObject.string(key: String): String? =

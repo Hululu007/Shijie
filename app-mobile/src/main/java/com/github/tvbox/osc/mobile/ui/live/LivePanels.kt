@@ -163,6 +163,7 @@ private fun GroupRail(
     bottomPadding: Dp,
 ) {
     val listState = rememberLazyListState()
+    com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(listState)
     LaunchedEffect(state.groups) {
         if (state.browseGroup > 2) listState.scrollToItem((state.browseGroup - 2).coerceAtLeast(0))
     }
@@ -235,6 +236,7 @@ private fun ChannelList(
         return
     }
     val listState = rememberLazyListState()
+    com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(listState)
     val playingHere = state.browseGroup == state.playGroup
     LaunchedEffect(state.browseGroup, state.groups) {
         val target = if (playingHere) state.playChannel else 0
@@ -498,6 +500,7 @@ private fun ProgramTimeline(
 ) {
     val programs = day.programs
     val listState = rememberLazyListState()
+    com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(listState)
     val target = remember(day.key, programs, state.replay) {
         when {
             day.key != LiveEpgDays.key(today) -> 0

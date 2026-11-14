@@ -186,6 +186,8 @@ fun ZhuijuWeekScreen(
     val selected = resolveSelectedDay(week, today, selectedDay)
     val day = week.days[selected]
     val isToday = day.isSameDay(today)
+    val navigationListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(navigationListState)
 
     Box(
         Modifier
@@ -239,9 +241,11 @@ fun ZhuijuWeekScreen(
                 ) {
                     LazyColumn(
                         Modifier.fillMaxSize(),
+                        state = navigationListState,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
                             start = 16.dp, top = 4.dp, end = 16.dp,
-                            bottom = if (layout.landscape) 24.dp else 96.dp,
+                            bottom = if (com.github.tvbox.osc.mobile.ui.adaptive.LocalBottomNavigationInset.current != null) 16.dp
+                                else if (layout.landscape) 24.dp else 96.dp,
                         ),
                     ) {
                         item {

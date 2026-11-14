@@ -226,18 +226,15 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
                     ThemeState.update { it.copy(fontScale = scale) }
                 })
             }
-            SettingsBlock(title = "卡片圆角", hint = "海报、列表卡片和底部导航栏") {
+            SettingsBlock(
+                title = "卡片圆角",
+                hint = if (config.navigation.enabled) "海报与列表卡片；导航圆角已独立设置" else "海报、列表卡片和底部导航栏",
+                divider = false,
+            ) {
                 SettingsChoices(CornerStyle.entries.map { it to it.label }, config.corner, { corner ->
                     ThemeState.update { it.copy(corner = corner) }
                 })
             }
-            SettingsSwitchRow(
-                title = "底部导航显示文字",
-                subtitle = "关闭后只显示图标",
-                checked = config.navLabels,
-                onCheckedChange = { on -> ThemeState.update { it.copy(navLabels = on) } },
-                divider = false,
-            )
         }
 
         SettingsGroup("字号与间距微调", footer = "点击 − / + 单步调整，也可拖动滑条；修改立即生效并自动保存。") {
@@ -314,7 +311,7 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
                 icon = Icons.Rounded.ContentCopy,
                 iconColor = SettingsTint.Blue,
                 onClick = {
-                    clipboard.setText(AnnotatedString(ThemeState.exportCode()))
+                    clipboard.setText(AnnotatedString(ThemeState.exportCode(context)))
                     Toast.makeText(context, "主题代码已复制", Toast.LENGTH_SHORT).show()
                 },
             )
@@ -346,7 +343,7 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
             initial = clipboard.getText()?.text?.trim()?.takeIf { it.startsWith("{") }.orEmpty(),
             onDismiss = { showImport = false },
             onImport = { code ->
-                if (ThemeState.importCode(code)) {
+                if (ThemeState.importCode(context, code)) {
                     showImport = false
                     Toast.makeText(context, "已应用主题", Toast.LENGTH_SHORT).show()
                 } else {

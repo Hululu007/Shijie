@@ -6,6 +6,14 @@ import android.content.SharedPreferences
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.tvbox.osc.data.AppDataBase
+import com.github.tvbox.osc.mobile.ui.theme.NavGlass
+import com.github.tvbox.osc.mobile.ui.theme.NavLabels
+import com.github.tvbox.osc.mobile.ui.theme.NavLayout
+import com.github.tvbox.osc.mobile.ui.theme.NavMaterial
+import com.github.tvbox.osc.mobile.ui.theme.NavigationConfig
+import com.github.tvbox.osc.mobile.ui.theme.SavedNavigationPreset
+import com.github.tvbox.osc.mobile.ui.theme.ThemeCodec
+import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.orhanobut.hawk.DefaultHawkFacade
 import com.orhanobut.hawk.HawkBuilder
 import java.io.File
@@ -95,6 +103,42 @@ class LocalBackupManagerTest {
         LocalBackupManager.inspectFile(store, archive)
         assertSeed("current", 9)
         assertEquals(before, preferenceSnapshot())
+    }
+
+    @Test fun navigationCustomizationAndSavedPresetsSurviveTheRealEncryptedBackup() {
+        val navigation = NavigationConfig(enabled = true, layout = NavLayout.SPLIT,
+            glass = NavGlass(refraction = .83f, dispersion = .05f), darkGlass = NavGlass(transmission = .23f),
+            order = listOf("home", "ext:zhuiju", "settings"), hidden = setOf("shortDrama"),
+            overflow = setOf("settings"), startupKey = "last")
+        val theme = ThemeConfig(navigation = navigation,
+            navigationPresets = listOf(SavedNavigationPreset("my-glass", "我的夜间玻璃", navigation)))
+        val hawk = DefaultHawkFacade(HawkBuilder(isolated))
+        assertTrue(hawk.put("themeConfig", ThemeCodec.encode(theme)))
+        val archive = archive()
+        LocalBackupManager.exportToFile(store, archive)
+
+        assertTrue(hawk.put("themeConfig", ThemeCodec.encode(ThemeConfig())))
+        LocalBackupManager.restoreFile(store, archive)
+
+        val restoredCode = DefaultHawkFacade(HawkBuilder(isolated)).get<String>("themeConfig")
+        assertEquals(theme, ThemeCodec.decode(restoredCode))
+    }
+
+    @Test fun restoringAnOlderThemeBackupPreservesItsOriginalNavigationAppearance() {
+        val oldTheme = """{"v":1,"accent":"#B9821A","uiStyle":"CLASSIC","navLabels":false}"""
+        val hawk = DefaultHawkFacade(HawkBuilder(isolated))
+        assertTrue(hawk.put("themeConfig", oldTheme))
+        val archive = archive()
+        LocalBackupManager.exportToFile(store, archive)
+        assertTrue(hawk.put("themeConfig", ThemeCodec.encode(ThemeConfig(navigation = NavigationConfig(enabled = true)))))
+
+        LocalBackupManager.restoreFile(store, archive)
+
+        val restored = requireNotNull(ThemeCodec.decode(DefaultHawkFacade(HawkBuilder(isolated)).get("themeConfig")))
+        assertFalse(restored.navigation.enabled)
+        assertEquals(NavLabels.NEVER, restored.navigation.labels)
+        assertEquals(NavMaterial.FROSTED, restored.navigation.material)
+        assertTrue(restored.navigationPresets.isEmpty())
     }
 
     @Test fun truncatedZipIsRejectedWithoutOverwritingExistingData() {

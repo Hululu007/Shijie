@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +74,7 @@ fun SettingsScreen(
     onWallpaperSetting: () -> Unit = {},
     onShortDramaSources: () -> Unit = {},
     onThemeSetting: () -> Unit = {},
+    onNavigationSetting: () -> Unit = {},
     onDanmakuStyleSetting: () -> Unit = {},
     onPlaybackSetting: () -> Unit = {},
     onChangelog: () -> Unit = {},
@@ -127,12 +129,14 @@ fun SettingsScreen(
     val layout = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
     // 宽屏（横屏/平板/折叠屏展开）分组排成左右两栏，竖屏保持单列
     val twoColumns = layout.widthDp >= 720
+    val settingsScroll = rememberScrollState()
+    com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(settingsScroll)
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .tabContentPadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(settingsScroll)
             .padding(
                 start = 16.dp,
                 top = 8.dp,
@@ -180,6 +184,14 @@ fun SettingsScreen(
             SettingsGroup("个性化") {
                 ExtensionRows("个性化", before = true)
                 SettingsRow(icon = Icons.Rounded.Palette, iconColor = SettingsTint.Purple, title = "主题与外观", value = themeSubtitle(themeConfig), onClick = onThemeSetting)
+                SettingsRow(icon = Icons.Rounded.ViewWeek, iconColor = SettingsTint.Teal, title = "底部导航栏",
+                    value = if (themeConfig.navigation.enabled) {
+                        "${themeConfig.navigation.layout.label} · ${themeConfig.navigation.material.label}"
+                    } else {
+                        "跟随主题"
+                    },
+                    onClick = onNavigationSetting,
+                )
                 SettingsRow(icon = Icons.Rounded.Wallpaper, iconColor = SettingsTint.Indigo, title = "壁纸背景", value = wallpaperSubtitle(wallpaperState), onClick = onWallpaperSetting,
                     divider = hasTrailing("个性化"),
                 )

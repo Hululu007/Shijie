@@ -1,6 +1,23 @@
 package com.github.tvbox.osc.mobile.ui
 
 import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+import com.github.tvbox.osc.mobile.ui.adaptive.*
+import com.github.tvbox.osc.mobile.ui.navigation.NavigationItem
+import com.github.tvbox.osc.mobile.ui.navigation.SharedNavigationBar
+import com.github.tvbox.osc.mobile.ui.navigation.navigationBarHeight
+import com.github.tvbox.osc.mobile.ui.theme.NavPosition
+import com.github.tvbox.osc.mobile.ui.theme.NavLayout
+import com.github.tvbox.osc.mobile.ui.theme.NavQuickAction
+import com.github.tvbox.osc.mobile.ui.theme.NavMotion
+import com.github.tvbox.osc.mobile.ui.theme.MotionSpeed
+import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -188,7 +205,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -209,6 +226,7 @@ fun MobileRoot() {
     val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     val backupActions = com.github.tvbox.osc.mobile.ui.settings.rememberBackupActions()
+    val navigationConfig = LocalThemeConfig.current.navigation
 
     var page by remember { mutableStateOf(Page.Tabs) }
     // 每页的 rememberSaveable 状态（列表滚动位置等）：切换 page 后是否保留记忆。
@@ -218,11 +236,22 @@ fun MobileRoot() {
     // Tab 切换（首页/推荐/设置…）同理：切走再切回要保留该 tab 的滚动位置
     val tabStateHolder = rememberSaveableStateHolder()
     // 扩展 tab 可以要求启动时直接进入
+    val startupNavigationKey = remember {
+        val requested = if (navigationConfig.enabled) navigationConfig.startupKey else ""
+        if (requested == "last") Hawk.get<String>("navigationLastTab", "home") else requested
+    }
+    var startupNavigationResolved by remember { mutableStateOf(startupNavigationKey.isEmpty()) }
     var tab by remember {
+        val preferred = Tab.all.firstOrNull { it.key == startupNavigationKey && it.key !in navigationConfig.hidden &&
+            runCatching { it.extension?.visible() ?: true }.getOrDefault(false) }
         mutableStateOf(
-            Tab.all.firstOrNull { t -> t.extension?.let { it.visible() && it.openAtStartup() } == true } ?: Tab.Home,
+            preferred ?: Tab.all.firstOrNull { t ->
+                (!navigationConfig.enabled || t.key !in navigationConfig.hidden) &&
+                    runCatching { t.extension?.let { it.visible() && it.openAtStartup() } == true }.getOrDefault(false)
+            } ?: Tab.Home,
         )
     }
+    LaunchedEffect(tab.key) { Hawk.put("navigationLastTab", tab.key) }
     // 扩展登记的整页（设置项打开的配置页等）
     var extensionPage by remember { mutableStateOf<String?>(null) }
     var liveFullscreen by remember { mutableStateOf(false) }
@@ -297,8 +326,22 @@ fun MobileRoot() {
     val browseVm: com.github.tvbox.osc.mobile.data.FolderBrowseViewModel = viewModel()
     val browseState by browseVm.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(shortDramaAvailable) {
-        if (!shortDramaAvailable && tab == Tab.ShortDrama) tab = Tab.Home
+    val navigationItems = Tab.all.map { entry ->
+        val available = (entry != Tab.ShortDrama || shortDramaAvailable) &&
+            runCatching { entry.extension?.visible() ?: true }.getOrDefault(false)
+        NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available,
+            if (available) null else if (entry == Tab.ShortDrama) "添加短剧站源后可用" else "请先启用对应插件功能")
+    }
+    LaunchedEffect(configurationReady, navigationItems.map { it.key to it.available }) {
+        if (configurationReady && !startupNavigationResolved) {
+            startupNavigationResolved = true
+            navigationItems.firstOrNull { it.key == startupNavigationKey && it.available && it.key !in navigationConfig.hidden }
+                ?.let { item -> Tab.all.firstOrNull { it.key == item.key }?.let { tab = it } }
+        }
+    }
+    LaunchedEffect(navigationItems.map { it.key to it.available }, navigationConfig.hidden, navigationConfig.enabled, tab.key) {
+        if (navigationItems.none { it.key == tab.key && it.available } ||
+            navigationConfig.enabled && tab.key in navigationConfig.hidden) tab = Tab.Home
     }
 
     LaunchedEffect(Unit) {
@@ -802,6 +845,10 @@ fun MobileRoot() {
                 navForward = false
                 page = Page.PlaybackSetting
             }
+            page == Page.NavigationSetting -> {
+                navForward = false
+                page = Page.Tabs
+            }
             page == Page.NodeWebview -> closeNodeWebview()
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
@@ -858,20 +905,74 @@ fun MobileRoot() {
                 hazeState = hazeState,
             ) {
                 // 横屏：底栏换成左侧竖向导航，Tab 页内容整体右移让出导航栏（背景仍铺满）
-                val shellLandscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
-                val showNav = !liveFullscreen && tab != Tab.ShortDrama
-                val railInset = if (shellLandscape && showNav) {
-                    NavRailWidth + com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset()
-                } else {
-                    0.dp
+                val shellWindow = windowLayout()
+                val customNav = navigationConfig.enabled
+                val shellLandscape = if (!customNav) shellWindow.landscape else when (navigationConfig.position) {
+                    NavPosition.AUTO -> shellWindow.landscape || shellWindow.wide
+                    NavPosition.BOTTOM -> false
+                    NavPosition.SIDE -> shellWindow.wide || shellWindow.landscape
+                }
+                val density = LocalDensity.current
+                val imeVisible = WindowInsets.ime.getBottom(density) > 0
+                val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible
+                val endRail = customNav && navigationConfig.railOnRight
+                val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
+                val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset() else 0.dp
+                val railEndInset = if (shellLandscape && showNav && endRail) railSize + safeEndInset() else 0.dp
+                val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val actualBarHeight = navigationBarHeight(navigationConfig)
+                val navigationBottomGap = if (navigationConfig.layout == NavLayout.DOCKED) 0.dp else navigationConfig.bottomGapDp.dp
+                val bottomInset = if (!customNav) null else if (!showNav || shellLandscape) {
+                    systemBottom + 16.dp
+                } else actualBarHeight + navigationBottomGap + systemBottom + 16.dp
+                var navScrolledAway by remember(tab.key, showNav, shellLandscape, navigationConfig.hideOnScroll) { mutableStateOf(false) }
+                val touchExploration = (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)
+                    ?.isTouchExplorationEnabled == true
+                val hideOnScroll = customNav && navigationConfig.hideOnScroll && !shellLandscape && !touchExploration
+                val scrollThreshold = with(density) { 32.dp.toPx() }
+                val navScrollConnection = remember(hideOnScroll, scrollThreshold, tab.key, showNav, shellLandscape) {
+                    object : NestedScrollConnection {
+                        var distance = 0f
+                        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                            if (!hideOnScroll || source != NestedScrollSource.UserInput) return Offset.Zero
+                            if (available.y != 0f && consumed.y == 0f) {
+                                navScrolledAway = false
+                                distance = 0f
+                            } else if (consumed.y != 0f) {
+                                if (distance * consumed.y < 0f) distance = 0f
+                                distance += consumed.y
+                                if (kotlin.math.abs(distance) > scrollThreshold) {
+                                    navScrolledAway = distance < 0f
+                                    distance = 0f
+                                }
+                            }
+                            return Offset.Zero
+                        }
+                        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                            if (available.y != 0f) navScrolledAway = false
+                            return Velocity.Zero
+                        }
+                    }
+                }
+                val selectNavigation: (String) -> Unit = { key ->
+                    startupNavigationResolved = true
+                    Tab.all.firstOrNull { it.key == key }?.let { target ->
+                        if (target == tab && customNav && navigationConfig.reselectScrollTop) {
+                            NavigationScrollRequests.request(key)
+                        } else tab = target
+                        navScrolledAway = false
+                    }
                 }
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides railInset,
+                    LocalNavRailEndInset provides railEndInset,
+                    LocalBottomNavigationInset provides bottomInset,
                 ) {
                 Box(Modifier.fillMaxSize()) {
                 Column(
                     Modifier
                         .fillMaxSize()
+                        .nestedScroll(navScrollConnection)
                         .hazeSource(hazeState),
                 ) {
                     Box(Modifier.weight(1f)) {
@@ -881,6 +982,7 @@ fun MobileRoot() {
                             label = "tab",
                         ) { current ->
                         tabStateHolder.SaveableStateProvider(current.key) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalNavigationKey provides current.key) {
                         when (current) {
                             Tab.Home -> HomeScreen(
                                 state = homeState,
@@ -978,6 +1080,10 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.ThemeSetting
                                 },
+                                onNavigationSetting = {
+                                    navForward = true
+                                    page = Page.NavigationSetting
+                                },
                                 onDanmakuStyleSetting = {
                                     navForward = true
                                     page = Page.DanmakuStyleSetting
@@ -995,13 +1101,14 @@ fun MobileRoot() {
                             // 扩展插件登记的 tab
                             else -> {
                                 // Extensions receive the same navigation-safe content area as built-in tabs.
-                                Box(Modifier.fillMaxSize().padding(
-                                    start = if (railInset > 0.dp) railInset else com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset(),
-                                    end = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset())) {
+                                Box(Modifier.fillMaxSize().tabContentPadding()) {
+                                    androidx.compose.runtime.CompositionLocalProvider(LocalTabPaddingApplied provides true) {
                                     current.extension?.content?.invoke(
                                         com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(48.dp))
+                                    }
                                 }
                             }
+                        }
                         }
                         }
                         }
@@ -1010,17 +1117,59 @@ fun MobileRoot() {
                     // 玻璃胶囊后面才不会出现硬切线；频道页同样自己留白
                 }
 
-                if (showNav && shellLandscape) SideNavRail(
+                if (customNav && showNav) {
+                    val visibilityDuration = if (LocalThemeConfig.current.motion == MotionSpeed.OFF) 0 else when (navigationConfig.motion) {
+                        NavMotion.OFF -> 0
+                        NavMotion.SOFT -> 360
+                        NavMotion.STANDARD -> 260
+                        NavMotion.LIVELY -> 180
+                        NavMotion.FOLLOW -> AppMotion.Duration
+                    }
+                    AnimatedVisibility(
+                        visible = !navScrolledAway,
+                        modifier = Modifier.align(if (shellLandscape) {
+                            if (endRail) Alignment.CenterEnd else Alignment.CenterStart
+                        } else Alignment.BottomCenter),
+                        enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(visibilityDuration)) { it } +
+                            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(visibilityDuration)),
+                        exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(visibilityDuration)) { it } +
+                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(visibilityDuration)),
+                    ) {
+                    SharedNavigationBar(
+                        items = navigationItems,
+                        selectedKey = tab.key,
+                        config = navigationConfig,
+                        hazeState = hazeState,
+                        onSelect = selectNavigation,
+                        vertical = shellLandscape,
+                        onEdit = { navForward = true; page = Page.NavigationSetting },
+                        onQuickAction = { action ->
+                            navForward = true
+                            when (action) {
+                                NavQuickAction.SEARCH -> { searchVm.clearInput(); page = Page.Search }
+                                NavQuickAction.HISTORY -> { libraryVm.loadHistory(); page = Page.History }
+                                NavQuickAction.FAVORITES -> { libraryVm.loadFavorites(); page = Page.Favorite }
+                                NavQuickAction.PUSH -> showPush = true
+                            }
+                        },
+                        modifier = if (shellLandscape) Modifier
+                            .statusBarsPadding().navigationBarsPadding()
+                            .padding(start = if (!endRail) safeStartInset() else 0.dp, end = if (endRail) safeEndInset() else 0.dp)
+                            .padding(vertical = 8.dp)
+                        else Modifier.navigationBarsPadding().padding(bottom = navigationBottomGap),
+                    )
+                    }
+                } else if (!customNav && showNav && shellLandscape) SideNavRail(
                     hazeState = hazeState,
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
-                    onSelect = { tab = it },
+                    onSelect = { startupNavigationResolved = true; tab = it },
                     modifier = Modifier.align(Alignment.CenterStart),
-                ) else if (showNav) BottomNavBar(
+                ) else if (!customNav && showNav) BottomNavBar(
                     hazeState = hazeState,
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
-                    onSelect = { tab = it },
+                    onSelect = { startupNavigationResolved = true; tab = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
                 if (openingItem != null || tmdbMatchLoading != null) {
@@ -1054,6 +1203,7 @@ fun MobileRoot() {
             ) {
                 DetailScreen(
                     state = detailState,
+                    playbackState = detailVm.state,
                     showKey = detailItem?.let { "${it.sourceKey}#${it.id}" }.orEmpty(),
                     onBack = {
                         navForward = false
@@ -1167,6 +1317,13 @@ fun MobileRoot() {
                     navForward = false
                     page = Page.Tabs
                 })
+            }
+
+            Page.NavigationSetting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                com.github.tvbox.osc.mobile.ui.settings.NavigationSettingScreen(
+                    items = navigationItems,
+                    onBack = { navForward = false; page = Page.Tabs },
+                )
             }
 
             Page.PlaybackSetting -> WallpaperBackground(Modifier.fillMaxSize()) {
@@ -1670,6 +1827,12 @@ private fun TmdbStackHost(
     }
 }
 
+private class TmdbInlinePlaybackRequest {
+    var job: kotlinx.coroutines.Job? = null
+    var requestId = 0
+    var target: Triple<Int, Int, String>? = null
+}
+
 /** TMDB 详情页 + 内联播放（内联开关开启且有站源影片时） */
 @Composable
 private fun TmdbDetailWithPlay(
@@ -1725,8 +1888,69 @@ private fun TmdbDetailWithPlay(
     val session = remember(context, route.tmdbId) {
         if (inlineMode) com.github.tvbox.osc.mobile.ui.player.PlayerSession(context) else null
     }
+    val inlinePlayback = remember(session) { TmdbInlinePlaybackRequest() }
     DisposableEffect(session) {
-        onDispose { session?.release() }
+        onDispose {
+            inlinePlayback.job?.cancel()
+            session?.release()
+        }
+    }
+
+    fun playInlineEpisode(index: Int) {
+        val player = session ?: return
+        // 通知与自动续播在后台仍运行，集数必须从 ViewModel 读取，不能使用页面快照。
+        val current = vm.inline.value
+        val source = current.sources.getOrNull(current.sourceIndex) ?: return
+        val episode = source.episodes.getOrNull(index) ?: return
+        val target = Triple(current.sourceIndex, index, episode.url)
+        if (inlinePlayback.target == target && inlinePlayback.job?.isActive == true) return
+        val requestId = ++inlinePlayback.requestId
+        inlinePlayback.job?.cancel()
+        inlinePlayback.target = target
+        vm.selectInlineEpisode(index)
+        vm.setInlineQualities(emptyList())
+        inlinePlayback.job = scope.launch {
+            val resolved = vm.resolvePlay(route.vodRef?.sourceKey, source.flag, episode.url)
+            if (requestId != inlinePlayback.requestId) return@launch
+            val latest = vm.inline.value
+            if (latest.sourceIndex != current.sourceIndex || latest.episodeIndex != index) return@launch
+            val (request, qualities) = resolved ?: run {
+                Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            vm.setInlineQualities(qualities)
+            val full = request.copy(title = "${vm.state.value.title} · ${episode.name}", requestId = requestId)
+            vm.lastInlineRequest = full
+            player.play(full)
+        }
+    }
+
+    fun playAdjacentInlineEpisode(offset: Int) {
+        playInlineEpisode(vm.inline.value.episodeIndex + offset)
+    }
+
+    fun selectInlineSource(index: Int) {
+        ++inlinePlayback.requestId
+        inlinePlayback.job?.cancel()
+        vm.selectInlineSource(index)
+    }
+
+    fun selectInlineQuality(index: Int) {
+        val quality = vm.inline.value.qualities.getOrNull(index) ?: return
+        val base = vm.lastInlineRequest ?: return
+        vm.selectInlineQuality(index)
+        val request = base.copy(url = quality.url)
+        vm.lastInlineRequest = request
+        // 同集换地址，PlayerSession 保进度。
+        session?.play(request)
+    }
+
+    DisposableEffect(session, vm, route.vodRef) {
+        session?.onCompleted = {
+            // 手动切集尚在解析时，旧流结束不能再跳过一集。
+            if (inlinePlayback.job?.isActive != true) playAdjacentInlineEpisode(1)
+        }
+        onDispose { session?.onCompleted = null }
     }
 
     // 全屏时隐藏系统栏 + 方向跟随画面横竖比
@@ -1788,23 +2012,13 @@ private fun TmdbDetailWithPlay(
             return
         }
         // 内联播放：解析当前集并直接在页面内起播
-        val current = inline.sources.getOrNull(inline.sourceIndex)
-        val episode = current?.episodes?.getOrNull(inline.episodeIndex)
+        val current = vm.inline.value
+        val episode = current.sources.getOrNull(current.sourceIndex)?.episodes?.getOrNull(current.episodeIndex)
         if (episode == null) {
             Toast.makeText(context, "站源影片还没有加载好", Toast.LENGTH_SHORT).show()
             return
         }
-        scope.launch {
-            val (request, qualities) = vm.resolvePlay(ref.sourceKey, current.flag, episode.url)
-                ?: run {
-                    Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
-            vm.setInlineQualities(qualities)
-            val full = request.copy(title = "${state.title} · ${episode.name}")
-            vm.lastInlineRequest = full
-            session.play(full)
-        }
+        playInlineEpisode(current.episodeIndex)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -1850,38 +2064,8 @@ private fun TmdbDetailWithPlay(
                     hasNext = inline.episodeIndex < (inline.sources.getOrNull(inline.sourceIndex)?.episodes?.size ?: 0) - 1,
                     onPlay = { doPlay() },
                     onBack = { if (inlineFullscreen) inlineFullscreen = false else session.stopForSwitch() },
-                    onPrev = {
-                        if (inline.episodeIndex > 0) {
-                            vm.selectInlineEpisode(inline.episodeIndex - 1)
-                            vm.setInlineQualities(emptyList())
-                            scope.launch {
-                                val src = inline.sources[inline.sourceIndex]
-                                val ep = src.episodes[inline.episodeIndex - 1]
-                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
-                                    vm.setInlineQualities(qualities)
-                                    val full = request.copy(title = "${state.title} · ${ep.name}")
-                                    vm.lastInlineRequest = full
-                                    session.play(full)
-                                }
-                            }
-                        }
-                    },
-                    onNext = {
-                        val src = inline.sources.getOrNull(inline.sourceIndex)
-                        if (src != null && inline.episodeIndex < src.episodes.size - 1) {
-                            vm.selectInlineEpisode(inline.episodeIndex + 1)
-                            vm.setInlineQualities(emptyList())
-                            scope.launch {
-                                val ep = src.episodes[inline.episodeIndex + 1]
-                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
-                                    vm.setInlineQualities(qualities)
-                                    val full = request.copy(title = "${state.title} · ${ep.name}")
-                                    vm.lastInlineRequest = full
-                                    session.play(full)
-                                }
-                            }
-                        }
-                    },
+                    onPrev = { playAdjacentInlineEpisode(-1) },
+                    onNext = { playAdjacentInlineEpisode(1) },
                     onToggleFullscreen = {
                         android.util.Log.i("TmdbInline", "onToggleFullscreen -> ${!inlineFullscreen}")
                         inlineFullscreen = !inlineFullscreen
@@ -1891,32 +2075,11 @@ private fun TmdbDetailWithPlay(
                             android.content.res.Configuration.ORIENTATION_PORTRAIT
                         inlineForceOrientation = if (portrait) 1 else 2
                     },
-                    onSelectSource = vm::selectInlineSource,
-                    onSelectEpisode = { index ->
-                        vm.selectInlineEpisode(index)
-                        vm.setInlineQualities(emptyList())
-                        scope.launch {
-                            val src = inline.sources.getOrNull(inline.sourceIndex)
-                            val ep = src?.episodes?.getOrNull(index)
-                            if (src != null && ep != null) {
-                                vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
-                                    vm.setInlineQualities(qualities)
-                                    val full = request.copy(title = "${state.title} · ${ep.name}")
-                                    vm.lastInlineRequest = full
-                                    session.play(full)
-                                }
-                            }
-                        }
-                    },
+                    onSelectSource = ::selectInlineSource,
+                    onSelectEpisode = ::playInlineEpisode,
                     qualities = inline.qualities,
                     qualityIndex = inline.qualityIndex,
-                    onSelectQuality = { index ->
-                        vm.selectInlineQuality(index)
-                        val quality = inline.qualities.getOrNull(index) ?: return@PlayerHost
-                        val base = vm.lastInlineRequest ?: return@PlayerHost
-                        // 同集换地址，PlayerSession 保进度
-                        session.play(base.copy(url = quality.url))
-                    },
+                    onSelectQuality = ::selectInlineQuality,
                     tmdbLogoUrl = TmdbApi.getImageUrl(state.logoPath, "original"),
                     // 全屏播放左下角头像条：数据来自 TMDB 详情的 credits
                     tmdbCast = state.credits?.cast.orEmpty().take(12).map {
@@ -1960,31 +2123,12 @@ private fun TmdbDetailWithPlay(
                 inline = inline,
                 hazeState = hazeState,
                 visible = episodeSheetVisible,
-                onSelectSource = vm::selectInlineSource,
+                onSelectSource = ::selectInlineSource,
                 onSelectEpisode = { index ->
-                    vm.selectInlineEpisode(index)
-                    vm.setInlineQualities(emptyList())
                     episodeSheetOpen = false
-                    scope.launch {
-                        val src = inline.sources.getOrNull(inline.sourceIndex)
-                        val ep = src?.episodes?.getOrNull(index)
-                        if (src != null && ep != null) {
-                            vm.resolvePlay(route.vodRef?.sourceKey, src.flag, ep.url)?.let { (request, qualities) ->
-                                vm.setInlineQualities(qualities)
-                                val full = request.copy(title = "${state.title} · ${ep.name}")
-                                vm.lastInlineRequest = full
-                                session?.play(full)
-                            }
-                        }
-                    }
+                    playInlineEpisode(index)
                 },
-                onSelectQuality = { index ->
-                    vm.selectInlineQuality(index)
-                    val quality = inline.qualities.getOrNull(index) ?: return@InlineEpisodeSheet
-                    val base = vm.lastInlineRequest ?: return@InlineEpisodeSheet
-                    // 同集换地址，PlayerSession 保进度
-                    session?.play(base.copy(url = quality.url))
-                },
+                onSelectQuality = ::selectInlineQuality,
                 onDismiss = { episodeSheetOpen = false },
             )
         }

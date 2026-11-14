@@ -350,6 +350,7 @@ internal fun HomeItemList(
     key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
         // 所有样式都走网格（列表样式在宽屏上并排多列），滚动位置统一读网格
         val gridState = rememberLazyGridState()
+        com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(gridState)
         LaunchedEffect(gridState) {
             var last = -1
             snapshotFlow {
