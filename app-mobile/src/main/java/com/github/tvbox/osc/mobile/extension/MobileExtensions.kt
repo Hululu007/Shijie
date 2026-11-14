@@ -36,7 +36,8 @@ object MobileExtensions {
                 extension.register(own)
                 result.addAll(own)
             } catch (error: Throwable) {
-                if (error is VirtualMachineError) throw error
+                // ART 拒绝加载插件包时抛的是 InternalError，按这个扩展坏掉处理
+                if (error is VirtualMachineError && error !is InternalError) throw error
                 android.util.Log.e("MobileExtensions", "Extension $id failed to load", error)
                 failureMap[id] = "扩展加载失败，请更新此插件或本体"
             }

@@ -16,7 +16,9 @@ import org.json.JSONObject;
 
 import java.io.*;
 import java.lang.reflect.Array;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.Signature;
@@ -256,14 +258,20 @@ public final class CapabilityBootstrap {
                 if (paths.length() > 0) paths.append(File.pathSeparator);
                 paths.append(pack.getAbsolutePath());
             }
-            DexClassLoader plugins = new DexClassLoader(paths.toString(), context.getCodeCacheDir().getAbsolutePath(), nativeDir.getAbsolutePath(), host);
             // ART keeps one defining class loader, preserving existing JNI/Compose/CatVod type identity.
             Field pathList = BaseDexClassLoader.class.getDeclaredField("pathList");
             pathList.setAccessible(true);
             Object hostPaths = pathList.get(host);
-            Object pluginPaths = pathList.get(plugins);
-            append(hostPaths, pluginPaths, "dexElements");
-            append(hostPaths, pluginPaths, "nativeLibraryPathElements");
+            if (addDexPath(hostPaths, paths.toString())) {
+                append(hostPaths, nativeElements(hostPaths, nativeDir), "nativeLibraryPathElements");
+            } else {
+                // Only for ROMs without DexPathList.addDexPath.
+                android.util.Log.w("CapabilityBootstrap", "No DexPathList.addDexPath, attaching packs through a temporary loader");
+                DexClassLoader plugins = new DexClassLoader(paths.toString(), context.getCodeCacheDir().getAbsolutePath(), nativeDir.getAbsolutePath(), host);
+                Object pluginPaths = pathList.get(plugins);
+                append(hostPaths, elementsOf(pluginPaths, "dexElements"), "dexElements");
+                append(hostPaths, elementsOf(pluginPaths, "nativeLibraryPathElements"), "nativeLibraryPathElements");
+            }
         }
         libraries = nativeDir;
         // Preload shared FFmpeg dependencies by absolute path. Their callers can remain lazy.
@@ -287,15 +295,51 @@ public final class CapabilityBootstrap {
                 + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
     }
 
-    private static void append(Object target, Object source, String name) throws Exception {
+    private static Object elementsOf(Object paths, String name) throws Exception {
+        Field field = paths.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(paths);
+    }
+
+    private static void append(Object target, Object values, String name) throws Exception {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
-        Object left = field.get(target), right = field.get(source);
-        int first = Array.getLength(left), second = Array.getLength(right);
+        Object left = field.get(target);
+        int first = Array.getLength(left), second = Array.getLength(values);
         Object joined = Array.newInstance(left.getClass().getComponentType(), first + second);
         System.arraycopy(left, 0, joined, 0, first);
-        System.arraycopy(right, 0, joined, first, second);
+        System.arraycopy(values, 0, joined, first, second);
         field.set(target, joined);
+    }
+
+    // Registers the packs on the host loader; a temporary DexClassLoader would be a second owner.
+    private static boolean addDexPath(Object hostPaths, String paths) throws Exception {
+        Method add;
+        try {
+            add = hostPaths.getClass().getDeclaredMethod("addDexPath", String.class, File.class);
+            add.setAccessible(true);
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            return false;
+        }
+        add.invoke(hostPaths, paths, null);
+        return true;
+    }
+
+    // Newer ART keeps native library elements in their own type; older releases reuse Element.
+    private static Object nativeElements(Object hostPaths, File nativeDir) throws Exception {
+        Field field = hostPaths.getClass().getDeclaredField("nativeLibraryPathElements");
+        field.setAccessible(true);
+        Class<?> element = field.get(hostPaths).getClass().getComponentType();
+        boolean directoryOnly = element.getName().endsWith("$NativeLibraryElement");
+        Constructor<?> constructor = directoryOnly
+                ? element.getDeclaredConstructor(File.class)
+                : element.getDeclaredConstructor(File.class, boolean.class, File.class, Class.forName("dalvik.system.DexFile"));
+        constructor.setAccessible(true);
+        Object elements = Array.newInstance(element, 1);
+        Array.set(elements, 0, directoryOnly
+                ? constructor.newInstance(nativeDir)
+                : constructor.newInstance(nativeDir, true, null, null));
+        return elements;
     }
 
     private static boolean sameFiles(JSONArray left, JSONArray right) throws Exception {

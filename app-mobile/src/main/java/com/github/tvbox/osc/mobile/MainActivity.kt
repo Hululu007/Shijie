@@ -114,6 +114,9 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         } catch (error: LinkageError) {
             ReleaseIntegrity.rejectUi(error)
             return
+        } catch (error: InternalError) {
+            ReleaseIntegrity.rejectUi(error)
+            return
         }
         val factor = plugin?.fontScale() ?: ThemeState.config.value.fontScale.factor.also { ThemeState.appliedFontFactor = it }
         if (factor != 1f) {
@@ -156,7 +159,10 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         // /media 等本地代理回调靠 AppManager.currentActivity() 找到宿主 Activity
         AppManager.getInstance().addActivity(this)
         registeredWithAppManager = true
-        uiPlugin = MobileUiPlugins.load()?.also { it.mount(this) }
+        // 界面插件加载或挂载失败只退到插件管理页，不让宿主界面跟着崩
+        uiPlugin = runCatching { MobileUiPlugins.load()?.also { it.mount(this) } }
+            .onFailure { android.util.Log.e("MainActivity", "ui plugin unavailable", it) }
+            .getOrNull()
         if (uiPlugin == null) showFileBrowser()
     }
 

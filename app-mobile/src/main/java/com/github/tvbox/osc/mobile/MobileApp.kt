@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.webkit.WebView
 import android.widget.Toast
 import coil3.ImageLoader
@@ -94,7 +95,13 @@ class MobileApp : App() {
         // （短剧自己指定 TextureView，不受影响）
         if (!Hawk.contains(HawkConfig.PLAY_RENDER)) Hawk.put(HawkConfig.PLAY_RENDER, 1)
         // Overlap Node preparation with the rest of Application initialization.
-        if (com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("node")) setupNodeSpiderBridge()
+        // 插件加载失败只当作没有这个能力，不能连累整个启动流程。
+        runCatching {
+            if (com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("node")) setupNodeSpiderBridge()
+        }.onFailure { error ->
+            if (error is VirtualMachineError && error !is InternalError) throw error
+            Log.e("MobileApp", "node bridge unavailable", error)
+        }
     }
 
     /**
@@ -118,7 +125,7 @@ class MobileApp : App() {
         val active = NodeJsApiStore.activeUrl()
         if (active.isNotEmpty()) {
             NodeJsApiStore.setActive(active)
-            appScope.launch { NodeJsSpiderService.warmup(this@MobileApp) }
+            appScope.launch { runCatching { NodeJsSpiderService.warmup(this@MobileApp) } }
         } else {
             NodeJsApiStore.clearActive()
         }
