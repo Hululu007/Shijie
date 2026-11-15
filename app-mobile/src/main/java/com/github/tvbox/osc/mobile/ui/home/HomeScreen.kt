@@ -584,7 +584,8 @@ private fun LoadMoreEffect(
     lastVisibleIndex: () -> Int,
     onLoadMore: () -> Unit,
 ) {
-    LaunchedEffect(state.items.size, state.hasMore) {
+    // 分类切换时即使条数和 hasMore 恰好相同，也要重新检查当前滚动位置。
+    LaunchedEffect(state.selectedTypeId, state.items.size, state.hasMore) {
         snapshotFlow { lastVisibleIndex() }
             .distinctUntilChanged()
             .collect { last ->

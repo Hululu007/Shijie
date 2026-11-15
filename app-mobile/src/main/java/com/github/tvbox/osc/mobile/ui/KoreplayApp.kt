@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.MainActivity
+import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerScreen
 import com.github.tvbox.osc.mobile.ui.settings.Disclaimer
 import com.github.tvbox.osc.mobile.ui.settings.DisclaimerGate
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
@@ -24,6 +26,13 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
     val config by ThemeState.config.collectAsStateWithLifecycle()
     val dark = config.isDark()
     val context = LocalContext.current
+    val activity = context as? MainActivity
+    val pluginManagerVisibleState = if (activity != null) {
+        activity.pluginManagerVisible.collectAsStateWithLifecycle()
+    } else {
+        null
+    }
+    val pluginManagerVisible = pluginManagerVisibleState?.value == true
     val lightIcons = SystemBarIcons.effective ?: dark
 
     LaunchedEffect(lightIcons) {
@@ -44,6 +53,20 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
         var accepted by remember { mutableStateOf(Disclaimer.isAccepted()) }
         if (accepted) {
             MobileRoot()
+            if (activity != null && pluginManagerVisible) {
+                val pluginManagerState by activity.pluginManagerState.collectAsStateWithLifecycle()
+                PluginManagerScreen(
+                    state = pluginManagerState,
+                    canReturn = true,
+                    onBack = activity::closePluginManager,
+                    onChooseFile = activity::choosePluginFiles,
+                    onDownload = activity::downloadPlugin,
+                    onCancel = activity::cancelPluginDownload,
+                    onRemove = activity::removePlugin,
+                    onDismissMessage = activity::dismissPluginMessage,
+                    onClose = activity::closePluginManagerProcess,
+                )
+            }
         } else {
             DisclaimerGate(
                 onAccept = {

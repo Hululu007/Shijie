@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.data
 import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.LiveData
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.AbsSortXml
 import com.github.tvbox.osc.bean.Movie
@@ -16,6 +17,8 @@ import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,8 +57,13 @@ class HomeViewModel : ViewModel() {
     /** 换源或换分类时自增，用来丢掉过期响应 */
     private var homeRequestId = 0
     private var listRequestId = 0
+    /** 当前列表上下文的代次；旧分类的补页收尾不能清掉新分类的状态。 */
+    private var listGeneration = 0
 
     private var loadingMore = false
+
+    /** 每次列表请求使用独立的 SourceViewModel，避免共享 listResult 被下一页/后台刷新抢走。 */
+    private val activeListSources = LinkedHashSet<SourceViewModel>()
 
     /** 最近一次接口初始化的失败原因（node 启动错误直接显示在首页错误态） */
     private var initError: String? = null
@@ -81,12 +89,15 @@ class HomeViewModel : ViewModel() {
 
     /** listResult 是共用的，同一时刻只允许一个分类请求在飞 */
     private val listMutex = Mutex()
+    /** UI 末尾监听和首屏自动补页可能同时回调，补页入口必须不可重入。 */
+    private val loadMoreMutex = Mutex()
 
     private class Feed(
         val page: Int,
         val pageCount: Int,
         val limit: Int,
         val videos: List<Movie.Video>,
+        val lastPageSize: Int = videos.size,
     )
 
     /** force 为真时重新拉取接口配置 */
@@ -123,6 +134,7 @@ class HomeViewModel : ViewModel() {
             com.github.tvbox.osc.mobile.node.NodeUiEvents.emitWebview(selected.name)
             return
         }
+        invalidateListRequests()
         levelStack.clear()
         folderId = null
         folderSourceKey = ""
@@ -154,6 +166,7 @@ class HomeViewModel : ViewModel() {
                 sourceStyle = snapshot.sourceStyle,
             )
         )
+        invalidateListRequests()
         folderId = id
         folderSourceKey = item.sourceKey.ifEmpty { snapshot.sourceKey }
         // 文件夹这一层的样式按它自己返回的条目算，不吃被点条目的样式
@@ -171,7 +184,7 @@ class HomeViewModel : ViewModel() {
     /** 文件夹里返回上一层：还原进入前的列表，不重新请求（TV GridFragment 的 restoreView） */
     fun closeFolder() {
         val snapshot = levelStack.removeLastOrNull() ?: return
-        ++listRequestId
+        invalidateListRequests()
         folderId = snapshot.folderId
         folderSourceKey = snapshot.folderSourceKey
         _state.update {
@@ -198,6 +211,7 @@ class HomeViewModel : ViewModel() {
         if (value == next[groupKey].orEmpty()) return
         if (value.isEmpty()) next.remove(groupKey) else next[groupKey] = value
         sortData.filterSelect = next
+        invalidateListRequests()
         _state.update { it.copy(selectedFilters = next) }
         viewModelScope.launch { loadList(refresh = true) }
     }
@@ -227,6 +241,7 @@ class HomeViewModel : ViewModel() {
     fun refresh() {
         val typeId = _state.value.selectedTypeId
         if (typeId.isEmpty()) return
+        invalidateListRequests()
         _state.update { it.copy(refreshing = true) }
         // 精选没有分页，走自己的重拉
         if (folderId == null && typeId == RECOMMEND_TYPE_ID) {
@@ -298,11 +313,28 @@ class HomeViewModel : ViewModel() {
 
     private fun invalidateHomeLoad() {
         ++homeRequestId
-        ++listRequestId
+        invalidateListRequests()
         homeRequestSourceKey?.let { source.cancelHomeRequests(it) }
         homeRequestSourceKey = null
         homeLoadJob?.cancel()
         homeLoadJob = null
+    }
+
+    /** 让旧列表请求失效，并释放属于旧列表的补页占用。 */
+    private fun invalidateListRequests() {
+        ++listRequestId
+        ++listGeneration
+        loadingMore = false
+        _state.value.sourceKey.takeIf { it.isNotEmpty() }?.let { source.cancelHomeRequests(it) }
+        // 独立请求源也要中断；否则旧分类可能一直占着 listMutex 到超时，
+        // 新分类看起来就像“切过去不能翻页”。
+        val keys = LinkedHashSet<String>()
+        _state.value.sourceKey.takeIf { it.isNotEmpty() }?.let(keys::add)
+        folderSourceKey.takeIf { it.isNotEmpty() }?.let(keys::add)
+        activeListSources.toList().forEach { requestSource ->
+            keys.forEach(requestSource::cancelHomeRequests)
+        }
+        _state.update { if (it.loadingMore) it.copy(loadingMore = false) else it }
     }
 
     fun clearActionMessage() {
@@ -315,13 +347,14 @@ class HomeViewModel : ViewModel() {
         if (snapshot.selectedTypeId.isEmpty()) return
         if (folderId == null && snapshot.selectedTypeId == RECOMMEND_TYPE_ID) return
         if (snapshot.page >= snapshot.pageCount) return
+        if (snapshot.loadingMore || loadingMore) return
         viewModelScope.launch { loadMoreInternal() }
     }
 
     private suspend fun loadHome() {
         _configurationReady.value = true
         val requestId = ++homeRequestId
-        ++listRequestId
+        invalidateListRequests()
         val requestApiUrl = Hawk.get(HawkConfig.API_URL, "")
         loadedApiUrl = requestApiUrl
         // Results from the previous interface cannot enter this request's LiveData.
@@ -402,17 +435,19 @@ class HomeViewModel : ViewModel() {
     }
 
     /** 拉当前层第一页或下一页；分类走 sortData，文件夹走条目自己的源 + id */
-    private suspend fun loadList(refresh: Boolean) {
+    private suspend fun loadList(refresh: Boolean, requestedPage: Int? = null) {
         val requestId = ++listRequestId
         try {
-            loadListRequest(refresh, requestId)
+            loadListRequest(refresh, requestId, requestedPage)
         } finally {
             // 被后面的一次请求顶掉时交给那次收尾，别提前关掉新一代的转圈
             if (requestId == listRequestId) _state.update { it.copy(refreshing = false) }
         }
     }
 
-    private suspend fun loadListRequest(refresh: Boolean, requestId: Int) {
+    private suspend fun loadListRequest(refresh: Boolean, requestId: Int, requestedPage: Int?) {
+        // 旧请求不能在新分类已经开始加载后清空新分类的 state。
+        if (requestId != listRequestId) return
         val currentFolder = folderId
         val typeId = _state.value.selectedTypeId
 
@@ -460,6 +495,10 @@ class HomeViewModel : ViewModel() {
             if (cached != null) {
                 if (requestId != listRequestId) return
                 val mapped = cached.videos.map(::toVodItem)
+                android.util.Log.i(
+                    "HomeVM/list",
+                    "cache hit type=$typeId page=${cached.page}/${cached.pageCount} videos=${mapped.size}",
+                )
                 _state.update {
                     it.copy(
                         listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
@@ -469,12 +508,21 @@ class HomeViewModel : ViewModel() {
                         pageCount = maxOf(cached.pageCount, 1),
                     )
                 }
-                refreshCategoryInBackground(sortData, cacheKey)
+                // 缓存第一页本身不足一页时，直接补下一页，避免切回分类后要等滚动监听重新触发。
+                val shouldFillCachedPage = cached.page == 1 &&
+                    cached.limit in 1..MaxTrustedPageSize &&
+                    cached.lastPageSize < cached.limit &&
+                    cached.page < cached.pageCount
+                if (shouldFillCachedPage) {
+                    loadMoreInternal()
+                }
                 return
             }
         }
 
-        val page = _state.value.page
+        // 补页使用调用方锁定的页码；不要先把 page 写进 state，再等请求回来。
+        // 请求被取消/失败时，state 仍保持最后一页，下一次会重试正确的页码。
+        val page = if (refresh) 1 else (requestedPage ?: _state.value.page)
         // 源里抛异常也算这一次请求失败，别把 listPhase 留在 Loading
         val movie = try {
             when {
@@ -510,6 +558,7 @@ class HomeViewModel : ViewModel() {
             pageCount = pageCountOf(movie.pagecount, loadedPage, videos.isEmpty()),
             limit = movie.pagesize,
             videos = videos,
+            lastPageSize = videos.size,
         )
         if (sortData != null && refresh && filters.isEmpty()) categoryCache[cacheKey] = feed
 
@@ -525,7 +574,7 @@ class HomeViewModel : ViewModel() {
                 )
             }
             // 不满一屏又还有下一页时列表滚不动，主动补一页；limit 是假值时不补
-            if (mapped.isNotEmpty() && feed.limit in 1..MaxTrustedPageSize &&
+            if (requestId == listRequestId && mapped.isNotEmpty() && feed.limit in 1..MaxTrustedPageSize &&
                 feed.videos.size < feed.limit && feed.page < feed.pageCount
             ) {
                 loadMoreInternal()
@@ -533,6 +582,21 @@ class HomeViewModel : ViewModel() {
         } else {
             val previous = _state.value.items
             val merged = mergeItems(previous, feed.videos.map(::toVodItem))
+            android.util.Log.i(
+                "HomeVM/list",
+                "page merged type=$typeId page=${feed.page}/${feed.pageCount} previous=${previous.size} incoming=${feed.videos.size} total=${merged.size}",
+            )
+            if (sortData != null && filters.isEmpty()) {
+                val cached = categoryCache[cacheKey]
+                val cachedVideos = mergeVideos(cached?.videos.orEmpty(), feed.videos)
+                categoryCache[cacheKey] = Feed(
+                    page = feed.page,
+                    pageCount = feed.pageCount,
+                    limit = feed.limit.takeIf { it > 0 } ?: cached?.limit ?: 0,
+                    videos = cachedVideos,
+                    lastPageSize = feed.lastPageSize,
+                )
+            }
             _state.update {
                 it.copy(
                     listPhase = if (merged.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
@@ -581,47 +645,62 @@ class HomeViewModel : ViewModel() {
     }
 
     private suspend fun loadMoreInternal() {
-        if (loadingMore) return
-        val snapshot = _state.value
-        if (snapshot.page >= snapshot.pageCount) return
-        loadingMore = true
-        _state.update { it.copy(loadingMore = true, page = it.page + 1) }
+        if (!loadMoreMutex.tryLock()) return
         try {
-            loadList(refresh = false)
+            if (loadingMore) return
+            val generation = listGeneration
+            val snapshot = _state.value
+            if (snapshot.loadingMore || snapshot.page >= snapshot.pageCount) return
+            val nextPage = snapshot.page + 1
+            loadingMore = true
+            _state.update { it.copy(loadingMore = true) }
+            try {
+                loadList(refresh = false, requestedPage = nextPage)
+            } finally {
+                if (generation == listGeneration) {
+                    loadingMore = false
+                    _state.update { it.copy(loadingMore = false) }
+                }
+            }
         } finally {
-            loadingMore = false
-            _state.update { it.copy(loadingMore = false) }
+            loadMoreMutex.unlock()
         }
     }
 
     private suspend fun fetchList(sortData: MovieSort.SortData, page: Int): Movie? = listMutex.withLock {
-        source.getList(sortData, page)
-        withTimeoutOrNull(RequestTimeoutMs) { source.listResult.awaitNext() }?.movie
+        val requestSource = SourceViewModel()
+        activeListSources += requestSource
+        try {
+            requestSource.listResult.request {
+                withContext(Dispatchers.IO) { requestSource.getList(sortData, page) }
+            }?.movie
+        } finally {
+            activeListSources -= requestSource
+        }
     }
 
     /** 文件夹按条目自己的站源和 id 拉，不能拿首页分类的 sortData 去问 */
     private suspend fun fetchFolderList(sourceKey: String, id: String, page: Int): Movie? = listMutex.withLock {
-        source.getList(sourceKey, id, page, emptyMap())
-        withTimeoutOrNull(RequestTimeoutMs) { source.listResult.awaitNext() }?.movie
+        val requestSource = SourceViewModel()
+        activeListSources += requestSource
+        try {
+            requestSource.listResult.request {
+                withContext(Dispatchers.IO) { requestSource.getList(sourceKey, id, page, emptyMap()) }
+            }?.movie
+        } finally {
+            activeListSources -= requestSource
+        }
     }
 
-    private suspend fun refreshCategoryInBackground(sortData: MovieSort.SortData, cacheKey: String) {
-        val requestId = listRequestId
-        val movie = try {
-            fetchList(sortData, 1)
-        } catch (_: Throwable) {
-            null
-        } ?: return
-        if (requestId != listRequestId) return
-        val videos = movie.videoList.orEmpty()
-        val loadedPage = if (movie.page > 0) movie.page else 1
-        categoryCache[cacheKey] = Feed(
-            page = loadedPage,
-            pageCount = pageCountOf(movie.pagecount, loadedPage, videos.isEmpty()),
-            limit = movie.pagesize,
-            videos = videos,
-        )
-    }
+    /** 先注册观察者再发请求，避免同步回调在 awaitNext 注册前丢失。 */
+    private suspend fun <T> LiveData<T>.request(start: suspend () -> Unit): T? =
+        withTimeoutOrNull(RequestTimeoutMs) {
+            coroutineScope {
+                val result = async(start = CoroutineStart.UNDISPATCHED) { awaitNext() }
+                start()
+                result.await()
+            }
+        }
 
     private fun applyFilters(typeId: String) {
         val sortData = sortDataList.firstOrNull { it.id == typeId }
@@ -644,6 +723,20 @@ class HomeViewModel : ViewModel() {
         val seen = HashSet<String>(previous.size + incoming.size)
         for (item in previous) if (item.id.isEmpty() || seen.add(item.id)) merged.add(item)
         for (item in incoming) if (item.id.isEmpty() || seen.add(item.id)) merged.add(item)
+        return merged
+    }
+
+    private fun mergeVideos(previous: List<Movie.Video>, incoming: List<Movie.Video>): List<Movie.Video> {
+        val merged = ArrayList<Movie.Video>(previous.size + incoming.size)
+        val seen = HashSet<String>(previous.size + incoming.size)
+        for (video in previous) {
+            val id = video.id.orEmpty()
+            if (id.isEmpty() || seen.add(id)) merged.add(video)
+        }
+        for (video in incoming) {
+            val id = video.id.orEmpty()
+            if (id.isEmpty() || seen.add(id)) merged.add(video)
+        }
         return merged
     }
 

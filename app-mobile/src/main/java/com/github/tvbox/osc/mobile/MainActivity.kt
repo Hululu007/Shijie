@@ -60,6 +60,14 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     private val pluginManager by viewModels<PluginManagerViewModel>()
     private val fileBrowser by viewModels<FileBrowserViewModel>()
     private var showingHostManager = false
+    /**
+     * When the main UI plugin is mounted, the host manager is shown as a Compose
+     * overlay so opening it does not replace MobileRoot and lose its navigation
+     * state.
+     */
+    private val _pluginManagerVisible = MutableStateFlow(false)
+    internal val pluginManagerVisible = _pluginManagerVisible.asStateFlow()
+    internal val pluginManagerState get() = pluginManager.state
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) fileBrowser.chooseTree(uri)
     }
@@ -163,7 +171,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         uiPlugin = runCatching { MobileUiPlugins.load()?.also { it.mount(this) } }
             .onFailure { android.util.Log.e("MainActivity", "ui plugin unavailable", it) }
             .getOrNull()
-        if (uiPlugin == null) showFileBrowser()
+        if (savedInstanceState?.getBoolean("host-manager") == true) {
+            showPluginManager()
+        } else if (uiPlugin == null) {
+            showFileBrowser()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -224,6 +236,10 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     private fun showPluginManager() {
         showingHostManager = true
         pluginManager.refresh()
+        if (uiPlugin != null) {
+            _pluginManagerVisible.value = true
+            return
+        }
         setContent {
             val state by pluginManager.state.collectAsStateWithLifecycle()
             val config by ThemeState.config.collectAsStateWithLifecycle()
@@ -237,7 +253,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 PluginManagerScreen(
                     state = state,
                     canReturn = true,
-                    onBack = { if (uiPlugin != null) recreate() else showFileBrowser() },
+                    onBack = { if (uiPlugin != null) closePluginManager() else showFileBrowser() },
                     onChooseFile = { pluginPicker.launch(arrayOf("application/vnd.koreplay.plugin", "application/octet-stream", "*/*")) },
                     onDownload = pluginManager::download,
                     onCancel = pluginManager::cancelDownload,
@@ -302,6 +318,31 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     internal fun openPluginManager() {
         showPluginManager()
+    }
+
+    internal fun closePluginManager() {
+        if (uiPlugin != null) {
+            showingHostManager = false
+            _pluginManagerVisible.value = false
+        } else {
+            showFileBrowser()
+        }
+    }
+
+    internal fun choosePluginFiles() {
+        pluginPicker.launch(arrayOf("application/vnd.koreplay.plugin", "application/octet-stream", "*/*"))
+    }
+
+    internal fun downloadPlugin(address: String) = pluginManager.download(address)
+
+    internal fun cancelPluginDownload() = pluginManager.cancelDownload()
+
+    internal fun removePlugin(id: String) = pluginManager.remove(id)
+
+    internal fun dismissPluginMessage() = pluginManager.dismissMessage()
+
+    internal fun closePluginManagerProcess() {
+        android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     private fun installPlugin(uri: Uri) {
