@@ -117,6 +117,14 @@ data class DetailArticle(
     }
 }
 
+/** 换解析要用的原始请求：解析前的页面地址 + 接口/源标识 */
+data class PlayOrigin(
+    val sourceKey: String,
+    val flag: String,
+    val pageUrl: String,
+    val click: String = "",
+)
+
 /** 解析好的播放地址，交给播放页 */
 data class PlayRequest(
     val title: String,
@@ -143,6 +151,10 @@ data class PlayRequest(
     val startPositionMs: Long = 0,
     /** 每次主动播放都更新；切线路得到相同 URL 时也需要重新起播。 */
     val requestId: Int = 0,
+    /** 出这条地址的解析器名，空 = 直连；播放器顶部提示「解析来自」，解析面板也按它高亮 */
+    val parseFrom: String = "",
+    /** 换解析要回原始页面重跑；只有接口按解析列表（jx / VIP flag）要解析时才有，空 = 不给换 */
+    val origin: PlayOrigin? = null,
 )
 
 /** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */

@@ -238,4 +238,104 @@ class MobilePlayResolverTest {
         val result = resolve(JSONObject("""{"parse":1,"playUrl":"json:https://parse.example/?url=","url":"https://video.example/watch"}"""), backend, 20)
         assertEquals("https://cdn.example/verified.mp4", result.url)
     }
+
+    @Test fun parsedResultCarriesTheParserNameForThePlayerToast() = runBlocking {
+        val parser = MobilePlayResolver.Parser("默认", "https://parse.example/?url=", 0)
+        val backend = Backend().apply { config = MobilePlayResolver.Configuration(defaultParser = parser) }
+        assertEquals("默认", resolve(JSONObject("""{"jx":1,"url":"https://video.example/watch"}"""), backend).from)
+        assertEquals("", resolve(JSONObject("""{"parse":0,"playUrl":"https://cdn.example/","url":"movie.mp4"}"""), Backend()).from)
+    }
+
+    @Test fun reparseRunsTheChosenParserOnTheOriginalPage() = runBlocking {
+        val json = MobilePlayResolver.Parser("JSON", "https://json.example/?url=", 1)
+        val web = MobilePlayResolver.Parser("网页", "https://web.example/?url=", 0)
+        val backend = Backend().apply {
+            config = MobilePlayResolver.Configuration(parsers = listOf(json, web), defaultParser = web)
+        }
+        val result = MobilePlayResolver.reparse(
+            pageUrl = "https://video.example/watch", sourceKey = "site", flag = "vip",
+            headers = emptyMap(), click = "", target = MobilePlayResolver.ParseTarget.Named("JSON"),
+            timeoutMs = 1_000, backend = backend,
+        )
+        assertEquals("https://json.example/?url=https://video.example/watch", backend.fetched.single().first)
+        assertTrue(backend.sniffed.isEmpty())
+        assertEquals("JSON", result.from)
+        assertTrue(result.parsed)
+    }
+
+    @Test fun reparseDefaultUsesTheConfiguredDefaultParser() = runBlocking {
+        val web = MobilePlayResolver.Parser("网页", "https://web.example/?url=", 0)
+        val backend = Backend().apply { config = MobilePlayResolver.Configuration(parsers = listOf(web), defaultParser = web) }
+        val result = MobilePlayResolver.reparse(
+            pageUrl = "https://video.example/watch", sourceKey = "site", flag = "",
+            headers = mapOf("Referer" to "https://page.example/"), click = "play()",
+            target = MobilePlayResolver.ParseTarget.Default, timeoutMs = 1_000, backend = backend,
+        )
+        val request = backend.sniffed.single()
+        assertEquals("https://web.example/?url=https://video.example/watch", request.url)
+        assertEquals("https://page.example/", request.headers["Referer"])
+        assertEquals("play()", request.click)
+        assertEquals("网页", result.from)
+    }
+
+    @Test fun onlyParseListPathsAreSwitchableLikeTheTvBar() = runBlocking {
+        val web = MobilePlayResolver.Parser("网页", "https://web.example/?url=", 0, """{"flag":["vip"]}""")
+        val json = MobilePlayResolver.Parser("JSON", "https://json.example/?url=", 1)
+        val backend = Backend().apply {
+            config = MobilePlayResolver.Configuration(parsers = listOf(web, json), defaultParser = web, vipFlags = listOf("vip"))
+        }
+        assertTrue(resolve(JSONObject("""{"jx":1,"url":"https://video.example/watch"}"""), backend).switchable)
+        assertTrue(resolve(JSONObject("""{"parse":1,"flag":"vip","url":"https://video.example/watch"}"""), backend).switchable)
+        assertFalse(resolve(JSONObject("""{"parse":1,"playUrl":"https://parse.example/?url=","url":"https://video.example/watch"}"""), backend).switchable)
+        assertFalse(resolve(JSONObject("""{"parse":1,"playUrl":"json:https://json.example/?url=","url":"https://video.example/watch"}"""), backend).switchable)
+        assertFalse(resolve(JSONObject("""{"parse":1,"playUrl":"parse:网页","url":"https://video.example/watch"}"""), backend).switchable)
+        assertFalse(resolve(JSONObject("""{"parse":0,"playUrl":"https://cdn.example/","url":"movie.mp4"}"""), backend).switchable)
+    }
+
+    @Test fun reparseDirectSkipsParsersAndKeepsThePageAddress() = runBlocking {
+        val web = MobilePlayResolver.Parser("网页", "https://web.example/?url=", 0)
+        val backend = Backend().apply { config = MobilePlayResolver.Configuration(defaultParser = web) }
+        val result = MobilePlayResolver.reparse(
+            pageUrl = "video://https://video.example/watch", sourceKey = "site", flag = "",
+            headers = emptyMap(), click = "", target = MobilePlayResolver.ParseTarget.Direct,
+            timeoutMs = 1_000, backend = backend,
+        )
+        assertEquals("https://video.example/watch", result.url)
+        assertFalse(result.parsed)
+        assertEquals("", result.from)
+        assertTrue(result.switchable)
+        assertTrue(backend.sniffed.isEmpty())
+        assertTrue(backend.fetched.isEmpty())
+    }
+
+    @Test fun reparseWithoutANamedParserFails() = runBlocking {
+        val backend = Backend().apply { config = MobilePlayResolver.Configuration(parsers = listOf(MobilePlayResolver.Parser("网页", "https://web.example/?url=", 0))) }
+        val error = runCatching {
+            MobilePlayResolver.reparse(
+                pageUrl = "https://video.example/watch", sourceKey = "site", flag = "",
+                headers = emptyMap(), click = "", target = MobilePlayResolver.ParseTarget.Named("不存在"),
+                timeoutMs = 1_000, backend = backend,
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertTrue(error?.message.orEmpty().contains("不存在"))
+    }
+
+    @Test fun optionsListDefaultThenConfiguredParsersThenDirect() {
+        val backend = Backend().apply {
+            config = MobilePlayResolver.Configuration(
+                parsers = listOf(
+                    MobilePlayResolver.Parser("JSON", "https://json.example/?url=", 1),
+                    MobilePlayResolver.Parser("网页", "https://web.example/?url=", 0),
+                    MobilePlayResolver.Parser("JSON", "https://dup.example/?url=", 1),
+                    MobilePlayResolver.Parser("", "https://blank.example/?url=", 0),
+                ),
+                defaultParser = MobilePlayResolver.Parser("默认", "https://default.example/?url=", 0),
+            )
+        }
+        val options = MobilePlayResolver.options(backend.config)
+        assertEquals(listOf("默认解析", "JSON", "网页", "直连"), options.map { it.label })
+        assertEquals(listOf("默认", "JSON", "网页", "不解析，直接播原始地址"), options.map { it.detail })
+        assertEquals(MobilePlayResolver.ParseTarget.Direct, options.last().target)
+    }
 }

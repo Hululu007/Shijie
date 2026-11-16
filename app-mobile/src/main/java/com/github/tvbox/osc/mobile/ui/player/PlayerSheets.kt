@@ -83,6 +83,7 @@ enum class PlayerSheet {
     Disc,
     Episodes,
     Settings,
+    Parse,
 }
 
 /** 占一片区域的整块面板；倍速、比例、音轨这类小菜单仍是贴着播放器弹的浮层 */
@@ -362,6 +363,14 @@ internal fun PlayerSheets(
             maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
             anchorTop = sheetAnchorTop,
             visible = visible,
+        )
+
+        PlayerSheet.Parse -> PlayerParsePanel(
+            session = session,
+            anchorTop = sheetAnchorTop,
+            maxPanelHeight = if (fullscreen) null else playerMaxHeight(),
+            visible = visible,
+            onDismiss = onDismiss,
         )
     }
 }

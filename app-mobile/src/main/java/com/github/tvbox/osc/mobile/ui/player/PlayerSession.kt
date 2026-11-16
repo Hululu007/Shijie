@@ -26,6 +26,7 @@ import com.github.tvbox.osc.api.DanmakuApi
 import com.github.tvbox.osc.bean.DanmuSearchResult
 import com.github.tvbox.osc.cache.CacheManager
 import com.github.tvbox.osc.mobile.data.PlayRequest
+import com.github.tvbox.osc.mobile.data.push.MobilePlayResolver
 import com.github.tvbox.osc.player.ExoPlayer
 import com.github.tvbox.osc.player.IjkMediaPlayer
 import com.github.tvbox.osc.player.MyVideoView
@@ -128,6 +129,15 @@ class PlayerSession(context: Context) {
     var scale by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_SCALE, 0))
         private set
     var engine by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2))
+        private set
+    /** 当前地址的解析器名，空 = 直连 */
+    var parseFrom by mutableStateOf("")
+        private set
+    /** 能不能换解析：只有接口按解析列表（jx / VIP flag）解析的才算 */
+    var canReparse by mutableStateOf(false)
+        private set
+    /** 换解析进行中，解析面板显示进度 */
+    var reparseBusy by mutableStateOf(false)
         private set
     var message by mutableStateOf("")
         private set
@@ -400,6 +410,8 @@ class PlayerSession(context: Context) {
         discEditions = emptyList()
         val previous = this.request
         this.request = request
+        parseFrom = request.parseFrom.trim()
+        canReparse = request.origin != null
         if (request.autoplay && previous?.title != request.title) playToken++
         pauseOnPrepared = !request.autoplay
         title = request.title
@@ -411,6 +423,7 @@ class PlayerSession(context: Context) {
         audioOnly = request.audioOnly || isAudioUrl(request.url)
         applyAudioOnlyView()
         message = ""
+        if (parseFrom.isNotBlank()) toast("解析来自：$parseFrom")
         main.removeCallbacks(errorWatchdog)
         // 续播定位（历史/收藏点进来）：Room 记录的 playPosition 作为起播位置。
         // 尊重「记忆播放进度」开关；与 doikki 的 URL 缓存 getSavedProgress 互相兜底，
@@ -1405,6 +1418,56 @@ class PlayerSession(context: Context) {
         val current = request ?: return
         videoView.release()
         play(current)
+    }
+
+    /** 系统 toast：解析相关的提示不盖在播放器画面里 */
+    private fun toast(text: String) {
+        if (text.isBlank()) return
+        main.post { Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 换解析：用原始页面地址重跑指定解析器，成功后接着播当前位置 */
+    internal fun reparse(target: MobilePlayResolver.ParseTarget) {
+        val current = request ?: return
+        val origin = current.origin
+        if (origin == null) {
+            toast("当前地址不支持换解析")
+            return
+        }
+        if (reparseBusy) return
+        reparseBusy = true
+        toast("正在解析…")
+        val position = videoView.currentPosition
+        ioScope.launch {
+            val outcome = runCatching {
+                MobilePlayResolver.reparse(
+                    pageUrl = origin.pageUrl,
+                    sourceKey = origin.sourceKey,
+                    flag = origin.flag,
+                    headers = current.headers,
+                    click = origin.click,
+                    target = target,
+                )
+            }
+            main.post {
+                reparseBusy = false
+                if (request !== current) return@post
+                outcome.fold(
+                    onSuccess = { resolved ->
+                        play(current.copy(
+                            url = resolved.url,
+                            headers = resolved.headers,
+                            parseFrom = resolved.from,
+                            startPositionMs = position,
+                        ))
+                        if (resolved.from.isBlank()) toast("已切到直连")
+                    },
+                    onFailure = { error ->
+                        toast(error.message?.takeIf(String::isNotBlank) ?: "换解析失败")
+                    },
+                )
+            }
+        }
     }
 
     /** 定时关闭，分钟；0 表示取消 */

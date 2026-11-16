@@ -762,6 +762,8 @@ class DetailViewModel : ViewModel() {
                     result, sourceInfo.sourceKey, playSource.flag, playUrl, parseHeaders(result),
                 )
                 if (requestId != playRequestId) return@launch
+                // 解析前的页面地址，换解析时回这里重跑
+                val pageUrl = playUrl
                 playUrl = resolved.url
                 val headers = resolved.headers
                 qualities = if (resolved.parsed) emptyList() else qualities.map {
@@ -809,6 +811,14 @@ class DetailViewModel : ViewModel() {
                             autoplay = autoplay,
                             startPositionMs = resumeAt,
                             requestId = requestId,
+                            parseFrom = resolved.from,
+                            // 接口按解析列表要的解析才给换，直连/网页嗅探这类不给
+                            origin = if (resolved.switchable) PlayOrigin(
+                                sourceKey = sourceInfo.sourceKey,
+                                flag = playSource.flag,
+                                pageUrl = pageUrl,
+                                click = result.optString("click"),
+                            ) else null,
                         ),
                     )
                 }

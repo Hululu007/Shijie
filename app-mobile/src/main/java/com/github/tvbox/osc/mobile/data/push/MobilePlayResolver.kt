@@ -21,7 +21,23 @@ import org.json.JSONObject
 
 /** 点播、TMDB 与短剧共用的播放结果解析；每次请求独立取消，不取消其他播放器的任务。 */
 object MobilePlayResolver {
-    data class Result(val url: String, val headers: Map<String, String>, val parsed: Boolean)
+    data class Result(
+        val url: String,
+        val headers: Map<String, String>,
+        val parsed: Boolean,
+        val from: String = "",
+        /** 接口是按解析列表（jx / VIP flag）要的解析，播放器才给换解析 */
+        val switchable: Boolean = false,
+    )
+
+    /** 换解析的去向：直连原始地址，或接口配置里的默认解析器 / 指定名字的解析器 */
+    internal sealed interface ParseTarget {
+        data object Direct : ParseTarget
+        data object Default : ParseTarget
+        data class Named(val name: String) : ParseTarget
+    }
+
+    internal data class ParseOption(val label: String, val target: ParseTarget, val detail: String = "")
 
     internal data class Parser(val name: String = "", val url: String = "", val type: Int = 0, val ext: String = "", val click: String = "") {
         fun headers(): Map<String, String> = jsonObject(ext)?.let(::resultHeaders).orEmpty()
@@ -33,6 +49,13 @@ object MobilePlayResolver {
             if (ext.isBlank() || question < 0) return url
             val encoded = Base64.getUrlEncoder().encodeToString(ext.toByteArray(Charsets.UTF_8))
             return url.substring(0, question + 1) + "cat_ext=$encoded&" + url.substring(question + 1)
+        }
+        fun typeLabel(): String = when (type) {
+            0 -> "网页"
+            1 -> "JSON"
+            2, 3 -> "插件"
+            4 -> "聚合"
+            else -> "类型$type"
         }
     }
 
@@ -78,6 +101,8 @@ object MobilePlayResolver {
         val jx = response.optInt("jx", 0) == 1
         val playbackHeaders = mergeHeaders(resultHeaders(response), headers)
         val effectiveFlag = response.optString("flag").ifBlank { flag }
+        // 接口要的是解析列表（jx / VIP flag）；只有这种才给播放器换解析，和 TV 端解析条一致
+        val userJxList = jx || (playUrl.isEmpty() && effectiveFlag in configuration.vipFlags)
         val resolved = if (!parse && !jx && !url.startsWith("video://") && !playUrl.startsWith("json:") && !playUrl.startsWith("parse:")) {
             Result(normalizeUrl(playUrl + input, backend), playbackHeaders, false)
         } else {
@@ -85,14 +110,61 @@ object MobilePlayResolver {
                 playUrl.startsWith("json:") -> Parser(url = playUrl.removePrefix("json:"), type = 1)
                 playUrl.startsWith("parse:") -> configuration.parsers.firstOrNull { it.name == playUrl.removePrefix("parse:") }
                     ?: throw IOException("未找到指定解析器：${playUrl.removePrefix("parse:")}")
-                jx || (playUrl.isEmpty() && effectiveFlag in configuration.vipFlags) -> configuration.defaultParser ?: Parser()
+                userJxList -> configuration.defaultParser ?: Parser()
                 else -> Parser(url = playUrl)
             }
             resolveParser(parser, input, playbackHeaders, sourceKey, effectiveFlag,
-                response.optString("click").ifBlank { parser.click }, timeoutMs, configuration, backend)
+                response.optString("click").ifBlank { parser.click }, timeoutMs, configuration, backend).copy(switchable = userJxList)
         }
         val format = mergeHeaders(resultHeaders(response), headers).filterKeys { it.equals("TVBox-Format", true) }
         return resolved.copy(headers = mergeHeaders(format, resolved.headers))
+    }
+
+    /** 换解析：拿解析前的页面地址按指定去向重跑一遍；直连时只还原原始地址 */
+    internal suspend fun reparse(
+        pageUrl: String,
+        sourceKey: String,
+        flag: String,
+        headers: Map<String, String>,
+        click: String,
+        target: ParseTarget,
+        timeoutMs: Long = 20_000,
+    ): Result = reparse(pageUrl, sourceKey, flag, headers, click, target, timeoutMs, RuntimeBackend)
+
+    internal suspend fun reparse(
+        pageUrl: String,
+        sourceKey: String,
+        flag: String,
+        headers: Map<String, String>,
+        click: String,
+        target: ParseTarget,
+        timeoutMs: Long,
+        backend: Backend,
+    ): Result {
+        require(timeoutMs > 0)
+        val configuration = backend.configuration()
+        val input = normalizeUrl(pageUrl, backend)
+        if (input.isBlank()) throw IOException("没有可解析的地址")
+        if (target == ParseTarget.Direct) return Result(input, headers, false, switchable = true)
+        val parser = when (target) {
+            is ParseTarget.Named -> configuration.parsers.firstOrNull { it.name == target.name }
+                ?: throw IOException("未找到指定解析器：${target.name}")
+            else -> configuration.defaultParser ?: Parser()
+        }
+        return resolveParser(parser, input, headers, sourceKey, flag, click.ifBlank { parser.click },
+            timeoutMs, configuration, backend).copy(switchable = true)
+    }
+
+    /** 换解析面板的选项：默认解析 → 接口配置的解析器 → 直连 */
+    internal fun options(configuration: Configuration = RuntimeBackend.configuration()): List<ParseOption> = buildList {
+        add(ParseOption("默认解析", ParseTarget.Default, configuration.defaultParser?.name.orEmpty().ifBlank { "接口默认" }))
+        val seen = HashSet<String>()
+        configuration.parsers.forEach { parser ->
+            val name = parser.name.ifBlank { return@forEach }
+            if (!seen.add(name)) return@forEach
+            add(ParseOption(name, ParseTarget.Named(name), parser.typeLabel()))
+        }
+        add(ParseOption("直连", ParseTarget.Direct, "不解析，直接播原始地址"))
     }
 
     private suspend fun resolveParser(
@@ -107,7 +179,7 @@ object MobilePlayResolver {
         backend: Backend,
     ): Result {
         val parserHeaders = headersOrFallback(parser.headers(), headers)
-        return when (parser.type) {
+        val result = when (parser.type) {
             0 -> backend.sniff(normalizeUrl(parser.url + input, backend), parserHeaders, timeoutMs, sourceKey, click).copy(parsed = true)
             1 -> resolveJson(request(timeoutMs) { backend.json(parser.url + input, parserHeaders) }, parserHeaders, sourceKey, click, timeoutMs, backend)
             2, 3 -> resolveJson(request(timeoutMs) { backend.extension(parser, configuration.parsers, flag, input) }
@@ -115,6 +187,7 @@ object MobilePlayResolver {
             4 -> superParse(input, flag, timeoutMs, configuration, backend)
             else -> throw IOException("不支持的解析器类型：${parser.type}")
         }
+        return result.copy(from = result.from.ifBlank { parser.name })
     }
 
     private data class ResponseValue<T>(val value: T)

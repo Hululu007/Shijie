@@ -302,6 +302,18 @@ internal object CinemaIcons {
         }
     }
 
+    /** 解析线路：网页框里的播放三角 + 指向外面的箭头 */
+    val Parse: ImageVector by lazy {
+        icon("Parse") {
+            line { roundRect(3f, 5f, 14.6f, 19f, 2.4f) }
+            solid(round = 1.3f) { moveTo(7.2f, 9.6f); lineTo(11.4f, 12f); lineTo(7.2f, 14.4f); close() }
+            line(1.9f) {
+                moveTo(17.2f, 12f); lineTo(21f, 12f)
+                moveTo(18.8f, 9.8f); lineTo(21f, 12f); lineTo(18.8f, 14.2f)
+            }
+        }
+    }
+
     /** 设置：八齿齿轮 + 中心圆 */
     val Gear: ImageVector by lazy {
         icon("Gear") { line { gear(12f, 12f, 9.4f, 7f, 8); circle(12f, 12f, 3f) } }

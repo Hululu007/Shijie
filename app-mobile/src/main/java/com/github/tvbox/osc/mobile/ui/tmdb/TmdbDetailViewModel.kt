@@ -560,6 +560,14 @@ class TmdbDetailViewModel : ViewModel() {
                 lrc = responseLrc,
                 singer = result.optString("singer").ifBlank { extra?.optString("singer").orEmpty() },
                 audioOnly = isAudioPlayback(result, url) || responseLrc.isNotBlank(),
+                parseFrom = resolved.from,
+                // 接口按解析列表要的解析才给换，直连/网页嗅探这类不给
+                origin = if (resolved.switchable) com.github.tvbox.osc.mobile.data.PlayOrigin(
+                    sourceKey = key,
+                    flag = flag,
+                    pageUrl = initialUrl,
+                    click = result.optString("click"),
+                ) else null,
             ) to qualities
         } catch (error: CancellationException) {
             throw error

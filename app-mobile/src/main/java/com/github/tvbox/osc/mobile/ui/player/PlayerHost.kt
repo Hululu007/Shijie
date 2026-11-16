@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MultipleStop
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -854,6 +855,9 @@ private fun InlineChrome(
             ) {
                 ShadowIcon(Icons.Rounded.Tv, "投屏", 32.dp, 18.dp) { onOpen(PlayerSheet.Cast) }
                 ShadowIcon(Icons.Rounded.Link, "播放地址", 32.dp, 18.dp) { onOpen(PlayerSheet.Url) }
+                if (session.canReparse) {
+                    ShadowIcon(Icons.Rounded.MultipleStop, "解析线路", 32.dp, 18.dp) { onOpen(PlayerSheet.Parse) }
+                }
                 ShadowIcon(
                     icon = if (session.engine == 1) Icons.Rounded.SmartDisplay else Icons.Rounded.SurroundSound,
                     label = "切换播放器",
@@ -1200,6 +1204,9 @@ private fun FullscreenChrome(
                         DockIcon(Icons.Rounded.Bookmarks, "章节", compact) { onOpen(PlayerSheet.Disc) }
                     }
                     DockIcon(Icons.Rounded.FormatListBulleted, "选集", compact) { onOpen(PlayerSheet.Episodes) }
+                    if (session.canReparse) {
+                        DockIcon(Icons.Rounded.MultipleStop, "解析线路", compact) { onOpen(PlayerSheet.Parse) }
+                    }
                     if (session.hasDanmaku) {
                         DockIcon(
                             icon = Icons.Rounded.Timer,

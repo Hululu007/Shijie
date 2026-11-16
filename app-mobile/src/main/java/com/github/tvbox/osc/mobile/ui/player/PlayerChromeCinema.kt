@@ -238,6 +238,7 @@ internal fun CinemaInlineChrome(
         }
 
         val entries = buildList {
+            if (session.canReparse) add(MenuEntry("解析线路", CinemaIcons.Parse) { onOpen(PlayerSheet.Parse) })
             add(MenuEntry("弹幕设置", CinemaIcons.Sliders) { onOpen(PlayerSheet.DanmakuSettings) })
             if (session.hasDanmaku) add(delayEntry(session, onOpen))
             add(MenuEntry("播放设置", CinemaIcons.Gear) { onOpen(PlayerSheet.Settings) })
@@ -395,6 +396,9 @@ internal fun CinemaFullscreenChrome(
                         Glyph(CinemaIcons.Chapters, "章节", box = 40.dp, icon = 22.dp) { onOpen(PlayerSheet.Disc) }
                     }
                     Glyph(CinemaIcons.Episodes, "选集", box = 40.dp, icon = 22.dp) { onOpen(PlayerSheet.Episodes) }
+                    if (session.canReparse) {
+                        Glyph(CinemaIcons.Parse, "解析线路", box = 40.dp, icon = 22.dp) { onOpen(PlayerSheet.Parse) }
+                    }
                     if (speedOn) {
                         SpeedText(session.speed) { onOpen(PlayerSheet.Speed) }
                     } else {
@@ -433,6 +437,7 @@ internal fun CinemaFullscreenChrome(
         }
 
         val entries = buildList {
+            if (session.canReparse) add(MenuEntry("解析线路", CinemaIcons.Parse) { onOpen(PlayerSheet.Parse) })
             add(
                 if (session.skipIntro > 0) {
                     MenuEntry("片头 ${session.skipIntro} 秒", CinemaIcons.Intro, "点按清除", checked = true) {
