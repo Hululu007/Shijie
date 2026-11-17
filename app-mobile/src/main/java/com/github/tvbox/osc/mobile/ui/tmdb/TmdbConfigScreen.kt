@@ -85,7 +85,7 @@ fun TmdbConfigScreen(
     val sources = remember { ApiConfig.get().getSourceBeanList() }
 
     var accessToken by rememberSaveable {
-        mutableStateOf(TmdbStore.accessToken.ifEmpty { TmdbStore.DEFAULT_ACCESS_TOKEN })
+        mutableStateOf(TmdbStore.accessToken)
     }
     var apiProxy by rememberSaveable { mutableStateOf(TmdbStore.apiProxy) }
     var imageProxy by rememberSaveable { mutableStateOf(TmdbStore.imageProxy) }
@@ -319,7 +319,7 @@ fun TmdbConfigScreen(
                 onDismissRequest = { confirmClear = false },
                 title = { Text("清除配置？") },
                 text = {
-                    Text("清空 Access Token 和 API / 图片代理，内置 Token 不再自动填入。功能开关和站源匹配记录保留。")
+                    Text("清空 Access Token 和 API / 图片代理。功能开关和站源匹配记录保留。")
                 },
                 confirmButton = {
                     TextButton(onClick = {

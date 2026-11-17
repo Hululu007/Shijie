@@ -1,6 +1,5 @@
 rootProject.name = "Koreplay"
 include ':core'
-
 include ':app-mobile'
 include ':player'
 include ':quickjs'

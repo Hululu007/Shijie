@@ -5,7 +5,7 @@ plugins {
 android {
     compileSdk 37
     namespace 'com.github.tvbox.osc.core'
-    // 与 app-tv 同包名，不生成 BuildConfig 以免打包期类重复
+    // Keep BuildConfig disabled for compatibility with the shared package namespace.
     buildFeatures {
         buildConfig false
     }
@@ -22,10 +22,8 @@ android {
         }
     }
 
-    // Engine has priority so API-19 Java flavors cannot lower Media3's API-23 minimum.
     flavorDimensions "playbackEngine", "mode"
     productFlavors {
-        legacy { dimension "playbackEngine" }
         media3 {
             dimension "playbackEngine"
             minSdk 23
@@ -38,72 +36,11 @@ android {
                 abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
         }
-        java {
-            dimension "mode"
-            minSdk 19
-            ndk {
-                //noinspection ChromeOsAbiSupport
-                abiFilters 'armeabi-v7a', 'arm64-v8a'
-            }
-        }
-        java32 {
-            dimension "mode"
-            minSdk 19
-            ndk {
-                //noinspection ChromeOsAbiSupport
-                abiFilters 'armeabi-v7a'
-            }
-        }
-        java64 {
-            dimension "mode"
-            minSdk 21
-            ndk {
-                abiFilters 'arm64-v8a'
-            }
-        }
-        python {
-            dimension "mode"
-            minSdk 24
-            ndk {
-                //noinspection ChromeOsAbiSupport
-                abiFilters 'armeabi-v7a', 'arm64-v8a'
-            }
-        }
-        python32 {
-            dimension "mode"
-            minSdk 24
-            ndk {
-                //noinspection ChromeOsAbiSupport
-                abiFilters 'armeabi-v7a'
-            }
-        }
-        python64 {
-            dimension "mode"
-            minSdk 24
-            ndk {
-                abiFilters 'arm64-v8a'
-            }
-        }
     }
 
     // python flavor 名与 src/python 目录同名，走 AGP 默认约定，无需显式声明
     sourceSets {
-        java {
-            java.srcDirs += 'src/normal/java'
-        }
-        java32 {
-            java.srcDirs += 'src/normal/java'
-        }
-        java64 {
-            java.srcDirs += 'src/normal/java'
-        }
         universal {
-            java.srcDirs += 'src/python/java'
-        }
-        python32 {
-            java.srcDirs += 'src/python/java'
-        }
-        python64 {
             java.srcDirs += 'src/python/java'
         }
     }
@@ -170,8 +107,5 @@ dependencies {
 
     api project(":player")
     api project(":quickjs")
-    pythonImplementation project(":pyramid")
-    python32Implementation project(":pyramid")
-    python64Implementation project(":pyramid")
     universalImplementation project(":pyramid")
 }

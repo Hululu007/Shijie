@@ -10,10 +10,8 @@ android {
         targetSdk 28
     }
 
-    // Mobile uses Media3; legacy TV devices retain ExoPlayer 2 and API 19 support.
     flavorDimensions "playbackEngine"
     productFlavors {
-        legacy { dimension "playbackEngine" }
         media3 {
             dimension "playbackEngine"
             minSdk 23
@@ -35,12 +33,6 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
 
-        releaseSimon.initWith(release)
-        releaseSimon {
-            ndk {
-                abiFilters 'armeabi-v7a'
-            }
-        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
@@ -51,14 +43,6 @@ android {
 dependencies {
     implementation "androidx.annotation:annotation:1.3.0"
     implementation "com.squareup.okhttp3:okhttp:3.12.11"
-    legacyApi "com.google.android.exoplayer:exoplayer-core:2.19.1"
-    legacyApi "org.jellyfin.exoplayer:exoplayer-ffmpeg-extension:2.19.1+1"
-    legacyApi "com.google.android.exoplayer:exoplayer-ui:2.19.1"
-    legacyApi "com.google.android.exoplayer:exoplayer-dash:2.19.1"
-    legacyApi "com.google.android.exoplayer:exoplayer-hls:2.19.1"
-    legacyApi "com.google.android.exoplayer:exoplayer-rtsp:2.19.1"
-    legacyApi "com.google.android.exoplayer:exoplayer-datasource:2.19.1"
-    legacyApi "com.google.android.exoplayer:extension-rtmp:2.19.1"
     ['media3-exoplayer', 'media3-ui', 'media3-exoplayer-dash', 'media3-exoplayer-hls',
      'media3-exoplayer-rtsp', 'media3-datasource', 'media3-datasource-rtmp'].each { module ->
         media3Api project(':mobile-' + module)

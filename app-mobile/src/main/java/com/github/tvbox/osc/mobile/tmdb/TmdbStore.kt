@@ -21,18 +21,12 @@ object TmdbStore {
     private const val KEY_SAVED_MATCHES = "tmdb_saved_matches"
     private const val KEY_SOURCE_MATCH = "t4_tmdb_match_config"
     private const val KEY_SOURCE_MATCH_PROMPT = "t4_tmdb_match_prompt_config"
-    /** 用户点过「清除配置」的哨兵：阻止默认 Token 再次自动生效 */
-    private const val KEY_TOKEN_CLEARED = "tmdbAccessTokenCleared"
     /** TMDB 页内选集面板样式：true=磨砂，false=透明 */
     private const val KEY_EPISODE_PANEL_FROSTED = "tmdbInlineEpisodePanelFrosted"
     private const val KEY_PLAYER_WATERMARK = "tmdbPlayerWatermark"
     private const val KEY_WATERMARK_CORNER = "tmdbPlayerWatermarkCorner"
     private const val KEY_WATERMARK_SIZE = "tmdbPlayerWatermarkSize"
     private const val KEY_WATERMARK_ALPHA = "tmdbPlayerWatermarkAlpha"
-
-    /** 用户提供的默认 Token，首次启动预填，保存后以用户输入为准 */
-    const val DEFAULT_ACCESS_TOKEN =
-        ""
 
     /** 推荐 API 代理 */
     val recommendedApiProxies = listOf(
@@ -49,16 +43,8 @@ object TmdbStore {
     )
 
     var accessToken: String
-        get() {
-            val stored = Hawk.get(KEY_ACCESS_TOKEN, "")
-            if (stored.isNotEmpty()) return stored
-            // 开箱即用：用户从未设置过时回退内置 Token；清除过配置则保持未配置
-            return if (Hawk.get(KEY_TOKEN_CLEARED, false)) "" else DEFAULT_ACCESS_TOKEN
-        }
-        set(value) {
-            Hawk.put(KEY_ACCESS_TOKEN, value)
-            if (value.isNotEmpty()) Hawk.put(KEY_TOKEN_CLEARED, false)
-        }
+        get() = Hawk.get(KEY_ACCESS_TOKEN, "")
+        set(value) { Hawk.put(KEY_ACCESS_TOKEN, value) }
 
     var apiProxy: String
         get() = Hawk.get(KEY_API_PROXY, "")
@@ -225,6 +211,5 @@ object TmdbStore {
         Hawk.delete(KEY_ACCESS_TOKEN)
         Hawk.delete(KEY_API_PROXY)
         Hawk.delete(KEY_IMAGE_PROXY)
-        Hawk.put(KEY_TOKEN_CLEARED, true)
     }
 }

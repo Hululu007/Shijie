@@ -138,7 +138,7 @@ object ChangelogData {
         Entry("0c6863e5", "2026-10-12", "AGP 9.4.1 -> 9.3.0，适配 Android Studio 支持上限"),
         Entry("22c6017b", "2026-10-12", "app-mobile 引入 Kotlin + Compose + Haze 2.0.1，搭出液态玻璃骨架"),
         Entry("affd330d", "2026-10-12", "升级构建工具链到 Gradle 9.6.0 / AGP 9.4.1 / compileSdk 36"),
-        Entry("935508fa", "2026-10-12", "重构为 core/app-tv/app-mobile 并改名 Koreplay"),
+        Entry("935508fa", "2026-10-12", "拆分共享 core 并改名 Koreplay"),
         Entry("9b8eba18", "2026-10-12", "项目初始化：导入 TVBoxOS 基线"),
     )
 }

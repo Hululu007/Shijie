@@ -1,51 +1,11 @@
-移动端 Media3 迁移（2026-11-03）
+Mobile playback layout
 
-依赖与兼容性
-- app-mobile 选择 playbackEngine=media3，官方 AndroidX Media3 统一解析到 1.11.1。
-- FFmpeg 使用 Jellyfin media3-ffmpeg-decoder 1.9.0+1 预编译扩展；其声明的
-  Media3 1.9.0 依赖实际解析为 1.11.1。已实际验证 AC3/EAC3/DTS 解码完成，
-  以及扩展未包含的 Opus 通过平台解码器播放。
-- app-tv 选择 playbackEngine=legacy，保留 ExoPlayer 2.19.1 和原 FFmpeg 扩展。
-- 移动端 minSdk 26、TV Java minSdk 19 均保持原值。core 的 playbackEngine
-  维度优先于 mode，确保 Media3 库变体的 minSdk 不会被 Java flavor 降低。
-- 两种内核代码分别在 core/player 的 src/media3 和 src/legacy；播放器工厂、
-  上层接口及界面继续共用。legacy 内核实现与迁移前一致。
-- URI 解析通过随内核选择的 MediaUriResolver 转发，支持共同的爬虫和 Python 代码。
+- app-mobile selects playbackEngine=media3 and the universal runtime flavor.
+- core and player expose only the Media3 playback implementation.
+- Media3 library sources are under third_party/media3/libraries.
+- The mobile app minimum SDK is 26; Media3 libraries require at least API 23.
 
-行为保留
-- HLS/DASH/RTSP/RTMP、data URI 与显式格式识别；自定义 OkHttp 请求头及 Range 处理。
-- 原缓存目录、512 MB LRU、缓存出错回源；数据库切换为 StandaloneDatabaseProvider。
-- 音轨/视轨/字幕选择、音轨记忆、默认字幕、内挂字幕延迟、倍速、循环和播放事件。
-- 标准缓冲仍为 50s/50s/2.5s/5s，快速起播和流畅模式沿用原阈值。
-- 短剧预载仍在 2s 或 4 MB 停止；激活后沿用原播放器和缓存，活动上限 16 MB。
-  LoadControl 回调已迁移到 Media3 的 Parameters 和按 playerId 区分的分配器。
-- Compose 滑动测试使用手动帧及相对屏幕坐标，避免持续播放的界面空闲等待及
-  固定滑动距离在不同分辨率下失效。没有修改产品手势实现。
+Validate the packaged player dependency with:
 
-验证结果
-- 28 项移动端单元测试通过。
-- Android 36 x86_64 模拟器上的 18 项播放器回归通过：
-  Media3MigrationTest（6）、ExoPreloadTest（5）、AudioFocusHelperTest（4）、
-  DramaPlaybackSessionTest（2）、ShortDramaPlayerPreloadTest（1）。
-- 包含本地 HTTP HLS/DASH 清单和分片实播、请求头传递、完整缓存后无网络重播、
-  FFmpeg 实际音频解码、Opus 回退、音轨切换、字幕延迟/拖动、倍速、循环、暂停、
-  首帧、预载上限、播放器复用与释放。测试素材为生成的画面和正弦波。
-- 移动端 Java ARM Release（含 R8/资源压缩）及 TV Java Debug 完整构建通过。
-- 移动端 Python Kotlin 和 TV Python Java 编译通过。
-- 最终移动端 APK 含 Media3、不含 ExoPlayer 2，且包含 arm64-v8a/armeabi-v7a
-  的 libffmpegJNI.so；TV APK 只含旧内核，minSdk 19。
-- 尚未在实体 ARM 手机/电视上验证硬解、音频直通或真实 RTSP/RTMP 服务。
-  模拟器回归不能代替这些设备和来源的实播兼容性验证。
-
-复现（项目根目录，使用现有 JDK/Android SDK 环境）
-普通构建：
-  .\gradlew.bat :app-mobile:assembleJavaRelease :app-tv:assembleJavaDebug
-  .\gradlew.bat :app-mobile:compilePythonDebugKotlin :app-tv:compilePythonDebugJavaWithJavac
-  .\gradlew.bat :app-mobile:testJavaDebugUnitTest
-
-连接 x86_64 Android 模拟器后，只运行这组本地回归：
-  .\gradlew.bat -I tools/android-emulator.init.gradle :app-mobile:connectedJavaDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=xyz.doikki.videoplayer.exo.Media3MigrationTest,xyz.doikki.videoplayer.exo.ExoPreloadTest,xyz.doikki.videoplayer.player.AudioFocusHelperTest,com.github.tvbox.osc.mobile.ui.shortdrama.DramaPlaybackSessionTest,com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaPlayerPreloadTest"
-
-模拟器 init 脚本仅用于测试 ABI，不用于发布构建。普通发布命令不传 -I。
-现有构建仍提示 Jetifier 弃用和旧 Chromium/XWalk 资源常量相关 R8 警告；
-这些依赖没有在本次播放器迁移中变更。
+  .\gradlew.bat :app-mobile:assembleUniversalDebug
+  .\gradlew.bat :app-mobile:testUniversalDebugUnitTest

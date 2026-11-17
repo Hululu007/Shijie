@@ -11,7 +11,7 @@
 > [!CAUTION]
 > Koreplay 仅为客户端软件，不提供、托管或分发任何影视及直播内容，亦不附带可用的站源。用户应仅接入其有权访问的服务，不得利用本项目绕过 DRM、付费墙或其他访问控制措施。详见[免责声明](#免责声明)。
 
-[项目概述](#项目概述) · [下载与版本](#下载与版本) · [功能概览](#功能概览) · [插件](#插件) · [插件开发](#插件开发) · [安装与使用](#安装与使用) · [接口配置](#接口配置) · [项目结构](#项目结构) · [构建与发布](#构建与发布) · [开发规范](#开发规范) · [常见问题](#常见问题) · [来源与许可](#来源与许可)
+[项目概述](#项目概述) · [下载与版本](#下载与版本) · [功能概览](#功能概览) · [插件](#插件) · [插件开发](#插件开发) · [安装与使用](#安装与使用) · [接口配置](#接口配置) · [项目结构](#项目结构) · [构建与发布](#构建与发布) · [开发规范](#开发规范) · [反馈与贡献](#反馈与贡献) · [常见问题](#常见问题) · [来源与许可](#来源与许可)
 
 ## 项目概述
 
@@ -23,7 +23,7 @@ Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack 
 - **移动端扩展协议。** 在 TVBox 配置之外，新增选集剧照、图文详情、短剧剧场、评论与弹幕等字段定义，并支持 Node.js 接口。
 - **扩展插件。** 追剧扩展提供推荐、周历与剧评；Node.js 项目管理器提供本地项目导入、npm 依赖安装、进程管理与日志，按需安装。
 
-仓库中的 `app-tv` 模块为上游 TVBoxOS 的 TV 客户端，不属于本项目的开发与发布范围。电视及机顶盒设备请使用[上游项目](https://github.com/q215613905/TVBoxOS)。
+Koreplay 面向 Android 手机与平板。电视及机顶盒设备请使用 [TVBoxOS](https://github.com/q215613905/TVBoxOS)。
 
 ## 下载与版本
 
@@ -99,6 +99,8 @@ SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/pl
 4. 重新启动应用，进入主界面。此后可通过「设置 → 其他 → 插件管理」管理插件。
 5. 在「设置 → 接口配置」中添加配置地址并选择站源。直播源在「设置 → 直播配置」中管理。
 
+TMDB 元数据功能需在「设置 → TMDB 配置」中填写自行申请的 API Read Access Token；应用不内置共享令牌。
+
 ## 接口配置
 
 ### TVBox 配置格式
@@ -166,14 +168,13 @@ flowchart TB
     HOST -->|按需加载| EXT["扩展插件<br/>追剧 · Node.js 项目管理器等"]
     EXT -->|公开接口| UI
     EXT -->|按需调用| RT
-    TV["app-tv<br/>上游 TV 客户端（非本项目维护）"] -.-> CORE
 ```
 
 | 目录 | 说明 |
 | --- | --- |
 | [app-mobile/](app-mobile) | 移动端本体、Compose 界面、插件管理及 Node.js 集成 |
 | [core/](core) | 配置解析、站源调用、数据模型等共享逻辑 |
-| [player/](player) | 播放器抽象层及 ExoPlayer / IJK 实现 |
+| [player/](player) | 播放器抽象层及 Media3 / IJK 播放封装 |
 | [third_party/media3/](third_party/media3) | 移动端 Media3 播放内核源码，来源见[移动端播放内核来源](#移动端播放内核来源) |
 | [quickjs/](quickjs) | QuickJS 封装与脚本桥接 |
 | [pyramid/](pyramid) | Python（Chaquopy）集成 |
@@ -182,7 +183,6 @@ flowchart TB
 | [docs/插件开发思路与架构.md](docs/插件开发思路与架构.md) | 插件化背景、架构、扩展开发和兼容性模型 |
 | [docs/移动端Node项目管理器.md](docs/移动端Node项目管理器.md) | Node.js 项目管理器的安装、使用、限制与验收说明 |
 | [tools/nodeprojects-sdk/](tools/nodeprojects-sdk) | Node.js 项目管理器独立工程的导出与签发模板 |
-| [app-tv/](app-tv) | 上游 TVBoxOS 的 TV 客户端，保持原样，不属于本项目开发范围 |
 
 本体与插件之间通过版本化的插件 API 协作。发布工具将本次构建产物与上一版本基线逐文件比对，仅对发生变更的组件递增版本号并纳入 Release。
 
@@ -199,11 +199,17 @@ Debug 包内置功能代码与源码中的扩展，使用 `.debug` 独立包名�
 
 ## 开发规范
 
-- `core` 模块同时被移动端与仓库内的 `app-tv` 引用。修改其中的协议、数据或播放逻辑后，须确认 `app-tv` 仍可正常编译。
+- `core`、`player`、`quickjs` 与 `pyramid` 提供移动端使用的配置解析、运行时及播放基础能力；面向移动端的变体为 `universal` 和 Media3。
 - 修改插件 API、接口版本或资源 ID 前，须阅读[插件开发思路与架构](docs/插件开发思路与架构.md)和[插件 API 维护规则](tools/plugin-api/维护说明.txt)，并执行插件兼容性测试。
 - 提交问题时，请注明复现步骤、Android 版本、ABI、已安装插件及其版本，并移除账号、Cookie、Token 及私有接口地址等敏感信息。TV 端相关问题请提交至[上游项目](https://github.com/q215613905/TVBoxOS)。
 - 界面相关改动须附目标设备截图；播放、音轨、字幕及投屏功能须经真机验证。
 - 本项目不接受任何用于绕过 DRM、付费墙或其他访问控制措施的改动。
+
+## 反馈与贡献
+
+遇到缺陷、兼容性问题或有功能建议，欢迎在 [GitHub Issues](https://github.com/ingriddaleusag-dotcom/Koreplay/issues) 提交。请尽量附上应用与插件版本、Android 版本、设备 ABI、复现步骤及经过脱敏的相关日志；不要公开账号、Cookie、Token 或私有接口地址。
+
+欢迎通过 [Pull Request](https://github.com/ingriddaleusag-dotcom/Koreplay/pulls) 参与共同开发。较大的功能改动建议先开 Issue 讨论目标与实现范围；提交 PR 时请说明改动动机、主要内容和验证方式，并运行与改动相关的检查。构建命令见[开发、构建与发布说明](docs/开发构建与发布.md)。
 
 ## 常见问题
 
@@ -232,7 +238,7 @@ Debug 包内置功能代码与源码中的扩展，使用 `.debug` 独立包名�
 | 部分 | 来源 | 许可 | 本项目的工作 |
 | --- | --- | --- | --- |
 | 移动端代码（`app-mobile`） | 本项目以 Kotlin 编写；界面设计与交互移植自作者的 PeekPro | AGPL-3.0 | 全部代码、插件系统及移动端扩展协议 |
-| 共享模块（`core`、`player`、`quickjs`、`pyramid`）与 `app-tv` | [TVBoxOS](https://github.com/q215613905/TVBoxOS) | AGPL-3.0 | 为移动端适配修改 `core` 与 `player`；`app-tv` 保持原样 |
+| 共享模块（`core`、`player`、`quickjs`、`pyramid`） | [TVBoxOS](https://github.com/q215613905/TVBoxOS) | AGPL-3.0 | 为 Koreplay 移动端适配修改 |
 | Media3 播放内核（`third_party/media3`） | [AndroidX Media3](https://github.com/androidx/media) 1.11.1、[FongMi/media](https://github.com/FongMi/media) | Apache-2.0 | 导入、合并及 25 个适配文件 |
 | FFmpeg、libplacebo 预编译库 | [FongMi/mpv-android](https://github.com/FongMi/mpv-android) 构建产物 | GPL-3.0+、LGPL-2.1+ | 未修改 |
 | Node.js 运行时（`libnode.so`） | [Node.js](https://nodejs.org) v24.22.1 | MIT | ARM64 版本由本项目自行编译；ARM32 版本为预编译产物 |
@@ -288,7 +294,6 @@ PeekPro 是本项目作者开发的 Flutter 媒体客户端，其源码不包含
 
 **客户端播放层：** 播放内核之上的封装与界面由本项目编写。[player/src/media3/](player/src/media3) 共 8 个文件：`ExoMediaPlayer`、`ExoMediaSourceHelper`、`OkHttpDataSource`、`HlsErrorHandlingPolicy` 源自 TVBoxOS，并已迁移至 Media3 API；`MobileDecodeTrackSelector`、`MobilePlaybackDiagnostics`、`FfmpegSelfCheck`、`ShortDramaLoadControl` 为本项目新增。移动端播放界面（`app-mobile/.../ui/player`）的设计来源见[移动端界面与 PeekPro](#移动端界面与-peekpro)。
 
-TV 端（`app-tv`）仍使用 ExoPlayer 2.19.1，不包含上述 Media3 代码。
 
 ### 与 FongMi 项目的关系
 
