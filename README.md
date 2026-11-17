@@ -15,12 +15,13 @@
 
 ## 项目概述
 
-Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack Compose 从零实现，代码、导航及插件系统均为本项目编写；界面设计与交互源自作者的 Flutter 客户端 PeekPro。Media3 播放内核基于 Google 官方源码与 FongMi 维护的 Media3 分支，不属于本项目原创。各部分的来源详见[来源与许可](#来源与许可)。客户端通过共享的 `core` 模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的配置协议与站源生态，现有 TVBox 配置无需改动即可使用。
+Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack Compose 从零实现，代码、导航及插件系统均为本项目编写；界面设计与交互源自作者的 Flutter 客户端 PeekPro。Media3 播放内核基于 Google 官方源码与 FongMi 维护的 Media3 分支，不属于本项目原创。各部分的来源详见[来源与许可](#来源与许可)。客户端通过共享的 `core` 模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的配置协议与站源生态，可接入现有 TVBox 配置；具体站源的可用性取决于协议、所需插件及设备运行环境。
 
 在兼容既有生态的基础上，Koreplay 提供以下扩展能力：
 
 - **插件化发行。** 本体为单一通用 APK，同时支持 ARM32 与 ARM64 架构。界面、Java、QuickJS、Python、Node.js、Media3、IJK 均为独立插件，按需安装，版本各自独立。本体升级通常无需重新安装插件；每次发布仅包含发生变更的组件。
 - **移动端扩展协议。** 在 TVBox 配置之外，新增选集剧照、图文详情、短剧剧场、评论与弹幕等字段定义，并支持 Node.js 接口。
+- **扩展插件。** 追剧扩展提供推荐、周历与剧评；Node.js 项目管理器提供本地项目导入、npm 依赖安装、进程管理与日志，按需安装。
 
 仓库中的 `app-tv` 模块为上游 TVBoxOS 的 TV 客户端，不属于本项目的开发与发布范围。电视及机顶盒设备请使用[上游项目](https://github.com/q215613905/TVBoxOS)。
 
@@ -42,25 +43,32 @@ Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack 
 | 内容浏览 | 首页分类与筛选、搜索、详情页、多线路选集；底部导航另含推荐、周历、直播、短剧页面 |
 | 播放 | 支持 Media3（ExoPlayer）与 IJK 两种内核；提供倍速、片头片尾跳过、定时关闭、画中画、后台播放及 DLNA 投屏 |
 | 弹幕 | 弹幕搜索与匹配；支持自定义配色、渐变、描边与字体，可导入 TTF / OTF 字体文件 |
+| 播放地址解析 | 支持 `parse=1` 网页嗅探，以及网页、JSON、插件和聚合解析器；使用接口解析列表时可切换解析线路 |
 | 个性化 | 提供经典与现代两套界面风格，支持主题、深色模式与壁纸背景；播放控件提供经典与影院两种样式 |
-| 设备适配 | 适配横竖屏及宽屏布局，横屏状态下导航切换为侧边栏 |
+| 导航定制 | 在「设置 → 个性化 → 底部导航栏」配置布局、材质、图标、排序、入口显隐与启动页 |
+| 设备适配 | 适配横竖屏及宽屏布局；默认横屏使用侧边栏，自定义导航可选择自动适配、始终底部或宽屏侧栏 |
+| 备份与恢复 | 在「设置 → 服务与存储」进行本地备份与恢复，保存接口、收藏、历史与设置 |
+| Node.js 项目 | 安装项目管理器扩展后，可导入本地项目、安装 npm 依赖、配置启动方式、启动与停止进程、查看日志及执行命令 |
 
-推荐、周历由追剧扩展插件提供：装上插件后，推荐在启用推荐功能后显示，周历在配置周历服务地址后显示。短剧页面在当前接口包含短剧源后显示。
+推荐、周历由追剧扩展插件提供：装上插件后，推荐在启用推荐功能后可用，周历在配置周历服务地址后可用。短剧页面在当前接口包含短剧源后可用。自定义导航可隐藏这些入口，或将入口收进「更多」。
 
 ## 插件
 
 | 插件 | 适用场景 |
 | --- | --- |
-| 界面 | 必需。未安装时应用仅提供文件管理功能 |
+| 界面 | 浏览与播放所需。未安装时应用提供文件管理与插件管理入口 |
 | Java | 运行 JAR 爬虫站源 |
 | QuickJS | 运行 JavaScript 爬虫站源 |
 | Python | 运行 Python 站源 |
-| Node.js | 运行以 `index.js.md5` 为入口的 Node 接口 |
+| Node.js | 运行以 `index.js.md5` 为入口的 Node 接口；新版运行时还为项目管理器提供独立进程执行与内置 npm |
 | Media3 | 使用 Exo 内核播放；短剧功能依赖此插件 |
 | IJK | 使用 IJK 内核播放 |
 | 追剧（扩展） | 追剧推荐、追更周历、详情页追更与剧评、高级配置；未安装时设置页和底部导航都没有这些入口 |
+| Node.js 项目管理器（扩展，`nodeprojects`） | 导入与运行本地 Node.js 项目、安装 npm 依赖、管理进程与日志；依赖界面插件及支持项目执行 API v1 的 Node.js 运行时 |
 
-插件按 ABI 分为 ARM32（`armeabi-v7a`）与 ARM64（`arm64-v8a`）两种安装包，插件管理页面右上角显示当前设备适用的架构。官方插件均经过签名；安装时校验完整性，并检查与本体接口版本的兼容性。插件安装或移除后，须重新启动应用方可生效。
+插件按 ABI 分为 ARM32（`armeabi-v7a`）与 ARM64（`arm64-v8a`）两种安装包，须与当前应用进程架构匹配，以插件管理页面右上角显示的架构为准。官方插件均经过签名；安装时校验完整性、ABI、本体接口及已安装插件间的接口兼容性，启动时还会检查扩展依赖。插件安装或移除后，须重新启动应用方可生效。
+
+Node.js 项目管理器的入口为「设置 → 服务与存储 → Node.js 项目」，不占底部导航。首次使用须具备支持项目执行 API v1 的本体、新版 Node.js 运行时、界面插件和 `nodeprojects` 扩展。管理器关联用户选中的本机项目原目录；项目终端为命令运行面板，不提供交互式 TTY，桌面原生模块及系统工具也不保证在 Android 上可用。完整说明见[移动端 Node.js 项目管理器](docs/移动端Node项目管理器.md)。
 
 ## 插件开发
 
@@ -77,15 +85,17 @@ Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack 
 
 SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/03-公开API逐项说明.md)、[能力与边界](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/04-能力与边界.md)、[多插件开发组织](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/09-多插件开发组织.md)以及[打包、签发与安装说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/05-打包签发与安装.md)，覆盖底部/侧边 Tab、设置入口、独立页面、详情与导航等接入点。当前通用 SDK 面向扩展插件；运行时、播放内核和宿主 API 的开发仍使用主项目流程。
 
+**Node.js 项目管理器独立工程：** 本仓库另提供 `:app-mobile:exportNodeProjectsSdk` 导出任务，默认生成 `dist/nodeprojects-sdk/`，包含管理器源码、公开 API 二进制、依赖及打包模板。开发者在导出工程中执行 `preparePlugin` 生成待签发包，再由发行方使用正式 SDK 契约校验并签发；具体步骤见 [Node.js 项目管理器 SDK 说明](tools/nodeprojects-sdk/README.md)。
+
 两种方式生成的正式插件均须匹配宿主签名信任、ABI、接口及依赖要求。独立编译不代表可以用任意第三方证书安装，待签发 ZIP 也不能直接改名为 `.koreplugin` 安装。用户只需要兼容应用和已签发插件包，不需要源码或编译环境。
 
 ## 安装与使用
 
 **系统要求：** Android 8.0 及以上版本，ARM 架构设备。
 
-1. 通过[官方网站](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)获取本体及与设备架构对应的插件，下载权限要求见[下载与版本](#下载与版本)。
+1. 通过[官方网站](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)获取本体及插件，下载权限要求见[下载与版本](#下载与版本)。
 2. 首次启动时，应用显示文件管理界面。长按顶部「文件管理」标题，进入插件管理。
-3. 安装界面插件，并根据需要安装运行时与播放插件。插件可通过本地 `.koreplugin` 文件（支持多选）、下载链接或其他应用的文件打开操作进行安装。
+3. 按插件管理页面右上角显示的 ABI 安装界面插件，并根据需要安装运行时、播放及扩展插件。插件可通过本地 `.koreplugin` 文件（支持多选）、下载链接或其他应用的文件打开操作进行安装。
 4. 重新启动应用，进入主界面。此后可通过「设置 → 其他 → 插件管理」管理插件。
 5. 在「设置 → 接口配置」中添加配置地址并选择站源。直播源在「设置 → 直播配置」中管理。
 
@@ -110,14 +120,16 @@ SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/pl
 
 | 字段 | 说明 |
 | --- | --- |
-| `sites[].type` | 站源类型：`0` 为 XML，`1` 为 JSON，`3` 为爬虫，`4` 为 HTTP 直连 |
+| `sites[].type` | 站源类型：`0` 为 XML，`1` 为 JSON，`3` 为爬虫，`4` 为 HTTP 接口 |
 | `ext`、`jar` | 站源扩展参数及 JAR 地址 |
 | `spider` | 配置级 JAR 爬虫 |
 | `parses`、`flags` | 解析服务及线路标识 |
 | `lives` | 直播配置。无直播源时应省略该字段，不应设置为空数组 |
 | `rules`、`doh` | 媒体嗅探规则及 DoH 服务 |
 
-字段解析规则以 [ApiConfig.java](core/src/main/java/com/github/tvbox/osc/api/ApiConfig.java) 的实现为准。移动端目前尚未支持部分 `parse=1` 网页解析流程，此类线路须由站源直接返回可播放地址。
+字段解析规则以 [ApiConfig.java](core/src/main/java/com/github/tvbox/osc/api/ApiConfig.java) 的实现为准。播放结果由移动端 [MobilePlayResolver.kt](app-mobile/src/main/java/com/github/tvbox/osc/mobile/data/push/MobilePlayResolver.kt) 处理：支持 `parse=1` 网页嗅探，以及 `parses` 中的网页（`type=0`）、JSON（`type=1`）、插件（`type=2/3`）和聚合（`type=4`）解析器；插件解析还需相应运行时。网页嗅探只接受 HTTP / HTTPS 地址，实际能否得到可播放地址取决于页面、解析服务和运行环境。
+
+播放结果通过 `jx=1` 或配置中的 VIP 线路标识使用解析列表时，播放器提供「解析线路」面板，可选择默认解析、配置中的指定解析器或直连。普通直连和单纯网页嗅探不会因此显示切换入口。
 
 ### 站源运行方式
 
@@ -127,7 +139,7 @@ SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/pl
 | JAR 爬虫 | Java | 入口由站源配置指定 |
 | JavaScript | QuickJS | 加载协议与 Node.js 接口不同 |
 | Python | Python | 导入 `.py` 脚本时不会自动安装运行时 |
-| Node.js 接口 | Node.js | 移动端专有；配置地址以 `index.js.md5` 结尾时识别为 Node 接口 |
+| Node.js 接口 | Node.js | 移动端专有；配置地址的路径以 `index.js.md5` 结尾时识别为 Node 接口，允许带查询参数或片段 |
 
 本地导入 `.js` 文件时，运行方式（QuickJS 或 Node.js）不由文件扩展名决定。Node 接口的识别、下载与缓存逻辑见 [app-mobile/…/mobile/node](app-mobile/src/main/java/com/github/tvbox/osc/mobile/node)。
 
@@ -148,9 +160,12 @@ SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/pl
 ```mermaid
 flowchart TB
     HOST["app-mobile 本体<br/>启动 · 插件安装与校验 · 文件管理"] --> CORE["core<br/>配置解析 · 站源调用 · 播放编排"]
-    HOST -->|加载| UI["界面插件<br/>全部 Compose 页面"]
+    HOST -->|加载| UI["界面插件<br/>主界面 · 内容浏览 · 播放页面"]
     HOST -->|按需加载| RT["运行时插件<br/>Java · QuickJS · Python · Node.js"]
     HOST -->|按需加载| PL["播放插件<br/>Media3 · IJK"]
+    HOST -->|按需加载| EXT["扩展插件<br/>追剧 · Node.js 项目管理器等"]
+    EXT -->|公开接口| UI
+    EXT -->|按需调用| RT
     TV["app-tv<br/>上游 TV 客户端（非本项目维护）"] -.-> CORE
 ```
 
@@ -165,6 +180,8 @@ flowchart TB
 | [tools/](tools) | 构建、插件校验、版本管理、测试及发布脚本 |
 | [docs/source-protocol/](docs/source-protocol) | 移动端扩展协议文档 |
 | [docs/插件开发思路与架构.md](docs/插件开发思路与架构.md) | 插件化背景、架构、扩展开发和兼容性模型 |
+| [docs/移动端Node项目管理器.md](docs/移动端Node项目管理器.md) | Node.js 项目管理器的安装、使用、限制与验收说明 |
+| [tools/nodeprojects-sdk/](tools/nodeprojects-sdk) | Node.js 项目管理器独立工程的导出与签发模板 |
 | [app-tv/](app-tv) | 上游 TVBoxOS 的 TV 客户端，保持原样，不属于本项目开发范围 |
 
 本体与插件之间通过版本化的插件 API 协作。发布工具将本次构建产物与上一版本基线逐文件比对，仅对发生变更的组件递增版本号并纳入 Release。
@@ -172,9 +189,11 @@ flowchart TB
 ## 构建与发布
 
 ```powershell
-# 构建移动端本体（适用于 ARM32 与 ARM64）
+# 构建移动端开发调试包（适用于 ARM32 与 ARM64）
 .\gradlew.bat :app-mobile:assembleUniversalDebug
 ```
+
+Debug 包内置功能代码与源码中的扩展，使用 `.debug` 独立包名，可与正式版共存；它不使用正式版的插件拆分方式，也不接受官方发行 `.koreplugin` 的安装。正式本体与独立插件由本地打包脚本或发布工作流生成。
 
 环境要求、本地增量打包（`tools/package-mobile.ps1`）、签名配置及 GitHub Actions 正式发布流程，参见[开发、构建与发布说明](docs/开发构建与发布.md)。
 
@@ -192,14 +211,16 @@ flowchart TB
 | --- | --- |
 | 启动后仅显示文件管理界面 | 未安装界面插件。长按「文件管理」标题进入插件管理并安装 |
 | 插件安装后未生效 | 插件在应用重新启动后加载 |
-| 提示插件不兼容 | 插件 ABI 与设备不符，或本体与插件接口版本不匹配。请从产品页获取与设备 ABI 对应的最新官方安装包 |
-| Python 站源无法运行 | 确认已安装与设备 ABI 对应的 Python 插件，并检查脚本及其依赖的兼容性 |
-| Node 接口无法识别或启动失败 | 配置地址须以 `index.js.md5` 结尾，且同一目录下须存在 `index.js`；同时检查网络、认证状态及 Node.js 插件安装情况 |
+| 提示插件不兼容 | 检查插件 ABI、本体接口及插件间接口兼容性；以插件管理页显示的 ABI 选择官方包，并按提示更新相关组件 |
+| 官方插件无法安装到 Debug 包 | Debug 包内置功能与源码扩展，不接受官方发行插件；插件安装测试须使用兼容的正式版 |
+| Python 站源无法运行 | 确认已安装与应用进程 ABI 对应的 Python 插件，并检查脚本及其依赖的兼容性 |
+| Node 接口无法识别或启动失败 | 配置地址的路径须以 `index.js.md5` 结尾，且同一目录下须存在 `index.js`；同时检查网络、认证状态及 Node.js 插件安装情况 |
 | 无法播放 | 检查已安装的播放插件、接口返回的播放地址及设备解码能力；可在播放设置中切换内核 |
-| 提示「需要网页解析」 | 该线路使用 `parse=1`，移动端暂不支持 |
-| 底部导航缺少推荐、周历或短剧页面 | 推荐和周历须先安装追剧扩展插件；之后推荐在「设置 → 追剧推荐」中启用，周历在「设置 → 高级配置」中填写服务地址；短剧须当前接口包含短剧源 |
+| 网页或解析服务未返回播放地址、解析超时 | 已支持 `parse=1`；检查原页面、解析服务、请求头及所需运行时。使用接口解析列表时可在「解析线路」中切换解析器，也可尝试其他播放线路 |
+| 底部导航缺少推荐、周历或短剧页面 | 推荐和周历须先安装追剧扩展插件；之后推荐在「设置 → 追剧推荐」中启用，周历在「设置 → 高级配置」中填写服务地址；短剧须当前接口包含短剧源。另检查「设置 → 个性化 → 底部导航栏」是否隐藏入口或收进「更多」 |
 | 找不到「高级配置」「追剧推荐」 | 这两项由追剧扩展插件提供，安装后重新打开应用即可；壳子弹幕地址在「设置 → 弹幕外观」中填写 |
 | 短剧页面提示需要 Exo 插件 | 短剧播放仅支持 Media3 内核，请安装 Media3 插件 |
+| 找不到「Node.js 项目」或提示项目执行接口不可用 | 安装 `nodeprojects` 扩展及界面、Node.js 运行时插件后重新启动；项目执行 API 不可用时，按提示升级本体与 Node.js 运行时。入口位于「设置 → 服务与存储」 |
 | 无法下载 Release 文件 | 安装包位于私有仓库，须使用具备仓库访问权限的 GitHub 账号 |
 
 ## 来源与许可
