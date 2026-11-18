@@ -214,7 +214,9 @@ int tracedByDebugger() {
 }
 
 int injectedLibrary() {
-    static const char *needles[] = {"frida", "gadget", "substrate", "xposed", "lsposed", "edxp"};
+    static const char *needles[] = {"frida", "gadget", "substrate", "xposed", "lsposed", "edxp",
+                                    "libepic", "libsandhook", "libyahfa", "libpine", "lsplant",
+                                    "virtualapp", "excelliance", "multidroid"};
     FILE *maps = std::fopen("/proc/self/maps", "r");
     if (!maps) return 0;
     char line[512];
