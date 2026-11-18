@@ -1,6 +1,12 @@
 #include <jni.h>
 #include <dirent.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -281,6 +287,41 @@ int twistOpcode(int op) {
     return output[0];
 }
 
+// frida-server listens on 27042 by default; a connection that completes says an agent is live.
+int agentPort() {
+    int handle = socket(AF_INET, SOCK_STREAM, 0);
+    if (handle < 0) return 0;
+    sockaddr_in address;
+    std::memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(27042);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    fcntl(handle, F_SETFL, O_NONBLOCK);
+    int status = connect(handle, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+    int detected = status == 0 ? 1 : 0;
+    if (status != 0 && errno == EINPROGRESS) {
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(handle, &writable);
+        timeval timeout;
+        timeout.tv_sec = 0;
+        timeout.tv_usec = 20000;
+        if (select(handle + 1, nullptr, &writable, nullptr, &timeout) > 0) {
+            int error = 0;
+            socklen_t length = sizeof(error);
+            if (getsockopt(handle, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0) detected = 1;
+        }
+    }
+    close(handle);
+    return detected;
+}
+
+// A preloaded library is how gadget-style agents attach without a server.
+int preloadedLibrary() {
+    const char *value = std::getenv("LD_PRELOAD");
+    return value != nullptr && value[0] != '\0' ? 1 : 0;
+}
+
 /** Silent by design: a hostile environment simply stops producing keys. */
 bool analysisClean() {
     static int state = -1;
@@ -291,6 +332,8 @@ bool analysisClean() {
     if (!hostile && tracedByDebugger()) hostile = true;
     if (!hostile && injectedLibrary()) hostile = true;
     if (!hostile && injectedThread()) hostile = true;
+    if (!hostile && agentPort()) hostile = true;
+    if (!hostile && preloadedLibrary()) hostile = true;
     state = hostile ? 0 : 1;
     return !hostile;
 }
