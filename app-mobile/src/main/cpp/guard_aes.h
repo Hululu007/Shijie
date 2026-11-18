@@ -65,6 +65,22 @@ inline int expandKey(const unsigned char *key, int keyLength, unsigned char *rou
     return rounds;
 }
 
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO)
+#define KOREPLAY_AES_HW 1
+#include <arm_neon.h>
+
+// AESE = AddRoundKey + SubBytes + ShiftRows, AESMC = MixColumns. ~1 GB/s instead of table lookups.
+inline void encryptBlockHw(const unsigned char *roundKeys, int rounds, const unsigned char *input,
+                           unsigned char *out) {
+    uint8x16_t state = veorq_u8(vld1q_u8(input), vld1q_u8(roundKeys));
+    for (int round = 1; round < rounds; ++round) {
+        state = vaesmcq_u8(vaeseq_u8(state, vld1q_u8(roundKeys + round * 16)));
+    }
+    state = vaeseq_u8(state, vld1q_u8(roundKeys + rounds * 16));
+    vst1q_u8(out, state);
+}
+#endif
+
 // Te0[b] = {2b, b, b, 3b}; Te1..Te3 are its byte rotations. Encryption is then 16 lookups a round.
 inline unsigned int tableWord(unsigned char a0, unsigned char a1, unsigned char a2, unsigned char a3) {
     return ((unsigned int) a0 << 24) | ((unsigned int) a1 << 16) | ((unsigned int) a2 << 8) | a3;
@@ -202,13 +218,19 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
     if ((keyLength != 16 && keyLength != 32) || ivLength != 12 || length > (256u << 20)) return false;
     unsigned char roundKeys[240];
     int rounds = expandKey(key, keyLength, roundKeys);
+#if !defined(KOREPLAY_AES_HW)
     auto *tables = new unsigned int[1024];
     buildTables(tables);
+#endif
 
     unsigned char h[16];
     unsigned char zero[16];
     std::memset(zero, 0, sizeof(zero));
+#if defined(KOREPLAY_AES_HW)
+    encryptBlockHw(roundKeys, rounds, zero, h);
+#else
     encryptBlock(tables, roundKeys, rounds, zero, h);
+#endif
     auto *table = new unsigned char[16 * 256 * 16];
     ghashSetup(h, table);
 
@@ -232,7 +254,11 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
                 if (counter[13] == 0) counter[12] = (unsigned char) (counter[12] + 1);
             }
         }
+#if defined(KOREPLAY_AES_HW)
+        encryptBlockHw(roundKeys, rounds, counter, stream);
+#else
         encryptBlock(tables, roundKeys, rounds, counter, stream);
+#endif
         size_t chunk = (length - offset) < 16 ? (length - offset) : 16;
         for (size_t i = 0; i < chunk; ++i) plain[offset + i] = (unsigned char) (ciphertext[offset + i] ^ stream[i]);
         offset += chunk;
@@ -253,7 +279,11 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
     for (int i = 0; i < 16; ++i) tag[i] ^= lengths[i];
     ghashMultiplyTable(tag, table);
     unsigned char mask[16];
+#if defined(KOREPLAY_AES_HW)
+    encryptBlockHw(roundKeys, rounds, j0, mask);
+#else
     encryptBlock(tables, roundKeys, rounds, j0, mask);
+#endif
     unsigned char expected[16];
     unsigned char difference = 0;
     for (int i = 0; i < 16; ++i) {
@@ -267,7 +297,9 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
     std::memset(roundKeys, 0, sizeof(roundKeys));
     std::memset(h, 0, sizeof(h));
     delete[] table;
+#if !defined(KOREPLAY_AES_HW)
     delete[] tables;
+#endif
     (void) difference;
     return stored == 0;
 }

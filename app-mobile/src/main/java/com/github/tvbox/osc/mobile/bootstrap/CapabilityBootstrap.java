@@ -252,6 +252,7 @@ public final class CapabilityBootstrap {
                     signedDigests.put(file.getString("path"), file.getString("sha256"));
                 }
                 {
+                    long stageStarted = android.os.SystemClock.elapsedRealtime();
                     File plainFile = decrypt(context, pluginFiles.get(id), plugin, candidate.getValue(), id, abi,
                             system.getString("keyId"), pluginManifests.get(id), pluginSignatures.get(id), codeDir);
                     // Only assets stay on the disk. Code is staged briefly and removed once the runtime
@@ -294,6 +295,8 @@ public final class CapabilityBootstrap {
                         }
                         assetPacks.add(assetPack);
                     }
+                    android.util.Log.i("CapabilityBootstrap", "staged " + id + " in "
+                            + (android.os.SystemClock.elapsedRealtime() - stageStarted) + " ms");
                 }
                 installedCapabilities.add(id);
                 if (extensions.contains(id)) extensionIds.add(id);
@@ -305,6 +308,7 @@ public final class CapabilityBootstrap {
             }
         } finally { Arrays.fill(identifier, (byte) 0); }
         ClassLoader host = context.getClassLoader();
+        long attachStarted = android.os.SystemClock.elapsedRealtime();
         if (!packages.isEmpty()) {
             StringBuilder paths = new StringBuilder();
             for (File pack : packages) {
@@ -343,6 +347,8 @@ public final class CapabilityBootstrap {
             if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
         }
         assets = merged;
+        android.util.Log.i("CapabilityBootstrap", "attached code+assets in "
+                + (android.os.SystemClock.elapsedRealtime() - attachStarted) + " ms");
         {
             // The runtime has mapped the staged code; nothing readable should remain on the disk.
             File[] staged = codeDir.listFiles();
