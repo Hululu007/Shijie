@@ -18,6 +18,7 @@ import org.jf.dexlib2.iface.reference.TypeReference
 import org.jf.dexlib2.iface.reference.MethodReference
 import org.jf.dexlib2.iface.reference.FieldReference
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import org.jf.dexlib2.Opcodes
@@ -43,10 +44,64 @@ def mobileSigningProperties = new Properties()
 def mobileSigningFile = rootProject.file('keystore.properties')
 if (mobileSigningFile.exists()) mobileSigningFile.withInputStream { mobileSigningProperties.load(it) }
 def mobileReleaseCertificate = ''
-// Stable across clean builds and CI machines with the same signing key.
-// This secret is never printed or written to release metadata.
-def mobilePayloadSeed = ''
+byte[] mobileRsaModulus = new byte[0]
+int mobileRsaExponent = 0
+// 32-byte plugin master, derived from three independent segments plus the certificate digest.
+// Only the masked binary fragments of the segments reach the APK; the master itself is never written.
+def mobilePluginMaster = ''
 def mobilePluginVersionsFile = rootProject.file(providers.gradleProperty('mobileReleaseVersionFile').getOrElse('tools/plugin-api/versions.json'))
+def mobileGuardMaterialDir = new File(project.buildDir, 'generated/mobileguard')
+def mobileMaterialBytes = []
+
+def mobileDigest = { byte[] data -> MessageDigest.getInstance('SHA-256').digest(data) }
+def mobileHex = { byte[] data -> data.encodeHex().toString() }
+def mobileHexBytes = { String hex ->
+    byte[] out = new byte[hex.length() / 2]
+    for (int i = 0; i < out.length; i++) out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16)
+    return out
+}
+
+def mobileSbox = ('63 7c 77 7b f2 6b 6f c5 30 01 67 2b fe d7 ab 76 ' +
+    'ca 82 c9 7d fa 59 47 f0 ad d4 a2 af 9c a4 72 c0 ' +
+    'b7 fd 93 26 36 3f f7 cc 34 a5 e5 f1 71 d8 31 15 ' +
+    '04 c7 23 c3 18 96 05 9a 07 12 80 e2 eb 27 b2 75 ' +
+    '09 83 2c 1a 1b 6e 5a a0 52 3b d6 b3 29 e3 2f 84 ' +
+    '53 d1 00 ed 20 fc b1 5b 6a cb be 39 4a 4c 58 cf ' +
+    'd0 ef aa fb 43 4d 33 85 45 f9 02 7f 50 3c 9f a8 ' +
+    '51 a3 40 8f 92 9d 38 f5 bc b6 da 21 10 ff f3 d2 ' +
+    'cd 0c 13 ec 5f 97 44 17 c4 a7 7e 3d 64 5d 19 73 ' +
+    '60 81 4f dc 22 2a 90 88 46 ee b8 14 de 5e 0b db ' +
+    'e0 32 3a 0a 49 06 24 5c c2 d3 ac 62 91 95 e4 79 ' +
+    'e7 c8 37 6d 8d d5 4e a9 6c 56 f4 ea 65 7a ae 08 ' +
+    'ba 78 25 2e 1c a6 b4 c6 e8 dd 74 1f 4b bd 8b 8a ' +
+    '70 3e b5 66 48 03 f6 0e 61 35 57 b9 86 c1 1d 9e ' +
+    'e1 f8 98 11 69 d9 8e 94 9b 1e 87 e9 ce 55 28 df ' +
+    '8c a1 89 0d bf e6 42 68 41 99 2d 0f b0 54 bb 16').split().collect { Integer.parseInt(it, 16) }
+def mobileInvSbox = new int[256]
+for (int i = 0; i < 256; i++) mobileInvSbox[mobileSbox[i]] = i
+def mobileXtime = { int value -> ((value << 1) ^ ((value & 0x80) != 0 ? 0x1b : 0)) & 0xff }
+def mobileRoundKeys = { byte[] key ->
+    def words = (0..3).collect { int index -> (0..3).collect { int byteIndex -> key[index * 4 + byteIndex] & 0xff } }
+    int rcon = 1
+    for (int word = 4; word < 44; word++) {
+        def temp = new ArrayList<Integer>(words[word - 1])
+        if (word % 4 == 0) {
+            temp = [mobileSbox[temp[1]] ^ rcon, mobileSbox[temp[2]], mobileSbox[temp[3]], mobileSbox[temp[0]]]
+            rcon = mobileXtime(rcon)
+        }
+        def previous = words[word - 4]
+        words.add((0..3).collect { int j -> previous[j] ^ temp[j] })
+    }
+    return (0..10).collect { int round -> (0..15).collect { int i -> words[round * 4 + i.intdiv(4)][i % 4] } }
+}
+
+def mobileSplitSalt = { byte[] data, String label ->
+    def material = new ByteArrayOutputStream()
+    material.write(data)
+    material.write(label.getBytes('UTF-8'))
+    return material.toByteArray()
+}
+
 if (mobileSigningFile.exists()) {
     def storePath = mobileSigningProperties.getProperty('storeFile')
     if (!storePath || !rootProject.file(storePath).isFile()) throw new GradleException('Mobile release signing keystore is missing')
@@ -54,18 +109,112 @@ if (mobileSigningFile.exists()) {
     rootProject.file(storePath).withInputStream { store.load(it, mobileSigningProperties.getProperty('storePassword', '').toCharArray()) }
     def certificate = store.getCertificate(mobileSigningProperties.getProperty('keyAlias'))
     if (certificate == null) throw new GradleException('Mobile release signing certificate is missing')
-    mobileReleaseCertificate = MessageDigest.getInstance('SHA-256').digest(certificate.encoded).encodeHex().toString()
+    def certificateDigest = mobileDigest(certificate.encoded)
+    mobileReleaseCertificate = mobileHex(certificateDigest)
     def privateKey = store.getKey(mobileSigningProperties.getProperty('keyAlias'), mobileSigningProperties.getProperty('keyPassword', '').toCharArray())
-    def material = new ByteArrayOutputStream()
-    material.write(privateKey.encoded)
-    material.write('koreplay-independent-plugin-key-v1'.getBytes('UTF-8'))
-    mobilePayloadSeed = MessageDigest.getInstance('SHA-256').digest(material.toByteArray()).encodeHex().toString()
+    def secret = { String label ->
+        def material = new ByteArrayOutputStream()
+        material.write(privateKey.encoded)
+        material.write(('koreplay/plugin-material/v2/' + label).getBytes('UTF-8'))
+        return mobileDigest(material.toByteArray())
+    }
+    // Three independent segments; the second is only recoverable through the running certificate.
+    mobileMaterialBytes = [secret('1'), secret('2'), secret('3')]
+    def master = new ByteArrayOutputStream()
+    mobileMaterialBytes.each { master.write(it) }
+    master.write(certificateDigest)
+    mobilePluginMaster = mobileHex(mobileDigest(master.toByteArray()))
+    def publicKey = certificate.publicKey
+    if (!(publicKey instanceof java.security.interfaces.RSAPublicKey)) throw new GradleException('Mobile release certificate must use RSA')
+    def rsaKey = (java.security.interfaces.RSAPublicKey) publicKey
+    byte[] rawModulus = rsaKey.modulus.toByteArray()
+    mobileRsaModulus = (rawModulus.length > 1 && rawModulus[0] == (byte) 0) ? Arrays.copyOfRange(rawModulus, 1, rawModulus.length) : rawModulus
+    mobileRsaExponent = rsaKey.publicExponent.intValue()
 }
+
+// Fragments are 4 bytes and XOR-masked, so neither the segments nor a contiguous key exist in .rodata.
+def mobileFragmentHeader = { String name, byte[] data, byte[] salt ->
+    def count = data.length.intdiv(4)
+    def text = new StringBuilder("static const Fragment ${name}[${count}] = {\n")
+    for (int i = 0; i < count; i++) {
+        def mask = mobileDigest(mobileSplitSalt(salt, '|fragment|' + i))
+        def maskCells = (0..3).collect { int b -> String.format('0x%02x', (int) (mask[b] & 0xff)) }.join(', ')
+        def dataCells = (0..3).collect { int b -> String.format('0x%02x', (int) ((data[i * 4 + b] ^ mask[b]) & 0xff)) }.join(', ')
+        text.append('    {{').append(maskCells).append('}, {').append(dataCells).append('}},\n')
+    }
+    text.append('};\n')
+    return text.toString()
+}
+def mobileGuardHeader = new StringBuilder()
+mobileGuardHeader.append('// Generated by tools/mobile-protection.gradle; never checked in.\n')
+mobileGuardHeader.append('#ifndef KOREPLAY_GUARD_MATERIAL_H\n#define KOREPLAY_GUARD_MATERIAL_H\n\n')
+mobileGuardHeader.append('namespace kp_guard {\nstruct Fragment { unsigned char mask[4]; unsigned char data[4]; };\n\n')
+if (mobileMaterialBytes.isEmpty()) {
+    mobileGuardHeader.append('#define KOREPLAY_GUARD_MATERIAL 0\n')
+    mobileGuardHeader.append('static const Fragment segmentA[8] = {};\nstatic const Fragment segmentB[8] = {};\n')
+    mobileGuardHeader.append('static const Fragment pin[8] = {};\n')
+} else {
+    mobileGuardHeader.append('#define KOREPLAY_GUARD_MATERIAL 1\n')
+    // The third segment only exists as white-box ciphertext (guard_wb.h).
+    ['A', 'B'].eachWithIndex { String name, int index ->
+        mobileGuardHeader.append(mobileFragmentHeader('segment' + name, mobileMaterialBytes[index],
+            mobileSplitSalt(mobileMaterialBytes[index], 'pin')))
+    }
+    mobileGuardHeader.append(mobileFragmentHeader('pin', mobileHexBytes(mobileReleaseCertificate),
+        mobileSplitSalt(mobileHexBytes(mobileReleaseCertificate), 'pin')))
+}
+if (mobileRsaModulus.length > 0) {
+    mobileGuardHeader.append(mobileFragmentHeader('modulus', mobileRsaModulus, mobileSplitSalt(mobileRsaModulus, 'modulus')))
+} else {
+    mobileGuardHeader.append('static const Fragment modulus[1] = {};' + '\n')
+}
+mobileGuardHeader.append('static const int modulusLength = ' + mobileRsaModulus.length + ';' + '\n')
+mobileGuardHeader.append('static const unsigned int exponent = ' + mobileRsaExponent + 'u;' + '\n')
+mobileGuardHeader.append('\n}\n#endif\n')
+mobileGuardMaterialDir.mkdirs()
+new File(mobileGuardMaterialDir, 'guard_material.h').text = mobileGuardHeader.toString()
+
+if (mobileMaterialBytes.size() == 3) {
+    def wrapKey = Arrays.copyOf(mobileDigest(mobileSplitSalt(mobileMaterialBytes[2], 'koreplay/white-box/v1')), 16)
+    def roundKeys = mobileRoundKeys(wrapKey)
+    def cipher = javax.crypto.Cipher.getInstance('AES/ECB/NoPadding')
+    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(wrapKey, 'AES'))
+    byte[] sealed = cipher.doFinal(mobileMaterialBytes[2])
+    def wb = new StringBuilder()
+    wb.append('// Generated by tools/mobile-protection.gradle; never checked in.\n')
+    wb.append('#ifndef KOREPLAY_GUARD_WB_H\n#define KOREPLAY_GUARD_WB_H\n\n')
+    wb.append('namespace kp_guard {\nnamespace wb {\n\n')
+    wb.append('struct Table { unsigned char mask; unsigned char data[256]; };\n\n')
+    wb.append('static const unsigned char sealed[32] = {')
+    wb.append((0..31).collect { int i -> String.format('0x%02x', sealed[i] & 0xff) }.join(', '))
+    wb.append('};\n\n')
+    wb.append('// index 0 absorbs the last round key, 1..10 absorb the inverse S-box with each round key\n')
+    wb.append('static const Table tables[11][16] = {\n')
+    for (int step = 0; step <= 10; step++) {
+        wb.append('{\n')
+        for (int position = 0; position < 16; position++) {
+            def seed = mobileSplitSalt(mobileMaterialBytes[0], 'wb-mask/' + step + '/' + position)
+            int mask = seed[0] & 0xff
+            def cells = new StringBuilder()
+            for (int x = 0; x < 256; x++) {
+                int value = step == 0 ? x : mobileInvSbox[x]
+                int round = step == 0 ? 10 : 10 - step
+                value = (value ^ roundKeys[round][position]) & 0xff
+                if (x > 0) cells.append(', ')
+                cells.append(String.format('0x%02x', value ^ mask))
+            }
+            wb.append('  {' + String.format('0x%02x', mask) + ', {' + cells.toString() + '}},\n')
+        }
+        wb.append('},\n')
+    }
+    wb.append('};\n\n}\n}\n#endif\n')
+    new File(mobileGuardMaterialDir, 'guard_wb.h').text = wb.toString()
+}
+
 
 android.defaultConfig {
     buildConfigField 'String', 'RELEASE_CERTIFICATE_SHA256', '"' + mobileReleaseCertificate + '"'
-    externalNativeBuild.cmake.arguments += ['-DMOBILE_RELEASE_CERTIFICATE_SHA256=' + mobileReleaseCertificate]
-    externalNativeBuild.cmake.arguments += ['-DMOBILE_PAYLOAD_SEED=' + mobilePayloadSeed]
+    externalNativeBuild.cmake.arguments += ['-DMOBILE_GUARD_MATERIAL_DIR=' + mobileGuardMaterialDir.absolutePath.replace('\\', '/')]
 }
 
 @DisableCachingByDefault(because = 'Creates an authenticated release using private signing material')
@@ -115,6 +264,7 @@ abstract class SealMobileApk extends DefaultTask {
         if (path ==~ /lib\/[^\/]+\/.*quickjs.*\.so/) return 'quickjs'
         if (path ==~ /lib\/[^\/]+\/(libav[^\/]*|libsw[^\/]*|libffmpegJNI|librtmp-jni)\.so/) return 'media3'
         if (path ==~ /lib\/[^\/]+\/(libijk[^\/]*|libplayer)\.so/) return 'ijk'
+        if (path == 'assets/koreplay/core.kpg') return 'host'
         if (path.startsWith('assets/')) return 'ui'
         return 'host'
     }
@@ -214,6 +364,57 @@ abstract class SealMobileApk extends DefaultTask {
     }
 
     static String sha256(byte[] data) { MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString() }
+
+    static Map<String, String> aliasScopes(Map<String, String> scopes, String from, String into) {
+        return scopes.collectEntries { name, scope -> [(name): scope == from ? into : scope] }
+    }
+
+    static Map<String, Set<String>> aliasCopies(Map<String, Set<String>> copies, String from, String into) {
+        def merged = [:].withDefault { new LinkedHashSet<String>() }
+        copies.each { scope, names -> merged[scope == from ? into : scope].addAll(names) }
+        return merged
+    }
+
+    static String originalName(String type, Map<String, String> originals) {
+        def name = type.substring(1, type.length() - 1).replace('/', '.')
+        return originals.get(name, name)
+    }
+
+    /** Classes the framework loads before any sealed payload could be attached must stay in the APK. */
+    /** Only first-party code is sealed: third-party libraries stay readable so the framework can boot. */
+    static boolean sealedClass(String name) {
+        if (name.startsWith('com.github.catvod.')) return true
+        return name.startsWith('com.github.tvbox.osc.') && !bootstrapClass(name)
+    }
+
+    static boolean bootstrapClass(String name) {
+        return             name.startsWith('com.github.tvbox.osc.api.') ||
+            name.startsWith('com.github.tvbox.osc.event.') ||
+name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
+            name.startsWith('com.github.tvbox.osc.mobile.MainActivity') ||
+            name.startsWith('com.github.tvbox.osc.mobile.BuildConfig') ||
+            name.startsWith('com.github.tvbox.osc.mobile.bootstrap.') ||
+            name.startsWith('com.github.tvbox.osc.mobile.security.') ||
+            name.startsWith('com.github.tvbox.osc.mobile.plugins.') ||
+            name.startsWith('com.github.tvbox.osc.mobile.extension.') ||
+            name.startsWith('com.github.tvbox.osc.mobile.node.projects.api.') ||
+            name.startsWith('com.github.tvbox.osc.security.') ||
+            name.startsWith('com.github.tvbox.osc.base.') ||
+            name.startsWith('com.github.tvbox.osc.base.App')
+    }
+
+    /** Per-plugin payload key: binds the ciphertext to the signed plaintext digest. */
+    static byte[] pluginKey(byte[] master, String pluginId, String abi, String plainHex) {
+        Mac mac = Mac.getInstance('HmacSHA256')
+        mac.init(new SecretKeySpec(master, 'HmacSHA256'))
+        return mac.doFinal(('plugin/v3|' + pluginId + '|' + abi + '|' + plainHex).getBytes('UTF-8'))
+    }
+
+    static byte[] hexBytes(String hex) {
+        byte[] out = new byte[hex.length().intdiv(2)]
+        for (int i = 0; i < out.length; i++) out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16)
+        return out
+    }
 
     static boolean isSynthetic(String type) { type.contains('$$ExternalSynthetic') || type.contains('$$InternalSynthetic') }
 
@@ -464,7 +665,7 @@ abstract class SealMobileApk extends DefaultTask {
             if (versions.plugins.containsKey(id)) throw new GradleException('Extension id ' + id + ' collides with a built-in plugin')
             if (versions.extensions[id] == null) throw new GradleException('Add extension ' + id + ' to tools/plugin-api/versions.json "extensions"')
         }
-        def component = { String scope -> versions.plugins[scope] ?: versions.extensions[scope] }
+        def component = { String scope -> versions.plugins[scope] ?: versions.extensions[scope] ?: (scope == 'core' ? [api: versions.hostApi] : null) }
         def resourceSymbols = new TreeSet<String>()
         def resourceIds = [:].withDefault { new TreeSet<String>() }
         resourceSymbolsFile.get().asFile.eachLine { line ->
@@ -508,14 +709,18 @@ abstract class SealMobileApk extends DefaultTask {
                         dex.classes.each { type ->
                             types[type.type] = type
                             def scope = classCapability(type.type, originals)
-                            scopes[type.type] = scope == 'python' && !hasPythonRuntime ? 'host' : scope
+                            if (scope == 'python' && !hasPythonRuntime) scope = 'host'
+                            // Bootstrap classes stay readable; the rest of the host is sealed into core.
+                            if (scope == 'host' && sealedClass(originalName(type.type, originals))) scope = 'core'
+                            scopes[type.type] = scope
                         }
                     }
                 }
                 def isolated = isolateSynthetics(types, scopes)
                 types = isolated.types
                 scopes = isolated.scopes
-                def contracts = binaryContracts(types, scopes, resourceIds, isolated.copies)
+                def contracts = binaryContracts(types, aliasScopes(scopes, 'core', 'host'), resourceIds,
+                    aliasCopies(isolated.copies, 'core', 'host'))
                 // An extension is optional: only the extension itself may call into it. If the host, the UI or
                 // another plugin referenced it, its code would no longer be separable and its absence would crash.
                 def scopeSet = scopes.values().toSet()
@@ -542,7 +747,8 @@ abstract class SealMobileApk extends DefaultTask {
                 }
                 (hostDex.size()..<Math.max(hostDex.size(), apkDex.size())).each { removed.add(dexName(it)) }
                 componentClasses.each { scope, classes ->
-                    if (scope != 'host') packDex(classes.values().toList()).eachWithIndex { content, index -> bundleEntries[scope][dexName(index)] = content }
+                    // The sealed core payload is written on its own below, not as an installable plugin.
+                    if (scope != 'host' && scope != 'core') packDex(classes.values().toList()).eachWithIndex { content, index -> bundleEntries[scope][dexName(index)] = content }
                 }
                 zip.entries().each { entry ->
                     if (entry.name ==~ /classes\d*\.dex/) {
@@ -568,8 +774,40 @@ abstract class SealMobileApk extends DefaultTask {
                 }
                 def pluginDescriptors = []
                 def componentDigests = [:]
-                byte[] encryptionKey = MessageDigest.getInstance('SHA-256').digest((payloadSeed.get() + digest).getBytes('UTF-8'))
-                def keyId = MessageDigest.getInstance('SHA-256').digest(encryptionKey).encodeHex().toString()
+                // Watermark: identifies the build a leaked artifact came from. It lives in signed
+                // manifests only, so removing it also breaks the signature.
+                def batchId = sha256((versions.hostVersion + '|' + element.versionCode + '|koreplay').getBytes('UTF-8'))[0..15]
+                byte[] master = hexBytes(payloadSeed.get())
+                def keyId = MessageDigest.getInstance('SHA-256').digest(master).encodeHex().toString()
+                def coreDescriptor = null
+                if (componentClasses.containsKey('core') && !componentClasses.core.isEmpty()) {
+                    def coreDex = packDex(componentClasses.core.values().toList())
+                    def coreZip = new ByteArrayOutputStream()
+                    new ZipOutputStream(coreZip).withCloseable { bundle ->
+                        coreDex.eachWithIndex { content, index ->
+                            def entry = new ZipEntry(dexName(index))
+                            entry.time = 0
+                            bundle.putNextEntry(entry)
+                            bundle.write(content)
+                            bundle.closeEntry()
+                        }
+                    }
+                    byte[] corePlain = coreZip.toByteArray()
+                    String corePlainHash = sha256(corePlain)
+                    byte[] coreKey = pluginKey(master, 'core', 'core-payload', corePlainHash)
+                    byte[] coreIv = new byte[12]
+                    new java.security.SecureRandom().nextBytes(coreIv)
+                    def coreCipher = Cipher.getInstance('AES/GCM/NoPadding')
+                    coreCipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(coreKey, 'AES'), new GCMParameterSpec(128, coreIv))
+                    coreCipher.updateAAD((applicationId.get() + '|plugin-v2|core|core-payload|' + keyId).getBytes('UTF-8'))
+                    byte[] coreSealed = coreCipher.doFinal(corePlain)
+                    extraEntries['assets/koreplay/core.kpg'] = coreSealed
+                    coreDescriptor = [path: 'assets/koreplay/core.kpg', size: coreSealed.length, sha256: sha256(coreSealed),
+                        plainSha256: corePlainHash, iv: coreIv.encodeBase64().toString(),
+                        files: coreDex.withIndex().collect { content, index ->
+                            [path: dexName(index), size: content.length, sha256: sha256(content)]
+                        }]
+                }
                 def pluginAbis = new TreeSet<String>()
                 zip.entries().each { entry ->
                     def abiMatch = (entry.name =~ /(?:^|[\/-])(armeabi-v7a|arm64-v8a)(?:\/|\.imy$)/)
@@ -582,6 +820,13 @@ abstract class SealMobileApk extends DefaultTask {
                     }
                 }
                 if (pluginAbis.isEmpty()) throw new GradleException('No supported plugin ABIs were found')
+                // The guard library is the only component allowed to derive keys, so plugins are
+                // sealed against its exact bytes; swapping the guard makes every plugin unreadable.
+                def guardDigests = pluginAbis.collectEntries { abiName ->
+                    def entry = zip.getEntry('lib/' + abiName + '/libmobile_guard.so')
+                    if (entry == null) throw new GradleException('Missing guard library for ' + abiName)
+                    [(abiName): sha256(zip.getInputStream(entry).withCloseable { it.readAllBytes() })]
+                }
                 bundleEntries.each { scope, entries ->
                     pluginAbis.each { abi ->
                         def abiEntries = entries.findAll { path, data ->
@@ -601,11 +846,13 @@ abstract class SealMobileApk extends DefaultTask {
                             }
                         }
                         byte[] plain = bytes.toByteArray()
+                        byte[] encryptionKey = pluginKey(master, scope, abi, MessageDigest.getInstance('SHA-256').digest(plain).encodeHex().toString())
                         byte[] iv = new byte[12]
                         new java.security.SecureRandom().nextBytes(iv)
                         def cipher = Cipher.getInstance('AES/GCM/NoPadding')
                         cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(encryptionKey, 'AES'), new GCMParameterSpec(128, iv))
-                        cipher.updateAAD((applicationId.get() + '|plugin-v2|' + scope + '|' + abi + '|' + keyId).getBytes('UTF-8'))
+                        cipher.updateAAD((applicationId.get() + '|plugin-v2|' + scope + '|' + abi + '|' + keyId + '|'
+                            + guardDigests[abi]).getBytes('UTF-8'))
                         def payloadPath = 'assets/koreplay/plugins/' + scope + '-' + abi + '.kpg'
                         byte[] encrypted = cipher.doFinal(plain)
                         def descriptor = [id: scope, abi: abi, path: payloadPath, size: encrypted.length,
@@ -624,7 +871,8 @@ abstract class SealMobileApk extends DefaultTask {
                             compatibility: [hostApiMin: versions.hostApi, hostApiMax: versions.hostApi,
                                 pluginApi: extensions.containsKey(scope) ? versions.extensionApi : component(scope).api, keyId: keyId,
                                 exports: contracts.exports[scope], imports: contracts.imports[scope] ?: [:]],
-                            signerSha256: digest, signingCertificate: certificate.encoded.encodeBase64().toString(),
+                            signerSha256: digest, guardSha256: guardDigests[abi], batchId: batchId,
+                            signingCertificate: certificate.encoded.encodeBase64().toString(),
                             payload: [path: 'payload.kpg', size: encrypted.length,
                                 sha256: descriptor.sha256, plainSha256: descriptor.plainSha256, iv: descriptor.iv],
                             abis: [abi], files: fileManifest]
@@ -679,9 +927,9 @@ abstract class SealMobileApk extends DefaultTask {
                 def capabilities = ['host']
                 if (hasPythonRuntime) capabilities.add('python')
                 def manifest = [schema: 1, applicationId: applicationId.get(), releaseVersion: versions.hostVersion, versionCode: element.versionCode,
-                    versionName: element.versionName, variant: variantName.get(), signerSha256: digest,
+                    versionName: element.versionName, variant: variantName.get(), signerSha256: digest, batchId: batchId,
                     signingCertificate: certificate.encoded.encodeBase64().toString(),
-                    abis: abis, capabilities: capabilities, plugins: pluginDescriptors,
+                    abis: abis, capabilities: capabilities, plugins: pluginDescriptors, corePayload: coreDescriptor,
                     pluginSystem: [schema: 2, hostApi: versions.hostApi, keyId: keyId,
                         apis: versions.plugins.collectEntries { id, info -> [(id): info.api] },
                         extensionApi: versions.extensionApi,
@@ -752,9 +1000,9 @@ tasks.register('pluginContentDigests') {
     group = 'verification'
     description = 'Decrypts sealed plugins with the release key and prints their content digests'
     doLast {
-        if (!mobilePayloadSeed) throw new GradleException('The official signing keystore is required to read plugin payloads')
+        if (!mobilePluginMaster) throw new GradleException('The official signing keystore is required to read plugin payloads')
         def folder = file(providers.gradleProperty('pluginDir').get())
-        def key = MessageDigest.getInstance('SHA-256').digest((mobilePayloadSeed + mobileReleaseCertificate).getBytes('UTF-8'))
+        def key = SealMobileApk.hexBytes(mobilePluginMaster)
         def keyId = MessageDigest.getInstance('SHA-256').digest(key).encodeHex().toString()
         def result = new TreeMap<String, String>()
         def classLists = new TreeMap()
@@ -766,9 +1014,11 @@ tasks.register('pluginContentDigests') {
                 if (manifest.compatibility.keyId != keyId || manifest.signerSha256 != mobileReleaseCertificate) {
                     throw new GradleException('Plugin was not sealed with this release key: ' + plugin.name)
                 }
+                def pluginCipherKey = SealMobileApk.pluginKey(key, manifest.pluginId, abi, manifest.payload.plainSha256)
                 def cipher = Cipher.getInstance('AES/GCM/NoPadding')
-                cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, 'AES'), new GCMParameterSpec(128, manifest.payload.iv.decodeBase64()))
-                cipher.updateAAD((manifest.applicationId + '|plugin-v2|' + manifest.pluginId + '|' + abi + '|' + keyId).getBytes('UTF-8'))
+                cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(pluginCipherKey, 'AES'), new GCMParameterSpec(128, manifest.payload.iv.decodeBase64()))
+                cipher.updateAAD((manifest.applicationId + '|plugin-v2|' + manifest.pluginId + '|' + abi + '|' + keyId
+                    + '|' + manifest.guardSha256).getBytes('UTF-8'))
                 def files = [:], classes = []
                 new java.util.zip.ZipInputStream(new ByteArrayInputStream(cipher.doFinal(encrypted))).withCloseable { bundle ->
                     for (def entry = bundle.nextEntry; entry != null; entry = bundle.nextEntry) {
@@ -864,7 +1114,7 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
         applicationId.set(variant.applicationId)
         variantName.set(variant.name)
         expectedCertificate.set(mobileReleaseCertificate)
-        payloadSeed.set(mobilePayloadSeed)
+        payloadSeed.set(mobilePluginMaster)
         pluginVersionsFile.set(mobilePluginVersionsFile)
         resourceSymbolsFile.set(layout.buildDirectory.file('intermediates/runtime_symbol_list/' + variant.name + '/process' + capitalized + 'Resources/R.txt'))
         def extensionRoot = file('src/main/java/com/github/tvbox/osc/mobile/ext')

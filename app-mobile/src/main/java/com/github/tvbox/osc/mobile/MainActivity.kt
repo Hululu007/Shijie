@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -40,13 +39,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
 
-private val PLUGIN_MIME_TYPES = setOf(
-    "application/vnd.koreplay.plugin",
-    "application/octet-stream",
-    "application/zip",
-    "application/x-zip-compressed",
-)
-
 /**
  * spider 的弹幕自动匹配（wexautodanmu）通过本地代理的 /media 接口反向查询
  * 壳子当前播放的片名/集数。
@@ -72,10 +64,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         if (uri != null) fileBrowser.chooseTree(uri)
     }
     private val pluginPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            showPluginManager()
-            pluginManager.installAll(uris)
-        }
+        if (uris.isNotEmpty()) confirmPluginInstall(uris)
     }
 
     companion object {
@@ -151,11 +140,9 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         }
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
             if (savedInstanceState?.getBoolean("host-manager") == true) showPluginManager() else showFileBrowser()
-            installPluginFromIntent(intent)
             return
         }
         val importsScript = publishExternalScriptIntent(intent)
-        if (installPluginFromIntent(intent)) return
         if (savedInstanceState == null && !importsScript) publishExternalPushIntent(intent)
         // Compose installs its own callbacks after this one. This callback is the
         // fallback for a back press at the root screen, where finishing is valid.
@@ -187,7 +174,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         super.onNewIntent(intent)
         setIntent(intent)
         val importsScript = publishExternalScriptIntent(intent)
-        if (!installPluginFromIntent(intent) && !importsScript) publishExternalPushIntent(intent)
+        if (!importsScript) publishExternalPushIntent(intent)
     }
 
     private fun publishExternalPushIntent(intent: Intent) {
@@ -205,32 +192,6 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             }
             com.github.tvbox.osc.event.Actions.PUSH -> enqueuePush(intent.getStringExtra("url"))
         }
-    }
-
-    private fun installPluginFromIntent(intent: Intent): Boolean {
-        val candidates = buildList {
-            intent.data?.let(::add)
-            @Suppress("DEPRECATION")
-            (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let(::add)
-            intent.clipData?.let { clip ->
-                for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(::add)
-            }
-        }.distinct()
-        val uri = candidates.firstOrNull { isPluginDocument(it, intent.type) } ?: return false
-        installPlugin(uri)
-        return true
-    }
-
-    private fun isPluginDocument(uri: Uri, mimeType: String?): Boolean {
-        val displayName = runCatching {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor: Cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-        }.getOrNull()
-        val name = displayName ?: uri.lastPathSegment
-        if (name?.endsWith(".koreplugin", ignoreCase = true) == true) return true
-        if (name?.endsWith(".py", ignoreCase = true) == true || name?.endsWith(".js", ignoreCase = true) == true) return false
-        return mimeType?.substringBefore(';')?.trim()?.lowercase() in PLUGIN_MIME_TYPES
     }
 
     private fun showPluginManager() {
@@ -295,7 +256,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     private fun openLocalFile(file: BrowserFile) {
         if (file.name.endsWith(".koreplugin", ignoreCase = true)) {
-            installPlugin(file.uri)
+            confirmPluginInstall(listOf(file.uri))
             return
         }
         try {
@@ -345,10 +306,27 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
-    private fun installPlugin(uri: Uri) {
-        showPluginManager()
-        pluginManager.install(uri)
+    /** 插件安装一律经用户确认，外部应用不能替用户把插件塞进本体。 */
+    private fun confirmPluginInstall(uris: List<Uri>) {
+        val names = uris.map { pluginDisplayName(it) }
+        val message = if (names.size == 1) "确认安装 ${names.first()}？\n插件会获得与本软件相同的运行权限。"
+        else "确认安装 ${names.joinToString("、")}？\n插件会获得与本软件相同的运行权限。"
+        android.app.AlertDialog.Builder(this)
+            .setTitle("安装插件")
+            .setMessage(message)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("安装") { _, _ ->
+                showPluginManager()
+                if (uris.size == 1) pluginManager.install(uris.first()) else pluginManager.installAll(uris)
+            }
+            .show()
     }
+
+    private fun pluginDisplayName(uri: Uri): String = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment ?: "所选插件"
 
     private fun publishExternalScriptIntent(intent: Intent): Boolean {
         val uris = ArrayList<Uri>()

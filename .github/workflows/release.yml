@@ -198,6 +198,19 @@ jobs:
           release_dir="$(find dist/releases -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
           python3 tools/ci/mobile-release.py write-notes --release "$release_dir" --tag "$RELEASE_TAG"
           echo "release_dir=$release_dir" >> "$GITHUB_OUTPUT"
+      - name: Verify guard material
+        run: |
+          # 发布物里不允许出现可读的密钥材料、明文载荷或旧版密钥标签
+          apk="$(find dist/releases -name '*.apk' | sort | tail -n 1)"
+          if [[ -z "$apk" ]]; then echo "no host APK staged for this release" >&2; exit 1; fi
+          mapfile -d '' -t plugins < <(find dist/releases -name '*.koreplugin' -print0 | sort -z)
+          python3 tools/ci/verify-guard-material.py "$apk" ${plugins[@]+"${plugins[@]}"}
+      - name: Verify batch watermark
+        run: |
+          # 同一次发布的所有产物必须带同一个批次号，便于泄漏溯源
+          apk="$(find dist/releases -name '*.apk' | sort | tail -n 1)"
+          mapfile -d '' -t plugins < <(find dist/releases -name '*.koreplugin' -print0 | sort -z)
+          python3 tools/ci/report-batch.py "$apk" ${plugins[@]+"${plugins[@]}"}
       - name: Publish release assets
         env:
           RELEASE_PRERELEASE: ${{ inputs.prerelease }}

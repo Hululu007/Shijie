@@ -2,8 +2,49 @@ package com.github.tvbox.osc.mobile.security
 
 import android.content.Context
 
+/**
+ * 全部校验只走一个 JNI 入口：so 里没有可枚举的函数名，注册信息也不暴露用途。
+ */
 internal object NativeIdentity {
-    init { System.loadLibrary("mobile_guard") }
-    external fun verify(context: Context): Boolean
-    external fun payloadKey(context: Context): ByteArray
+    private const val OP_SELF_CHECK = 0
+    private const val OP_VERIFY = 1
+    private const val OP_PLUGIN_KEY = 2
+    private const val OP_KEY_ID = 3
+    private const val OP_DECRYPT = 4
+
+    init {
+        System.loadLibrary("mobile_guard")
+    }
+
+    private external fun z(op: Int, a: Any?, b: Any?, c: Any?, d: Any?): Any?
+
+    fun verify(context: Context): Boolean = z(OP_VERIFY, context, null, null, null) == true
+
+    /** 只有通过内嵌发行公钥验签的清单才能解出插件密钥。 */
+    fun pluginKey(
+        context: Context,
+        pluginId: String,
+        abi: String,
+        plainSha256: String,
+        manifest: ByteArray,
+        signature: ByteArray,
+    ): ByteArray? = z(OP_PLUGIN_KEY, context, arrayOf(pluginId, abi, plainSha256), manifest, signature) as? ByteArray
+
+    /** 当前密钥代次；插件清单里的 keyId 必须与之相同。 */
+    fun keyId(context: Context): ByteArray? = z(OP_KEY_ID, context, null, null, null) as? ByteArray
+
+    /** 插件载荷解密：密钥与 AES-GCM 都在 native，Java 侧拿不到工作密钥。 */
+    fun decryptPayload(
+        context: Context,
+        pluginId: String,
+        abi: String,
+        plainSha256: String,
+        iv: ByteArray,
+        sealed: ByteArray,
+        aad: String,
+        manifest: ByteArray,
+        signature: ByteArray,
+    ): ByteArray? = z(OP_DECRYPT, context, arrayOf(pluginId, abi, plainSha256, iv, sealed, aad), manifest, signature) as? ByteArray
+
+    fun selfCheck(): Boolean = z(OP_SELF_CHECK, null, null, null, null) == true
 }

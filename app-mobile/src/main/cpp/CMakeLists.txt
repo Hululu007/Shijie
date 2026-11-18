@@ -22,6 +22,5 @@ endif()
 add_library(node_project_bridge SHARED node_project_bridge.cpp)
 
 add_library(mobile_guard SHARED mobile_guard.cpp)
-target_compile_options(mobile_guard PRIVATE -fvisibility=hidden)
-target_compile_definitions(mobile_guard PRIVATE MOBILE_RELEASE_CERTIFICATE_SHA256="${MOBILE_RELEASE_CERTIFICATE_SHA256}")
-target_compile_definitions(mobile_guard PRIVATE MOBILE_PAYLOAD_SEED="${MOBILE_PAYLOAD_SEED}")
+target_compile_options(mobile_guard PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden -O2)
+target_include_directories(mobile_guard PRIVATE "${MOBILE_GUARD_MATERIAL_DIR}")

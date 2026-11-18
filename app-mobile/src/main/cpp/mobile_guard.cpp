@@ -1,71 +1,462 @@
 #include <jni.h>
+#include <dirent.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
-#ifndef MOBILE_RELEASE_CERTIFICATE_SHA256
-#define MOBILE_RELEASE_CERTIFICATE_SHA256 ""
-#endif
-#ifndef MOBILE_PAYLOAD_SEED
-#define MOBILE_PAYLOAD_SEED ""
-#endif
+#include "guard_crypto.h"
+#include "guard_material.h"
+#include "guard_wb.h"
+#include "guard_aes.h"
+#include "guard_vm.h"
 
-// Read identity through Android directly; do not accept a caller-supplied certificate digest.
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_github_tvbox_osc_mobile_security_NativeIdentity_verify(JNIEnv *env, jobject, jobject context) {
-    if (env->PushLocalFrame(32) != JNI_OK) return JNI_FALSE;
-    bool valid = false;
+// The certificate pin and the three key segments exist only as masked fragments; nothing here is a
+// usable string, and the master is rebuilt from the certificate the running APK actually carries.
+namespace {
+
+const char *kPackageName = "com.koreplay.mobile";
+const int kFragmentSize = 4;
+
+unsigned char xtime(unsigned char value) {
+    return (unsigned char) ((value << 1) ^ ((value & 0x80) ? 0x1b : 0));
+}
+
+unsigned char multiply(unsigned char left, unsigned char right) {
+    unsigned char result = 0;
+    unsigned char a = left;
+    unsigned char b = right;
+    for (int i = 0; i < 8; ++i) {
+        if (b & 1) result ^= a;
+        a = xtime(a);
+        b >>= 1;
+    }
+    return result;
+}
+
+unsigned char tableByte(const kp_guard::wb::Table &table, unsigned char value) {
+    return (unsigned char) (table.data[value] ^ table.mask);
+}
+
+/** AES-128 decryption with the round keys absorbed into the tables. */
+void whiteBoxBlock(const unsigned char *input, unsigned char *out) {
+    unsigned char state[16];
+    for (int i = 0; i < 16; ++i) state[i] = tableByte(kp_guard::wb::tables[0][i], input[i]);
+    for (int step = 1; step <= 10; ++step) {
+        unsigned char shifted[16];
+        for (int row = 0; row < 4; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                shifted[column * 4 + row] = state[((column - row + 4) % 4) * 4 + row];
+            }
+        }
+        unsigned char mixed[16];
+        for (int i = 0; i < 16; ++i) mixed[i] = tableByte(kp_guard::wb::tables[step][i], shifted[i]);
+        if (step == 10) {
+            std::memcpy(out, mixed, 16);
+            return;
+        }
+        for (int column = 0; column < 4; ++column) {
+            unsigned char *b = mixed + column * 4;
+            state[column * 4 + 0] = (unsigned char) (multiply(b[0], 14) ^ multiply(b[1], 11) ^ multiply(b[2], 13) ^ multiply(b[3], 9));
+            state[column * 4 + 1] = (unsigned char) (multiply(b[0], 9) ^ multiply(b[1], 14) ^ multiply(b[2], 11) ^ multiply(b[3], 13));
+            state[column * 4 + 2] = (unsigned char) (multiply(b[0], 13) ^ multiply(b[1], 9) ^ multiply(b[2], 14) ^ multiply(b[3], 11));
+            state[column * 4 + 3] = (unsigned char) (multiply(b[0], 11) ^ multiply(b[1], 13) ^ multiply(b[2], 9) ^ multiply(b[3], 14));
+        }
+    }
+}
+
+void restore(const kp_guard::Fragment *fragments, int count, unsigned char *out) {
+    for (int i = 0; i < count; ++i) {
+        for (int b = 0; b < kFragmentSize; ++b) {
+            out[i * kFragmentSize + b] = (unsigned char) (fragments[i].data[b] ^ fragments[i].mask[b]);
+        }
+    }
+}
+
+bool sha256(JNIEnv *env, const unsigned char *data, jint length, unsigned char *out32) {
+    jclass digestClass = env->FindClass("java/security/MessageDigest");
+    if (!digestClass) return false;
+    jmethodID getDigest = env->GetStaticMethodID(digestClass, "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;");
+    jmethodID update = env->GetMethodID(digestClass, "update", "([B)V");
+    jmethodID callDigest = env->GetMethodID(digestClass, "digest", "()[B");
+    if (!getDigest || !update || !callDigest) return false;
+    jstring name = env->NewStringUTF("SHA-256");
+    jobject digest = env->CallStaticObjectMethod(digestClass, getDigest, name);
+    env->DeleteLocalRef(name);
+    if (env->ExceptionCheck() || !digest) return false;
+    jbyteArray input = env->NewByteArray(length);
+    if (!input) return false;
+    env->SetByteArrayRegion(input, 0, length, reinterpret_cast<const jbyte *>(data));
+    env->CallVoidMethod(digest, update, input);
+    env->DeleteLocalRef(input);
+    if (env->ExceptionCheck()) return false;
+    auto result = static_cast<jbyteArray>(env->CallObjectMethod(digest, callDigest));
+    if (env->ExceptionCheck() || !result || env->GetArrayLength(result) != 32) return false;
+    env->GetByteArrayRegion(result, 0, 32, reinterpret_cast<jbyte *>(out32));
+    env->DeleteLocalRef(result);
+    return !env->ExceptionCheck();
+}
+
+bool hmacSha256(JNIEnv *env, const unsigned char *key, int keyLength, const unsigned char *data, int dataLength,
+                unsigned char *out32) {
+    unsigned char block[64];
+    std::memset(block, 0, sizeof(block));
+    std::memcpy(block, key, keyLength > 64 ? 64 : (size_t) keyLength);
+    unsigned char scratch[64 + 4096];
+    if (dataLength > 4096) return false;
+    for (int i = 0; i < 64; ++i) scratch[i] = (unsigned char) (block[i] ^ 0x36);
+    std::memcpy(scratch + 64, data, dataLength);
+    unsigned char inner[32];
+    if (!sha256(env, scratch, 64 + dataLength, inner)) return false;
+    for (int i = 0; i < 64; ++i) scratch[i] = (unsigned char) (block[i] ^ 0x5c);
+    std::memcpy(scratch + 64, inner, 32);
+    return sha256(env, scratch, 96, out32);
+}
+
+// Reads the signing certificate through the framework, so a caller cannot supply its own digest.
+bool certificateDigest(JNIEnv *env, jobject context, unsigned char *out32) {
+    jclass contextClass = env->FindClass("android/content/Context");
+    if (!contextClass) return false;
+    jmethodID getName = env->GetMethodID(contextClass, "getPackageName", "()Ljava/lang/String;");
+    jmethodID getManager = env->GetMethodID(contextClass, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    if (!getName || !getManager) return false;
+    auto name = static_cast<jstring>(env->CallObjectMethod(context, getName));
+    if (env->ExceptionCheck() || !name) return false;
+    const char *packageName = env->GetStringUTFChars(name, nullptr);
+    if (!packageName) return false;
+    bool nameMatches = std::strcmp(packageName, kPackageName) == 0;
+    env->ReleaseStringUTFChars(name, packageName);
+    if (!nameMatches) return false;
+    jobject manager = env->CallObjectMethod(context, getManager);
+    if (env->ExceptionCheck() || !manager) return false;
+    jclass managerClass = env->FindClass("android/content/pm/PackageManager");
+    // GET_SIGNATURES also works on API 26/27, and is sufficient for the pinned single issuer.
+    jmethodID getInfo = env->GetMethodID(managerClass, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
+    if (!getInfo) return false;
+    jobject info = env->CallObjectMethod(manager, getInfo, name, 64);
+    if (env->ExceptionCheck() || !info) return false;
+    jclass infoClass = env->FindClass("android/content/pm/PackageInfo");
+    jfieldID signaturesField = env->GetFieldID(infoClass, "signatures", "[Landroid/content/pm/Signature;");
+    if (!signaturesField) return false;
+    auto signatures = static_cast<jobjectArray>(env->GetObjectField(info, signaturesField));
+    if (!signatures || env->GetArrayLength(signatures) != 1) return false;
+    jobject signature = env->GetObjectArrayElement(signatures, 0);
+    jclass signatureClass = env->FindClass("android/content/pm/Signature");
+    jmethodID toBytes = env->GetMethodID(signatureClass, "toByteArray", "()[B");
+    if (!toBytes) return false;
+    auto encoded = static_cast<jbyteArray>(env->CallObjectMethod(signature, toBytes));
+    if (env->ExceptionCheck() || !encoded) return false;
+    jsize size = env->GetArrayLength(encoded);
+    if (size <= 0 || size > 4096) return false;
+    unsigned char certificate[4096];
+    env->GetByteArrayRegion(encoded, 0, size, reinterpret_cast<jbyte *>(certificate));
+    return sha256(env, certificate, size, out32);
+}
+
+bool issuerMatches(JNIEnv *env, jobject context) {
+    unsigned char expected[32];
+    unsigned char actual[32];
+    restore(kp_guard::pin, 8, expected);
+    bool matched = certificateDigest(env, context, actual) && std::memcmp(expected, actual, 32) == 0;
+    std::memset(expected, 0, sizeof(expected));
+    std::memset(actual, 0, sizeof(actual));
+    return matched;
+}
+
+bool deriveMaster(JNIEnv *env, jobject context, unsigned char *master32) {
+    unsigned char certificate[32];
+    unsigned char material[128];
+    if (!certificateDigest(env, context, certificate)) return false;
+    restore(kp_guard::segmentA, 8, material);
+    restore(kp_guard::segmentB, 8, material + 32);
+    whiteBoxBlock(kp_guard::wb::sealed, material + 64);
+    whiteBoxBlock(kp_guard::wb::sealed + 16, material + 80);
+    std::memcpy(material + 96, certificate, 32);
+    bool ok = sha256(env, material, 128, master32);
+    std::memset(material, 0, sizeof(material));
+    std::memset(certificate, 0, sizeof(certificate));
+    return ok;
+}
+
+bool digestAppearsIn(JNIEnv *env, jbyteArray manifest, const char *value) {
+    jsize length = env->GetArrayLength(manifest);
+    jsize valueLength = (jsize) std::strlen(value);
+    if (valueLength < 32 || length < valueLength) return false;
+    unsigned char *bytes = new unsigned char[length];
+    env->GetByteArrayRegion(manifest, 0, length, reinterpret_cast<jbyte *>(bytes));
+    bool found = false;
+    for (jsize i = 0; i + valueLength <= length && !found; ++i) {
+        found = std::memcmp(bytes + i, value, valueLength) == 0;
+    }
+    delete[] bytes;
+    return found;
+}
+
+int tracedByDebugger() {
+    FILE *status = std::fopen("/proc/self/status", "r");
+    if (!status) return 0;
+    char line[256];
+    int traced = 0;
+    while (std::fgets(line, sizeof(line), status)) {
+        if (std::strncmp(line, "TracerPid:", 10) == 0) {
+            traced = std::atoi(line + 10) != 0;
+            break;
+        }
+    }
+    std::fclose(status);
+    return traced;
+}
+
+int injectedLibrary() {
+    static const char *needles[] = {"frida", "gadget", "substrate", "xposed", "lsposed", "edxp"};
+    FILE *maps = std::fopen("/proc/self/maps", "r");
+    if (!maps) return 0;
+    char line[512];
+    int found = 0;
+    while (!found && std::fgets(line, sizeof(line), maps)) {
+        for (const char *needle : needles) {
+            if (std::strstr(line, needle)) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    std::fclose(maps);
+    return found;
+}
+
+int injectedThread() {
+    static const char *needles[] = {"gum-js-loop", "gum-eval", "pool-frida", "gmain"};
+    DIR *tasks = opendir("/proc/self/task");
+    if (!tasks) return 0;
+    int found = 0;
+    struct dirent *entry;
+    while (!found && (entry = readdir(tasks)) != nullptr) {
+        if (entry->d_name[0] == '.') continue;
+        char path[128];
+        std::snprintf(path, sizeof(path), "/proc/self/task/%s/comm", entry->d_name);
+        FILE *comm = std::fopen(path, "r");
+        if (!comm) continue;
+        char name[64];
+        if (std::fgets(name, sizeof(name), comm)) {
+            for (const char *needle : needles) {
+                if (std::strstr(name, needle)) {
+                    found = 1;
+                    break;
+                }
+            }
+        }
+        std::fclose(comm);
+    }
+    closedir(tasks);
+    return found;
+}
+
+jobject boxBoolean(JNIEnv *env, bool value) {
+    jclass booleanClass = env->FindClass("java/lang/Boolean");
+    if (!booleanClass) return nullptr;
+    jmethodID valueOf = env->GetStaticMethodID(booleanClass, "valueOf", "(Z)Ljava/lang/Boolean;");
+    if (!valueOf) return nullptr;
+    return env->CallStaticObjectMethod(booleanClass, valueOf, value ? JNI_TRUE : JNI_FALSE);
+}
+
+// Both the predicate and the opcode mapping run from bytecode, so the control flow an analyst sees
+// in this file is an interpreter loop rather than the real decision.
+const unsigned char kOpaqueProgram[] = {kp_guard::vm::kPush, 7, kp_guard::vm::kDup, kp_guard::vm::kMul,
+                                        kp_guard::vm::kPush, 7, kp_guard::vm::kRem, kp_guard::vm::kPush, 0,
+                                        kp_guard::vm::kEq, kp_guard::vm::kHalt};
+const unsigned char kTwistProgram[] = {kp_guard::vm::kLoad, 0, kp_guard::vm::kPush, 0x5a, kp_guard::vm::kXor,
+                                       kp_guard::vm::kHalt};
+
+bool opaquelyTrue() {
+    int output[2] = {0, 0};
+    if (kp_guard::vm::run(kOpaqueProgram, nullptr, 0, output, 1) != 1) return false;
+    return output[0] == 1;
+}
+
+int twistOpcode(int op) {
+    int input[1] = {op};
+    int output[1] = {-1};
+    if (kp_guard::vm::run(kTwistProgram, input, 1, output, 1) != 1) return -1;
+    return output[0];
+}
+
+/** Silent by design: a hostile environment simply stops producing keys. */
+bool analysisClean() {
+    static int state = -1;
+    if (state >= 0) return state == 1;
+    bool hostile = KOREPLAY_GUARD_MATERIAL == 0;
+    // PTRACE_TRACEME is refused by SELinux on recent Android, so it is not a usable signal here:
+    // TracerPid plus the injection scans are what actually distinguish a debugger.
+    if (!hostile && tracedByDebugger()) hostile = true;
+    if (!hostile && injectedLibrary()) hostile = true;
+    if (!hostile && injectedThread()) hostile = true;
+    state = hostile ? 0 : 1;
+    return !hostile;
+}
+
+bool verifyPluginSignature(JNIEnv *env, jbyteArray core, jbyteArray signature) {
+    if (kp_guard::modulusLength <= 0 || !core || !signature) return false;
+    jsize coreLength = env->GetArrayLength(core);
+    jsize signatureLength = env->GetArrayLength(signature);
+    if (coreLength <= 0 || signatureLength != kp_guard::modulusLength) return false;
+    if (coreLength > 8 << 20) return false;
+    unsigned char modulus[kp_guard::rsa::kMaxLimbs * 4];
+    unsigned char sig[kp_guard::rsa::kMaxLimbs * 4];
+    unsigned char *coreBytes = new unsigned char[coreLength];
+    restore(kp_guard::modulus, kp_guard::modulusLength / kFragmentSize, modulus);
+    env->GetByteArrayRegion(signature, 0, signatureLength, reinterpret_cast<jbyte *>(sig));
+    env->GetByteArrayRegion(core, 0, coreLength, reinterpret_cast<jbyte *>(coreBytes));
+    unsigned char digest[32];
+    bool verified = sha256(env, coreBytes, coreLength, digest)
+        && kp_guard::verifyRsaSignature(modulus, kp_guard::modulusLength, kp_guard::exponent, sig, signatureLength, digest);
+    std::memset(modulus, 0, sizeof(modulus));
+    std::memset(coreBytes, 0, coreLength);
+    delete[] coreBytes;
+    std::memset(digest, 0, sizeof(digest));
+    return verified;
+}
+
+}
+
+// Per-plugin key: only a payload whose signed manifest verifies against the pinned release key
+// can produce one, so removing the checks above does not make a modified plugin decryptable.
+jbyteArray derivePluginKey(JNIEnv *env, jobject context, jstring pluginId, jstring abi, jstring plainSha256,
+                           jbyteArray manifest, jbyteArray signature) {
+    jbyteArray result = nullptr;
     do {
-        jclass contextClass = env->FindClass("android/content/Context");
-        jmethodID getName = env->GetMethodID(contextClass, "getPackageName", "()Ljava/lang/String;");
-        auto name = static_cast<jstring>(env->CallObjectMethod(context, getName));
-        if (env->ExceptionCheck() || !name) break;
-        const char *packageName = env->GetStringUTFChars(name, nullptr);
-        if (!packageName) break;
-        bool nameMatches = std::strcmp(packageName, "com.koreplay.mobile") == 0;
-        env->ReleaseStringUTFChars(name, packageName);
-        if (!nameMatches) break;
-        jmethodID getManager = env->GetMethodID(contextClass, "getPackageManager", "()Landroid/content/pm/PackageManager;");
-        jobject manager = env->CallObjectMethod(context, getManager);
-        jclass managerClass = env->FindClass("android/content/pm/PackageManager");
-        jmethodID getInfo = env->GetMethodID(managerClass, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
-        // GET_SIGNATURES also works on API 26/27, and is sufficient for the pinned single issuer.
-        jobject info = env->CallObjectMethod(manager, getInfo, name, 64);
-        if (env->ExceptionCheck() || !info) break;
-        jclass infoClass = env->FindClass("android/content/pm/PackageInfo");
-        jfieldID signaturesField = env->GetFieldID(infoClass, "signatures", "[Landroid/content/pm/Signature;");
-        auto signatures = static_cast<jobjectArray>(env->GetObjectField(info, signaturesField));
-        if (!signatures || env->GetArrayLength(signatures) != 1) break;
-        jobject signature = env->GetObjectArrayElement(signatures, 0);
-        jclass signatureClass = env->FindClass("android/content/pm/Signature");
-        jmethodID toBytes = env->GetMethodID(signatureClass, "toByteArray", "()[B");
-        auto encoded = static_cast<jbyteArray>(env->CallObjectMethod(signature, toBytes));
-        jclass digestClass = env->FindClass("java/security/MessageDigest");
-        jmethodID getDigest = env->GetStaticMethodID(digestClass, "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;");
-        jobject digest = env->CallStaticObjectMethod(digestClass, getDigest, env->NewStringUTF("SHA-256"));
-        jmethodID hash = env->GetMethodID(digestClass, "digest", "([B)[B");
-        auto result = static_cast<jbyteArray>(env->CallObjectMethod(digest, hash, encoded));
-        if (env->ExceptionCheck() || !result || env->GetArrayLength(result) != 32) break;
-        unsigned char bytes[32];
-        env->GetByteArrayRegion(result, 0, 32, reinterpret_cast<jbyte *>(bytes));
-        char hex[65];
-        const char *alphabet = "0123456789abcdef";
-        for (int i = 0; i < 32; ++i) { hex[i * 2] = alphabet[bytes[i] >> 4]; hex[i * 2 + 1] = alphabet[bytes[i] & 15]; }
-        hex[64] = 0;
-        valid = std::strcmp(hex, MOBILE_RELEASE_CERTIFICATE_SHA256) == 0;
+        if (!pluginId || !abi || !plainSha256 || !manifest || !signature) break;
+        if (!verifyPluginSignature(env, manifest, signature)) break;
+
+        const char *plain = env->GetStringUTFChars(plainSha256, nullptr);
+        if (!plain) break;
+        bool bound = digestAppearsIn(env, manifest, plain);
+        env->ReleaseStringUTFChars(plainSha256, plain);
+        if (!bound) break;
+
+        char label[192];
+        int labelLength = 0;
+        const char *prefix = "plugin/v3|";
+        for (const char *c = prefix; *c && labelLength < 32; ++c) label[labelLength++] = *c;
+        const char *id = env->GetStringUTFChars(pluginId, nullptr);
+        if (!id) break;
+        for (const char *c = id; *c && labelLength < 96; ++c) label[labelLength++] = *c;
+        env->ReleaseStringUTFChars(pluginId, id);
+        label[labelLength++] = '|';
+        const char *abiName = env->GetStringUTFChars(abi, nullptr);
+        if (!abiName) break;
+        for (const char *c = abiName; *c && labelLength < 120; ++c) label[labelLength++] = *c;
+        env->ReleaseStringUTFChars(abi, abiName);
+        label[labelLength++] = '|';
+        const char *plainAgain = env->GetStringUTFChars(plainSha256, nullptr);
+        if (!plainAgain) break;
+        for (const char *c = plainAgain; *c && labelLength < 187; ++c) label[labelLength++] = *c;
+        env->ReleaseStringUTFChars(plainSha256, plainAgain);
+
+        unsigned char master[32];
+        if (!deriveMaster(env, context, master)) break;
+        unsigned char key[32];
+        bool derived = hmacSha256(env, master, 32, reinterpret_cast<const unsigned char *>(label), labelLength, key);
+        std::memset(master, 0, sizeof(master));
+        std::memset(label, 0, sizeof(label));
+        if (derived) {
+            result = env->NewByteArray(32);
+            if (result) env->SetByteArrayRegion(result, 0, 32, reinterpret_cast<const jbyte *>(key));
+        }
+        std::memset(key, 0, sizeof(key));
+    } while (false);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return result;
+}
+
+// One entry point: no per-function symbols exist for a hooking tool to enumerate.
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject, jint op, jobject a, jobject b,
+                                                          jobject c, jobject d) {
+    if (env->PushLocalFrame(64) != JNI_OK) return nullptr;
+    jobject result = nullptr;
+    const int twisted = twistOpcode(op);
+    do {
+        if (!opaquelyTrue() || !analysisClean()) break;
+        if (twisted == 0x5a) {
+            result = boxBoolean(env, issuerMatches(env, a));
+            break;
+        }
+        jobject context = a;
+        if (!context || !issuerMatches(env, context)) break;
+        if (op == 1) {
+            result = boxBoolean(env, true);
+        } else if (twisted == 0x59) {
+            unsigned char master[32];
+            if (!deriveMaster(env, context, master)) break;
+            unsigned char identifier[32];
+            bool hashed = sha256(env, master, 32, identifier);
+            std::memset(master, 0, sizeof(master));
+            if (!hashed) break;
+            auto bytes = env->NewByteArray(32);
+            if (bytes) {
+                env->SetByteArrayRegion(bytes, 0, 32, reinterpret_cast<const jbyte *>(identifier));
+                result = bytes;
+            }
+            std::memset(identifier, 0, sizeof(identifier));
+        } else if (twisted == 0x5e) {
+            auto labels = static_cast<jobjectArray>(b);
+            auto manifest = static_cast<jbyteArray>(c);
+            auto signature = static_cast<jbyteArray>(d);
+            if (!labels || env->GetArrayLength(labels) != 6 || !manifest || !signature) break;
+            auto pluginId = static_cast<jstring>(env->GetObjectArrayElement(labels, 0));
+            auto abi = static_cast<jstring>(env->GetObjectArrayElement(labels, 1));
+            auto plainSha256 = static_cast<jstring>(env->GetObjectArrayElement(labels, 2));
+            auto ivBytes = static_cast<jbyteArray>(env->GetObjectArrayElement(labels, 3));
+            auto sealedBytes = static_cast<jbyteArray>(env->GetObjectArrayElement(labels, 4));
+            auto aadText = static_cast<jstring>(env->GetObjectArrayElement(labels, 5));
+            if (!ivBytes || !sealedBytes || !aadText) break;
+            if (env->GetArrayLength(ivBytes) != 12) break;
+            jsize sealedLength = env->GetArrayLength(sealedBytes);
+            if (sealedLength <= 16) break;
+            unsigned char iv[12];
+            env->GetByteArrayRegion(ivBytes, 0, 12, reinterpret_cast<jbyte *>(iv));
+            auto sealedCopy = new unsigned char[sealedLength];
+            env->GetByteArrayRegion(sealedBytes, 0, sealedLength, reinterpret_cast<jbyte *>(sealedCopy));
+            const char *aad = env->GetStringUTFChars(aadText, nullptr);
+            if (!aad) {
+                delete[] sealedCopy;
+                break;
+            }
+            jsize aadLength = env->GetStringUTFLength(aadText);
+            jbyteArray key = derivePluginKey(env, context, pluginId, abi, plainSha256, manifest, signature);
+            if (key && env->GetArrayLength(key) == 32) {
+                unsigned char rawKey[32];
+                env->GetByteArrayRegion(key, 0, 32, reinterpret_cast<jbyte *>(rawKey));
+                jsize plainLength = sealedLength - 16;
+                auto plain = new unsigned char[plainLength];
+                bool ok = kp_guard::aes::decryptGcm(rawKey, 32, iv, 12, reinterpret_cast<const unsigned char *>(aad),
+                                                    (size_t) aadLength, sealedCopy, (size_t) plainLength, plain);
+                std::memset(rawKey, 0, sizeof(rawKey));
+                if (ok) {
+                    auto out = env->NewByteArray(plainLength);
+                    if (out) {
+                        env->SetByteArrayRegion(out, 0, plainLength, reinterpret_cast<const jbyte *>(plain));
+                        result = out;
+                    }
+                }
+                std::memset(plain, 0, plainLength);
+                delete[] plain;
+            }
+            delete[] sealedCopy;
+            env->ReleaseStringUTFChars(aadText, aad);
+        } else if (twisted == 0x58) {
+            auto labels = static_cast<jobjectArray>(b);
+            auto manifest = static_cast<jbyteArray>(c);
+            auto signature = static_cast<jbyteArray>(d);
+            if (!labels || env->GetArrayLength(labels) != 3 || !manifest || !signature) break;
+            auto pluginId = static_cast<jstring>(env->GetObjectArrayElement(labels, 0));
+            auto abi = static_cast<jstring>(env->GetObjectArrayElement(labels, 1));
+            auto plainSha256 = static_cast<jstring>(env->GetObjectArrayElement(labels, 2));
+            result = derivePluginKey(env, context, pluginId, abi, plainSha256, manifest, signature);
+        }
     } while (false);
     if (env->ExceptionCheck()) env->ExceptionClear();
     env->PopLocalFrame(nullptr);
-    return valid ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_github_tvbox_osc_mobile_security_NativeIdentity_payloadKey(JNIEnv *env, jobject self, jobject context) {
-    if (!Java_com_github_tvbox_osc_mobile_security_NativeIdentity_verify(env, self, context)) return nullptr;
-    jclass digestClass = env->FindClass("java/security/MessageDigest");
-    jmethodID getDigest = env->GetStaticMethodID(digestClass, "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;");
-    jobject digest = env->CallStaticObjectMethod(digestClass, getDigest, env->NewStringUTF("SHA-256"));
-    const char material[] = MOBILE_PAYLOAD_SEED MOBILE_RELEASE_CERTIFICATE_SHA256;
-    jbyteArray bytes = env->NewByteArray(sizeof(material) - 1);
-    env->SetByteArrayRegion(bytes, 0, sizeof(material) - 1, reinterpret_cast<const jbyte *>(material));
-    jmethodID hash = env->GetMethodID(digestClass, "digest", "([B)[B");
-    return static_cast<jbyteArray>(env->CallObjectMethod(digest, hash, bytes));
+    return result;
 }
