@@ -35,6 +35,8 @@ class NodeProjectsController private constructor(private val context: Context) {
     private val importCancelled = AtomicBoolean(false)
     private var importJob: Job? = null
     private val runtime: ProjectRuntime get() = NodeProjectRuntime.get()
+    /** 首次状态核对完成前，自启不能判断项目是否还在运行 */
+    private val initializationReady = CompletableDeferred<Unit>()
 
     val actions = NodeProjectsActions(
         importProject = ::importProject,
@@ -56,29 +58,36 @@ class NodeProjectsController private constructor(private val context: Context) {
 
     init {
         scope.launch {
-            safely {
-                val live = if (NodeProjectRuntime.available()) runtime.runningTasks().associateBy { it.projectId } else emptyMap()
-                store.list().forEach { project ->
-                    if (project.runtimeState in activeStates || project.dependencyState == DependencyState.INSTALLING) {
-                        val task = live[project.id]
-                        store.update(project.id) {
-                            if (task != null) it.copy(taskId = task.taskId, pid = task.pid, ports = task.ports)
-                            else it.copy(runtimeState = RuntimeState.EXITED,
-                                dependencyState = if (it.dependencyState == DependencyState.INSTALLING) DependencyState.FAILED else it.dependencyState,
-                                taskId = null, pid = null, ports = emptyList(), operationStartedAt = null,
-                                operationMessage = "上次任务已中断，可重新启动或安装", lastError = "应用或运行进程已退出，未确认到存活任务")
+            try {
+                safely {
+                    if (store.list().any { it.runtimeState in activeStates || it.dependencyState == DependencyState.INSTALLING }) awaitRuntime(10_000L)
+                    val live = if (NodeProjectRuntime.available()) runtime.runningTasks().associateBy { it.projectId } else emptyMap()
+                    store.list().forEach { project ->
+                        if (project.runtimeState in activeStates || project.dependencyState == DependencyState.INSTALLING) {
+                            val task = live[project.id]
+                            store.update(project.id) { current ->
+                                // 用户已经点过启动的记录不再当作中断处理
+                                if (current.runtimeState !in activeStates && current.dependencyState != DependencyState.INSTALLING) current
+                                else if (task != null) current.copy(taskId = task.taskId, pid = task.pid, ports = task.ports)
+                                else current.copy(runtimeState = RuntimeState.EXITED,
+                                    dependencyState = if (current.dependencyState == DependencyState.INSTALLING) DependencyState.FAILED else current.dependencyState,
+                                    taskId = null, pid = null, ports = emptyList(), operationStartedAt = null,
+                                    operationMessage = "上次任务已中断，可重新启动或安装", lastError = "应用或运行进程已退出，未确认到存活任务")
+                            }
                         }
                     }
-                }
-                store.list().filter { it.storageMode == ProjectStorageMode.MANAGED && live[it.id] == null }.forEach { project ->
-                    runCatching { ensureLinkedProject(project.id) }.onFailure { error ->
-                        store.update(project.id) { it.copy(runtimeState = RuntimeState.FAILED,
-                            lastError = errorText(error), operationMessage = "无法关联原目录，请重新选择项目目录") }
+                    store.list().filter { it.storageMode == ProjectStorageMode.MANAGED && live[it.id] == null }.forEach { project ->
+                        runCatching { ensureLinkedProject(project.id) }.onFailure { error ->
+                            store.update(project.id) { it.copy(runtimeState = RuntimeState.FAILED,
+                                lastError = errorText(error), operationMessage = "无法关联原目录，请重新选择项目目录") }
+                        }
                     }
+                    refresh()
+                    loadHistory()
+                    store.list().forEach { loadLogs(it.id) }
                 }
-                refresh()
-                loadHistory()
-                store.list().forEach { loadLogs(it.id) }
+            } finally {
+                initializationReady.complete(Unit)
             }
             refreshRuntime()
         }
@@ -147,13 +156,9 @@ class NodeProjectsController private constructor(private val context: Context) {
     /** 打开应用后自动拉起勾了「开软件自启」的项目 */
     fun autoStartProjects() {
         scope.launch {
-            // Node 运行时是懒加载的，等它可用再起，最多等一分钟
-            var waited = 0L
-            while (!NodeProjectRuntime.available() && waited < 60_000L) {
-                delay(1_000L)
-                waited += 1_000L
-            }
-            if (!NodeProjectRuntime.available()) return@launch
+            // 先等首次状态核对，否则会把刚被判定为中断的项目当成还在运行而跳过
+            initializationReady.await()
+            if (!awaitRuntime(60_000L)) return@launch
             safely {
                 store.list().filter { it.config.autoStart }.forEach { record ->
                     if (record.runtimeState !in setOf(RuntimeState.RUNNING, RuntimeState.STARTING, RuntimeState.PREPARING)) {
@@ -162,6 +167,16 @@ class NodeProjectsController private constructor(private val context: Context) {
                 }
             }
         }
+    }
+
+    /** Node 运行时是懒加载的，等它可用再判定 */
+    private suspend fun awaitRuntime(timeoutMs: Long): Boolean {
+        var waited = 0L
+        while (!NodeProjectRuntime.available() && waited < timeoutMs) {
+            delay(500L)
+            waited += 500L
+        }
+        return NodeProjectRuntime.available()
     }
 
     private fun start(id: String) {
