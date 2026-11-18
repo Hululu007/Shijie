@@ -162,6 +162,29 @@ jobs:
             python3 tools/ci/mobile-release.py migrate-host-fingerprint --root "$GITHUB_WORKSPACE" \
               --dist "$GITHUB_WORKSPACE/dist" --apk "$host_dir/$host_asset"
           fi
+      - name: Restore obfuscating toolchain
+        run: |
+          # 有就先取最新的工具链资产：私有 release 上的 koreplay-ollvm-*.tar.gz
+          toolchain_dir="$RUNNER_TEMP/ollvm"
+          mkdir -p "$toolchain_dir"
+          found=""
+          while IFS= read -r tag; do
+            name="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' | head -n 1)"
+            if [[ -n "$name" ]]; then found="$tag $name"; break; fi
+          done < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName --jq '.[].tagName')
+          if [[ -n "$found" ]]; then
+            tag="${found%% *}"; name="${found#* }"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP"
+            tar -xzf "$RUNNER_TEMP/$name" -C "$toolchain_dir"
+            echo "KOREPLAY_OLLVM_DIR=$toolchain_dir" >> "$GITHUB_ENV"
+            echo "混淆工具链：$name" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${KOREPLAY_REQUIRE_OLLVM:-0}" == "1" ]]; then
+            echo "要求使用混淆工具链，但没有找到 koreplay-ollvm 资产" >&2
+            exit 1
+          else
+            echo "本次没有混淆工具链，按未混淆方式构建" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Build, compare, version and publish changed packages
         id: publish
         run: |
@@ -171,7 +194,7 @@ jobs:
           python3 tools/ci/test-release-metadata.py
           ./gradlew ':app-mobile:assembleUniversalRelease' --no-daemon --stacktrace --max-workers=2 \
             "-PmobileReleaseVersionFile=$GITHUB_WORKSPACE/dist/versions.json" \
-            "-PpythonExe=$(command -v python3)" \
+            "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} \
             "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
           python3 tools/ci/package-apk.py
           python3 tools/ci/mobile-release.py plan --root "$GITHUB_WORKSPACE" \
@@ -189,7 +212,7 @@ jobs:
             mkdir -p "$RELEASE_OUTPUT_DIR"
             ./gradlew ':app-mobile:assembleUniversalRelease' --no-daemon --stacktrace --max-workers=2 \
               "-PmobileReleaseVersionFile=$GITHUB_WORKSPACE/build/mobile-release-versions.json" \
-              "-PpythonExe=$(command -v python3)" \
+              "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} \
               "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
             python3 tools/ci/package-apk.py
           fi
