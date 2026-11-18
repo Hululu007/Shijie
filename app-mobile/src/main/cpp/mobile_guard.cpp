@@ -448,14 +448,15 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
             auto labels = static_cast<jobjectArray>(b);
             auto manifest = static_cast<jbyteArray>(c);
             auto signature = static_cast<jbyteArray>(d);
-            if (!labels || env->GetArrayLength(labels) != 6 || !manifest || !signature) break;
+            if (!labels || env->GetArrayLength(labels) != 7 || !manifest || !signature) break;
             auto pluginId = static_cast<jstring>(env->GetObjectArrayElement(labels, 0));
             auto abi = static_cast<jstring>(env->GetObjectArrayElement(labels, 1));
             auto plainSha256 = static_cast<jstring>(env->GetObjectArrayElement(labels, 2));
             auto ivBytes = static_cast<jbyteArray>(env->GetObjectArrayElement(labels, 3));
             auto sealedBytes = static_cast<jbyteArray>(env->GetObjectArrayElement(labels, 4));
             auto aadText = static_cast<jstring>(env->GetObjectArrayElement(labels, 5));
-            if (!ivBytes || !sealedBytes || !aadText) break;
+            auto targetText = static_cast<jstring>(env->GetObjectArrayElement(labels, 6));
+            if (!ivBytes || !sealedBytes || !aadText || !targetText) break;
             if (env->GetArrayLength(ivBytes) != 12) break;
             jsize sealedLength = env->GetArrayLength(sealedBytes);
             if (sealedLength <= 16) break;
@@ -475,14 +476,26 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
                 env->GetByteArrayRegion(key, 0, 32, reinterpret_cast<jbyte *>(rawKey));
                 jsize plainLength = sealedLength - 16;
                 auto plain = new unsigned char[plainLength];
-                bool ok = kp_guard::aes::decryptGcm(rawKey, 32, iv, 12, reinterpret_cast<const unsigned char *>(aad),
-                                                    (size_t) aadLength, sealedCopy, (size_t) plainLength, plain);
+                bool ok = kp_guard::aes::decryptGcm(rawKey, 32, iv, 12,
+                                                    reinterpret_cast<const unsigned char *>(aad), (size_t) aadLength,
+                                                    sealedCopy, (size_t) plainLength, plain);
                 std::memset(rawKey, 0, sizeof(rawKey));
                 if (ok) {
-                    auto out = env->NewByteArray(plainLength);
-                    if (out) {
-                        env->SetByteArrayRegion(out, 0, plainLength, reinterpret_cast<const jbyte *>(plain));
-                        result = out;
+                    // The plaintext never crosses the JNI boundary: only the staged path does.
+                    const char *target = env->GetStringUTFChars(targetText, nullptr);
+                    if (target) {
+                        FILE *handle = std::fopen(target, "wb");
+                        if (handle) {
+                            bool written = std::fwrite(plain, 1, (size_t) plainLength, handle) == (size_t) plainLength
+                                && std::fflush(handle) == 0;
+                            std::fclose(handle);
+                            if (!written) {
+                                std::remove(target);
+                            } else {
+                                result = env->NewStringUTF(target);
+                            }
+                        }
+                        env->ReleaseStringUTFChars(targetText, target);
                     }
                 }
                 std::memset(plain, 0, plainLength);

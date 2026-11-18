@@ -252,20 +252,21 @@ public final class CapabilityBootstrap {
                     signedDigests.put(file.getString("path"), file.getString("sha256"));
                 }
                 {
-                    byte[] plain = decrypt(context, pluginFiles.get(id), plugin, candidate.getValue(), id, abi, system.getString("keyId"),
-                            pluginManifests.get(id), pluginSignatures.get(id));
-                    if (!hex(sha(plain)).equals(plainHash)) throw new SecurityException("Invalid decrypted capability");
+                    File plainFile = decrypt(context, pluginFiles.get(id), plugin, candidate.getValue(), id, abi,
+                            system.getString("keyId"), pluginManifests.get(id), pluginSignatures.get(id), codeDir);
                     // Only assets stay on the disk. Code is staged briefly and removed once the runtime
                     // has mapped it, so no readable bytecode survives the install step.
                     File codePack = new File(codeDir, id + "-" + abi + ".dex");
                     ByteArrayOutputStream data = new ByteArrayOutputStream(1 << 16);
                     int dataEntries = 0;
-                    try (ZipOutputStream dataZip = new ZipOutputStream(data);
-                         ZipOutputStream codeZip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(codePack)));
-                         ZipInputStream bundle = new ZipInputStream(new ByteArrayInputStream(plain))) {
-                        for (ZipEntry entry = bundle.getNextEntry(); entry != null; entry = bundle.getNextEntry()) {
+                    try (ZipFile bundle = new ZipFile(plainFile);
+                         ZipOutputStream dataZip = new ZipOutputStream(data);
+                         ZipOutputStream codeZip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(codePack)))) {
+                        Enumeration<? extends ZipEntry> entries = bundle.entries();
+                        while (entries.hasMoreElements()) {
+                            ZipEntry entry = entries.nextElement();
                             if (entry.isDirectory()) continue;
-                            byte[] content = readAll(bundle);
+                            byte[] content = readAll(bundle.getInputStream(entry));
                             String name = entry.getName();
                             if (name.matches("classes\\d*\\.dex")) {
                                 codeZip.putNextEntry(new ZipEntry(name));
@@ -279,7 +280,10 @@ public final class CapabilityBootstrap {
                                 dataZip.closeEntry();
                                 dataEntries++;
                             }
+                            Arrays.fill(content, (byte) 0);
                         }
+                    } finally {
+                        plainFile.delete();
                     }
                     packages.add(codePack);
                     // A plugin without assets has nothing to mount; an empty archive is rejected by the framework.
@@ -434,8 +438,9 @@ public final class CapabilityBootstrap {
         return cachedGuardDigest;
     }
 
-    private static byte[] decrypt(Context context, File pluginFile, JSONObject plugin, JSONObject manifest, String id,
-                                  String abi, String keyId, byte[] manifestBytes, byte[] signature) throws Exception {
+    /** Native decrypts straight to a staged file; Java never sees the payload bytes. */
+    private static File decrypt(Context context, File pluginFile, JSONObject plugin, JSONObject manifest, String id,
+                               String abi, String keyId, byte[] manifestBytes, byte[] signature, File codeDir) throws Exception {
         byte[] sealed;
         try (ZipFile externalZip = new ZipFile(pluginFile)) { sealed = read(externalZip, "payload.kpg"); }
         if (sealed.length != plugin.getLong("size") || !hex(sha(sealed)).equals(plugin.getString("sha256"))) {
@@ -444,10 +449,16 @@ public final class CapabilityBootstrap {
         String guardDigest = manifest.getString("guardSha256");
         if (!guardDigest.equals(guardDigest(context, abi))) throw new SecurityException("Guard library mismatch");
         String aad = context.getPackageName() + "|plugin-v2|" + id + "|" + abi + "|" + keyId + "|" + guardDigest;
-        byte[] plain = NativeIdentity.INSTANCE.decryptPayload(context, id, abi, plugin.getString("plainSha256"),
-                Base64.decode(plugin.getString("iv"), Base64.DEFAULT), sealed, aad, manifestBytes, signature);
-        if (plain == null) throw new SecurityException("Plugin payload verification failed");
-        return plain;
+        File staged = new File(codeDir, id + "-" + abi + ".zip");
+        String written = NativeIdentity.INSTANCE.decryptPayloadToFile(context, id, abi, plugin.getString("plainSha256"),
+                Base64.decode(plugin.getString("iv"), Base64.DEFAULT), sealed, aad, staged.getAbsolutePath(),
+                manifestBytes, signature);
+        if (written == null) throw new SecurityException("Plugin payload verification failed");
+        if (!hash(staged).equals(plugin.getString("plainSha256"))) {
+            staged.delete();
+            throw new SecurityException("Invalid decrypted capability");
+        }
+        return staged;
     }
 
     private static void installNative(File nativeDir, Set<String> nativeNames, Map<String, String> signedDigests, String path, byte[] content) throws Exception {

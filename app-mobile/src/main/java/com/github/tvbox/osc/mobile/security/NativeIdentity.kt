@@ -33,8 +33,8 @@ internal object NativeIdentity {
     /** 当前密钥代次；插件清单里的 keyId 必须与之相同。 */
     fun keyId(context: Context): ByteArray? = z(OP_KEY_ID, context, null, null, null) as? ByteArray
 
-    /** 插件载荷解密：密钥与 AES-GCM 都在 native，Java 侧拿不到工作密钥。 */
-    fun decryptPayload(
+    /** 插件载荷解密：密钥与 AES-GCM 都在 native，明文直接落到 native 指定的路径，不回传字节。 */
+    fun decryptPayloadToFile(
         context: Context,
         pluginId: String,
         abi: String,
@@ -42,9 +42,11 @@ internal object NativeIdentity {
         iv: ByteArray,
         sealed: ByteArray,
         aad: String,
+        targetPath: String,
         manifest: ByteArray,
         signature: ByteArray,
-    ): ByteArray? = z(OP_DECRYPT, context, arrayOf(pluginId, abi, plainSha256, iv, sealed, aad), manifest, signature) as? ByteArray
+    ): String? = z(OP_DECRYPT, context, arrayOf(pluginId, abi, plainSha256, iv, sealed, aad, targetPath),
+        manifest, signature) as? String
 
     fun selfCheck(): Boolean = z(OP_SELF_CHECK, null, null, null, null) == true
 }
