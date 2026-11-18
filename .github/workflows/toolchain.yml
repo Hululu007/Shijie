@@ -68,15 +68,19 @@ jobs:
           echo "TOOLCHAIN_NAME=koreplay-ollvm-${version}.tar.gz" >> "$GITHUB_ENV"
           sha256sum "$out" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: koreplay-ollvm
-          path: ${{ env.TOOLCHAIN_ASSET }}
-          retention-days: 14
-
       - name: Attach to release
         if: inputs.publish_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # release 资产不占 artifact 配额，优先走这条
           gh release upload "${{ inputs.publish_tag }}" "$TOOLCHAIN_ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "已上传到 release ${{ inputs.publish_tag }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish_tag == ''
+        continue-on-error: true
+        with:
+          name: koreplay-ollvm
+          path: ${{ env.TOOLCHAIN_ASSET }}
+          retention-days: 14
