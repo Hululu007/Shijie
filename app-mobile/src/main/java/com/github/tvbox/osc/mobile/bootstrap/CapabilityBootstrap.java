@@ -69,8 +69,8 @@ public final class CapabilityBootstrap {
         if (!NativeIdentity.INSTANCE.verify(context)) throw new SecurityException("Invalid release issuer");
         byte[] identifier = NativeIdentity.INSTANCE.keyId(context);
         if (identifier == null || identifier.length != 32) throw new SecurityException("Capability key unavailable");
-        ArrayList<File> packages = new ArrayList<>();
-        List<File> assetPacks = new ArrayList<>();
+        List<File> packages = java.util.Collections.synchronizedList(new ArrayList<>());
+        List<File> assetPacks = java.util.Collections.synchronizedList(new ArrayList<>());
         File root;
         File nativeDir;
         File codeDir;
@@ -238,7 +238,16 @@ public final class CapabilityBootstrap {
             }
             android.util.Log.i("CapabilityBootstrap", "Validated " + candidates.size() + " plugins in "
                     + (validated - started) + " ms, pair checks " + (android.os.SystemClock.elapsedRealtime() - validated) + " ms");
+            // Staging is CPU bound (AES-GCM plus deflate), so plugins are unpacked in parallel while the
+            // attach step below stays sequential: the class loader is only touched from the main thread.
+            final String stagedAbi = abi;
+            final java.util.concurrent.atomic.AtomicReference<Exception> stagingFailure =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.List<java.util.concurrent.Future<?>> stagingTasks = new ArrayList<>();
+            java.util.concurrent.ExecutorService stagingPool = java.util.concurrent.Executors.newFixedThreadPool(
+                    Math.max(1, Math.min(4, candidates.size())));
             for (Map.Entry<String, JSONObject> candidate : candidates.entrySet()) {
+                stagingTasks.add(stagingPool.submit(() -> {
                 String id = candidate.getKey();
                 JSONObject plugin = candidate.getValue().getJSONObject("payload");
                 String plainHash = plugin.getString("plainSha256");
@@ -253,11 +262,11 @@ public final class CapabilityBootstrap {
                 }
                 {
                     long stageStarted = android.os.SystemClock.elapsedRealtime();
-                    File plainFile = decrypt(context, pluginFiles.get(id), plugin, candidate.getValue(), id, abi,
+                    File plainFile = decrypt(context, pluginFiles.get(id), plugin, candidate.getValue(), id, stagedAbi,
                             system.getString("keyId"), pluginManifests.get(id), pluginSignatures.get(id), codeDir);
                     // Only assets stay on the disk. Code is staged briefly and removed once the runtime
                     // has mapped it, so no readable bytecode survives the install step.
-                    File codePack = new File(codeDir, id + "-" + abi + ".dex");
+                    File codePack = new File(codeDir, id + "-" + stagedAbi + ".dex");
                     ByteArrayOutputStream data = new ByteArrayOutputStream(1 << 16);
                     int dataEntries = 0;
                     try (ZipFile bundle = new ZipFile(plainFile);
@@ -273,7 +282,7 @@ public final class CapabilityBootstrap {
                                 codeZip.putNextEntry(new ZipEntry(name));
                                 codeZip.write(content);
                                 codeZip.closeEntry();
-                            } else if (name.startsWith("lib/" + abi + "/")) {
+                            } else if (name.startsWith("lib/" + stagedAbi + "/")) {
                                 installNative(nativeDir, nativeNames, signedDigests, name, content);
                             } else {
                                 dataZip.putNextEntry(new ZipEntry(name));
@@ -289,7 +298,7 @@ public final class CapabilityBootstrap {
                     packages.add(codePack);
                     // A plugin without assets has nothing to mount; an empty archive is rejected by the framework.
                     if (dataEntries > 0) {
-                        File assetPack = new File(root, id + "-" + abi + "-" + plainHash + "-assets.apk");
+                        File assetPack = new File(root, id + "-" + stagedAbi + "-" + plainHash + "-assets.apk");
                         if (!assetPack.isFile() || assetPack.length() != data.size()) {
                             atomicWrite(assetPack, new ByteArrayInputStream(data.toByteArray()));
                         }
@@ -300,7 +309,23 @@ public final class CapabilityBootstrap {
                 }
                 installedCapabilities.add(id);
                 if (extensions.contains(id)) extensionIds.add(id);
+                return null;
+                }));
             }
+            stagingPool.shutdown();
+            for (java.util.concurrent.Future<?> task : stagingTasks) {
+                try {
+                    task.get();
+                } catch (java.util.concurrent.ExecutionException error) {
+                    Throwable cause = error.getCause();
+                    stagingFailure.compareAndSet(null, cause instanceof Exception ? (Exception) cause
+                            : new SecurityException(String.valueOf(cause)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+            if (stagingFailure.get() != null) throw stagingFailure.get();
             // A removed plugin must not leave loadable native libraries behind.
             File[] cachedLibraries = nativeDir.listFiles();
             if (cachedLibraries != null) for (File file : cachedLibraries) {

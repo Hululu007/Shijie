@@ -166,21 +166,9 @@ object PluginPackageInstaller {
 
             val payloadInfo = manifest.getJSONObject("payload")
             require(payloadInfo.getString("path") == "payload.kpg") { "插件载荷路径无效" }
-            // Streamed: payloads reach tens of MB and this runs for every plugin on each launch.
-            val payloadDigest = MessageDigest.getInstance("SHA-256")
-            var payloadSize = 0L
-            zip.getInputStream(zip.getEntry("payload.kpg")).use { input ->
-                val buffer = ByteArray(65536)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    payloadSize += count
-                    payloadDigest.update(buffer, 0, count)
-                }
-            }
-            require(payloadSize == payloadInfo.getLong("size") && hex(payloadDigest.digest()) == payloadInfo.getString("sha256")) {
-                "插件文件已损坏或被修改"
-            }
+            // Size is checked here; the payload digest is proven by the GCM tag when it is decrypted,
+            // so hashing tens of megabytes again on every launch only costs startup time.
+            require(zip.getEntry("payload.kpg").size == payloadInfo.getLong("size")) { "插件文件已损坏或被修改" }
             require(Base64.decode(payloadInfo.getString("iv"), Base64.DEFAULT).size == 12) { "插件加密信息无效" }
             val supportedAbis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
             val pluginAbis = manifest.getJSONArray("abis").let { array -> (0 until array.length()).map { array.getString(it) } }
