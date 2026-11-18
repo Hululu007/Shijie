@@ -65,7 +65,9 @@ inline int expandKey(const unsigned char *key, int keyLength, unsigned char *rou
     return rounds;
 }
 
-#if defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO)
+// The ARMv8 AESE/AESMC sequence needs InvMixColumns-transformed round keys; until that is
+// implemented and verified against the table cipher, the hardware path stays off.
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO) && defined(KOREPLAY_AES_HW_EXPERIMENTAL)
 #define KOREPLAY_AES_HW 1
 #include <arm_neon.h>
 
