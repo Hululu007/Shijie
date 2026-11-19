@@ -213,7 +213,7 @@ if (mobileMaterialBytes.size() == 3) {
     }
     wb.append('static const unsigned char tablesBlob[' + tableBytes.size() + '] = {' + blob.toString() + '\n};\n')
     wb.append('\n}\n}\n#endif\n')
-    new File(mobileGuardMaterialDir, 'guard_wb.h').text = wb.toString()
+    new File(mobileGuardMaterialDir, 'guard_wb.h').setText(wb.toString(), 'UTF-8')
 }
 
 
