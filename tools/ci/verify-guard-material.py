@@ -18,6 +18,8 @@ import zipfile
 # 64 hex characters is one release key; 40-character runs are library build ids.
 HEX_RUN = re.compile(rb"[0-9a-fA-F]{48,}")
 BASE64_RUN = re.compile(rb"[A-Za-z0-9+/]{43,}={0,2}")
+# libc++/libunwind 把源码路径当字符串编进来，长得像 base64，但不是密钥
+TOOLCHAIN_PATH = re.compile(r"(src/|\.cpp|libcxx|libc\+\+|unwind|demangle|itanium)", re.IGNORECASE)
 # Identifiers and build ids of ordinary libraries are not key material; only the guard library is checked.
 GUARD_LIBRARY = re.compile(r"^lib/(arm64-v8a|armeabi-v7a)/libmobile_guard\.so$")
 SEED_LABEL = b"koreplay-plugin-material"
@@ -40,7 +42,10 @@ def check_host(path):
                 problems.append("%s exposes a %d-character hex run starting %s" % (
                     name, len(match.group(0)), match.group(0)[:16].decode()))
             for match in BASE64_RUN.finditer(data):
-                problems.append("%s exposes a base64 run starting %s" % (name, match.group(0)[:12].decode()))
+                run = match.group(0).decode("ascii", "ignore")
+                if TOOLCHAIN_PATH.search(run):
+                    continue
+                problems.append("%s exposes a base64 run starting %s" % (name, run[:12]))
             if SEED_LABEL in data:
                 problems.append("%s still embeds the key derivation label" % name)
         for name in names:
