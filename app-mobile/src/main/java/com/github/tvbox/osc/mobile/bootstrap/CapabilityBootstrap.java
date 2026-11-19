@@ -43,6 +43,102 @@ public final class CapabilityBootstrap {
     private static boolean installed;
     private static File libraries;
     private static final Set<String> installedCapabilities = new HashSet<>();
+
+    private static final Set<String> DEFERRED =
+            new HashSet<>(Arrays.asList("node", "python", "media3", "ijk"));
+    private static final Map<String, File> deferredPlugins = new java.util.concurrent.ConcurrentHashMap<>();
+    private static Context hostContext;
+    private static String capabilityAbi;
+    private static String capabilityKeyId;
+    private static File capabilityCodeDir;
+    private static File capabilityNativeDir;
+
+    /** 大插件推迟到第一次用到再解包挂载，启动只处理界面和小插件。 */
+    public static void require(String capability) {
+        if (installedCapabilities.contains(capability) || !deferredPlugins.containsKey(capability)) return;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            stageDeferred(capability);
+            return;
+        }
+        // 挂载要动宿主的 class loader，统一放回主线程做；调用方等它完成。
+        final java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            try {
+                stageDeferred(capability);
+            } finally {
+                ready.countDown();
+            }
+        });
+        try {
+            ready.await(30, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static synchronized void stageDeferred(String capability) {
+        File file = deferredPlugins.get(capability);
+        if (file == null || installedCapabilities.contains(capability)) return;
+        deferredPlugins.remove(capability);
+        try {
+            PluginPackageInstaller.Validated validated = PluginPackageInstaller.validate(hostContext, file);
+            JSONObject manifest = validated.getManifest();
+            if (!capability.equals(manifest.getString("pluginId"))) {
+                throw new SecurityException("Installed plugin identity mismatch");
+            }
+            JSONObject plugin = manifest.getJSONObject("payload");
+            File staged = decrypt(hostContext, file, plugin, manifest, capability, capabilityAbi, capabilityKeyId,
+                    validated.getManifestBytes(), validated.getSignature(), capabilityCodeDir);
+            File bundle = new File(capabilityCodeDir, capability + "-" + capabilityAbi + ".zip");
+            if (!staged.renameTo(bundle)) {
+                java.io.FileInputStream source = new java.io.FileInputStream(staged);
+                java.io.FileOutputStream target = new java.io.FileOutputStream(bundle);
+                try {
+                    byte[] buffer = new byte[1 << 16];
+                    int count;
+                    while ((count = source.read(buffer)) > 0) target.write(buffer, 0, count);
+                } finally {
+                    source.close();
+                    target.close();
+                }
+                staged.delete();
+            }
+            Map<String, String> signedDigests = new HashMap<>();
+            JSONArray signedFiles = manifest.getJSONArray("files");
+            for (int index = 0; index < signedFiles.length(); index++) {
+                JSONObject entry = signedFiles.getJSONObject(index);
+                signedDigests.put(entry.getString("path"), entry.getString("sha256"));
+            }
+            Set<String> nativeNames = new HashSet<>();
+            try (ZipFile inspect = new ZipFile(bundle)) {
+                Enumeration<? extends ZipEntry> entries = inspect.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (entry.isDirectory()) continue;
+                    String name = entry.getName();
+                    if (name.startsWith("lib/" + capabilityAbi + "/")) {
+                        byte[] content = readAll(inspect.getInputStream(entry));
+                        installNative(capabilityNativeDir, nativeNames, signedDigests, name, content);
+                        Arrays.fill(content, (byte) 0);
+                    }
+                }
+            }
+            Object hostPaths = pathList(hostContext.getClassLoader());
+            if (addDexPath(hostPaths, bundle.getAbsolutePath())) {
+                append(hostPaths, nativeElements(hostPaths, capabilityNativeDir), "nativeLibraryPathElements");
+            } else {
+                throw new IOException("Cannot attach capability code");
+            }
+            java.lang.reflect.Method addPath = AssetManager.class.getMethod("addAssetPath", String.class);
+            if ((Integer) addPath.invoke(hostContext.getAssets(), bundle.getAbsolutePath()) == 0) {
+                throw new IOException("Cannot mount capability assets");
+            }
+            installedCapabilities.add(capability);
+            android.util.Log.i("CapabilityBootstrap", "loaded deferred " + capability);
+        } catch (Exception error) {
+            android.util.Log.e("CapabilityBootstrap", "Deferred capability failed: " + capability, error);
+        }
+    }
     private static final Set<String> extensionIds = new HashSet<>();
     private static final Map<String, String> pluginFailures = new LinkedHashMap<>();
 
@@ -135,6 +231,8 @@ public final class CapabilityBootstrap {
                 if (provided.contains(supported)) { abi = supported; break; }
             }
             if (abi == null) throw new SecurityException("Unsupported capability ABI");
+            capabilityAbi = abi;
+            capabilityKeyId = system.getString("keyId");
             Set<String> nativeNames = new HashSet<>();
             Map<String, JSONObject> candidates = new LinkedHashMap<>();
             Map<String, byte[]> pluginKeys = new LinkedHashMap<>();
@@ -147,6 +245,10 @@ public final class CapabilityBootstrap {
                 if (!id.matches("[a-z][a-z0-9-]{0,39}")) throw new SecurityException("Invalid capability ID");
                 File installedPlugin = new File(context.getNoBackupFilesDir(), "plugins/" + id + "-" + abi + ".koreplugin");
                 if (installedPlugin.isFile()) {
+                    if (DEFERRED.contains(id)) {
+                        deferredPlugins.put(id, installedPlugin);
+                        continue;
+                    }
                     try {
                         PluginPackageInstaller.Validated external = PluginPackageInstaller.validate(context, installedPlugin);
                         if (!id.equals(external.getManifest().getString("pluginId")) || !abi.equals(external.getManifest().getJSONArray("abis").getString(0))) {
@@ -363,6 +465,9 @@ public final class CapabilityBootstrap {
             if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
         }
         assets = merged;
+        hostContext = context;
+        capabilityCodeDir = codeDir;
+        capabilityNativeDir = nativeDir;
         android.util.Log.i("CapabilityBootstrap", "attached code+assets in "
                 + (android.os.SystemClock.elapsedRealtime() - attachStarted) + " ms");
         {
