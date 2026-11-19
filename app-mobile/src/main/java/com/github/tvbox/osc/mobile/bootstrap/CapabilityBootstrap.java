@@ -264,46 +264,37 @@ public final class CapabilityBootstrap {
                     long stageStarted = android.os.SystemClock.elapsedRealtime();
                     File plainFile = decrypt(context, pluginFiles.get(id), plugin, candidate.getValue(), id, stagedAbi,
                             system.getString("keyId"), pluginManifests.get(id), pluginSignatures.get(id), codeDir);
-                    // Only assets stay on the disk. Code is staged briefly and removed once the runtime
-                    // has mapped it, so no readable bytecode survives the install step.
-                    File codePack = new File(codeDir, id + "-" + stagedAbi + ".dex");
-                    ByteArrayOutputStream data = new ByteArrayOutputStream(1 << 16);
-                    int dataEntries = 0;
-                    try (ZipFile bundle = new ZipFile(plainFile);
-                         ZipOutputStream dataZip = new ZipOutputStream(data);
-                         ZipOutputStream codeZip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(codePack)))) {
-                        Enumeration<? extends ZipEntry> entries = bundle.entries();
+                    // The decrypted archive already contains classes, assets and (rarely) native libraries, so it
+                    // serves as both the code pack and the asset pack; re-packing it only added disk traffic.
+                    File bundlePack = new File(codeDir, id + "-" + stagedAbi + ".zip");
+                    if (!plainFile.renameTo(bundlePack)) {
+                        java.io.FileInputStream source = new java.io.FileInputStream(plainFile);
+                        java.io.FileOutputStream target = new java.io.FileOutputStream(bundlePack);
+                        try {
+                            byte[] buffer = new byte[1 << 16];
+                            int count;
+                            while ((count = source.read(buffer)) > 0) target.write(buffer, 0, count);
+                        } finally {
+                            source.close();
+                            target.close();
+                        }
+                        plainFile.delete();
+                    }
+                    try (ZipFile inspect = new ZipFile(bundlePack)) {
+                        Enumeration<? extends ZipEntry> entries = inspect.entries();
                         while (entries.hasMoreElements()) {
                             ZipEntry entry = entries.nextElement();
                             if (entry.isDirectory()) continue;
-                            byte[] content = readAll(bundle.getInputStream(entry));
                             String name = entry.getName();
-                            if (name.matches("classes\\d*\\.dex")) {
-                                codeZip.putNextEntry(new ZipEntry(name));
-                                codeZip.write(content);
-                                codeZip.closeEntry();
-                            } else if (name.startsWith("lib/" + stagedAbi + "/")) {
+                            if (name.startsWith("lib/" + stagedAbi + "/")) {
+                                byte[] content = readAll(inspect.getInputStream(entry));
                                 installNative(nativeDir, nativeNames, signedDigests, name, content);
-                            } else {
-                                dataZip.putNextEntry(new ZipEntry(name));
-                                dataZip.write(content);
-                                dataZip.closeEntry();
-                                dataEntries++;
+                                Arrays.fill(content, (byte) 0);
                             }
-                            Arrays.fill(content, (byte) 0);
                         }
-                    } finally {
-                        plainFile.delete();
                     }
-                    packages.add(codePack);
-                    // A plugin without assets has nothing to mount; an empty archive is rejected by the framework.
-                    if (dataEntries > 0) {
-                        File assetPack = new File(root, id + "-" + stagedAbi + "-" + plainHash + "-assets.apk");
-                        if (!assetPack.isFile() || assetPack.length() != data.size()) {
-                            atomicWrite(assetPack, new ByteArrayInputStream(data.toByteArray()));
-                        }
-                        assetPacks.add(assetPack);
-                    }
+                    packages.add(bundlePack);
+                    assetPacks.add(bundlePack);
                     android.util.Log.i("CapabilityBootstrap", "staged " + id + " in "
                             + (android.os.SystemClock.elapsedRealtime() - stageStarted) + " ms");
                 }
@@ -480,7 +471,7 @@ public final class CapabilityBootstrap {
         String guardDigest = manifest.getString("guardSha256");
         if (!guardDigest.equals(guardDigest(context, abi))) throw new SecurityException("Guard library mismatch");
         String aad = context.getPackageName() + "|plugin-v2|" + id + "|" + abi + "|" + keyId + "|" + guardDigest;
-        File staged = new File(codeDir, id + "-" + abi + ".zip");
+        File staged = new File(codeDir, id + "-" + abi + ".part");
         String written = NativeIdentity.INSTANCE.decryptPayloadToFile(context, id, abi, plugin.getString("plainSha256"),
                 Base64.decode(plugin.getString("iv"), Base64.DEFAULT), sealed, aad, staged.getAbsolutePath(),
                 manifestBytes, signature);

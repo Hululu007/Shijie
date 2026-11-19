@@ -130,12 +130,29 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         )
         super.onCreate(savedInstanceState)
         ReleaseIntegrity.failure?.let { message ->
-            setContentView(android.widget.TextView(this).apply {
+            val column = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                setPadding(48, 48, 48, 48)
+            }
+            column.addView(android.widget.TextView(this).apply {
                 text = message
                 textSize = 18f
                 gravity = android.view.Gravity.CENTER
-                setPadding(32, 32, 32, 32)
             })
+            // 旧插件与本体的校验信息对不上时，清掉它们重启即可回到装机入口
+            column.addView(android.widget.Button(this).apply {
+                text = "清除旧插件并重启"
+                setOnClickListener {
+                    val root = java.io.File(noBackupFilesDir, "capabilities/plugin-v2")
+                    root.listFiles()?.forEach { if (it.isDirectory) it.deleteRecursively() else it.delete() }
+                    java.io.File(noBackupFilesDir, "plugins").listFiles()
+                        ?.filter { it.name.endsWith(".koreplugin") || it.name.endsWith(".token") }
+                        ?.forEach { it.delete() }
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+            })
+            setContentView(column)
             return
         }
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
