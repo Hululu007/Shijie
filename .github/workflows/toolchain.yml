@@ -2,15 +2,11 @@ name: Build obfuscating LLVM toolchain
 
 run-name: Obfuscating toolchain build
 
-# 一次性构建「带混淆 pass 的 LLVM」，产物作为私有 release 资产给 release.yml 使用。
-# 本地没有 MSVC、也没有可用的 Linux 发行版，所以这条链路只能在这里跑。
+# 一次性构建「带混淆 pass 的 LLVM」，产物作为私有 release 资产给发布流水线使用。
+# 本地没有 MSVC、也没有可用的 Linux 发行版，所以这条链路只能在 CI 上跑。
 on:
   workflow_dispatch:
     inputs:
-      llvm_branch:
-        description: 'obfuscator-llvm 分支（对应 LLVM 版本）'
-        type: string
-        default: 'llvm-14'
       publish_tag:
         description: '把产物挂到哪个 tag 的 release（留空则只留 artifact）'
         type: string
@@ -26,46 +22,55 @@ defaults:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 330
+    env:
+      OLLVM_REPOSITORY: https://github.com/bluesadi/Pluto.git
+      OLLVM_BRANCH: llvm-14.0.6
     steps:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 zlib1g-dev libncurses5-dev libxml2-dev
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build python3 zlib1g-dev libzstd-dev ccache
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ollvm-ccache-${{ hashFiles('.github/workflows/toolchain.yml') }}
 
       - name: Fetch obfuscator-llvm
         run: |
-          git clone --depth 1 --branch "${{ inputs.llvm_branch }}" \
-            https://github.com/obfuscator-llvm/obfuscator.git "$RUNNER_TEMP/ollvm"
+          git clone --depth 1 --branch "$OLLVM_BRANCH" "$OLLVM_REPOSITORY" "$RUNNER_TEMP/ollvm"
+          git -C "$RUNNER_TEMP/ollvm" rev-parse --short HEAD
 
-      - name: Configure (host + android targets only)
+      - name: Configure
         run: |
-          cmake -S "$RUNNER_TEMP/ollvm" -B "$RUNNER_TEMP/ollvm-build" -G Ninja \
+          ccache --max-size=2G
+          cmake -S "$RUNNER_TEMP/ollvm/llvm" -B "$RUNNER_TEMP/ollvm-build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_ENABLE_PROJECTS=clang \
-            -DLLVM_TARGETS_TO_BUILD="X86;AArch64;ARM" \
-            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_DOCS=OFF \
-            -DLLVM_ENABLE_TERMINFO=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache || \
-          cmake -S "$RUNNER_TEMP/ollvm" -B "$RUNNER_TEMP/ollvm-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DLLVM_ENABLE_PROJECTS=clang \
-            -DLLVM_TARGETS_TO_BUILD="X86;AArch64;ARM" \
-            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_DOCS=OFF \
-            -DLLVM_ENABLE_TERMINFO=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF
+            -DLLVM_TARGETS_TO_BUILD="AArch64;X86" \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
+            -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_ENABLE_TERMINFO=OFF \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_ARCMT=OFF \
+            -DLLVM_CCACHE_BUILD=ON \
+            -DCMAKE_C_FLAGS="-include stdint.h" -DCMAKE_CXX_FLAGS="-include cstdint"
 
-      - name: Build
+      - name: Build clang
         run: cmake --build "$RUNNER_TEMP/ollvm-build" --target clang -- -j"$(nproc)"
 
       - name: Package
         run: |
           version="$(git -C "$RUNNER_TEMP/ollvm" rev-parse --short HEAD)"
           out="$RUNNER_TEMP/koreplay-ollvm-${version}.tar.gz"
-          tar -czf "$out" -C "$RUNNER_TEMP/ollvm-build" bin/clang-14 bin/clang++ bin/clang \
-            lib/clang include 2>/dev/null || \
-          tar -czf "$out" -C "$RUNNER_TEMP/ollvm-build" bin lib/clang include
+          tar -czf "$out" -C "$RUNNER_TEMP/ollvm-build" \
+            bin/clang-14 bin/clang++ bin/clang \
+            lib/clang/14.0.6/include 2>/dev/null || \
+          tar -czf "$out" -C "$RUNNER_TEMP/ollvm-build" bin lib/clang
           echo "TOOLCHAIN_ASSET=$out" >> "$GITHUB_ENV"
           echo "TOOLCHAIN_NAME=koreplay-ollvm-${version}.tar.gz" >> "$GITHUB_ENV"
+          ls -la "$out" >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$out" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach to release
