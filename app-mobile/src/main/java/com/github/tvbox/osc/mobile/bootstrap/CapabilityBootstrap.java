@@ -27,6 +27,8 @@ import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -65,11 +67,13 @@ public final class CapabilityBootstrap {
         if (BuildConfig.DEBUG || installed) return;
         long started = android.os.SystemClock.elapsedRealtime();
         if (!NativeIdentity.INSTANCE.verify(context)) throw new SecurityException("Invalid release issuer");
-        byte[] key = NativeIdentity.INSTANCE.payloadKey(context);
-        if (key == null || key.length != 32) throw new SecurityException("Capability key unavailable");
-        ArrayList<File> packages = new ArrayList<>();
+        byte[] identifier = NativeIdentity.INSTANCE.keyId(context);
+        if (identifier == null || identifier.length != 32) throw new SecurityException("Capability key unavailable");
+        List<File> packages = java.util.Collections.synchronizedList(new ArrayList<>());
+        List<File> assetPacks = java.util.Collections.synchronizedList(new ArrayList<>());
         File root;
         File nativeDir;
+        File codeDir;
         try (ZipFile apk = new ZipFile(context.getApplicationInfo().sourceDir)) {
             byte[] payload = read(apk, "assets/koreplay/protection.json");
             JSONObject manifest = new JSONObject(new String(payload, StandardCharsets.UTF_8));
@@ -80,7 +84,8 @@ public final class CapabilityBootstrap {
             Signature verifier = Signature.getInstance(certificate.getPublicKey().getAlgorithm().equals("EC") ? "SHA256withECDSA" : "SHA256withRSA");
             verifier.initVerify(certificate);
             verifier.update(payload);
-            if (!verifier.verify(read(apk, "assets/koreplay/protection.sig"))) throw new SecurityException("Invalid capability signature");
+            byte[] signatureBytes = read(apk, "assets/koreplay/protection.sig");
+            if (!verifier.verify(signatureBytes)) throw new SecurityException("Invalid capability signature");
             if (manifest.getInt("schema") != 1 || !manifest.getString("applicationId").equals(context.getPackageName()) ||
                     manifest.getLong("versionCode") != BuildConfig.VERSION_CODE) throw new SecurityException("Wrong capability version");
             installedCapabilities.clear();
@@ -88,10 +93,40 @@ public final class CapabilityBootstrap {
             pluginFailures.clear();
             installedCapabilities.add("host");
             JSONObject system = manifest.getJSONObject("pluginSystem");
-            if (!hex(sha(key)).equals(system.getString("keyId"))) throw new SecurityException("Plugin key version unavailable");
+            if (!hex(identifier).equals(system.getString("keyId"))) throw new SecurityException("Plugin key version unavailable");
             root = new File(context.getNoBackupFilesDir(), "capabilities/plugin-v2");
             nativeDir = new File(root, "lib");
+            codeDir = new File(root, "code");
             if (!nativeDir.isDirectory() && !nativeDir.mkdirs()) throw new IOException("Cannot create capability storage");
+            if (!codeDir.isDirectory() && !codeDir.mkdirs()) throw new IOException("Cannot create capability storage");
+            // Older builds kept decrypted packs and dexopt output here; neither belongs on the device now.
+            File[] stalePacks = root.listFiles((directory, name) -> name.endsWith(".apk") && !name.endsWith("-assets.apk"));
+            if (stalePacks != null) for (File file : stalePacks) file.delete();
+            deleteTree(new File(root, "oat"));
+            // Every host class the bootstrap does not need lives in this sealed payload; its key only
+            // exists when the manifest above verified against the pinned release key.
+            JSONObject corePayload = manifest.optJSONObject("corePayload");
+            if (corePayload != null) {
+                byte[] coreKey = NativeIdentity.INSTANCE.pluginKey(context, "core", "core-payload",
+                        corePayload.getString("plainSha256"), payload, signatureBytes);
+                if (coreKey == null) throw new SecurityException("Core payload key unavailable");
+                byte[] sealed = read(apk, corePayload.getString("path"));
+                if (sealed.length != corePayload.getLong("size") || !hex(sha(sealed)).equals(corePayload.getString("sha256"))) {
+                    throw new SecurityException("Modified core payload");
+                }
+                Cipher coreCipher = Cipher.getInstance("AES/GCM/NoPadding");
+                coreCipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(coreKey, "AES"),
+                        new GCMParameterSpec(128, Base64.decode(corePayload.getString("iv"), Base64.DEFAULT)));
+                coreCipher.updateAAD((context.getPackageName() + "|plugin-v2|core|core-payload|" + system.getString("keyId"))
+                        .getBytes(StandardCharsets.UTF_8));
+                byte[] corePlain = coreCipher.doFinal(sealed);
+                Arrays.fill(coreKey, (byte) 0);
+                if (!hex(sha(corePlain)).equals(corePayload.getString("plainSha256"))) throw new SecurityException("Invalid core payload");
+                File corePack = new File(codeDir, "core.dex");
+                atomicWrite(corePack, new ByteArrayInputStream(corePlain));
+                Arrays.fill(corePlain, (byte) 0);
+                packages.add(corePack);
+            }
             JSONArray abis = manifest.getJSONArray("abis");
             Set<String> provided = new HashSet<>();
             for (int i = 0; i < abis.length(); i++) provided.add(abis.getString(i));
@@ -102,6 +137,9 @@ public final class CapabilityBootstrap {
             if (abi == null) throw new SecurityException("Unsupported capability ABI");
             Set<String> nativeNames = new HashSet<>();
             Map<String, JSONObject> candidates = new LinkedHashMap<>();
+            Map<String, byte[]> pluginKeys = new LinkedHashMap<>();
+            Map<String, byte[]> pluginManifests = new LinkedHashMap<>();
+            Map<String, byte[]> pluginSignatures = new LinkedHashMap<>();
             Map<String, File> pluginFiles = new LinkedHashMap<>();
             Iterator<String> supportedIds = system.getJSONObject("apis").keys();
             while (supportedIds.hasNext()) {
@@ -110,11 +148,14 @@ public final class CapabilityBootstrap {
                 File installedPlugin = new File(context.getNoBackupFilesDir(), "plugins/" + id + "-" + abi + ".koreplugin");
                 if (installedPlugin.isFile()) {
                     try {
-                        JSONObject external = PluginPackageInstaller.validate(context, installedPlugin);
-                        if (!id.equals(external.getString("pluginId")) || !abi.equals(external.getJSONArray("abis").getString(0))) {
+                        PluginPackageInstaller.Validated external = PluginPackageInstaller.validate(context, installedPlugin);
+                        if (!id.equals(external.getManifest().getString("pluginId")) || !abi.equals(external.getManifest().getJSONArray("abis").getString(0))) {
                             throw new SecurityException("Installed plugin identity mismatch");
                         }
-                        candidates.put(id, external);
+                        candidates.put(id, external.getManifest());
+                        pluginKeys.put(id, external.getPayloadKey());
+                        pluginManifests.put(id, external.getManifestBytes());
+                        pluginSignatures.put(id, external.getSignature());
                         pluginFiles.put(id, installedPlugin);
                     } catch (Exception invalidPlugin) {
                         android.util.Log.e("CapabilityBootstrap", "Rejected installed plugin " + id, invalidPlugin);
@@ -135,12 +176,15 @@ public final class CapabilityBootstrap {
                     String id = name.substring(0, name.length() - suffix.length());
                     if (builtinIds.has(id) || !id.matches("[a-z][a-z0-9]{0,39}")) continue;
                     try {
-                        JSONObject external = PluginPackageInstaller.validate(context, file);
-                        if (!"extension".equals(external.optString("kind")) || !id.equals(external.getString("pluginId")) ||
-                                !abi.equals(external.getJSONArray("abis").getString(0))) {
+                        PluginPackageInstaller.Validated external = PluginPackageInstaller.validate(context, file);
+                        if (!"extension".equals(external.getManifest().optString("kind")) || !id.equals(external.getManifest().getString("pluginId")) ||
+                                !abi.equals(external.getManifest().getJSONArray("abis").getString(0))) {
                             throw new SecurityException("Installed plugin identity mismatch");
                         }
-                        candidates.put(id, external);
+                        candidates.put(id, external.getManifest());
+                        pluginKeys.put(id, external.getPayloadKey());
+                        pluginManifests.put(id, external.getManifestBytes());
+                        pluginSignatures.put(id, external.getSignature());
                         pluginFiles.put(id, file);
                         extensions.add(id);
                     } catch (Exception invalidPlugin) {
@@ -194,30 +238,21 @@ public final class CapabilityBootstrap {
             }
             android.util.Log.i("CapabilityBootstrap", "Validated " + candidates.size() + " plugins in "
                     + (validated - started) + " ms, pair checks " + (android.os.SystemClock.elapsedRealtime() - validated) + " ms");
+            // Staging is CPU bound (AES-GCM plus deflate), so plugins are unpacked in parallel while the
+            // attach step below stays sequential: the class loader is only touched from the main thread.
+            final String stagedAbi = abi;
+            final java.util.concurrent.atomic.AtomicReference<Exception> stagingFailure =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.List<java.util.concurrent.Future<?>> stagingTasks = new ArrayList<>();
+            java.util.concurrent.ExecutorService stagingPool = java.util.concurrent.Executors.newFixedThreadPool(
+                    Math.max(1, Math.min(4, candidates.size())));
             for (Map.Entry<String, JSONObject> candidate : candidates.entrySet()) {
+                stagingTasks.add(stagingPool.submit(() -> {
                 String id = candidate.getKey();
                 JSONObject plugin = candidate.getValue().getJSONObject("payload");
                 String plainHash = plugin.getString("plainSha256");
                 if (!plainHash.matches("[0-9a-f]{64}")) throw new SecurityException("Invalid plugin digest");
-                File pack = new File(root, id + "-" + abi + "-" + plainHash + ".apk");
-                if (!pack.isFile() || !hash(pack).equals(plainHash)) {
-                    // validate() has already checked this payload against the signed manifest; re-check the
-                    // bytes actually being decrypted, but only when a decrypt is needed.
-                    byte[] encrypted;
-                    try (ZipFile externalZip = new ZipFile(pluginFiles.get(id))) { encrypted = read(externalZip, "payload.kpg"); }
-                    if (encrypted.length != plugin.getLong("size") || !hex(sha(encrypted)).equals(plugin.getString("sha256"))) throw new SecurityException("Modified capability pack");
-                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                    cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, Base64.decode(plugin.getString("iv"), Base64.DEFAULT)));
-                    cipher.updateAAD((context.getPackageName() + "|plugin-v2|" + id + "|" + abi + "|" + system.getString("keyId")).getBytes(StandardCharsets.UTF_8));
-                    // GCM releases plaintext only after the tag is checked. Newer CipherInputStream sizes each
-                    // 512-byte read by getOutputSize(), which for GCM grows with everything buffered so far,
-                    // so a large plugin reallocates a buffer the size of the whole payload on every read and
-                    // startup never finishes. The payload is already in memory; decrypt it in one call.
-                    atomicWrite(pack, new ByteArrayInputStream(cipher.doFinal(encrypted)));
-                    if (!hash(pack).equals(plainHash)) throw new SecurityException("Invalid decrypted capability");
-                }
-                packages.add(pack);
-                // The signed manifest lists every bundle file's digest, and the pack was just matched to
+                // The signed manifest lists every bundle file's digest, and the payload is matched to
                 // plainSha256, so libraries need not be decompressed only to learn what they should hash to.
                 Map<String, String> signedDigests = new HashMap<>();
                 JSONArray signedFiles = candidate.getValue().getJSONArray("files");
@@ -225,33 +260,71 @@ public final class CapabilityBootstrap {
                     JSONObject file = signedFiles.getJSONObject(index);
                     signedDigests.put(file.getString("path"), file.getString("sha256"));
                 }
-                try (ZipFile bundle = new ZipFile(pack)) {
-                    Enumeration<? extends ZipEntry> entries = bundle.entries();
-                    while (entries.hasMoreElements()) {
-                        ZipEntry entry = entries.nextElement();
-                        String prefix = "lib/" + abi + "/";
-                        if (!entry.getName().startsWith(prefix) || entry.isDirectory()) continue;
-                        String name = entry.getName().substring(prefix.length());
-                        if (!name.matches("lib[A-Za-z0-9_+.-]+\\.so") || !nativeNames.add(name)) throw new SecurityException("Invalid native dependency");
-                        File target = new File(nativeDir, name);
-                        String expected = signedDigests.get(entry.getName());
-                        if (expected == null) throw new SecurityException("Unlisted native dependency");
-                        if (!target.isFile() || !hash(target).equals(expected)) {
-                            try (InputStream stream = bundle.getInputStream(entry)) { atomicWrite(target, stream); }
-                            if (!hash(target).equals(expected)) throw new SecurityException("Invalid native dependency");
+                {
+                    long stageStarted = android.os.SystemClock.elapsedRealtime();
+                    File plainFile = decrypt(context, pluginFiles.get(id), plugin, candidate.getValue(), id, stagedAbi,
+                            system.getString("keyId"), pluginManifests.get(id), pluginSignatures.get(id), codeDir);
+                    // The decrypted archive already contains classes, assets and (rarely) native libraries, so it
+                    // serves as both the code pack and the asset pack; re-packing it only added disk traffic.
+                    File bundlePack = new File(codeDir, id + "-" + stagedAbi + ".zip");
+                    if (!plainFile.renameTo(bundlePack)) {
+                        java.io.FileInputStream source = new java.io.FileInputStream(plainFile);
+                        java.io.FileOutputStream target = new java.io.FileOutputStream(bundlePack);
+                        try {
+                            byte[] buffer = new byte[1 << 16];
+                            int count;
+                            while ((count = source.read(buffer)) > 0) target.write(buffer, 0, count);
+                        } finally {
+                            source.close();
+                            target.close();
+                        }
+                        plainFile.delete();
+                    }
+                    try (ZipFile inspect = new ZipFile(bundlePack)) {
+                        Enumeration<? extends ZipEntry> entries = inspect.entries();
+                        while (entries.hasMoreElements()) {
+                            ZipEntry entry = entries.nextElement();
+                            if (entry.isDirectory()) continue;
+                            String name = entry.getName();
+                            if (name.startsWith("lib/" + stagedAbi + "/")) {
+                                byte[] content = readAll(inspect.getInputStream(entry));
+                                installNative(nativeDir, nativeNames, signedDigests, name, content);
+                                Arrays.fill(content, (byte) 0);
+                            }
                         }
                     }
+                    packages.add(bundlePack);
+                    assetPacks.add(bundlePack);
+                    android.util.Log.i("CapabilityBootstrap", "staged " + id + " in "
+                            + (android.os.SystemClock.elapsedRealtime() - stageStarted) + " ms");
                 }
                 installedCapabilities.add(id);
                 if (extensions.contains(id)) extensionIds.add(id);
+                return null;
+                }));
             }
+            stagingPool.shutdown();
+            for (java.util.concurrent.Future<?> task : stagingTasks) {
+                try {
+                    task.get();
+                } catch (java.util.concurrent.ExecutionException error) {
+                    Throwable cause = error.getCause();
+                    stagingFailure.compareAndSet(null, cause instanceof Exception ? (Exception) cause
+                            : new SecurityException(String.valueOf(cause)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+            if (stagingFailure.get() != null) throw stagingFailure.get();
             // A removed plugin must not leave loadable native libraries behind.
             File[] cachedLibraries = nativeDir.listFiles();
             if (cachedLibraries != null) for (File file : cachedLibraries) {
                 if (!nativeNames.contains(file.getName()) && !file.delete()) throw new IOException("Cannot remove stale native library");
             }
-        } finally { Arrays.fill(key, (byte) 0); }
+        } finally { Arrays.fill(identifier, (byte) 0); }
         ClassLoader host = context.getClassLoader();
+        long attachStarted = android.os.SystemClock.elapsedRealtime();
         if (!packages.isEmpty()) {
             StringBuilder paths = new StringBuilder();
             for (File pack : packages) {
@@ -286,17 +359,32 @@ public final class CapabilityBootstrap {
         // WebView / Chromium 初始化时要通过它取 ICU 等系统资源，自建的实例取不到，进程会 SIGTRAP。
         AssetManager merged = context.getAssets();
         java.lang.reflect.Method addPath = AssetManager.class.getMethod("addAssetPath", String.class);
-        for (File pack : packages) {
+        for (File pack : assetPacks) {
             if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
         }
         assets = merged;
+        android.util.Log.i("CapabilityBootstrap", "attached code+assets in "
+                + (android.os.SystemClock.elapsedRealtime() - attachStarted) + " ms");
+        {
+            // The runtime has mapped the staged code; nothing readable should remain on the disk.
+            File[] staged = codeDir.listFiles();
+            if (staged != null) for (File file : staged) {
+                if (!file.delete()) android.util.Log.w("CapabilityBootstrap", "Cannot remove staged code " + file.getName());
+            }
+            codeDir.delete();
+        }
         installed = true;
         android.util.Log.i("CapabilityBootstrap", "Loaded " + installedCapabilities + " in "
                 + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
     }
 
-    private static Object elementsOf(Object paths, String name) throws Exception {
-        Field field = paths.getClass().getDeclaredField(name);
+    private static Object pathList(ClassLoader loader) throws Exception {
+        Field field = BaseDexClassLoader.class.getDeclaredField("pathList");
+        field.setAccessible(true);
+        return field.get(loader);
+    }
+
+    private static Object elementsOf(Object paths, String name) throws Exception {        Field field = paths.getClass().getDeclaredField(name);
         field.setAccessible(true);
         return field.get(paths);
     }
@@ -358,8 +446,69 @@ public final class CapabilityBootstrap {
         return true;
     }
 
-    private static void atomicWrite(File target, InputStream stream) throws IOException {
-        File temporary = File.createTempFile("install-", ".tmp", target.getParentFile());
+    private static String cachedGuardDigest;
+
+    private static String guardDigest(Context context, String abi) throws Exception {
+        if (cachedGuardDigest != null) return cachedGuardDigest;
+        try (ZipFile apk = new ZipFile(context.getApplicationInfo().sourceDir)) {
+            ZipEntry entry = apk.getEntry("lib/" + abi + "/libmobile_guard.so");
+            if (entry == null) throw new SecurityException("Missing guard library");
+            try (InputStream stream = apk.getInputStream(entry)) {
+                cachedGuardDigest = digest(stream);
+            }
+        }
+        return cachedGuardDigest;
+    }
+
+    /** Native decrypts straight to a staged file; Java never sees the payload bytes. */
+    private static File decrypt(Context context, File pluginFile, JSONObject plugin, JSONObject manifest, String id,
+                               String abi, String keyId, byte[] manifestBytes, byte[] signature, File codeDir) throws Exception {
+        byte[] sealed;
+        try (ZipFile externalZip = new ZipFile(pluginFile)) { sealed = read(externalZip, "payload.kpg"); }
+        if (sealed.length != plugin.getLong("size") || !hex(sha(sealed)).equals(plugin.getString("sha256"))) {
+            throw new SecurityException("Modified capability pack");
+        }
+        String guardDigest = manifest.getString("guardSha256");
+        if (!guardDigest.equals(guardDigest(context, abi))) throw new SecurityException("Guard library mismatch");
+        String aad = context.getPackageName() + "|plugin-v2|" + id + "|" + abi + "|" + keyId + "|" + guardDigest;
+        File staged = new File(codeDir, id + "-" + abi + ".part");
+        String written = NativeIdentity.INSTANCE.decryptPayloadToFile(context, id, abi, plugin.getString("plainSha256"),
+                Base64.decode(plugin.getString("iv"), Base64.DEFAULT), sealed, aad, staged.getAbsolutePath(),
+                manifestBytes, signature);
+        if (written == null) throw new SecurityException("Plugin payload verification failed");
+        if (!hash(staged).equals(plugin.getString("plainSha256"))) {
+            staged.delete();
+            throw new SecurityException("Invalid decrypted capability");
+        }
+        return staged;
+    }
+
+    private static void installNative(File nativeDir, Set<String> nativeNames, Map<String, String> signedDigests, String path, byte[] content) throws Exception {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        if (!name.matches("lib[A-Za-z0-9_+.-]+\\.so") || !nativeNames.add(name)) throw new SecurityException("Invalid native dependency");
+        String expected = signedDigests.get(path);
+        if (expected == null) throw new SecurityException("Unlisted native dependency");
+        File target = new File(nativeDir, name);
+        if (!target.isFile() || !hash(target).equals(expected)) {
+            atomicWrite(target, new ByteArrayInputStream(content));
+            if (!hash(target).equals(expected)) throw new SecurityException("Invalid native dependency");
+        }
+    }
+
+    private static void deleteTree(File target) {
+        File[] children = target.listFiles();
+        if (children != null) for (File child : children) deleteTree(child);
+        target.delete();
+    }
+
+    private static byte[] readAll(InputStream stream) throws IOException {        ByteArrayOutputStream result = new ByteArrayOutputStream();
+        byte[] buffer = new byte[65536];
+        int count;
+        while ((count = stream.read(buffer)) != -1) result.write(buffer, 0, count);
+        return result.toByteArray();
+    }
+
+    private static void atomicWrite(File target, InputStream stream) throws IOException {        File temporary = File.createTempFile("install-", ".tmp", target.getParentFile());
         try {
             try (FileOutputStream output = new FileOutputStream(temporary)) {
                 byte[] buffer = new byte[65536];

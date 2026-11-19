@@ -107,7 +107,7 @@ object ReleaseIntegrity {
     fun uiEntry(): String {
         requireCapability("ui")
         return if (BuildConfig.DEBUG) "com.github.tvbox.osc.mobile.plugins.BuiltinMobileUiPlugin"
-        else manifest!!.getString("uiEntry")
+        else NativeIdentity.uiEntry(context) ?: manifest!!.getString("uiEntry")
     }
 
     fun releaseVersion(): String = if (BuildConfig.DEBUG) BuildConfig.VERSION_NAME

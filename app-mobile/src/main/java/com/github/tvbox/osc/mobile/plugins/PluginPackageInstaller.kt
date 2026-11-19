@@ -31,11 +31,14 @@ object PluginPackageInstaller {
         val description: String = "",
     )
 
+    /** 验证通过的插件：清单来自官方签名，[payloadKey] 只能由 native 解出。 */
+    class Validated(val manifest: JSONObject, val payloadKey: ByteArray, val manifestBytes: ByteArray, val signature: ByteArray)
+
     fun installedPlugins(context: Context): List<InstalledPlugin> = File(context.noBackupFilesDir, "plugins")
         .listFiles { file -> file.isFile && file.name.endsWith(".koreplugin") }
         ?.mapNotNull { file ->
             runCatching {
-                val manifest = validate(context, file)
+                val manifest = validate(context, file).manifest
                 val id = manifest.getString("pluginId")
                 val abi = manifest.getJSONArray("abis").getString(0)
                 require(file.name == "$id-$abi.koreplugin")
@@ -81,11 +84,12 @@ object PluginPackageInstaller {
                 }
             } ?: error("无法读取插件文件")
 
-            val manifest = validate(context, temporary)
+            val validated = validate(context, temporary)
+            val manifest = validated.manifest
             // Updating one plugin must not silently break another installed plugin.
             root.listFiles { candidate -> candidate.isFile && candidate.name.endsWith(".koreplugin") && candidate != temporary }
                 ?.forEach { candidate ->
-                    val existing = runCatching { validate(context, candidate) }.getOrNull() ?: return@forEach
+                    val existing = runCatching { validate(context, candidate).manifest }.getOrNull() ?: return@forEach
                     if (existing.getString("pluginId") != manifest.getString("pluginId")) {
                         PluginCompatibility.checkPair(manifest, existing)
                         PluginCompatibility.checkPair(existing, manifest)
@@ -108,7 +112,7 @@ object PluginPackageInstaller {
     }
 
     @JvmStatic
-    fun validate(context: Context, file: File): JSONObject {
+    fun validate(context: Context, file: File): Validated {
         ZipFile(file).use { zip ->
             val entries = zip.entries().asSequence().filterNot { it.isDirectory }.toList()
             val names = entries.map { it.name }
@@ -151,25 +155,33 @@ object PluginPackageInstaller {
             verifier.initVerify(certificate)
             verifier.update(manifestBytes)
             val signature = zip.getInputStream(zip.getEntry("plugin.sig")).use { it.readBytes() }
-            require(verifier.verify(signature)) { "插件签名无效" }
+            val sealedAbi = manifest.getJSONArray("abis").getString(0)
+            val manifestDigest = hex(sha(manifestBytes))
+            // A package that already passed the RSA check keeps a token derived from the plugin key and
+            // the manifest digest; matching it proves the manifest is the one we verified last time.
+            val tokenFile = File(file.parentFile, ".$id-$sealedAbi.token")
+            val cachedToken = runCatching { tokenFile.takeIf { it.isFile }?.readText() }.getOrNull()
+            val expectedToken = NativeIdentity.pluginToken(context, id, sealedAbi, manifestDigest)
+            val trusted = cachedToken != null && expectedToken != null &&
+                cachedToken == hex(expectedToken)
+            if (!trusted) {
+                require(verifier.verify(signature)) { "插件签名无效" }
+                if (expectedToken != null) {
+                    runCatching { tokenFile.writeText(hex(expectedToken)) }
+                }
+            }
+            // 发行公钥只存在于 native：这段 Kotlin 被删掉也拿不到插件密钥
+            val payloadKey = NativeIdentity.pluginKey(
+                context, id, sealedAbi, manifest.getJSONObject("payload").getString("plainSha256"),
+                manifestBytes, signature,
+            )
+            require(payloadKey != null) { "插件不是官方发行版本" }
 
             val payloadInfo = manifest.getJSONObject("payload")
             require(payloadInfo.getString("path") == "payload.kpg") { "插件载荷路径无效" }
-            // Streamed: payloads reach tens of MB and this runs for every plugin on each launch.
-            val payloadDigest = MessageDigest.getInstance("SHA-256")
-            var payloadSize = 0L
-            zip.getInputStream(zip.getEntry("payload.kpg")).use { input ->
-                val buffer = ByteArray(65536)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    payloadSize += count
-                    payloadDigest.update(buffer, 0, count)
-                }
-            }
-            require(payloadSize == payloadInfo.getLong("size") && hex(payloadDigest.digest()) == payloadInfo.getString("sha256")) {
-                "插件文件已损坏或被修改"
-            }
+            // Size is checked here; the payload digest is proven by the GCM tag when it is decrypted,
+            // so hashing tens of megabytes again on every launch only costs startup time.
+            require(zip.getEntry("payload.kpg").size == payloadInfo.getLong("size")) { "插件文件已损坏或被修改" }
             require(Base64.decode(payloadInfo.getString("iv"), Base64.DEFAULT).size == 12) { "插件加密信息无效" }
             val supportedAbis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
             val pluginAbis = manifest.getJSONArray("abis").let { array -> (0 until array.length()).map { array.getString(it) } }
@@ -184,7 +196,7 @@ object PluginPackageInstaller {
                 require(file.getLong("size") >= 0 && file.getString("sha256").matches(Regex("[0-9a-f]{64}"))) { "插件文件摘要无效" }
             }
             hostCatalog(context).let { catalog -> PluginCompatibility.check(manifest, catalog) }
-            return manifest
+            return Validated(manifest, payloadKey, manifestBytes, signature)
         }
     }
 

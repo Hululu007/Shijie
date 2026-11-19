@@ -86,6 +86,57 @@ android {
         }
     }
 
+    // 混淆工具链（可选）：设置 -PmobileOllvmDir 后，mobile_guard 由带混淆 pass 的 clang 单独编译，
+    // CMake 不再构建它；工具链缺失或不可用直接失败，避免静默退回未混淆版本。
+    def ollvmDir = (findProperty('mobileOllvmDir') ?: System.getenv('KOREPLAY_OLLVM_DIR') ?: '').trim()
+    if (ollvmDir) {
+        def compiler = ['clang++', 'clang++.exe'].collect { new File(ollvmDir, "bin/${it}") }.find { it.isFile() }
+        if (compiler == null) throw new GradleException("mobileOllvmDir 下找不到 bin/clang++：" + ollvmDir)
+        def ollvmJniLibs = layout.buildDirectory.dir('generated/ollvm-jnilibs')
+        if (!((findProperty('mobileOllvmPrebuilt') ?: '0') == '1')) android.sourceSets.main.jniLibs.srcDir(ollvmJniLibs)
+        android.defaultConfig.externalNativeBuild.cmake.arguments += ['-DKOREPLAY_OLLVM_DIR=' + ollvmDir.replace('\\', '/')]
+
+        def guardFlags = ['-mllvm', '-passes=mba,bcf,sub']
+        def prebuilt = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
+        def hostTag = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows-x86_64' :
+            (System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' : 'linux-x86_64')
+        def guardJobs = [['arm64-v8a', 'aarch64-linux-android26'],
+                         ['armeabi-v7a', 'armv7a-linux-androideabi26']].collectEntries { abi, triple ->
+            def target = new File(ollvmJniLibs.get().asFile, "${abi}/libmobile_guard.so")
+            [(abi): tasks.register("obfuscateGuard_${abi.replace('-', '_')}", Exec) {
+                description = "使用混淆工具链编译 libmobile_guard.so (${abi})"
+                doFirst {
+                    def ndk = android.ndkDirectory
+                    if (ndk == null) throw new GradleException('定位不到 NDK，无法使用混淆工具链')
+                    def sysroot = new File(ndk, "toolchains/llvm/prebuilt/${hostTag}/sysroot")
+                    def include = new File(projectDir, 'build/generated/mobileguard').absolutePath
+                    def cpp = new File(projectDir, 'src/main/cpp')
+                    target.parentFile.mkdirs()
+                    def obfuscated = new File(target.parentFile, "guard_core_${abi}.o")
+                    def cipher = new File(target.parentFile, "guard_cipher_${abi}.o")
+                    def common = ["--target=${triple}", '-fPIC', '-O2', '-fvisibility=hidden',
+                                  '-std=c++17', '-fno-exceptions', '-fno-rtti',
+                                  "--sysroot=${sysroot}", '-I', include]
+                    exec { commandLine([compiler.absolutePath] + common + guardFlags +
+                            ['-c', new File(cpp, 'mobile_guard.cpp').absolutePath, '-o', obfuscated.absolutePath]) }
+                    exec { commandLine([compiler.absolutePath] + common +
+                            ['-c', new File(cpp, 'guard_cipher.cpp').absolutePath, '-o', cipher.absolutePath]) }
+                    commandLine compiler.absolutePath, "--target=${triple}", "--sysroot=${sysroot}",
+                        '-shared', '-Wl,-soname,libmobile_guard.so',
+                        '-o', target.absolutePath, obfuscated.absolutePath, cipher.absolutePath
+                }
+            }]
+        }
+        if (prebuilt) {
+            logger.lifecycle('mobile_guard 使用预先编好的混淆版本（跳过本地编译）')
+        } else {
+            tasks.configureEach { task ->
+                if (task.name == 'preBuild') task.dependsOn guardJobs.values()
+            }
+        }
+        logger.lifecycle('mobile_guard 将使用混淆工具链编译：' + ollvmDir)
+    }
+
     // 原生库打进入包时压缩：libnode.so 90MB 不压缩就是 90MB 下载量
     // 移动端不使用 P2P/迅雷点播，剔除对应 so 减小体积
     packaging {
