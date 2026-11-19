@@ -120,3 +120,6 @@ __pycache__/
 
 # 本地扫源测试，不入库
 app-mobile/src/androidTest/java/com/github/tvbox/osc/mobile/js/
+
+# 混淆版 guard 由 tools/ci/build-guard-ollvm.sh 现场生成，不入库
+app-mobile/src/main/jniLibs/*/libmobile_guard.so
