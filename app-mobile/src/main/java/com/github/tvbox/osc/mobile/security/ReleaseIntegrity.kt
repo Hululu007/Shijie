@@ -72,7 +72,6 @@ object ReleaseIntegrity {
         if (BuildConfig.DEBUG) return
         check(failure == null) { failure ?: "发行身份无效" }
         check(NativeIdentity.verify(context)) { "发行签名校验失败" }
-        com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.require(capability)
         require(com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability(capability)) {
             "尚未安装 $capability 插件"
         }
