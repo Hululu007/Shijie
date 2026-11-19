@@ -14,7 +14,10 @@
 #include "guard_crypto.h"
 #include "guard_material.h"
 #include "guard_wb.h"
-#include "guard_aes.h"
+// 实现在 guard_cipher.cpp（不参与混淆）
+extern "C" bool kpDecryptGcm(const unsigned char *key, int keyLength, const unsigned char *iv, int ivLength,
+                             const unsigned char *aad, size_t aadLength, const unsigned char *ciphertext,
+                             size_t length, unsigned char *plain);
 #include "guard_vm.h"
 
 // The certificate pin and the three key segments exist only as masked fragments; nothing here is a
@@ -476,7 +479,7 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
                 env->GetByteArrayRegion(key, 0, 32, reinterpret_cast<jbyte *>(rawKey));
                 jsize plainLength = sealedLength - 16;
                 auto plain = new unsigned char[plainLength];
-                bool ok = kp_guard::aes::decryptGcm(rawKey, 32, iv, 12,
+                bool ok = kpDecryptGcm(rawKey, 32, iv, 12,
                                                     reinterpret_cast<const unsigned char *>(aad), (size_t) aadLength,
                                                     sealedCopy, (size_t) plainLength, plain);
                 std::memset(rawKey, 0, sizeof(rawKey));

@@ -93,9 +93,11 @@ android {
         def compiler = ['clang++', 'clang++.exe'].collect { new File(ollvmDir, "bin/${it}") }.find { it.isFile() }
         if (compiler == null) throw new GradleException("mobileOllvmDir 下找不到 bin/clang++：" + ollvmDir)
         def ollvmJniLibs = layout.buildDirectory.dir('generated/ollvm-jnilibs')
-        android.sourceSets.main.jniLibs.srcDir(ollvmJniLibs)
+        if (!((findProperty('mobileOllvmPrebuilt') ?: '0') == '1')) android.sourceSets.main.jniLibs.srcDir(ollvmJniLibs)
         android.defaultConfig.externalNativeBuild.cmake.arguments += ['-DKOREPLAY_OLLVM_DIR=' + ollvmDir.replace('\\', '/')]
 
+        def guardFlags = ['-mllvm', '-passes=mba,bcf,sub']
+        def prebuilt = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
         def hostTag = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows-x86_64' :
             (System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' : 'linux-x86_64')
         def guardJobs = [['arm64-v8a', 'aarch64-linux-android26'],
@@ -107,17 +109,30 @@ android {
                     def ndk = android.ndkDirectory
                     if (ndk == null) throw new GradleException('定位不到 NDK，无法使用混淆工具链')
                     def sysroot = new File(ndk, "toolchains/llvm/prebuilt/${hostTag}/sysroot")
+                    def include = new File(projectDir, 'build/generated/mobileguard').absolutePath
+                    def cpp = new File(projectDir, 'src/main/cpp')
                     target.parentFile.mkdirs()
-                    commandLine compiler.absolutePath,
-                        "--target=${triple}", '-shared', '-fPIC', '-O2', '-fvisibility=hidden',
-                        '-std=c++17', '-fno-exceptions', '-fno-rtti', '-Wl,-soname,libmobile_guard.so',
-                        "--sysroot=${sysroot}", '-I', new File(projectDir, 'build/generated/mobileguard').absolutePath,
-                        '-o', target.absolutePath, new File(projectDir, 'src/main/cpp/mobile_guard.cpp').absolutePath
+                    def obfuscated = new File(target.parentFile, "guard_core_${abi}.o")
+                    def cipher = new File(target.parentFile, "guard_cipher_${abi}.o")
+                    def common = ["--target=${triple}", '-fPIC', '-O2', '-fvisibility=hidden',
+                                  '-std=c++17', '-fno-exceptions', '-fno-rtti',
+                                  "--sysroot=${sysroot}", '-I', include]
+                    exec { commandLine([compiler.absolutePath] + common + guardFlags +
+                            ['-c', new File(cpp, 'mobile_guard.cpp').absolutePath, '-o', obfuscated.absolutePath]) }
+                    exec { commandLine([compiler.absolutePath] + common +
+                            ['-c', new File(cpp, 'guard_cipher.cpp').absolutePath, '-o', cipher.absolutePath]) }
+                    commandLine compiler.absolutePath, "--target=${triple}", "--sysroot=${sysroot}",
+                        '-shared', '-Wl,-soname,libmobile_guard.so',
+                        '-o', target.absolutePath, obfuscated.absolutePath, cipher.absolutePath
                 }
             }]
         }
-        tasks.configureEach { task ->
-            if (task.name == 'preBuild') task.dependsOn guardJobs.values()
+        if (prebuilt) {
+            logger.lifecycle('mobile_guard 使用预先编好的混淆版本（跳过本地编译）')
+        } else {
+            tasks.configureEach { task ->
+                if (task.name == 'preBuild') task.dependsOn guardJobs.values()
+            }
         }
         logger.lifecycle('mobile_guard 将使用混淆工具链编译：' + ollvmDir)
     }
