@@ -155,8 +155,21 @@ object PluginPackageInstaller {
             verifier.initVerify(certificate)
             verifier.update(manifestBytes)
             val signature = zip.getInputStream(zip.getEntry("plugin.sig")).use { it.readBytes() }
-            require(verifier.verify(signature)) { "插件签名无效" }
             val sealedAbi = manifest.getJSONArray("abis").getString(0)
+            val manifestDigest = hex(sha(manifestBytes))
+            // A package that already passed the RSA check keeps a token derived from the plugin key and
+            // the manifest digest; matching it proves the manifest is the one we verified last time.
+            val tokenFile = File(file.parentFile, ".$id-$sealedAbi.token")
+            val cachedToken = runCatching { tokenFile.takeIf { it.isFile }?.readText() }.getOrNull()
+            val expectedToken = NativeIdentity.pluginToken(context, id, sealedAbi, manifestDigest)
+            val trusted = cachedToken != null && expectedToken != null &&
+                cachedToken == hex(expectedToken)
+            if (!trusted) {
+                require(verifier.verify(signature)) { "插件签名无效" }
+                if (expectedToken != null) {
+                    runCatching { tokenFile.writeText(hex(expectedToken)) }
+                }
+            }
             // 发行公钥只存在于 native：这段 Kotlin 被删掉也拿不到插件密钥
             val payloadKey = NativeIdentity.pluginKey(
                 context, id, sealedAbi, manifest.getJSONObject("payload").getString("plainSha256"),

@@ -503,6 +503,45 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
             }
             delete[] sealedCopy;
             env->ReleaseStringUTFChars(aadText, aad);
+        } else if (twisted == 0x5d) {
+            // Validation token: binds the manifest digest to the plugin key generation, so an unchanged
+            // package can skip the RSA check on the next launch without weakening the gate.
+            auto labels = static_cast<jobjectArray>(b);
+            if (!labels || env->GetArrayLength(labels) != 3) break;
+            auto pluginId = static_cast<jstring>(env->GetObjectArrayElement(labels, 0));
+            auto abi = static_cast<jstring>(env->GetObjectArrayElement(labels, 1));
+            auto manifestSha = static_cast<jstring>(env->GetObjectArrayElement(labels, 2));
+            if (!pluginId || !abi || !manifestSha) break;
+            const char *id = env->GetStringUTFChars(pluginId, nullptr);
+            const char *abiName = env->GetStringUTFChars(abi, nullptr);
+            const char *digest = env->GetStringUTFChars(manifestSha, nullptr);
+            if (id && abiName && digest) {
+                char label[192];
+                int length = 0;
+                const char *prefix = "plugin-token|";
+                for (const char *c = prefix; *c && length < 32; ++c) label[length++] = *c;
+                for (const char *c = id; *c && length < 96; ++c) label[length++] = *c;
+                label[length++] = '|';
+                for (const char *c = abiName; *c && length < 120; ++c) label[length++] = *c;
+                label[length++] = '|';
+                for (const char *c = digest; *c && length < 187; ++c) label[length++] = *c;
+                unsigned char master[32];
+                if (deriveMaster(env, context, master)) {
+                    unsigned char token[32];
+                    if (hmacSha256(env, master, 32, reinterpret_cast<const unsigned char *>(label), length, token)) {
+                        auto bytes = env->NewByteArray(32);
+                        if (bytes) {
+                            env->SetByteArrayRegion(bytes, 0, 32, reinterpret_cast<const jbyte *>(token));
+                            result = bytes;
+                        }
+                    }
+                    std::memset(master, 0, sizeof(master));
+                    std::memset(token, 0, sizeof(token));
+                }
+            }
+            if (id) env->ReleaseStringUTFChars(pluginId, id);
+            if (abiName) env->ReleaseStringUTFChars(abi, abiName);
+            if (digest) env->ReleaseStringUTFChars(manifestSha, digest);
         } else if (twisted == 0x58) {
             auto labels = static_cast<jobjectArray>(b);
             auto manifest = static_cast<jbyteArray>(c);
