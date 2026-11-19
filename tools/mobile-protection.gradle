@@ -212,6 +212,14 @@ if (mobileMaterialBytes.size() == 3) {
         blob.append(String.format('0x%02x', tableBytes[i] ^ streamByte))
     }
     wb.append('static const unsigned char tablesBlob[' + tableBytes.size() + '] = {' + blob.toString() + '\n};\n')
+    def entryName = 'com.github.tvbox.osc.mobile.plugins.BuiltinMobileUiPlugin'
+    def entryMasked = new StringBuilder()
+    for (int i = 0; i < entryName.length(); i++) {
+        int streamByte = (sealed[i % 32] ^ ((i * 0x1d) & 0xff)) & 0xff
+        if (i > 0) entryMasked.append(', ')
+        entryMasked.append(String.format('0x%02x', ((int) entryName.charAt(i)) ^ streamByte))
+    }
+    wb.append('static const unsigned char uiEntry[' + entryName.length() + '] = {' + entryMasked.toString() + '};\n')
     wb.append('\n}\n}\n#endif\n')
     new File(mobileGuardMaterialDir, 'guard_wb.h').setText(wb.toString(), 'UTF-8')
 }
@@ -940,7 +948,7 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
                         extensionApi: versions.extensionApi,
                         exports: contracts.exports.host, imports: (contracts.imports.host ?: [:]).findAll { !extensions.containsKey(it.key) }],
                     pythonVersion: hasPythonRuntime ? new JsonSlurper().parse(zip.getInputStream(zip.getEntry('assets/chaquopy/build.json'))).python_version : null,
-                    uiEntry: 'com.github.tvbox.osc.mobile.plugins.BuiltinMobileUiPlugin',
+
                     files: files.sort { it.path }]
                 manifest.pluginSystem.resources = packSymbols(resourceSymbols)
                 byte[] manifestBytes = JsonOutput.toJson(manifest).getBytes('UTF-8')

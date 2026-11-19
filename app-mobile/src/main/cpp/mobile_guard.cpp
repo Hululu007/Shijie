@@ -10,6 +10,7 @@
 #include <cerrno>
 #include "guard_strings.h"
 #include <cstdio>
+#include <string>
 #include <cstdlib>
 #include <cstring>
 
@@ -591,6 +592,18 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
             if (id) env->ReleaseStringUTFChars(pluginId, id);
             if (abiName) env->ReleaseStringUTFChars(abi, abiName);
             if (digest) env->ReleaseStringUTFChars(manifestSha, digest);
+        } else if (twisted == 0x5c) {
+            // 界面入口类名只在 native 里以密文存在
+            const size_t length = sizeof(kp_guard::wb::uiEntry);
+            char name[128];
+            for (size_t index = 0; index < length && index < sizeof(name) - 1; ++index) {
+                name[index] = static_cast<char>(kp_guard::wb::uiEntry[index]
+                    ^ kp_guard::wb::sealed[index % 32] ^ ((index * 0x1D) & 0xFF));
+            }
+            name[length < sizeof(name) ? length : sizeof(name) - 1] = 0;
+            std::string entry(name);
+            std::memset(name, 0, sizeof(name));
+            if (!entry.empty()) result = env->NewStringUTF(entry.c_str());
         } else if (twisted == 0x58) {
             auto labels = static_cast<jobjectArray>(b);
             auto manifest = static_cast<jbyteArray>(c);

@@ -48,6 +48,9 @@ internal object NativeIdentity {
     ): String? = z(OP_DECRYPT, context, arrayOf(pluginId, abi, plainSha256, iv, sealed, aad, targetPath),
         manifest, signature) as? String
 
+    /** 界面入口类名，取自 native 里的密文。 */
+    fun uiEntry(context: Context): String? = z(6, context, null, null, null) as? String
+
     /** 校验令牌：清单未变时用它替代每轮 RSA 验签，伪造需要插件密钥。 */
     fun pluginToken(context: Context, pluginId: String, abi: String, manifestSha256: String): ByteArray? =
         z(6, context, arrayOf(pluginId, abi, manifestSha256), null, null) as? ByteArray
