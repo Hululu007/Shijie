@@ -189,25 +189,30 @@ if (mobileMaterialBytes.size() == 3) {
     wb.append((0..31).collect { int i -> String.format('0x%02x', sealed[i] & 0xff) }.join(', '))
     wb.append('};\n\n')
     wb.append('// index 0 absorbs the last round key, 1..10 absorb the inverse S-box with each round key\n')
-    wb.append('static const Table tables[11][16] = {\n')
+    wb.append('// 表在文件里加了一层流密码，运行时解到匿名内存再改成只读\n')
+    def tableBytes = new ArrayList<Integer>(11 * 16 * 257)
     for (int step = 0; step <= 10; step++) {
-        wb.append('{\n')
         for (int position = 0; position < 16; position++) {
             def seed = mobileSplitSalt(mobileMaterialBytes[0], 'wb-mask/' + step + '/' + position)
             int mask = seed[0] & 0xff
-            def cells = new StringBuilder()
+            tableBytes.add(mask)
             for (int x = 0; x < 256; x++) {
                 int value = step == 0 ? x : mobileInvSbox[x]
                 int round = step == 0 ? 10 : 10 - step
                 value = (value ^ roundKeys[round][position]) & 0xff
-                if (x > 0) cells.append(', ')
-                cells.append(String.format('0x%02x', value ^ mask))
+                tableBytes.add(value ^ mask)
             }
-            wb.append('  {' + String.format('0x%02x', mask) + ', {' + cells.toString() + '}},\n')
         }
-        wb.append('},\n')
     }
-    wb.append('};\n\n}\n}\n#endif\n')
+    def blob = new StringBuilder()
+    for (int i = 0; i < tableBytes.size(); i++) {
+        int streamByte = (sealed[i % 32] ^ ((i * 0x1d) & 0xff)) & 0xff
+        if (i % 24 == 0) blob.append('\n    ')
+        if (i > 0) blob.append(', ')
+        blob.append(String.format('0x%02x', tableBytes[i] ^ streamByte))
+    }
+    wb.append('static const unsigned char tablesBlob[' + tableBytes.size() + '] = {' + blob.toString() + '\n};\n')
+    wb.append('\n}\n}\n#endif\n')
     new File(mobileGuardMaterialDir, 'guard_wb.h').text = wb.toString()
 }
 

@@ -5,8 +5,10 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/select.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <cerrno>
+#include "guard_strings.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -48,9 +50,35 @@ unsigned char tableByte(const kp_guard::wb::Table &table, unsigned char value) {
 }
 
 /** AES-128 decryption with the round keys absorbed into the tables. */
+// 表在文件里是密文：首次使用时解到匿名内存，随后改成只读，磁盘和静态分析都看不到明文表
+const kp_guard::wb::Table *wbTables() {
+    static const kp_guard::wb::Table *decoded = nullptr;
+    static bool attempted = false;
+    if (decoded != nullptr) return decoded;
+    if (attempted) return nullptr;
+    attempted = true;
+    const size_t bytes = sizeof(kp_guard::wb::tablesBlob);
+    void *region = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (region == MAP_FAILED) return nullptr;
+    const unsigned char *source = kp_guard::wb::tablesBlob;
+    unsigned char *target = static_cast<unsigned char *>(region);
+    for (size_t index = 0; index < bytes; ++index) {
+        target[index] = static_cast<unsigned char>(
+            source[index] ^ kp_guard::wb::sealed[index % 32] ^ ((index * 0x1D) & 0xFF));
+    }
+    mprotect(region, bytes, PROT_READ);
+    decoded = static_cast<const kp_guard::wb::Table *>(region);
+    return decoded;
+}
+
 void whiteBoxBlock(const unsigned char *input, unsigned char *out) {
+    const kp_guard::wb::Table *tables = wbTables();
+    if (tables == nullptr) {
+        std::memset(out, 0, 16);
+        return;
+    }
     unsigned char state[16];
-    for (int i = 0; i < 16; ++i) state[i] = tableByte(kp_guard::wb::tables[0][i], input[i]);
+    for (int i = 0; i < 16; ++i) state[i] = tableByte(tables[i], input[i]);
     for (int step = 1; step <= 10; ++step) {
         unsigned char shifted[16];
         for (int row = 0; row < 4; ++row) {
@@ -59,7 +87,7 @@ void whiteBoxBlock(const unsigned char *input, unsigned char *out) {
             }
         }
         unsigned char mixed[16];
-        for (int i = 0; i < 16; ++i) mixed[i] = tableByte(kp_guard::wb::tables[step][i], shifted[i]);
+        for (int i = 0; i < 16; ++i) mixed[i] = tableByte(tables[step * 16 + i], shifted[i]);
         if (step == 10) {
             std::memcpy(out, mixed, 16);
             return;
@@ -201,35 +229,47 @@ bool digestAppearsIn(JNIEnv *env, jbyteArray manifest, const char *value) {
     return found;
 }
 
+// 探针字面量都来自打散表，运行期才还原到栈上
+inline bool matchMasked(const char *haystack, const kp_strings::Masked &masked) {
+    char needle[48];
+    kp_strings::reveal(masked, needle);
+    bool hit = std::strstr(haystack, needle) != nullptr;
+    std::memset(needle, 0, sizeof(needle));
+    return hit;
+}
+
 int tracedByDebugger() {
-    FILE *status = std::fopen("/proc/self/status", "r");
+    char path[32];
+    char field[16];
+    kp_strings::reveal(kp_strings::statusPath, path);
+    kp_strings::reveal(kp_strings::tracerField, field);
+    FILE *status = std::fopen(path, "r");
     if (!status) return 0;
     char line[256];
     int traced = 0;
+    const size_t width = std::strlen(field);
     while (std::fgets(line, sizeof(line), status)) {
-        if (std::strncmp(line, "TracerPid:", 10) == 0) {
-            traced = std::atoi(line + 10) != 0;
+        if (std::strncmp(line, field, width) == 0) {
+            traced = std::atoi(line + width) != 0;
             break;
         }
     }
+    std::memset(field, 0, sizeof(field));
     std::fclose(status);
     return traced;
 }
 
 int injectedLibrary() {
-    static const char *needles[] = {"frida", "gadget", "substrate", "xposed", "lsposed", "edxp",
-                                    "libepic", "libsandhook", "libyahfa", "libpine", "lsplant",
-                                    "virtualapp", "excelliance", "multidroid"};
-    FILE *maps = std::fopen("/proc/self/maps", "r");
+    char path[32];
+    kp_strings::reveal(kp_strings::mapsPath, path);
+    FILE *maps = std::fopen(path, "r");
     if (!maps) return 0;
     char line[512];
     int found = 0;
+    const int count = static_cast<int>(sizeof(kp_strings::libNeedles) / sizeof(kp_strings::libNeedles[0]));
     while (!found && std::fgets(line, sizeof(line), maps)) {
-        for (const char *needle : needles) {
-            if (std::strstr(line, needle)) {
-                found = 1;
-                break;
-            }
+        for (int index = 0; index < count && !found; ++index) {
+            found = matchMasked(line, *kp_strings::libNeedles[index]) ? 1 : 0;
         }
     }
     std::fclose(maps);
@@ -237,24 +277,25 @@ int injectedLibrary() {
 }
 
 int injectedThread() {
-    static const char *needles[] = {"gum-js-loop", "gum-eval", "pool-frida", "gmain"};
-    DIR *tasks = opendir("/proc/self/task");
+    char dir[32];
+    char format[40];
+    kp_strings::reveal(kp_strings::taskDir, dir);
+    kp_strings::reveal(kp_strings::taskComm, format);
+    DIR *tasks = opendir(dir);
     if (!tasks) return 0;
     int found = 0;
     struct dirent *entry;
     while (!found && (entry = readdir(tasks)) != nullptr) {
         if (entry->d_name[0] == '.') continue;
         char path[128];
-        std::snprintf(path, sizeof(path), "/proc/self/task/%s/comm", entry->d_name);
+        std::snprintf(path, sizeof(path), format, entry->d_name);
         FILE *comm = std::fopen(path, "r");
         if (!comm) continue;
         char name[64];
         if (std::fgets(name, sizeof(name), comm)) {
-            for (const char *needle : needles) {
-                if (std::strstr(name, needle)) {
-                    found = 1;
-                    break;
-                }
+            const int count = static_cast<int>(sizeof(kp_strings::threadNeedles) / sizeof(kp_strings::threadNeedles[0]));
+            for (int index = 0; index < count && !found; ++index) {
+                found = matchMasked(name, *kp_strings::threadNeedles[index]) ? 1 : 0;
             }
         }
         std::fclose(comm);
@@ -323,7 +364,10 @@ int agentPort() {
 
 // A preloaded library is how gadget-style agents attach without a server.
 int preloadedLibrary() {
-    const char *value = std::getenv("LD_PRELOAD");
+    char name[16];
+    kp_strings::reveal(kp_strings::preloadVar, name);
+    const char *value = std::getenv(name);
+    std::memset(name, 0, sizeof(name));
     return value != nullptr && value[0] != '\0' ? 1 : 0;
 }
 
@@ -331,16 +375,16 @@ int preloadedLibrary() {
 bool analysisClean() {
     static int state = -1;
     if (state >= 0) return state == 1;
-    bool hostile = KOREPLAY_GUARD_MATERIAL == 0;
-    // PTRACE_TRACEME is refused by SELinux on recent Android, so it is not a usable signal here:
-    // TracerPid plus the injection scans are what actually distinguish a debugger.
-    if (!hostile && tracedByDebugger()) hostile = true;
-    if (!hostile && injectedLibrary()) hostile = true;
-    if (!hostile && injectedThread()) hostile = true;
-    if (!hostile && agentPort()) hostile = true;
-    if (!hostile && preloadedLibrary()) hostile = true;
-    state = hostile ? 0 : 1;
-    return !hostile;
+    // 每项都求值再加权，短路分支被改掉也还有别的项把关
+    int hits = tracedByDebugger();
+    hits += injectedLibrary();
+    hits += injectedThread();
+    hits += agentPort();
+    hits += preloadedLibrary();
+    int material = KOREPLAY_GUARD_MATERIAL;
+    int hostile = ((hits != 0) | (material == 0)) & 1;
+    state = hostile == 0 ? 1 : 0;
+    return state == 1;
 }
 
 bool verifyPluginSignature(JNIEnv *env, jbyteArray core, jbyteArray signature) {
@@ -384,7 +428,8 @@ jbyteArray derivePluginKey(JNIEnv *env, jobject context, jstring pluginId, jstri
 
         char label[192];
         int labelLength = 0;
-        const char *prefix = "plugin/v3|";
+        char prefix[16];
+        kp_strings::reveal(kp_strings::keyLabel, prefix);
         for (const char *c = prefix; *c && labelLength < 32; ++c) label[labelLength++] = *c;
         const char *id = env->GetStringUTFChars(pluginId, nullptr);
         if (!id) break;
@@ -521,7 +566,8 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
             if (id && abiName && digest) {
                 char label[192];
                 int length = 0;
-                const char *prefix = "plugin-token|";
+                char prefix[16];
+                kp_strings::reveal(kp_strings::tokenLabel, prefix);
                 for (const char *c = prefix; *c && length < 32; ++c) label[length++] = *c;
                 for (const char *c = id; *c && length < 96; ++c) label[length++] = *c;
                 label[length++] = '|';
