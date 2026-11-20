@@ -26,9 +26,15 @@ TOOLCHAINS=${KOREPLAY_NDK_TOOLCHAINS:-}
 if [ -z "$TOOLCHAINS" ]; then
   for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}"; do
     if [ -n "$candidate" ] && [ -d "$candidate/ndk" ]; then
-      newest=$(ls -d "$candidate"/ndk/* 2>/dev/null | sort -rV | head -n 1)
-      if [ -n "$newest" ] && [ -d "$newest/toolchains" ]; then
-        TOOLCHAINS="$newest/toolchains"
+      # 优先用 28.2（本地与 CI 对齐），没有再取最新的
+      pick=""
+      if [ -d "$candidate/ndk/28.2.13676358/toolchains" ]; then
+        pick="$candidate/ndk/28.2.13676358"
+      else
+        pick=$(ls -d "$candidate"/ndk/* 2>/dev/null | sort -rV | head -n 1 || true)
+      fi
+      if [ -n "$pick" ] && [ -d "$pick/toolchains" ]; then
+        TOOLCHAINS="$pick/toolchains"
         break
       fi
     fi
@@ -63,14 +69,20 @@ CLANG=$OLLVM/bin/clang-14
 chmod +x "$CLANG"
 
 # 工具链自带的运行时（builtins / unwind）来自 NDK，拷进工具链的 resource dir
-RUNTIME=$NDK/lib/clang/17/lib/linux
+# NDK 版本不同，clang 的 resource 目录名也不同（17 / 20 …），按实际存在的取
+RUNTIME=$(ls -d "$NDK"/lib/clang/*/lib/linux 2>/dev/null | sort -V | tail -n 1 || true)
+if [ -z "$RUNTIME" ] || [ ! -d "$RUNTIME" ]; then
+  echo "NDK 里找不到 clang 运行时目录：$NDK/lib/clang/*/lib/linux" >&2
+  exit 1
+fi
+echo "  runtime=$RUNTIME"
 DEST=$OLLVM/lib/clang/14.0.6/lib/linux
 mkdir -p "$DEST/aarch64" "$DEST/arm"
 for file in libclang_rt.builtins-aarch64-android.a libclang_rt.builtins-arm-android.a libunwind.a; do
-  [ -f "$RUNTIME/$file" ] && cp -f "$RUNTIME/$file" "$DEST/"
+  if [ -f "$RUNTIME/$file" ]; then cp -f "$RUNTIME/$file" "$DEST/"; fi
 done
 for arch in aarch64 arm; do
-  [ -f "$RUNTIME/$arch/libunwind.a" ] && cp -f "$RUNTIME/$arch/libunwind.a" "$DEST/$arch/"
+  if [ -f "$RUNTIME/$arch/libunwind.a" ]; then cp -f "$RUNTIME/$arch/libunwind.a" "$DEST/$arch/"; fi
 done
 
 COMMON="-fPIC -O2 -fvisibility=hidden -fvisibility-inlines-hidden -std=c++17 -fno-exceptions -fno-rtti"
