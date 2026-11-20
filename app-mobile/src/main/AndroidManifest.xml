@@ -77,16 +77,7 @@
                 <data android:mimeType="text/javascript" />
                 <data android:mimeType="application/javascript" />
             </intent-filter>
-            <!-- 插件只能从应用内的插件管理页选择安装，不接受外部应用投喂的 .koreplugin。 -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.OPENABLE" />
-                <data android:scheme="content" android:mimeType="*/*" />
-                <data android:scheme="file" android:mimeType="*/*" />
-                <data android:scheme="content" android:pathSuffix=".koreplugin" />
-                <data android:scheme="file" android:pathSuffix=".koreplugin" />
-            </intent-filter>
+            <!-- 插件只从应用内的插件管理页安装，不声明 .koreplugin 的打开方式。 -->
             <!-- DocumentsUI 经常不给 content:// 文件提供扩展名，只提供通用 MIME。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
