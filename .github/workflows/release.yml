@@ -16,6 +16,10 @@ on:
         description: '预期本体版本（可选，不匹配时停止发布）'
         type: string
         default: ''
+      guard_abis:
+        description: '本次编译混淆 guard 的 ABI（逗号分隔：arm64-v8a / armeabi-v7a）'
+        type: string
+        default: 'arm64-v8a,armeabi-v7a'
 
 permissions:
   contents: read
@@ -202,14 +206,17 @@ jobs:
 
       - name: Compile obfuscated guard
         if: env.KOREPLAY_OLLVM_DIR != ''
+        env:
+          GUARD_ABIS: ${{ inputs.guard_abis || 'arm64-v8a,armeabi-v7a' }}
         run: |
           # 先跑一次配置阶段，让白盒头文件与材料头文件生成出来
           ./gradlew :app-mobile:tasks --quiet > /dev/null 2>&1 || true
           export KOREPLAY_REPO_ROOT="$GITHUB_WORKSPACE"
           export KOREPLAY_NDK_TOOLCHAINS="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains"
-          bash tools/ci/build-guard-ollvm.sh
+          abis="${GUARD_ABIS:-arm64-v8a,armeabi-v7a}"
+          bash tools/ci/build-guard-ollvm.sh "$abis"
           echo "KOREPLAY_OLLVM_PREBUILT=1" >> "$GITHUB_ENV"
-          echo "KOREPLAY_OLLVM_ABIS=arm64-v8a,armeabi-v7a" >> "$GITHUB_ENV"
+          echo "KOREPLAY_OLLVM_ABIS=$abis" >> "$GITHUB_ENV"
 
       - name: Build, compare, version and publish changed packages
         id: publish

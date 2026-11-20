@@ -5,10 +5,17 @@
 # 一变就要重封全部插件。所以按「源码 + 白盒头文件 + 工具链版本」的哈希缓存产物：
 # 源码没变就复用同一份 .so，插件与版本号才能保持稳定。
 #
+# 用法：
+#   bash tools/ci/build-guard-ollvm.sh                # 两个 ABI 都编
+#   bash tools/ci/build-guard-ollvm.sh arm64-v8a      # 只编 64 位
+#   bash tools/ci/build-guard-ollvm.sh armeabi-v7a    # 只编 32 位
+#   bash tools/ci/build-guard-ollvm.sh arm64-v8a,armeabi-v7a
+#
 # 路径可用环境变量覆盖，默认值对应 Docker 里的挂载布局：
 #   KOREPLAY_REPO_ROOT    仓库根目录（默认 /w）
 #   KOREPLAY_OLLVM_DIR    工具链目录（默认 $KOREPLAY_REPO_ROOT/build/ollvm）
 #   KOREPLAY_NDK_TOOLCHAINS  NDK 的 toolchains 目录（默认 /ndk）
+#   KOREPLAY_GUARD_ABIS   未在命令行指定 ABI 时使用（默认两个都编）
 set -euo pipefail
 
 ROOT=${KOREPLAY_REPO_ROOT:-/w}
@@ -71,5 +78,17 @@ build() {
   echo "built   $abi: $(stat -c %s "$out") bytes"
 }
 
-build arm64-v8a aarch64-linux-android26 aarch64-linux-android
-build armeabi-v7a armv7a-linux-androideabi26 arm-linux-androideabi
+TARGETS=${1:-${KOREPLAY_GUARD_ABIS:-arm64-v8a,armeabi-v7a}}
+case "$TARGETS" in
+  all|both) TARGETS=arm64-v8a,armeabi-v7a ;;
+esac
+IFS=',' read -r -a WANTED <<< "$TARGETS"
+for abi in "${WANTED[@]}"; do
+  abi=$(echo "$abi" | tr -d ' ')
+  case "$abi" in
+    arm64-v8a) build arm64-v8a aarch64-linux-android26 aarch64-linux-android ;;
+    armeabi-v7a) build armeabi-v7a armv7a-linux-androideabi26 arm-linux-androideabi ;;
+    '') ;;
+    *) echo "未知 ABI: $abi（可选 arm64-v8a / armeabi-v7a）" >&2; exit 2 ;;
+  esac
+done
