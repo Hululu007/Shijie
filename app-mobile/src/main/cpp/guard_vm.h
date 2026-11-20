@@ -1,7 +1,7 @@
 #ifndef KOREPLAY_GUARD_VM_H
 #define KOREPLAY_GUARD_VM_H
 
-#include <cstring>
+#include <string.h>
 
 // A very small stack machine. The dispatcher opcode mapping and the opaque predicate are executed
 // from bytecode, so the logic only exists as program data plus this interpreter — reading the C++
@@ -29,7 +29,7 @@ inline int run(const unsigned char *program, const int *input, int inputCount, i
     int slots[8];
     int sp = 0;
     int pc = 0;
-    std::memset(slots, 0, sizeof(slots));
+    memset(slots, 0, sizeof(slots));
     for (int guard = 0; guard < 512; ++guard) {
         unsigned char op = program[pc++];
         switch (op) {

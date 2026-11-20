@@ -1,7 +1,7 @@
 #ifndef KOREPLAY_GUARD_CRYPTO_H
 #define KOREPLAY_GUARD_CRYPTO_H
 
-#include <cstring>
+#include <string.h>
 
 // Minimal RSA-2048 PKCS#1 v1.5 verification. Only verification is needed here: the issuing
 // private key never leaves the release machine, so a plugin cannot be re-signed by anyone else.
@@ -33,7 +33,7 @@ inline bool isZero(const unsigned int *value, int limbs) {
 }
 
 inline void fromBigEndian(const unsigned char *bytes, int length, unsigned int *out, int limbs) {
-    std::memset(out, 0, sizeof(unsigned int) * limbs);
+    memset(out, 0, sizeof(unsigned int) * limbs);
     for (int i = 0; i < length; ++i) {
         int bit = (length - 1 - i) * 8;
         out[bit / 32] |= ((unsigned int) bytes[i]) << (bit % 32);
@@ -48,7 +48,7 @@ inline void toBigEndian(const unsigned int *value, int limbs, unsigned char *out
 }
 
 inline void multiply(const unsigned int *left, const unsigned int *right, int limbs, unsigned int *product) {
-    std::memset(product, 0, sizeof(unsigned int) * limbs * 2);
+    memset(product, 0, sizeof(unsigned int) * limbs * 2);
     for (int i = 0; i < limbs; ++i) {
         unsigned long long carry = 0;
         for (int j = 0; j < limbs; ++j) {
@@ -64,7 +64,7 @@ inline void multiply(const unsigned int *left, const unsigned int *right, int li
 // Binary long division: shift the product bit by bit and subtract the modulus when it fits.
 inline void reduce(const unsigned int *product, int limbs, const unsigned int *modulus, unsigned int *out) {
     unsigned int remainder[kMaxLimbs + 1];
-    std::memset(remainder, 0, sizeof(remainder));
+    memset(remainder, 0, sizeof(remainder));
     for (int bit = limbs * 64 - 1; bit >= 0; --bit) {
         unsigned int carry = (product[bit / 32] >> (bit % 32)) & 1u;
         for (int i = 0; i <= limbs; ++i) {
@@ -77,7 +77,7 @@ inline void reduce(const unsigned int *product, int limbs, const unsigned int *m
             remainder[limbs] = 0;
         }
     }
-    std::memcpy(out, remainder, sizeof(unsigned int) * limbs);
+    memcpy(out, remainder, sizeof(unsigned int) * limbs);
 }
 
 inline void multiplyModulo(const unsigned int *left, const unsigned int *right, const unsigned int *modulus,
@@ -105,17 +105,17 @@ inline bool verifyRsaSignature(const unsigned char *modulusBytes, int modulusLen
     if (rsa::isZero(modulus, rsa::kMaxLimbs) || rsa::compare(signatureValue, modulus, rsa::kMaxLimbs) >= 0) return false;
 
     // accumulator = 1, base = signature; square-and-multiply over the public exponent.
-    std::memset(accumulator, 0, sizeof(accumulator));
+    memset(accumulator, 0, sizeof(accumulator));
     accumulator[0] = 1;
-    std::memcpy(base, signatureValue, sizeof(base));
+    memcpy(base, signatureValue, sizeof(base));
     int highest = 31;
     while (highest > 0 && ((exponent >> highest) & 1u) == 0) --highest;
     for (int bit = highest; bit >= 0; --bit) {
         rsa::multiplyModulo(accumulator, accumulator, modulus, product, result);
-        std::memcpy(accumulator, result, sizeof(accumulator));
+        memcpy(accumulator, result, sizeof(accumulator));
         if (((exponent >> bit) & 1u) != 0) {
             rsa::multiplyModulo(accumulator, base, modulus, product, result);
-            std::memcpy(accumulator, result, sizeof(accumulator));
+            memcpy(accumulator, result, sizeof(accumulator));
         }
     }
 
@@ -133,8 +133,8 @@ inline bool verifyRsaSignature(const unsigned char *modulusBytes, int modulusLen
     if (offset >= modulusLength || encoded[offset] != 0x00) return false;
     ++offset;
     if (modulusLength - offset != (int) sizeof(digestInfo) + 32) return false;
-    if (std::memcmp(encoded + offset, digestInfo, sizeof(digestInfo)) != 0) return false;
-    return std::memcmp(encoded + offset + sizeof(digestInfo), hash32, 32) == 0;
+    if (memcmp(encoded + offset, digestInfo, sizeof(digestInfo)) != 0) return false;
+    return memcmp(encoded + offset + sizeof(digestInfo), hash32, 32) == 0;
 }
 
 }  // namespace kp_guard

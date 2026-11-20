@@ -1,7 +1,7 @@
 #ifndef KOREPLAY_GUARD_AES_H
 #define KOREPLAY_GUARD_AES_H
 
-#include <cstring>
+#include <string.h>
 
 // AES-128-GCM decryption inside the guard: plugin payloads never pass through a Java Cipher,
 // so hooking javax.crypto gives nothing, and the per-plugin key never leaves native code.
@@ -35,7 +35,7 @@ inline int expandKey(const unsigned char *key, int keyLength, unsigned char *rou
     const int nk = keyLength / 4;
     const int rounds = nk + 6;
     const int total = 4 * (rounds + 1);
-    std::memcpy(roundKeys, key, (size_t) keyLength);
+    memcpy(roundKeys, key, (size_t) keyLength);
     unsigned char temp[4];
     unsigned char rcon = 1;
     for (int word = nk; word < total; ++word) {
@@ -158,8 +158,8 @@ inline void encryptBlock(const unsigned int *tables, const unsigned char *roundK
 inline void ghashMultiplySlow(unsigned char *x, const unsigned char *h) {
     unsigned char z[16];
     unsigned char v[16];
-    std::memset(z, 0, sizeof(z));
-    std::memcpy(v, h, sizeof(v));
+    memset(z, 0, sizeof(z));
+    memcpy(v, h, sizeof(v));
     for (int i = 0; i < 128; ++i) {
         if ((x[i / 8] >> (7 - (i % 8))) & 1) {
             for (int j = 0; j < 16; ++j) z[j] ^= v[j];
@@ -169,7 +169,7 @@ inline void ghashMultiplySlow(unsigned char *x, const unsigned char *h) {
         v[0] >>= 1;
         if (lsb) v[0] ^= 0xe1;
     }
-    std::memcpy(x, z, sizeof(z));
+    memcpy(x, z, sizeof(z));
 }
 
 /** table[i][b] = (b placed in byte i of the block) * H, so one block multiply is 16 lookups. */
@@ -177,22 +177,22 @@ inline void ghashSetup(const unsigned char *h, unsigned char *table) {
     for (int position = 0; position < 16; ++position) {
         for (int value = 0; value < 256; ++value) {
             unsigned char block[16];
-            std::memset(block, 0, sizeof(block));
+            memset(block, 0, sizeof(block));
             block[position] = (unsigned char) value;
             ghashMultiplySlow(block, h);
-            std::memcpy(table + (position * 256 + value) * 16, block, 16);
+            memcpy(table + (position * 256 + value) * 16, block, 16);
         }
     }
 }
 
 inline void ghashMultiplyTable(unsigned char *x, const unsigned char *table) {
     unsigned char result[16];
-    std::memset(result, 0, sizeof(result));
+    memset(result, 0, sizeof(result));
     for (int position = 0; position < 16; ++position) {
         const unsigned char *entry = table + (position * 256 + x[position]) * 16;
         for (int j = 0; j < 16; ++j) result[j] ^= entry[j];
     }
-    std::memcpy(x, result, sizeof(result));
+    memcpy(x, result, sizeof(result));
 }
 
 inline void ghashUpdate(unsigned char *y, const unsigned char *h, const unsigned char *table,
@@ -201,8 +201,8 @@ inline void ghashUpdate(unsigned char *y, const unsigned char *h, const unsigned
     size_t offset = 0;
     while (offset < length) {
         size_t chunk = (length - offset) < 16 ? (length - offset) : 16;
-        std::memset(block, 0, sizeof(block));
-        std::memcpy(block, data + offset, chunk);
+        memset(block, 0, sizeof(block));
+        memcpy(block, data + offset, chunk);
         for (int i = 0; i < 16; ++i) y[i] ^= block[i];
         if (table != nullptr) {
             ghashMultiplyTable(y, table);
@@ -227,7 +227,7 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
 
     unsigned char h[16];
     unsigned char zero[16];
-    std::memset(zero, 0, sizeof(zero));
+    memset(zero, 0, sizeof(zero));
 #if defined(KOREPLAY_AES_HW)
     encryptBlockHw(roundKeys, rounds, zero, h);
 #else
@@ -237,14 +237,14 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
     ghashSetup(h, table);
 
     unsigned char j0[16];
-    std::memcpy(j0, iv, 12);
+    memcpy(j0, iv, 12);
     j0[12] = 0;
     j0[13] = 0;
     j0[14] = 0;
     j0[15] = 1;
 
     unsigned char counter[16];
-    std::memcpy(counter, j0, 16);
+    memcpy(counter, j0, 16);
     unsigned char stream[16];
     size_t offset = 0;
     while (offset < length) {
@@ -267,11 +267,11 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
     }
 
     unsigned char tag[16];
-    std::memset(tag, 0, sizeof(tag));
+    memset(tag, 0, sizeof(tag));
     ghashUpdate(tag, h, table, aad, aadLength);
     ghashUpdate(tag, h, table, ciphertext, length);
     unsigned char lengths[16];
-    std::memset(lengths, 0, sizeof(lengths));
+    memset(lengths, 0, sizeof(lengths));
     unsigned long long aadBits = (unsigned long long) aadLength * 8;
     unsigned long long textBits = (unsigned long long) length * 8;
     for (int i = 0; i < 8; ++i) {
@@ -296,8 +296,8 @@ inline bool decryptGcm(const unsigned char *key, int keyLength, const unsigned c
     unsigned char stored = 0;
     // The caller appends the 16-byte tag after the ciphertext.
     for (int i = 0; i < 16; ++i) stored |= (unsigned char) (ciphertext[length + i] ^ expected[i]);
-    std::memset(roundKeys, 0, sizeof(roundKeys));
-    std::memset(h, 0, sizeof(h));
+    memset(roundKeys, 0, sizeof(roundKeys));
+    memset(h, 0, sizeof(h));
     delete[] table;
 #if !defined(KOREPLAY_AES_HW)
     delete[] tables;

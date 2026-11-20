@@ -85,7 +85,7 @@ for arch in aarch64 arm; do
   if [ -f "$RUNTIME/$arch/libunwind.a" ]; then cp -f "$RUNTIME/$arch/libunwind.a" "$DEST/$arch/"; fi
 done
 
-COMMON="-fPIC -O2 -fvisibility=hidden -fvisibility-inlines-hidden -std=c++17 -fno-exceptions -fno-rtti"
+COMMON="-fPIC -O2 -fvisibility=hidden -fvisibility-inlines-hidden -std=c++17 -fno-exceptions -fno-rtti -nostdinc++"
 FLAGS="-mllvm -passes=sub,mba"
 
 # 缓存键：参与编译与材料生成的输入 + 工具链版本

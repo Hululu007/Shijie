@@ -7,12 +7,11 @@
 #include <sys/select.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
-#include <cerrno>
+#include <errno.h>
 #include "guard_strings.h"
-#include <cstdio>
-#include <string>
-#include <cstdlib>
-#include <cstring>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "guard_crypto.h"
 #include "guard_material.h"
@@ -75,7 +74,7 @@ const kp_guard::wb::Table *wbTables() {
 void whiteBoxBlock(const unsigned char *input, unsigned char *out) {
     const kp_guard::wb::Table *tables = wbTables();
     if (tables == nullptr) {
-        std::memset(out, 0, 16);
+        memset(out, 0, 16);
         return;
     }
     unsigned char state[16];
@@ -90,7 +89,7 @@ void whiteBoxBlock(const unsigned char *input, unsigned char *out) {
         unsigned char mixed[16];
         for (int i = 0; i < 16; ++i) mixed[i] = tableByte(tables[step * 16 + i], shifted[i]);
         if (step == 10) {
-            std::memcpy(out, mixed, 16);
+            memcpy(out, mixed, 16);
             return;
         }
         for (int column = 0; column < 4; ++column) {
@@ -138,16 +137,16 @@ bool sha256(JNIEnv *env, const unsigned char *data, jint length, unsigned char *
 bool hmacSha256(JNIEnv *env, const unsigned char *key, int keyLength, const unsigned char *data, int dataLength,
                 unsigned char *out32) {
     unsigned char block[64];
-    std::memset(block, 0, sizeof(block));
-    std::memcpy(block, key, keyLength > 64 ? 64 : (size_t) keyLength);
+    memset(block, 0, sizeof(block));
+    memcpy(block, key, keyLength > 64 ? 64 : (size_t) keyLength);
     unsigned char scratch[64 + 4096];
     if (dataLength > 4096) return false;
     for (int i = 0; i < 64; ++i) scratch[i] = (unsigned char) (block[i] ^ 0x36);
-    std::memcpy(scratch + 64, data, dataLength);
+    memcpy(scratch + 64, data, dataLength);
     unsigned char inner[32];
     if (!sha256(env, scratch, 64 + dataLength, inner)) return false;
     for (int i = 0; i < 64; ++i) scratch[i] = (unsigned char) (block[i] ^ 0x5c);
-    std::memcpy(scratch + 64, inner, 32);
+    memcpy(scratch + 64, inner, 32);
     return sha256(env, scratch, 96, out32);
 }
 
@@ -162,7 +161,7 @@ bool certificateDigest(JNIEnv *env, jobject context, unsigned char *out32) {
     if (env->ExceptionCheck() || !name) return false;
     const char *packageName = env->GetStringUTFChars(name, nullptr);
     if (!packageName) return false;
-    bool nameMatches = std::strcmp(packageName, kPackageName) == 0;
+    bool nameMatches = strcmp(packageName, kPackageName) == 0;
     env->ReleaseStringUTFChars(name, packageName);
     if (!nameMatches) return false;
     jobject manager = env->CallObjectMethod(context, getManager);
@@ -195,9 +194,9 @@ bool issuerMatches(JNIEnv *env, jobject context) {
     unsigned char expected[32];
     unsigned char actual[32];
     restore(kp_guard::pin, 8, expected);
-    bool matched = certificateDigest(env, context, actual) && std::memcmp(expected, actual, 32) == 0;
-    std::memset(expected, 0, sizeof(expected));
-    std::memset(actual, 0, sizeof(actual));
+    bool matched = certificateDigest(env, context, actual) && memcmp(expected, actual, 32) == 0;
+    memset(expected, 0, sizeof(expected));
+    memset(actual, 0, sizeof(actual));
     return matched;
 }
 
@@ -209,22 +208,22 @@ bool deriveMaster(JNIEnv *env, jobject context, unsigned char *master32) {
     restore(kp_guard::segmentB, 8, material + 32);
     whiteBoxBlock(kp_guard::wb::sealed, material + 64);
     whiteBoxBlock(kp_guard::wb::sealed + 16, material + 80);
-    std::memcpy(material + 96, certificate, 32);
+    memcpy(material + 96, certificate, 32);
     bool ok = sha256(env, material, 128, master32);
-    std::memset(material, 0, sizeof(material));
-    std::memset(certificate, 0, sizeof(certificate));
+    memset(material, 0, sizeof(material));
+    memset(certificate, 0, sizeof(certificate));
     return ok;
 }
 
 bool digestAppearsIn(JNIEnv *env, jbyteArray manifest, const char *value) {
     jsize length = env->GetArrayLength(manifest);
-    jsize valueLength = (jsize) std::strlen(value);
+    jsize valueLength = (jsize) strlen(value);
     if (valueLength < 32 || length < valueLength) return false;
     unsigned char *bytes = new unsigned char[length];
     env->GetByteArrayRegion(manifest, 0, length, reinterpret_cast<jbyte *>(bytes));
     bool found = false;
     for (jsize i = 0; i + valueLength <= length && !found; ++i) {
-        found = std::memcmp(bytes + i, value, valueLength) == 0;
+        found = memcmp(bytes + i, value, valueLength) == 0;
     }
     delete[] bytes;
     return found;
@@ -234,8 +233,8 @@ bool digestAppearsIn(JNIEnv *env, jbyteArray manifest, const char *value) {
 inline bool matchMasked(const char *haystack, const kp_strings::Masked &masked) {
     char needle[48];
     kp_strings::reveal(masked, needle);
-    bool hit = std::strstr(haystack, needle) != nullptr;
-    std::memset(needle, 0, sizeof(needle));
+    bool hit = strstr(haystack, needle) != nullptr;
+    memset(needle, 0, sizeof(needle));
     return hit;
 }
 
@@ -244,36 +243,36 @@ int tracedByDebugger() {
     char field[16];
     kp_strings::reveal(kp_strings::statusPath, path);
     kp_strings::reveal(kp_strings::tracerField, field);
-    FILE *status = std::fopen(path, "r");
+    FILE *status = fopen(path, "r");
     if (!status) return 0;
     char line[256];
     int traced = 0;
-    const size_t width = std::strlen(field);
-    while (std::fgets(line, sizeof(line), status)) {
-        if (std::strncmp(line, field, width) == 0) {
-            traced = std::atoi(line + width) != 0;
+    const size_t width = strlen(field);
+    while (fgets(line, sizeof(line), status)) {
+        if (strncmp(line, field, width) == 0) {
+            traced = atoi(line + width) != 0;
             break;
         }
     }
-    std::memset(field, 0, sizeof(field));
-    std::fclose(status);
+    memset(field, 0, sizeof(field));
+    fclose(status);
     return traced;
 }
 
 int injectedLibrary() {
     char path[32];
     kp_strings::reveal(kp_strings::mapsPath, path);
-    FILE *maps = std::fopen(path, "r");
+    FILE *maps = fopen(path, "r");
     if (!maps) return 0;
     char line[512];
     int found = 0;
     const int count = static_cast<int>(sizeof(kp_strings::libNeedles) / sizeof(kp_strings::libNeedles[0]));
-    while (!found && std::fgets(line, sizeof(line), maps)) {
+    while (!found && fgets(line, sizeof(line), maps)) {
         for (int index = 0; index < count && !found; ++index) {
             found = matchMasked(line, *kp_strings::libNeedles[index]) ? 1 : 0;
         }
     }
-    std::fclose(maps);
+    fclose(maps);
     return found;
 }
 
@@ -289,17 +288,17 @@ int injectedThread() {
     while (!found && (entry = readdir(tasks)) != nullptr) {
         if (entry->d_name[0] == '.') continue;
         char path[128];
-        std::snprintf(path, sizeof(path), format, entry->d_name);
-        FILE *comm = std::fopen(path, "r");
+        snprintf(path, sizeof(path), format, entry->d_name);
+        FILE *comm = fopen(path, "r");
         if (!comm) continue;
         char name[64];
-        if (std::fgets(name, sizeof(name), comm)) {
+        if (fgets(name, sizeof(name), comm)) {
             const int count = static_cast<int>(sizeof(kp_strings::threadNeedles) / sizeof(kp_strings::threadNeedles[0]));
             for (int index = 0; index < count && !found; ++index) {
                 found = matchMasked(name, *kp_strings::threadNeedles[index]) ? 1 : 0;
             }
         }
-        std::fclose(comm);
+        fclose(comm);
     }
     closedir(tasks);
     return found;
@@ -339,7 +338,7 @@ int agentPort() {
     int handle = socket(AF_INET, SOCK_STREAM, 0);
     if (handle < 0) return 0;
     sockaddr_in address;
-    std::memset(&address, 0, sizeof(address));
+    memset(&address, 0, sizeof(address));
     address.sin_family = AF_INET;
     address.sin_port = htons(27042);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -367,8 +366,8 @@ int agentPort() {
 int preloadedLibrary() {
     char name[16];
     kp_strings::reveal(kp_strings::preloadVar, name);
-    const char *value = std::getenv(name);
-    std::memset(name, 0, sizeof(name));
+    const char *value = getenv(name);
+    memset(name, 0, sizeof(name));
     return value != nullptr && value[0] != '\0' ? 1 : 0;
 }
 
@@ -403,10 +402,10 @@ bool verifyPluginSignature(JNIEnv *env, jbyteArray core, jbyteArray signature) {
     unsigned char digest[32];
     bool verified = sha256(env, coreBytes, coreLength, digest)
         && kp_guard::verifyRsaSignature(modulus, kp_guard::modulusLength, kp_guard::exponent, sig, signatureLength, digest);
-    std::memset(modulus, 0, sizeof(modulus));
-    std::memset(coreBytes, 0, coreLength);
+    memset(modulus, 0, sizeof(modulus));
+    memset(coreBytes, 0, coreLength);
     delete[] coreBytes;
-    std::memset(digest, 0, sizeof(digest));
+    memset(digest, 0, sizeof(digest));
     return verified;
 }
 
@@ -451,13 +450,13 @@ jbyteArray derivePluginKey(JNIEnv *env, jobject context, jstring pluginId, jstri
         if (!deriveMaster(env, context, master)) break;
         unsigned char key[32];
         bool derived = hmacSha256(env, master, 32, reinterpret_cast<const unsigned char *>(label), labelLength, key);
-        std::memset(master, 0, sizeof(master));
-        std::memset(label, 0, sizeof(label));
+        memset(master, 0, sizeof(master));
+        memset(label, 0, sizeof(label));
         if (derived) {
             result = env->NewByteArray(32);
             if (result) env->SetByteArrayRegion(result, 0, 32, reinterpret_cast<const jbyte *>(key));
         }
-        std::memset(key, 0, sizeof(key));
+        memset(key, 0, sizeof(key));
     } while (false);
     if (env->ExceptionCheck()) env->ExceptionClear();
     return result;
@@ -485,14 +484,14 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
             if (!deriveMaster(env, context, master)) break;
             unsigned char identifier[32];
             bool hashed = sha256(env, master, 32, identifier);
-            std::memset(master, 0, sizeof(master));
+            memset(master, 0, sizeof(master));
             if (!hashed) break;
             auto bytes = env->NewByteArray(32);
             if (bytes) {
                 env->SetByteArrayRegion(bytes, 0, 32, reinterpret_cast<const jbyte *>(identifier));
                 result = bytes;
             }
-            std::memset(identifier, 0, sizeof(identifier));
+            memset(identifier, 0, sizeof(identifier));
         } else if (twisted == 0x5e) {
             auto labels = static_cast<jobjectArray>(b);
             auto manifest = static_cast<jbyteArray>(c);
@@ -528,18 +527,18 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
                 bool ok = kpDecryptGcm(rawKey, 32, iv, 12,
                                                     reinterpret_cast<const unsigned char *>(aad), (size_t) aadLength,
                                                     sealedCopy, (size_t) plainLength, plain);
-                std::memset(rawKey, 0, sizeof(rawKey));
+                memset(rawKey, 0, sizeof(rawKey));
                 if (ok) {
                     // The plaintext never crosses the JNI boundary: only the staged path does.
                     const char *target = env->GetStringUTFChars(targetText, nullptr);
                     if (target) {
-                        FILE *handle = std::fopen(target, "wb");
+                        FILE *handle = fopen(target, "wb");
                         if (handle) {
-                            bool written = std::fwrite(plain, 1, (size_t) plainLength, handle) == (size_t) plainLength
-                                && std::fflush(handle) == 0;
-                            std::fclose(handle);
+                            bool written = fwrite(plain, 1, (size_t) plainLength, handle) == (size_t) plainLength
+                                && fflush(handle) == 0;
+                            fclose(handle);
                             if (!written) {
-                                std::remove(target);
+                                remove(target);
                             } else {
                                 result = env->NewStringUTF(target);
                             }
@@ -547,7 +546,7 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
                         env->ReleaseStringUTFChars(targetText, target);
                     }
                 }
-                std::memset(plain, 0, plainLength);
+                memset(plain, 0, plainLength);
                 delete[] plain;
             }
             delete[] sealedCopy;
@@ -585,8 +584,8 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
                             result = bytes;
                         }
                     }
-                    std::memset(master, 0, sizeof(master));
-                    std::memset(token, 0, sizeof(token));
+                    memset(master, 0, sizeof(master));
+                    memset(token, 0, sizeof(token));
                 }
             }
             if (id) env->ReleaseStringUTFChars(pluginId, id);
@@ -601,9 +600,8 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
                     ^ kp_guard::wb::sealed[index % 32] ^ ((index * 0x1D) & 0xFF));
             }
             name[length < sizeof(name) ? length : sizeof(name) - 1] = 0;
-            std::string entry(name);
-            std::memset(name, 0, sizeof(name));
-            if (!entry.empty()) result = env->NewStringUTF(entry.c_str());
+            if (name[0] != 0) result = env->NewStringUTF(name);
+            memset(name, 0, sizeof(name));
         } else if (twisted == 0x58) {
             auto labels = static_cast<jobjectArray>(b);
             auto manifest = static_cast<jbyteArray>(c);
