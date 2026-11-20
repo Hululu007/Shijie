@@ -86,17 +86,23 @@ android {
         }
     }
 
+    // 普通构建时清掉脚本留下的预编译 guard，避免和 CMake 产物撞成重复文件
+    def ollvmPrebuiltRequested = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
+    if (!ollvmPrebuiltRequested) {
+        ['arm64-v8a', 'armeabi-v7a'].each { abiName ->
+            new File(projectDir, "src/main/jniLibs/${abiName}/libmobile_guard.so").delete()
+        }
+    }
+
     // 混淆工具链（可选）：设置 -PmobileOllvmDir 后，mobile_guard 由带混淆 pass 的 clang 单独编译，
     // CMake 不再构建它；工具链缺失或不可用直接失败，避免静默退回未混淆版本。
     def ollvmDir = (findProperty('mobileOllvmDir') ?: System.getenv('KOREPLAY_OLLVM_DIR') ?: '').trim()
     if (ollvmDir) {
         def compiler = ['clang++', 'clang++.exe'].collect { new File(ollvmDir, "bin/${it}") }.find { it.isFile() }
         if (compiler == null) throw new GradleException("mobileOllvmDir 下找不到 bin/clang++：" + ollvmDir)
-        def ollvmJniLibs = layout.buildDirectory.dir('generated/ollvm-jnilibs')
-        // AGP 9 不接受 Provider，这里传路径字符串；预编译模式下产物已经在 src/main/jniLibs 里
-        if (!((findProperty('mobileOllvmPrebuilt') ?: '0') == '1')) {
-            android.sourceSets.main.jniLibs.srcDir(ollvmJniLibs.get().asFile.absolutePath)
-        }
+        // 预编译的 guard 直接放在 src/main/jniLibs/<abi>/ 下（脚本产物），
+        // 普通构建时会在下面清掉，避免和 CMake 产物撞成重复文件
+        def ollvmJniLibs = new File(projectDir, 'src/main/jniLibs')
         // 只有 jniLibs 里放了预编译 guard 的 ABI 才跳过 CMake 编译
         def ollvmAbis = (findProperty('mobileOllvmAbis') ?: 'arm64-v8a').toString()
         android.defaultConfig.externalNativeBuild.cmake.arguments +=
@@ -108,7 +114,7 @@ android {
             (System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' : 'linux-x86_64')
         def guardJobs = [['arm64-v8a', 'aarch64-linux-android26'],
                          ['armeabi-v7a', 'armv7a-linux-androideabi26']].collectEntries { abi, triple ->
-            def target = new File(ollvmJniLibs.get().asFile, "${abi}/libmobile_guard.so")
+            def target = new File(ollvmJniLibs, "${abi}/libmobile_guard.so")
             [(abi): tasks.register("obfuscateGuard_${abi.replace('-', '_')}", Exec) {
                 description = "使用混淆工具链编译 libmobile_guard.so (${abi})"
                 doFirst {
@@ -135,6 +141,22 @@ android {
         }
         if (prebuilt) {
             logger.lifecycle('mobile_guard 使用预先编好的混淆版本（跳过本地编译）')
+            // 合并任务要每次都跑，否则切换模式后仍会用上次的产物
+            tasks.matching { it.name.startsWith('merge') && it.name.endsWith('NativeLibs') }.configureEach {
+                outputs.upToDateWhen { false }
+            }
+            // 换模式时 build/intermediates 里可能留着上次 CMake 编的 guard，合并时会撞成重复文件
+            tasks.configureEach { task ->
+                if (task.name == 'preBuild') {
+                    task.doFirst {
+                        ollvmAbis.split(',').each { String abiName ->
+                            fileTree(new File(projectDir, 'build/intermediates')).matching {
+                                include "**/obj/${abiName.trim()}/libmobile_guard.so"
+                            }.files.each { it.delete() }
+                        }
+                    }
+                }
+            }
         } else {
             tasks.configureEach { task ->
                 if (task.name == 'preBuild') task.dependsOn guardJobs.values()
