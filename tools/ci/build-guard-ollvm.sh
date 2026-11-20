@@ -20,7 +20,38 @@ set -euo pipefail
 
 ROOT=${KOREPLAY_REPO_ROOT:-/w}
 OLLVM=${KOREPLAY_OLLVM_DIR:-$ROOT/build/ollvm}
-TOOLCHAINS=${KOREPLAY_NDK_TOOLCHAINS:-/ndk}
+
+# NDK 的 toolchains 目录：显式指定优先，否则从常见位置探测
+TOOLCHAINS=${KOREPLAY_NDK_TOOLCHAINS:-}
+if [ -z "$TOOLCHAINS" ]; then
+  for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}"; do
+    if [ -n "$candidate" ] && [ -d "$candidate/ndk" ]; then
+      newest=$(ls -d "$candidate"/ndk/* 2>/dev/null | sort -rV | head -n 1)
+      if [ -n "$newest" ] && [ -d "$newest/toolchains" ]; then
+        TOOLCHAINS="$newest/toolchains"
+        break
+      fi
+    fi
+  done
+fi
+if [ -z "$TOOLCHAINS" ]; then
+  for candidate in "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_HOME:-}" /ndk; do
+    if [ -n "$candidate" ] && [ -d "$candidate/toolchains" ]; then
+      TOOLCHAINS="$candidate/toolchains"
+      break
+    fi
+    if [ -n "$candidate" ] && [ -d "$candidate/llvm/prebuilt" ]; then
+      TOOLCHAINS="$candidate"
+      break
+    fi
+  done
+fi
+if [ -z "$TOOLCHAINS" ] || [ ! -d "$TOOLCHAINS/llvm/prebuilt" ]; then
+  echo "找不到 NDK toolchains 目录（ANDROID_HOME=${ANDROID_HOME:-未设置}）" >&2
+  ls -d "${ANDROID_HOME:-}"/ndk/* 2>/dev/null >&2 || true
+  exit 1
+fi
+echo "  ndk=$TOOLCHAINS"
 HOST_TAG=${KOREPLAY_NDK_HOST_TAG:-}
 if [ -z "$HOST_TAG" ]; then
   HOST_TAG=$(ls "$TOOLCHAINS/llvm/prebuilt" | head -n 1)

@@ -209,29 +209,13 @@ jobs:
         env:
           GUARD_ABIS: ${{ inputs.guard_abis || 'arm64-v8a,armeabi-v7a' }}
         run: |
-          # 先跑一次配置阶段，让白盒头文件与材料头文件生成出来
-          ./gradlew :app-mobile:tasks --quiet > /dev/null 2>&1 || true
+          set -x
           export KOREPLAY_REPO_ROOT="$GITHUB_WORKSPACE"
-          # 先按固定版本找 28.2 的 sysroot（避免 guard 字节随 runner 漂移），再逐级回退
-          ndk_root=""
-          for candidate in "$ANDROID_HOME/ndk/28.2.13676358" "${ANDROID_NDK_LATEST_HOME:-}" \
-                           "${ANDROID_NDK_HOME:-}" $(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -rV); do
-            if [ -n "$candidate" ] && [ -d "$candidate/toolchains/llvm/prebuilt" ]; then
-              ndk_root="$candidate"
-              break
-            fi
-          done
-          if [ -z "$ndk_root" ]; then
-            echo "找不到可用的 NDK，ANDROID_HOME=$ANDROID_HOME" >&2
-            ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null >&2 || echo "  $ANDROID_HOME/ndk 为空" >&2
-            exit 1
-          fi
-          echo "guard 使用 NDK：$ndk_root" >> "$GITHUB_STEP_SUMMARY"
-          export KOREPLAY_NDK_TOOLCHAINS="$ndk_root/toolchains"
-          abis="${GUARD_ABIS:-arm64-v8a,armeabi-v7a}"
-          bash tools/ci/build-guard-ollvm.sh "$abis"
+          # 跑一次配置阶段，让白盒头文件与材料头文件生成出来
+          ./gradlew :app-mobile:tasks --quiet > /dev/null 2>&1 || true
+          bash tools/ci/build-guard-ollvm.sh "${GUARD_ABIS:-arm64-v8a,armeabi-v7a}"
           echo "KOREPLAY_OLLVM_PREBUILT=1" >> "$GITHUB_ENV"
-          echo "KOREPLAY_OLLVM_ABIS=$abis" >> "$GITHUB_ENV"
+          echo "KOREPLAY_OLLVM_ABIS=${GUARD_ABIS:-arm64-v8a,armeabi-v7a}" >> "$GITHUB_ENV"
 
       - name: Build, compare, version and publish changed packages
         id: publish
