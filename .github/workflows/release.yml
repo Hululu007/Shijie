@@ -185,6 +185,26 @@ jobs:
           else
             echo "本次没有混淆工具链，按未混淆方式构建" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Cache obfuscated guard
+        if: env.KOREPLAY_OLLVM_DIR != ''
+        uses: actions/cache@v4
+        with:
+          path: build/ollvm-cache
+          key: guard-${{ hashFiles('app-mobile/src/main/cpp/*.cpp', 'app-mobile/src/main/cpp/*.h', 'app-mobile/src/main/cpp/guard.map') }}
+          restore-keys: |
+            guard-
+
+      - name: Compile obfuscated guard
+        if: env.KOREPLAY_OLLVM_DIR != ''
+        run: |
+          # 先跑一次配置阶段，让白盒头文件与材料头文件生成出来
+          ./gradlew :app-mobile:tasks --quiet > /dev/null 2>&1 || true
+          export KOREPLAY_REPO_ROOT="$GITHUB_WORKSPACE"
+          export KOREPLAY_NDK_TOOLCHAINS="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains"
+          bash tools/ci/build-guard-ollvm.sh
+          echo "KOREPLAY_OLLVM_PREBUILT=1" >> "$GITHUB_ENV"
+          echo "KOREPLAY_OLLVM_ABIS=arm64-v8a,armeabi-v7a" >> "$GITHUB_ENV"
+
       - name: Build, compare, version and publish changed packages
         id: publish
         run: |
@@ -194,7 +214,7 @@ jobs:
           python3 tools/ci/test-release-metadata.py
           ./gradlew ':app-mobile:assembleUniversalRelease' --no-daemon --stacktrace --max-workers=2 \
             "-PmobileReleaseVersionFile=$GITHUB_WORKSPACE/dist/versions.json" \
-            "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} \
+            "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} ${KOREPLAY_OLLVM_PREBUILT:+"-PmobileOllvmPrebuilt=$KOREPLAY_OLLVM_PREBUILT"} ${KOREPLAY_OLLVM_ABIS:+"-PmobileOllvmAbis=$KOREPLAY_OLLVM_ABIS"} \
             "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
           python3 tools/ci/package-apk.py
           python3 tools/ci/mobile-release.py plan --root "$GITHUB_WORKSPACE" \
@@ -212,7 +232,7 @@ jobs:
             mkdir -p "$RELEASE_OUTPUT_DIR"
             ./gradlew ':app-mobile:assembleUniversalRelease' --no-daemon --stacktrace --max-workers=2 \
               "-PmobileReleaseVersionFile=$GITHUB_WORKSPACE/build/mobile-release-versions.json" \
-              "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} \
+              "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} ${KOREPLAY_OLLVM_PREBUILT:+"-PmobileOllvmPrebuilt=$KOREPLAY_OLLVM_PREBUILT"} ${KOREPLAY_OLLVM_ABIS:+"-PmobileOllvmAbis=$KOREPLAY_OLLVM_ABIS"} \
               "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
             python3 tools/ci/package-apk.py
           fi
