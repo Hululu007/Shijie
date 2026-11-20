@@ -21,7 +21,8 @@ endif()
 
 add_library(node_project_bridge SHARED node_project_bridge.cpp)
 
-if(KOREPLAY_OLLVM_ABIS AND ANDROID_ABI IN_LIST KOREPLAY_OLLVM_ABIS)
+string(REPLACE "," ";" KOREPLAY_OLLVM_ABI_LIST "\")
+if(KOREPLAY_OLLVM_ABI_LIST AND ANDROID_ABI IN_LIST KOREPLAY_OLLVM_ABI_LIST)
     # 这些 ABI 的 guard 由混淆工具链单独编译，其余 ABI 仍在这里编
     message(STATUS "mobile_guard for ${ANDROID_ABI} 交给混淆工具链：${KOREPLAY_OLLVM_ABIS}")
 else()
