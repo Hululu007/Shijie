@@ -21,9 +21,9 @@ endif()
 
 add_library(node_project_bridge SHARED node_project_bridge.cpp)
 
-if(KOREPLAY_OLLVM_DIR)
-    # 由 Gradle 用混淆工具链单独编译，见 build.gradle 的 obfuscateGuard_* 任务
-    message(STATUS "mobile_guard 交给混淆工具链：${KOREPLAY_OLLVM_DIR}")
+if(KOREPLAY_OLLVM_ABIS AND ANDROID_ABI IN_LIST KOREPLAY_OLLVM_ABIS)
+    # 这些 ABI 的 guard 由混淆工具链单独编译，其余 ABI 仍在这里编
+    message(STATUS "mobile_guard for ${ANDROID_ABI} 交给混淆工具链：${KOREPLAY_OLLVM_ABIS}")
 else()
     add_library(mobile_guard SHARED mobile_guard.cpp guard_cipher.cpp)
     target_compile_options(mobile_guard PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden -O2

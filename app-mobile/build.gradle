@@ -94,7 +94,10 @@ android {
         if (compiler == null) throw new GradleException("mobileOllvmDir 下找不到 bin/clang++：" + ollvmDir)
         def ollvmJniLibs = layout.buildDirectory.dir('generated/ollvm-jnilibs')
         if (!((findProperty('mobileOllvmPrebuilt') ?: '0') == '1')) android.sourceSets.main.jniLibs.srcDir(ollvmJniLibs)
-        android.defaultConfig.externalNativeBuild.cmake.arguments += ['-DKOREPLAY_OLLVM_DIR=' + ollvmDir.replace('\\', '/')]
+        // 只有 jniLibs 里放了预编译 guard 的 ABI 才跳过 CMake 编译
+        def ollvmAbis = (findProperty('mobileOllvmAbis') ?: 'arm64-v8a').toString()
+        android.defaultConfig.externalNativeBuild.cmake.arguments +=
+                ['-DKOREPLAY_OLLVM_ABIS=' + ollvmAbis, '-DKOREPLAY_OLLVM_DIR=' + ollvmDir.replace('\\', '/')]
 
         def guardFlags = ['-mllvm', '-passes=mba,bcf,sub']
         def prebuilt = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
