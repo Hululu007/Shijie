@@ -93,7 +93,10 @@ android {
         def compiler = ['clang++', 'clang++.exe'].collect { new File(ollvmDir, "bin/${it}") }.find { it.isFile() }
         if (compiler == null) throw new GradleException("mobileOllvmDir 下找不到 bin/clang++：" + ollvmDir)
         def ollvmJniLibs = layout.buildDirectory.dir('generated/ollvm-jnilibs')
-        if (!((findProperty('mobileOllvmPrebuilt') ?: '0') == '1')) android.sourceSets.main.jniLibs.srcDir(ollvmJniLibs)
+        // AGP 9 不接受 Provider，这里传路径字符串；预编译模式下产物已经在 src/main/jniLibs 里
+        if (!((findProperty('mobileOllvmPrebuilt') ?: '0') == '1')) {
+            android.sourceSets.main.jniLibs.srcDir(ollvmJniLibs.get().asFile.absolutePath)
+        }
         // 只有 jniLibs 里放了预编译 guard 的 ABI 才跳过 CMake 编译
         def ollvmAbis = (findProperty('mobileOllvmAbis') ?: 'arm64-v8a').toString()
         android.defaultConfig.externalNativeBuild.cmake.arguments +=
