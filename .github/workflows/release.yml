@@ -212,7 +212,13 @@ jobs:
           # 先跑一次配置阶段，让白盒头文件与材料头文件生成出来
           ./gradlew :app-mobile:tasks --quiet > /dev/null 2>&1 || true
           export KOREPLAY_REPO_ROOT="$GITHUB_WORKSPACE"
-          export KOREPLAY_NDK_TOOLCHAINS="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains"
+          # 固定用 28.2 的 sysroot，避免不同 runner 上 NDK 版本不同导致 guard 字节漂移
+          if [ -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
+            ndk_root="$ANDROID_HOME/ndk/28.2.13676358"
+          else
+            ndk_root="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          fi
+          export KOREPLAY_NDK_TOOLCHAINS="$ndk_root/toolchains"
           abis="${GUARD_ABIS:-arm64-v8a,armeabi-v7a}"
           bash tools/ci/build-guard-ollvm.sh "$abis"
           echo "KOREPLAY_OLLVM_PREBUILT=1" >> "$GITHUB_ENV"
