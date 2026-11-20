@@ -89,6 +89,12 @@ COMMON="-fPIC -O2 -fvisibility=hidden -fvisibility-inlines-hidden -std=c++17 -fn
 FLAGS="-mllvm -passes=sub,mba"
 
 # 缓存键：参与编译与材料生成的输入 + 工具链版本
+for header in guard_wb.h guard_material.h; do
+  if [ ! -f "$MATERIAL/$header" ]; then
+    echo "缺少 $MATERIAL/$header：需要先跑一次 Gradle 配置（./gradlew :app-mobile:tasks）" >&2
+    exit 1
+  fi
+done
 TOOLCHAIN_ID=$("$CLANG" --version | head -n 1)
 KEY=$(cat "$CPP/mobile_guard.cpp" "$CPP/guard_cipher.cpp" "$CPP/guard.map" \
           "$MATERIAL/guard_wb.h" "$MATERIAL/guard_material.h" 2>/dev/null \

@@ -218,8 +218,9 @@ jobs:
         run: |
           set -x
           export KOREPLAY_REPO_ROOT="$GITHUB_WORKSPACE"
-          # 跑一次配置阶段，让白盒头文件与材料头文件生成出来
-          ./gradlew :app-mobile:tasks --quiet > /dev/null 2>&1 || true
+          # 配置阶段会生成白盒头文件与材料头文件，失败要能看见原因
+          ./gradlew :app-mobile:tasks --quiet --console=plain 2>&1 | tail -n 20 || true
+          ls -l app-mobile/build/generated/mobileguard || true
           bash tools/ci/build-guard-ollvm.sh "${GUARD_ABIS:-arm64-v8a,armeabi-v7a}"
           echo "KOREPLAY_OLLVM_PREBUILT=1" >> "$GITHUB_ENV"
           echo "KOREPLAY_OLLVM_ABIS=${GUARD_ABIS:-arm64-v8a,armeabi-v7a}" >> "$GITHUB_ENV"
