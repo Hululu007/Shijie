@@ -163,12 +163,18 @@ jobs:
               --dist "$GITHUB_WORKSPACE/dist" --apk "$host_dir/$host_asset"
           fi
       - name: Restore obfuscating toolchain
+        env:
+          TOOLCHAIN_TAG: toolchain-llvm14-pluto
         run: |
           # 有就先取最新的工具链资产：私有 release 上的 koreplay-ollvm-*.tar.gz
           toolchain_dir="$RUNNER_TEMP/ollvm"
           mkdir -p "$toolchain_dir"
           found=""
-          while IFS= read -r tag; do
+          # 工具链有独立 release，优先在那里找
+          dedicated="$(gh release view "$TOOLCHAIN_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' 2>/dev/null | head -n 1)"
+          if [[ -n "$dedicated" ]]; then found="$TOOLCHAIN_TAG $dedicated"; fi
+          while [[ -z "$found" ]] && IFS= read -r tag; do
             name="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
               --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' | head -n 1)"
             if [[ -n "$name" ]]; then found="$tag $name"; break; fi

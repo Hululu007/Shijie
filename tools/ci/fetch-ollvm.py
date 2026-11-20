@@ -17,7 +17,15 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, capture_output=True, text=True, **kwargs).stdout
 
 
+TOOLCHAIN_TAG = "toolchain-llvm14-pluto"
+
+
 def newest_asset():
+    assets = run("gh", "release", "view", TOOLCHAIN_TAG, "--repo", REPO, "--json", "assets",
+                 "--jq", '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name').split()
+    if assets:
+        return TOOLCHAIN_TAG, assets[0]
+    # 兼容早期把工具链挂在产品 release 上的仓库
     tags = run("gh", "release", "list", "--repo", REPO, "--limit", "30", "--json", "tagName",
                "--jq", ".[].tagName").split()
     for tag in tags:
