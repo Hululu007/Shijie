@@ -18,8 +18,8 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.koreplay.mobile'
         targetSdk 28
-        versionCode providers.gradleProperty('mobileVersionCode').getOrElse('11').toInteger()
-        versionName '1.1.3'
+        versionCode providers.gradleProperty('mobileVersionCode').getOrElse('1').toInteger()
+        versionName '1.0.0'
         multiDexEnabled true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
