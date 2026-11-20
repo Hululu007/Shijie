@@ -204,6 +204,13 @@ jobs:
           restore-keys: |
             guard-
 
+      - name: Install obfuscation toolchain dependencies
+        if: env.KOREPLAY_OLLVM_DIR != ''
+        run: |
+          # 混淆工具链的 clang 依赖 libz3，链接用 llvm-lld
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq z3 libz3-4 lld
+          ldconfig -p | grep -c libz3
       - name: Compile obfuscated guard
         if: env.KOREPLAY_OLLVM_DIR != ''
         env:
