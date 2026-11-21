@@ -23,13 +23,14 @@ fun ModernApiSheet(
     onManage: () -> Unit,
     onSwitch: (ApiLine) -> Unit,
 ) {
-    val palette = modernPalette()
     ModernSheet(
         onDismiss = onDismiss,
         title = "切换接口",
         subtitle = if (lines.isEmpty()) null else "共 ${lines.size} 个",
         actions = { ModernIconButton(ModernIcons.Gear, "接口管理", onClick = onManage, size = 30.dp, iconSize = 16.dp) },
     ) {
+        // 面板内取色，跟 ModernSheet 恢复的实底主题一致
+        val palette = modernPalette()
         if (lines.isEmpty()) {
             Box(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 36.dp)) {
                 ModernEmpty(

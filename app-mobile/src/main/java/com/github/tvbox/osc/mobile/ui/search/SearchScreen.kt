@@ -197,14 +197,17 @@ fun SearchScreen(
     }
 
     if (showFilterSheet) {
-        SourceFilterSheet(
-            state = state,
-            onDismiss = { showFilterSheet = false },
-            onSelectAll = { vm.setAllSourcesBlocked(false) },
-            onDeselectAll = { vm.setAllSourcesBlocked(true) },
-            onToggleSource = vm::toggleSourceBlocked,
-            onOnlyDefault = vm::setOnlyDefaultSource,
-        )
+        // 面板要压住壁纸：恢复原主题取实底配色
+        BaseThemeOverlay {
+            SourceFilterSheet(
+                state = state,
+                onDismiss = { showFilterSheet = false },
+                onSelectAll = { vm.setAllSourcesBlocked(false) },
+                onDeselectAll = { vm.setAllSourcesBlocked(true) },
+                onToggleSource = vm::toggleSourceBlocked,
+                onOnlyDefault = vm::setOnlyDefaultSource,
+            )
+        }
     }
 
     if (confirmClearHistory) {

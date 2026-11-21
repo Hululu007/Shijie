@@ -36,7 +36,6 @@ import com.github.tvbox.osc.mobile.data.visibleSources
 /** 指定搜索源：全选/全不选、过滤框、两列开关网格，底部「只搜默认源」 */
 @Composable
 internal fun ModernSourceFilterSheet(state: SearchUiState, vm: SearchViewModel, onDismiss: () -> Unit) {
-    val palette = modernPalette()
     var query by remember { mutableStateOf("") }
     val sources = remember(state.blockedSources) {
         ApiConfig.get().sourceBeanList.visibleSources().map { Triple(it.key, it.name, it.isSearchable()) }
@@ -46,6 +45,8 @@ internal fun ModernSourceFilterSheet(state: SearchUiState, vm: SearchViewModel, 
     val gridHeight = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.5f, 0.55f)
 
     ModernSheet(onDismiss = onDismiss, title = "指定搜索源", subtitle = "已启用 $enabledCount / ${sources.size}") {
+        // 面板内取色，跟 ModernSheet 恢复的实底主题一致
+        val palette = modernPalette()
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ModernButton("全选", onClick = { vm.setAllSourcesBlocked(false) }, prominent = false, height = 38.dp, modifier = Modifier.weight(1f))
             ModernButton("全不选", onClick = { vm.setAllSourcesBlocked(true) }, prominent = false, height = 38.dp, modifier = Modifier.weight(1f))
