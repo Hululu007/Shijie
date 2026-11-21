@@ -810,6 +810,42 @@ fun NodeWebviewScreen(
                 }
             }
 
+            if (webViewFailure != null) {
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(chromeBg)
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("WebView 初始化失败", style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        webViewFailure.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "WebView：$webViewPackage / 应用：$installInfo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { openExternal(currentUrl) }) { Text("浏览器打开") }
+                        OutlinedButton(onClick = {
+                            clipboard.setText(AnnotatedString(currentUrl))
+                            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                        }) { Text("复制地址") }
+                    }
+                }
+            }
+
             if (menuOpen) {
                 Card(
                     modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 4.dp),
