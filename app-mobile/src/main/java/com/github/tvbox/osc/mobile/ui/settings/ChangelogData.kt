@@ -1,10 +1,11 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
-// git 提交记录，由 tools/gen-changelog.ps1 生成，作为更新日志数据
+// git 提交记录，由 syncChangelog 任务生成，作为更新日志数据
 object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("6840a7b", "2026-11-21", "更新日志重新生成：补上 11-03 之后的提交"),
         Entry("d54e04b", "2026-11-21", "恢复 python 插件发源码：同样的依赖不再每次发布都重发插件"),
         Entry("abf5192", "2026-11-21", "补上「本地打出与线上插件兼容的包」的操作步骤"),
         Entry("8b42668", "2026-11-21", "插件管理加运行自检：一键导出插件、WebView、python 的现场状态"),

@@ -129,8 +129,6 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: python3 tools/ci/prepare-signing.py
-      - name: Sync changelog from git log
-        run: pwsh -NoProfile -File tools/gen-changelog.ps1
       - name: Migrate baseline to content fingerprints
         run: |
           state=dist/baseline/state.json
