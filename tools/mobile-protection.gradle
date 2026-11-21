@@ -378,6 +378,41 @@ abstract class SealMobileApk extends DefaultTask {
 
     static String sha256(byte[] data) { MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString() }
 
+    // .pyc 头里存的是安装时刻，同样的依赖两次构建字节也不同；清零后插件产物才能逐字节复现
+    static byte[] zeroPycTimestamps(byte[] imy) {
+        def kept = []
+        boolean touched = false
+        def input = new java.util.zip.ZipInputStream(new ByteArrayInputStream(imy))
+        def item = input.getNextEntry()
+        while (item != null) {
+            byte[] data = input.readAllBytes()
+            if (item.name.endsWith('.pyc') && data.length >= 16 &&
+                (data[4] | data[5] | data[6] | data[7]) == 0 &&
+                (data[8] | data[9] | data[10] | data[11]) != 0) {
+                data[8] = 0
+                data[9] = 0
+                data[10] = 0
+                data[11] = 0
+                touched = true
+            }
+            kept << [name: item.name, data: data, time: item.time]
+            item = input.getNextEntry()
+        }
+        input.close()
+        if (!touched) return null
+        def packed = new ByteArrayOutputStream()
+        def zip = new ZipOutputStream(packed)
+        kept.each { keptEntry ->
+            def copy = new ZipEntry(keptEntry.name)
+            if (keptEntry.time >= 0) copy.time = keptEntry.time
+            zip.putNextEntry(copy)
+            zip.write(keptEntry.data)
+            zip.closeEntry()
+        }
+        zip.close()
+        return packed.toByteArray()
+    }
+
     static Map<String, String> aliasScopes(Map<String, String> scopes, String from, String into) {
         return scopes.collectEntries { name, scope -> [(name): scope == from ? into : scope] }
     }
@@ -848,6 +883,28 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
                             return pathAbis.isEmpty() || pathAbis.contains(abi)
                         }
                         if (abiEntries.isEmpty()) return
+                        // .pyc 头里存的是安装时刻，插件产物要逐字节可复现，先清零再算摘要
+                        def imyDigests = [:]
+                        def patchedEntries = [:]
+                        abiEntries.each { path, data ->
+                            byte[] patched = path.endsWith('.imy') ? zeroPycTimestamps(data as byte[]) : null
+                            if (patched == null) {
+                                patchedEntries[path] = data
+                            } else {
+                                imyDigests[path.substring(path.lastIndexOf('/') + 1)] =
+                                    MessageDigest.getInstance('SHA-1').digest(patched).encodeHex().toString()
+                                patchedEntries[path] = patched
+                            }
+                        }
+                        abiEntries = patchedEntries
+                        def buildJsonPath = 'assets/chaquopy/build.json'
+                        if (!imyDigests.isEmpty() && abiEntries.containsKey(buildJsonPath)) {
+                            def buildJson = new JsonSlurper().parse(abiEntries[buildJsonPath] as byte[])
+                            def assets = new TreeMap(buildJson.assets as Map)
+                            imyDigests.each { name, value -> if (assets.containsKey(name)) assets[name] = value }
+                            buildJson.assets = assets
+                            abiEntries[buildJsonPath] = JsonOutput.toJson(buildJson).getBytes('UTF-8')
+                        }
                         def bytes = new ByteArrayOutputStream()
                         new ZipOutputStream(bytes).withCloseable { bundle ->
                             abiEntries.sort().each { path, data ->
