@@ -268,16 +268,21 @@ jobs:
       - name: Verify guard material
         run: |
           # 发布物里不允许出现可读的密钥材料、明文载荷或旧版密钥标签
-          apk="$(find dist/releases -name '*.apk' | sort | tail -n 1)"
-          if [[ -z "$apk" ]]; then echo "no host APK staged for this release" >&2; exit 1; fi
-          mapfile -d '' -t plugins < <(find dist/releases -name '*.koreplugin' -print0 | sort -z)
-          python3 tools/ci/verify-guard-material.py "$apk" ${plugins[@]+"${plugins[@]}"}
+          mapfile -d '' -t artifacts < <(find dist/releases -type f \( -name '*.apk' -o -name '*.koreplugin' \) -print0 | sort -z)
+          if [[ ${#artifacts[@]} -eq 0 ]]; then
+            echo "本次没有包变化，跳过密钥材料校验" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 tools/ci/verify-guard-material.py "${artifacts[@]}"
       - name: Verify batch watermark
         run: |
           # 同一次发布的所有产物必须带同一个批次号，便于泄漏溯源
-          apk="$(find dist/releases -name '*.apk' | sort | tail -n 1)"
-          mapfile -d '' -t plugins < <(find dist/releases -name '*.koreplugin' -print0 | sort -z)
-          python3 tools/ci/report-batch.py "$apk" ${plugins[@]+"${plugins[@]}"}
+          mapfile -d '' -t artifacts < <(find dist/releases -type f \( -name '*.apk' -o -name '*.koreplugin' \) -print0 | sort -z)
+          if [[ ${#artifacts[@]} -eq 0 ]]; then
+            echo "本次没有包变化，跳过批次号校验" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 tools/ci/report-batch.py "${artifacts[@]}"
       - name: Publish release assets
         env:
           RELEASE_PRERELEASE: ${{ inputs.prerelease }}

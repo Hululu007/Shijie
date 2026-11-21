@@ -1,8 +1,8 @@
 """Release guard: nothing in a published artifact may expose the plugin key material.
 
-Run against the sealed host APK and every sealed plugin package of a release:
+Run against whatever a release staged: the host APK (when the host changed) and every sealed plugin package:
 
-    python tools/ci/verify-guard-material.py <host.apk> [plugin.koreplugin ...]
+    python tools/ci/verify-guard-material.py [host.apk] [plugin.koreplugin ...]
 
 Fails when the host carries readable key material (hex or base64 runs long enough to be a
 key), when a plugin payload is stored as plaintext, or when a plugin is not sealed with the
@@ -109,17 +109,21 @@ def check_plugin(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host")
-    parser.add_argument("plugins", nargs="*")
+    parser.add_argument("artifacts", nargs="+")
     arguments = parser.parse_args()
-    problems = check_host(arguments.host)
-    for plugin in arguments.plugins:
-        problems.extend(check_plugin(plugin))
+    problems = []
+    plugins = 0
+    for artifact in arguments.artifacts:
+        if artifact.endswith(".apk"):
+            problems.extend(check_host(artifact))
+        else:
+            plugins += 1
+            problems.extend(check_plugin(artifact))
     if problems:
         print("\n".join(problems))
         print("guard material verification failed")
         return 1
-    print("guard material verified: %d plugin package(s)" % len(arguments.plugins))
+    print("guard material verified: %d plugin package(s)" % plugins)
     return 0
 
 

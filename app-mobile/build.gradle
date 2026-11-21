@@ -10,15 +10,24 @@ if (hasReleaseSigning) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 
+// versionCode 跟着本体组件版本走：只有本体内容变了 hostVersion 才加，离线包用户才不会白升一次
+def hostVersionCode() {
+    def path = project.findProperty('mobileReleaseVersionFile')
+    if (path == null || !file(path).isFile()) return 19
+    def hostVersion = new groovy.json.JsonSlurper().parse(file(path)).hostVersion as String
+    def parts = hostVersion.tokenize('.').collect { it as int }
+    while (parts.size() < 3) parts << 0
+    return parts[0] * 10000 + parts[1] * 100 + parts[2]
+}
+
 android {
     compileSdk 37
     namespace 'com.github.tvbox.osc.mobile'
-
     defaultConfig {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.koreplay.mobile'
         targetSdk 28
-        versionCode providers.gradleProperty('mobileVersionCode').getOrElse('19').toInteger()
+        versionCode project.findProperty('mobileVersionCode')?.toInteger() ?: hostVersionCode()
         versionName '1.6.0'
         multiDexEnabled true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
