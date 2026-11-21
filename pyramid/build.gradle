@@ -19,17 +19,6 @@ tasks.configureEach { task ->
     }
 }
 
-// Chaquopy 用 buildPython 编译 .pyc，哈希种子不定会让集合常量的顺序每次都不一样；包装一层固定成 0
-def seededBuildPython = {
-    if (System.getProperty('os.name').toLowerCase().contains('windows')) return buildPythonExe
-    def dir = new File(project.layout.buildDirectory.get().asFile, 'python-seeded')
-    dir.mkdirs()
-    def launcher = new File(dir, 'python-seeded.sh')
-    launcher.text = '#!/bin/sh\nexport PYTHONHASHSEED=0\nexec "' + buildPythonExe + '" "$@"\n'
-    launcher.setExecutable(true)
-    return launcher.absolutePath
-}
-
 android {
     compileSdk 37
     namespace 'com.undcover.freedom.pyramid'
@@ -38,7 +27,12 @@ android {
         targetSdk 28
         python {
             version '3.10'
-            buildPython(seededBuildPython())
+            buildPython(buildPythonExe)
+            // 直接发 .py 源码：字节码的编码细节（引用/驻留、集合顺序）会随解释器状态漂移，
+            // 每次发布都被判成「有变化」。源码是逐字节稳定的
+            pyc {
+                pip = false
+            }
             pip {
                 // jsonpath 只有源码包，Chaquopy 不能现编，用 build/pywheels 里的本地 wheel
                 def wheelDir = project.findProperty('pyWheelDir') ?: "${rootProject.projectDir}/build/pywheels"
