@@ -238,26 +238,6 @@ jobs:
             "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} ${KOREPLAY_OLLVM_PREBUILT:+"-PmobileOllvmPrebuilt=$KOREPLAY_OLLVM_PREBUILT"} ${KOREPLAY_OLLVM_ABIS:+"-PmobileOllvmAbis=$KOREPLAY_OLLVM_ABIS"} \
             "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
           python3 tools/ci/package-apk.py
-          python3 - <<'PY'
-          import glob, json, os, subprocess, tempfile, zipfile
-
-          def host_files(path):
-              pr = json.loads(zipfile.ZipFile(path).read('assets/koreplay/protection.json'))
-              return {i['path']: i['sha256'] for i in pr['files'] if i.get('capability', 'host') == 'host'}, pr
-
-          stage_apk = glob.glob(os.path.join(os.environ['RELEASE_OUTPUT_DIR'], '*.apk'))[0]
-          cur, pr = host_files(stage_apk)
-          print('DEBUG first-build releaseVersion=%s versionCode=%s' % (pr['releaseVersion'], pr['versionCode']))
-          latest = subprocess.check_output(['gh', 'release', 'list', '--limit', '1', '--json', 'tagName', '--jq', '.[0].tagName'], text=True).strip()
-          with tempfile.TemporaryDirectory() as tmp:
-              subprocess.run(['gh', 'release', 'download', latest, '--pattern', '*.apk', '--dir', tmp], check=True)
-              prev, ppr = host_files(glob.glob(os.path.join(tmp, '*.apk'))[0])
-          print('DEBUG previous %s releaseVersion=%s versionCode=%s' % (latest, ppr['releaseVersion'], ppr['versionCode']))
-          diff = [p for p in cur if p in prev and cur[p] != prev[p]]
-          print('DEBUG differing host entries=%d' % len(diff))
-          for p in diff[:15]:
-              print('   ', p)
-          PY
           python3 tools/ci/mobile-release.py plan --root "$GITHUB_WORKSPACE" \
             --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR"
           requires_rebuild="$(python3 -c 'import json; print(str(json.load(open("build/mobile-release-plan.json"))["requiresRebuild"]).lower())')"

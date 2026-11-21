@@ -843,8 +843,11 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
                     byte[] corePlain = coreZip.toByteArray()
                     String corePlainHash = sha256(corePlain)
                     byte[] coreKey = pluginKey(master, 'core', 'core-payload', corePlainHash)
-                    byte[] coreIv = new byte[12]
-                    new java.security.SecureRandom().nextBytes(coreIv)
+                    // IV 跟插件包一样由内容派生：随机 IV 会让 core.kpg 每次都变，本体就永远被判成「有变化」
+                    def coreIvSource = new ByteArrayOutputStream()
+                    coreIvSource.write(corePlain)
+                    coreIvSource.write((keyId + '|core|core-payload').getBytes('UTF-8'))
+                    byte[] coreIv = Arrays.copyOf(MessageDigest.getInstance('SHA-256').digest(coreIvSource.toByteArray()), 12)
                     def coreCipher = Cipher.getInstance('AES/GCM/NoPadding')
                     coreCipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(coreKey, 'AES'), new GCMParameterSpec(128, coreIv))
                     coreCipher.updateAAD((applicationId.get() + '|plugin-v2|core|core-payload|' + keyId).getBytes('UTF-8'))
