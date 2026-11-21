@@ -1033,8 +1033,10 @@ private fun InterfaceSourceWebView(url: String, keyword: String) {
     val latestKeyword by androidx.compose.runtime.rememberUpdatedState(keyword)
     val loading = remember(url) { androidx.compose.runtime.mutableStateOf(true) }
     val loadError = remember(url) { androidx.compose.runtime.mutableStateOf<String?>(null) }
-    val webView = remember(url) {
-        WebView(context).apply {
+    // provider 起不来时（个别机型上会抛 Package not found / Already registered）只降级报错，不能带崩播放页
+    val webViewOutcome = remember(url) {
+        runCatching {
+            WebView(context).apply {
             // 使用容器高度计算 CSS 的百分比和视口单位，避免 WRAP_CONTENT 的零高度视口。
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1116,16 +1118,32 @@ private fun InterfaceSourceWebView(url: String, keyword: String) {
                     if (intercepted != null) android.util.Log.i("DanmakuWeb", "asset ${request.url}")
                     return intercepted
                 }
+                }
             }
         }
     }
+    val webView = webViewOutcome.getOrNull()
     DisposableEffect(webView) {
         onDispose {
-            webView.stopLoading()
-            webView.destroy()
+            webView?.let { view ->
+                view.stopLoading()
+                view.destroy()
+            }
         }
     }
     Box(Modifier.fillMaxSize()) {
+        if (webView == null) {
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("WebView 初始化失败，弹幕接口页不可用", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = { loadError.value = null }) { Text("关闭") }
+            }
+            return@Box
+        }
         AndroidView(
             factory = {
                 // 等 WebView 真正拿到高度再加载，否则页面按 0 高布局，React 根节点会被裁掉

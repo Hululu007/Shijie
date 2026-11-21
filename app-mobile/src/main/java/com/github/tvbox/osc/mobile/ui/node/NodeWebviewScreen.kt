@@ -554,7 +554,11 @@ fun NodeWebviewScreen(
             ): Boolean {
                 if (isPopup || popupWebView != null) return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val popup = WebView(browserContext(context)).apply { configure(this, true) }
+                val popup = runCatching { WebView(browserContext(context)) }.getOrElse {
+                    android.util.Log.e("NodeWebview", "弹窗 WebView 初始化失败", it)
+                    webViewFailure = it.message ?: it.javaClass.simpleName
+                    return false
+                }.apply { configure(this, true) }
                 transport.webView = popup
                 resultMsg.sendToTarget()
                 popupTitle = ""
@@ -735,7 +739,13 @@ fun NodeWebviewScreen(
             key(webViewKey) {
                 AndroidView(
                     factory = { ctx ->
-                        WebView(browserContext(ctx)).apply {
+                        val created = runCatching { WebView(browserContext(ctx)) }.getOrElse { err ->
+                            // provider 起不来时（小米上会抛 Package not found / Already registered）只报错，不能带崩进程
+                            android.util.Log.e("NodeWebview", "WebView 初始化失败", err)
+                            webViewFailure = err.message ?: err.javaClass.simpleName
+                            android.widget.FrameLayout(ctx)
+                        }
+                        (created as? WebView)?.apply {
                             configure(this, false)
                             var loaded = false
                             addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
@@ -757,15 +767,15 @@ fun NodeWebviewScreen(
                                     }
                                 }
                             })
-                        }
+                        } ?: created
                     },
                     onRelease = { view ->
                         CookieManager.getInstance().flush()
-                        runCatching { view.stopLoading() }
-                        runCatching { view.destroy() }
+                        runCatching { (view as? WebView)?.stopLoading() }
+                        runCatching { (view as? WebView)?.destroy() }
                         if (webView === view) webView = null
                     },
-                    update = { view -> webView = view },
+                    update = { view -> if (view is WebView) webView = view },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
