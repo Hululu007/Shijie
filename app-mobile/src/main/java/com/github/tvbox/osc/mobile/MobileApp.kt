@@ -58,6 +58,12 @@ class MobileApp : App() {
             Hawk.init(this).build()
             return
         }
+        // 先把 WebView provider 初始化好再挂插件资源：动态挂载 AssetManager 会让 WebView 找不到自己的资源包。
+        // 顺序必须在 super.onCreate() 之前，node 运行时/本机服务初始化要读插件 assets。
+        runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }
+            .onSuccess { Log.i("WebViewBoot", "provider ready") }
+            .onFailure { Log.e("WebViewBoot", "provider init failed", it) }
+        com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.mountAssets(this)
         super.onCreate()
     }
 

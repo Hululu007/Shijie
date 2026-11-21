@@ -40,6 +40,7 @@ import dalvik.system.DexClassLoader;
 /** Authenticates independently versioned plugins before initializing business code. */
 public final class CapabilityBootstrap {
     private static AssetManager assets;
+    private static java.util.List<File> pendingAssetPacks = new ArrayList<>();
     private static boolean installed;
     private static File libraries;
     private static final Set<String> installedCapabilities = new HashSet<>();
@@ -372,20 +373,15 @@ public final class CapabilityBootstrap {
             String path = libraryPath(name);
             if (path != null) System.load(path);
         }
-        // 往系统给的应用 AssetManager 上直接挂插件，不要另建一个：
-        // WebView / Chromium 初始化时要通过它取 ICU 等系统资源，自建的实例取不到，进程会 SIGTRAP。
-        AssetManager merged = context.getAssets();
-        java.lang.reflect.Method addPath = AssetManager.class.getMethod("addAssetPath", String.class);
-        for (File pack : assetPacks) {
-            if ((Integer) addPath.invoke(merged, pack.getAbsolutePath()) == 0) throw new IOException("Cannot mount capability assets");
-        }
-        assets = merged;
+        pendingAssetPacks = new ArrayList<>(assetPacks);
         android.util.Log.i("CapabilityBootstrap", "attached code+assets in "
                 + (android.os.SystemClock.elapsedRealtime() - attachStarted) + " ms");
         {
             // The runtime has mapped the staged code; nothing readable should remain on the disk.
             File[] staged = codeDir.listFiles();
             if (staged != null) for (File file : staged) {
+                // 资源包要留到 WebView 初始化之后再挂载
+                if (file.getName().endsWith("-assets.zip")) continue;
                 if (!file.delete()) android.util.Log.w("CapabilityBootstrap", "Cannot remove staged code " + file.getName());
             }
             codeDir.delete();
@@ -393,6 +389,48 @@ public final class CapabilityBootstrap {
         installed = true;
         android.util.Log.i("CapabilityBootstrap", "Loaded " + installedCapabilities + " in "
                 + (android.os.SystemClock.elapsedRealtime() - started) + " ms");
+    }
+
+    /**
+     * 挂插件资源包。必须等 WebView provider 初始化之后再调用：动态 addAssetPath 会让
+     * WebViewDelegate.getPackageId 找不到 com.google.android.webview，provider 初始化直接抛
+     * Package not found；同时必须早于 super.onCreate 里的 node/本机服务初始化，它们要读这些 assets。
+     */
+    public static synchronized void mountAssets(Context context) {
+        if (pendingAssetPacks.isEmpty() || assets != null) return;
+        java.util.List<File> packs = pendingAssetPacks;
+        pendingAssetPacks = new ArrayList<>();
+        mountPluginAssets(context, packs);
+    }
+
+    private static void mountPluginAssets(Context context, java.util.List<File> packs) {
+        if (packs.isEmpty()) return;
+        AssetManager merged = context.getAssets();
+        java.lang.reflect.Method addPath;
+        try {
+            addPath = AssetManager.class.getMethod("addAssetPath", String.class);
+        } catch (Throwable error) {
+            android.util.Log.w("CapabilityBootstrap", "no addAssetPath", error);
+            return;
+        }
+        int mounted = 0;
+        for (File pack : packs) {
+            try {
+                if (((Integer) addPath.invoke(merged, pack.getAbsolutePath())) == 0) {
+                    android.util.Log.w("CapabilityBootstrap", "cannot mount " + pack.getName());
+                } else {
+                    mounted++;
+                }
+            } catch (Throwable error) {
+                android.util.Log.w("CapabilityBootstrap", "mount failed " + pack.getName(), error);
+            }
+        }
+        assets = merged;
+        android.util.Log.i("CapabilityBootstrap", "mounted " + mounted + "/" + packs.size() + " asset pack(s)");
+        // 已经映射进 AssetManager，磁盘上的资源包不再需要
+        for (File pack : packs) {
+            if (!pack.delete()) android.util.Log.w("CapabilityBootstrap", "cannot remove asset pack " + pack.getName());
+        }
     }
 
     private static Object pathList(ClassLoader loader) throws Exception {
