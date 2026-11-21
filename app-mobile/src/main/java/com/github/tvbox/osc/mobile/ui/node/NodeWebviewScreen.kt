@@ -187,7 +187,15 @@ fun NodeWebviewScreen(
     val chromeDivider = if (darkChrome) Color(0x1FFFFFFF) else Color(0x14000000)
     val chromeAccent = if (darkChrome) Color(0xFF8AB4F8) else Color(0xFF1A73E8)
     val clipboard = LocalClipboardManager.current
-    val defaultUserAgent = remember { WebSettings.getDefaultUserAgent(context) }
+    // WebView provider 初始化失败时这里会抛异常（小米上曾出现 Package not found），不能让它把界面带崩
+    var webViewFailure by remember { mutableStateOf<String?>(null) }
+    val defaultUserAgent = remember {
+        runCatching { WebSettings.getDefaultUserAgent(context) }.getOrElse {
+            android.util.Log.e("NodeWebview", "WebView 初始化失败", it)
+            webViewFailure = it.message ?: it.javaClass.simpleName
+            System.getProperty("http.agent").orEmpty()
+        }
+    }
     val densityInfo = remember {
         "density=${context.resources.displayMetrics.density} / system=${Resources.getSystem().displayMetrics.density}"
     }

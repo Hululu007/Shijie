@@ -280,7 +280,13 @@ public final class CapabilityBootstrap {
                         }
                         plainFile.delete();
                     }
-                    try (ZipFile inspect = new ZipFile(bundlePack)) {
+                    // 资源单独打一个只含 assets 的包：带 classes.dex 的伪 APK 挂到系统 AssetManager 上，
+                    // 会让 WebView provider 的包查询失效（报 Package not found: com.google.android.webview）
+                    File assetPack = new File(codeDir, id + "-" + stagedAbi + "-assets.zip");
+                    boolean hasAssets = false;
+                    try (ZipFile inspect = new ZipFile(bundlePack);
+                         ZipOutputStream assetZip = new ZipOutputStream(
+                                 new BufferedOutputStream(new java.io.FileOutputStream(assetPack)))) {
                         Enumeration<? extends ZipEntry> entries = inspect.entries();
                         while (entries.hasMoreElements()) {
                             ZipEntry entry = entries.nextElement();
@@ -290,11 +296,22 @@ public final class CapabilityBootstrap {
                                 byte[] content = readAll(inspect.getInputStream(entry));
                                 installNative(nativeDir, nativeNames, signedDigests, name, content);
                                 Arrays.fill(content, (byte) 0);
+                            } else if (!name.startsWith("classes")) {
+                                byte[] content = readAll(inspect.getInputStream(entry));
+                                assetZip.putNextEntry(new ZipEntry(name));
+                                assetZip.write(content);
+                                assetZip.closeEntry();
+                                Arrays.fill(content, (byte) 0);
+                                hasAssets = true;
                             }
                         }
                     }
                     packages.add(bundlePack);
-                    assetPacks.add(bundlePack);
+                    if (hasAssets) {
+                        assetPacks.add(assetPack);
+                    } else {
+                        assetPack.delete();
+                    }
                     android.util.Log.i("CapabilityBootstrap", "staged " + id + " in "
                             + (android.os.SystemClock.elapsedRealtime() - stageStarted) + " ms");
                 }
