@@ -28,7 +28,12 @@ android {
         python {
             version '3.10'
             buildPython(buildPythonExe)
-            // 旧版：仍然发字节码，保证 Chaquopy 在所有机型上都能加载
+            // 发 .py 源码不发字节码：字节码的编码细节（引用/驻留、安装时刻）每次构建都不同，
+            // 会让 python 插件每次发布都被判成「有变化」而重发
+            pyc {
+                pip = false
+                src = false
+            }
             pip {
                 // jsonpath 只有源码包，Chaquopy 不能现编，用 build/pywheels 里的本地 wheel
                 def wheelDir = project.findProperty('pyWheelDir') ?: "${rootProject.projectDir}/build/pywheels"
