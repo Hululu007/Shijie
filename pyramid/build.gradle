@@ -19,49 +19,15 @@ tasks.configureEach { task ->
     }
 }
 
-// .imy 里的 .pyc 头带着安装时刻，同样的依赖两次构建字节也不同；打包前清零，增量发布才认得出「没变化」
-def normalizeImyBytecode = { File root ->
-    if (!root.isDirectory()) return
-    root.eachFileRecurse { File f ->
-        if (!f.isFile() || !f.name.endsWith('.imy')) return
-        def kept = []
-        boolean touched = false
-        def input = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(f.bytes))
-        def entry
-        while ((entry = input.nextEntry) != null) {
-            byte[] data = input.readAllBytes()
-            // 只动时间戳失效（flags=0）的 pyc，哈希失效的头里放的是摘要，不能清零
-            if (entry.name.endsWith('.pyc') && data.length >= 16 &&
-                data[4] == 0 && data[5] == 0 && data[6] == 0 && data[7] == 0 &&
-                (data[8] != 0 || data[9] != 0 || data[10] != 0 || data[11] != 0)) {
-                data[8] = 0
-                data[9] = 0
-                data[10] = 0
-                data[11] = 0
-                touched = true
-            }
-            kept << [name: entry.name, data: data, time: entry.time]
-        }
-        input.close()
-        if (!touched) return
-        def out = new java.io.ByteArrayOutputStream()
-        new java.util.zip.ZipOutputStream(out).withCloseable { zip ->
-            kept.each { item ->
-                def copy = new java.util.zip.ZipEntry(item.name)
-                if (item.time >= 0) copy.time = item.time
-                zip.putNextEntry(copy)
-                zip.write(item.data)
-                zip.closeEntry()
-            }
-        }
-        new java.io.FileOutputStream(f).withCloseable { it.write(out.toByteArray()) }
-    }
-}
-tasks.matching { it.name ==~ /generate\w*PythonBuildAssets/ }.configureEach {
-    doFirst {
-        normalizeImyBytecode(file('build/python/assets/requirements'))
-        normalizeImyBytecode(file('build/python/assets/source'))
-    }
+// Chaquopy 用 buildPython 编译 .pyc，哈希种子不定会让集合常量的顺序每次都不一样；包装一层固定成 0
+def seededBuildPython = {
+    if (System.getProperty('os.name').toLowerCase().contains('windows')) return buildPythonExe
+    def dir = new File(project.layout.buildDirectory.get().asFile, 'python-seeded')
+    dir.mkdirs()
+    def launcher = new File(dir, 'python-seeded.sh')
+    launcher.text = '#!/bin/sh\nexport PYTHONHASHSEED=0\nexec "' + buildPythonExe + '" "$@"\n'
+    launcher.setExecutable(true)
+    return launcher.absolutePath
 }
 
 android {
@@ -72,7 +38,7 @@ android {
         targetSdk 28
         python {
             version '3.10'
-            buildPython(buildPythonExe)
+            buildPython(seededBuildPython())
             pip {
                 // jsonpath 只有源码包，Chaquopy 不能现编，用 build/pywheels 里的本地 wheel
                 def wheelDir = project.findProperty('pyWheelDir') ?: "${rootProject.projectDir}/build/pywheels"
