@@ -48,6 +48,7 @@ import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class PluginStatus { INSTALLED, FAILED, MISSING }
 
@@ -89,6 +90,10 @@ internal fun PluginManagerScreen(
     val scheme = MaterialTheme.colorScheme
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var highlighted by remember { mutableStateOf<String?>(null) }
+    var selfCheck by remember { mutableStateOf<String?>(null) }
+    var selfCheckRunning by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     BackHandler(onBack = onBack)
     LaunchedEffect(highlighted) {
         if (highlighted != null) {
@@ -145,6 +150,18 @@ internal fun PluginManagerScreen(
                 ) {
                     if (canReturn) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
                     Text("插件管理", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            if (selfCheckRunning) return@TextButton
+                            selfCheckRunning = true
+                            scope.launch {
+                                selfCheck = runCatching { RuntimeSelfCheck.collect(context) }
+                                    .getOrElse { "自检失败：" + (it.message ?: it.javaClass.simpleName) }
+                                selfCheckRunning = false
+                            }
+                        },
+                        enabled = !selfCheckRunning,
+                    ) { Text(if (selfCheckRunning) "自检中…" else "自检", fontSize = 14.sp) }
                     Text(
                         if (Process.is64Bit()) "arm64-v8a" else "armeabi-v7a",
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant,
@@ -172,6 +189,26 @@ internal fun PluginManagerScreen(
                 }
             }
         }
+    }
+
+    selfCheck?.let { report ->
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        AlertDialog(
+            onDismissRequest = { selfCheck = null },
+            title = { Text("运行自检") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(report, style = MaterialTheme.typography.bodySmall, color = scheme.onSurface)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("自检", report))
+                    selfCheck = null
+                }) { Text("复制并关闭") }
+            },
+            dismissButton = { TextButton(onClick = { selfCheck = null }) { Text("关闭") } },
+        )
     }
 
     removing?.let { id ->

@@ -42,6 +42,7 @@ public final class CapabilityBootstrap {
     private static AssetManager assets;
     private static java.util.List<File> pendingAssetPacks = new ArrayList<>();
     private static boolean installed;
+    private static int mountedAssetPacks;
     private static File libraries;
     private static final Set<String> installedCapabilities = new HashSet<>();
     private static final Set<String> extensionIds = new HashSet<>();
@@ -50,6 +51,10 @@ public final class CapabilityBootstrap {
     private CapabilityBootstrap() {}
 
     public static AssetManager assets() { return assets; }
+
+    /** 已挂载的插件资源包数量（自检用）。 */
+    public static synchronized int mountedAssetPackCount() { return mountedAssetPacks; }
+
     public static synchronized boolean hasCapability(String id) {
         return BuildConfig.DEBUG || installedCapabilities.contains(id);
     }
@@ -426,6 +431,7 @@ public final class CapabilityBootstrap {
             }
         }
         assets = merged;
+        mountedAssetPacks = mounted;
         android.util.Log.i("CapabilityBootstrap", "mounted " + mounted + "/" + packs.size() + " asset pack(s)");
         // 已经映射进 AssetManager，磁盘上的资源包不再需要
         for (File pack : packs) {
