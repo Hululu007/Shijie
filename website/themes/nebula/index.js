@@ -371,9 +371,9 @@ export default {
 
     const verify = h("section", { class: "nb-section nb-verify", id: "nb-verify", "aria-labelledby": "nb-verify-title" },
       h("div", { class: "nb-panel nb-reveal" },
-        h("h2", { id: "nb-verify-title" }, "下载需要授权"),
+        h("h2", { id: "nb-verify-title" }, "下载说明"),
         h("p", null, AUTH_NOTE),
-        h("a", { class: "nb-link", href: LINKS.login, target: "_blank", rel: "noreferrer" }, "登录 GitHub", icon("arrow"))),
+        h("a", { class: "nb-link", href: LINKS.releases, target: "_blank", rel: "noreferrer" }, "全部发布", icon("arrow"))),
       h("div", { class: "nb-panel nb-reveal", style: { "--d": "100ms" } },
         h("h2", null, "核对文件完整性"),
         h("p", null, "每个安装包都附带 SHA-256，点击即可复制。下载后计算哈希值，与本页或校验文件一致即说明文件完整。"),

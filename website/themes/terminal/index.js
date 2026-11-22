@@ -206,7 +206,7 @@ export default {
         desc: "下载权限说明",
         run() {
           line(AUTH_NOTE);
-          line("登录：", h("a", { class: "tm-a", href: LINKS.login, target: "_blank", rel: "noreferrer" }, LINKS.login));
+          line("全部发布：", h("a", { class: "tm-a", href: LINKS.releases, target: "_blank", rel: "noreferrer" }, LINKS.releases));
         },
       },
       verify: {
