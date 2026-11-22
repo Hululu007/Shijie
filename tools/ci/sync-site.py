@@ -76,8 +76,10 @@ def sync(public_repo, site_root, tag, remote_url=None):
             print("Public website is already current")
             return
 
-        run(["git", "config", "user.name", "github-actions[bot]"], cwd=checkout)
-        run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], cwd=checkout)
+        # 站点提交记在仓库所有者名下，避免贡献者列表里出现机器人
+        owner = os.environ.get("GITHUB_REPOSITORY_OWNER") or public_repo.split("/")[0]
+        run(["git", "config", "user.name", os.environ.get("PUBLIC_SITE_COMMIT_NAME", owner)], cwd=checkout)
+        run(["git", "config", "user.email", os.environ.get("PUBLIC_SITE_COMMIT_EMAIL", f"{owner}@users.noreply.github.com")], cwd=checkout)
         run(["git", "commit", "-m", f"Update Koreplay site for {tag}"], cwd=checkout)
         run(["git", "push", "origin", "HEAD:main"], cwd=checkout)
         print(f"Published public website metadata for {tag} (build {version})")
