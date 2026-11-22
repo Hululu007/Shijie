@@ -34,7 +34,7 @@ Koreplay 面向 Android 手机与平板。电视及机顶盒设备请使用 [TVB
 - **界面一览。** 展示首页、详情、播放、周历及设置等主要界面。
 - **多套页面主题。** 页面外观可在多套主题间切换，下载内容不受影响；在网址后附加 `?theme=` 参数可直接打开指定主题。
 
-官网版本目录由 GitHub Actions 发布工作流在每次正式发布后自动同步。安装包托管于私有仓库的 GitHub Release，公开访客可浏览官网及版本信息，下载安装包须使用具备 Koreplay 仓库访问权限的 GitHub 账号登录；无权限时 GitHub 将返回 404 页面。
+官网版本目录由 GitHub Actions 发布工作流在每次正式发布后自动同步。安装包托管在 GitHub Release，直接下载即可；官网列出的文件名、大小与 SHA-256 与发布资产一一对应。
 
 ## 功能概览
 
@@ -72,7 +72,7 @@ Node.js 项目管理器的入口为「设置 → 服务与存储 → Node.js 项
 
 ## 插件开发
 
-扩展插件支持两种开发方式，共用 `MobileExtension` / `ExtensionRegistry` 公开接口。独立 SDK 仓库：[ingriddaleusag-dotcom/plugin-sdk](https://github.com/ingriddaleusag-dotcom/plugin-sdk)。该仓库当前为私有仓库，需要相应访问权限。
+扩展插件支持两种开发方式，共用 `MobileExtension` / `ExtensionRegistry` 公开接口。独立 SDK 仓库：[ingriddaleusag-dotcom/plugin-sdk](https://github.com/ingriddaleusag-dotcom/plugin-sdk)，提供示例工程、逐项 API 文档，以及打包与签发工具。
 
 | 方式 | 从哪里开始 | 开发与交付 |
 | --- | --- | --- |
@@ -197,7 +197,7 @@ Debug 包内置功能代码与源码中的扩展，使用 `.debug` 独立包名�
 
 环境要求、本地增量打包（`tools/package-mobile.ps1`）、签名配置及 GitHub Actions 正式发布流程，参见[开发、构建与发布说明](docs/开发构建与发布.md)。
 
-正式包另有一层可选的代码保护：原生校验库可以用 OLLVM 工具链做指令级混淆。该工具链需要单独构建，本地需在 Linux 环境（Windows 上可用 Docker）中先编出 `.so`，CI 则从 release 资产自动获取。**这一层是可选开关**，不提供工具链时按普通方式构建即可，签名封装、白盒与载荷加密等保护不受影响，差异仅在原生代码的可读性、guard 体积（约 70 KB → 500 KB）与冷启动耗时（约 1.55 s → 1.8 s）。混淆边界、本地与远端构建命令、如何确认构建结果，以及不启用混淆时的具体差异，参见[混淆与构建说明](docs/混淆与构建说明.md)。
+正式包带签名校验与代码保护，发布资产由 CI 自动完成封装与校验；本地与远端构建命令、签名配置参见[开发、构建与发布说明](docs/开发构建与发布.md)。
 
 ## 开发规范
 
@@ -229,7 +229,7 @@ Debug 包内置功能代码与源码中的扩展，使用 `.debug` 独立包名�
 | 找不到「高级配置」「追剧推荐」 | 这两项由追剧扩展插件提供，安装后重新打开应用即可；壳子弹幕地址在「设置 → 弹幕外观」中填写 |
 | 短剧页面提示需要 Exo 插件 | 短剧播放仅支持 Media3 内核，请安装 Media3 插件 |
 | 找不到「Node.js 项目」或提示项目执行接口不可用 | 安装 `nodeprojects` 扩展及界面、Node.js 运行时插件后重新启动；项目执行 API 不可用时，按提示升级本体与 Node.js 运行时。入口位于「设置 → 服务与存储」 |
-| 无法下载 Release 文件 | 安装包位于私有仓库，须使用具备仓库访问权限的 GitHub 账号 |
+| 无法下载 Release 文件 | 先确认网络或代理能访问 GitHub；文件较大时建议用桌面浏览器下载，并核对官网给出的 SHA-256 |
 
 ## 来源与许可
 
