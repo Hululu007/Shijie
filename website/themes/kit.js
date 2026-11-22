@@ -54,7 +54,7 @@ export const STEPS = [
 
 export const DISCLAIMER = "Koreplay 只提供客户端软件，不提供、托管或分发任何影视内容或接口。内容与接口由用户自行配置，请只接入你有权访问的服务。";
 
-export const AUTH_NOTE = "安装包托管在 GitHub Release，直接下载即可，不需要额外授权。每个文件都附带 SHA-256，下载后可与校验文件比对。";
+export const AUTH_NOTE = "安装包托管在 GitHub Release，点击即可下载。每个文件都附带 SHA-256，下载后可与校验文件比对。";
 
 export function formatSize(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
