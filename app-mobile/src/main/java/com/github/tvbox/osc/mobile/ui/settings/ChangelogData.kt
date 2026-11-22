@@ -5,6 +5,8 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("d93fd46", "2026-11-22", "为公开仓库调整文档：去掉私有仓库/需登录说法，内部文档改成精简摘要"),
+        Entry("62b3041", "2026-11-21", "打包时自动同步更新日志：本地与远端都不用手动跑脚本"),
         Entry("6840a7b", "2026-11-21", "更新日志重新生成：补上 11-03 之后的提交"),
         Entry("d54e04b", "2026-11-21", "恢复 python 插件发源码：同样的依赖不再每次发布都重发插件"),
         Entry("abf5192", "2026-11-21", "补上「本地打出与线上插件兼容的包」的操作步骤"),

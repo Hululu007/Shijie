@@ -284,7 +284,7 @@ dependencies {
     androidTestImplementation 'androidx.test:runner:1.7.0'
 }
 
-// 更新日志跟着 git log 走：本地和远端打包都自动带上最新提交，不用记得手动跑脚本
+// 更新日志跟着 git log 走：本地和远端打包都自动带上最新提交；以 chore: 开头的提交不进更新日志
 def changelogFile = file('src/main/java/com/github/tvbox/osc/mobile/ui/settings/ChangelogData.kt')
 def syncChangelog = tasks.register('syncChangelog') {
     def out = changelogFile
@@ -302,7 +302,7 @@ def syncChangelog = tasks.register('syncChangelog') {
         sb << '    data class Entry(val hash: String, val date: String, val message: String)\n\n'
         sb << '    val entries: List<Entry> = listOf(\n'
         def count = 0
-        text.readLines().findAll { it.trim() }.each { line ->
+        text.readLines().findAll { it.trim() }.findAll { !it.split('\\|', 3)[2].startsWith('chore:') }.each { line ->
             def parts = line.split('\\|', 3)
             if (parts.length == 3) {
                 def message = parts[2].replace('\\', '\\\\').replace('"', '\\"')
