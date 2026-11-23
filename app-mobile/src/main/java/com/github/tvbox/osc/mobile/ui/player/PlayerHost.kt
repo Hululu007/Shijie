@@ -164,7 +164,7 @@ internal data class GestureHud(val icon: ImageVector, val label: String, val pro
 /**
  * 播放器宿主：内嵌和全屏共用同一个 [PlayerSession]。
  * 非全屏 = 图标行内按钮 + 悬浮中央键；
- * 全屏 = 双行头部（时钟/网速/电量 + 标题/操作条）、玻璃侧栏、进度行 + 影片快照卡 + dock 图标组，锁定时只留左下「已锁定」胶囊。
+ * 全屏 = 双行头部（时钟/网速/电量 + 标题/操作条）、玻璃侧栏、进度行 + 影片快照卡 + dock 图标组，锁定时只留左下「已锁定」胶囊（几秒后自动收起，点屏幕唤出）。
  */
 @Composable
 fun PlayerHost(
@@ -322,6 +322,18 @@ fun PlayerHost(
             controls = false
         }
     }
+    // 锁定后的解锁入口（左栏锁键 + 左下胶囊）同控件一样自动收起，点屏幕再亮一次
+    var lockUi by remember { mutableStateOf(false) }
+    LaunchedEffect(locked) {
+        if (locked) controls = false
+        lockUi = locked
+    }
+    LaunchedEffect(locked, lockUi) {
+        if (locked && lockUi) {
+            delay(HIDE_DELAY)
+            lockUi = false
+        }
+    }
     // 顶部提示自动消失，不再一直挂着
     LaunchedEffect(session.message) {
         if (session.message.isNotBlank()) {
@@ -375,6 +387,17 @@ fun PlayerHost(
             },
             onToggleFullscreen = onToggleFullscreen,
         )
+
+        // 锁定时手势层停用，单独接点按来开关解锁入口
+        if (locked && !pip) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures { lockUi = !lockUi }
+                    },
+            )
+        }
 
         // 起播准备期间用封面盖住渲染层：换剧/切集时旧帧不会露出来。
         // 排在手势层之后：手势层即使停用也占着命中的最上层，封面的播放键会点不到
@@ -502,7 +525,7 @@ fun PlayerHost(
                 }
             }
 
-            // 侧栏与锁定态无关：锁定后左侧只剩锁定按钮
+            // 侧栏与控件同进退：锁定时只剩锁键，解锁入口收起后一起隐藏
             if (fullscreen && !pip) {
                 val toggleLock = {
                     locked = !locked
@@ -510,7 +533,7 @@ fun PlayerHost(
                 }
                 if (cinema) {
                     CinemaSideRails(
-                        visible = controls || locked,
+                        visible = controls || lockUi,
                         locked = locked,
                         onToggleLock = toggleLock,
                         onDanmakuSearch = { onOpenSheet(PlayerSheet.DanmakuSearch) },
@@ -519,7 +542,7 @@ fun PlayerHost(
                     )
                 } else {
                     SideRails(
-                        visible = controls || locked,
+                        visible = controls || lockUi,
                         locked = locked,
                         onToggleLock = toggleLock,
                         onDanmakuSearch = { onOpenSheet(PlayerSheet.DanmakuSearch) },
@@ -549,15 +572,21 @@ fun PlayerHost(
                     corner = watermarkCorner,
                 )
             }
-            if (locked && !pip) {
-                val unlock = {
-                    locked = false
-                    controls = true
-                }
+            // 解锁入口和锁键同步显隐，淡出而不是硬切
+            val unlock = {
+                locked = false
+                controls = true
+            }
+            AnimatedVisibility(
+                visible = locked && lockUi && !pip,
+                enter = fadeIn(androidx.compose.animation.core.tween(180)),
+                exit = fadeOut(androidx.compose.animation.core.tween(180)),
+                modifier = Modifier.align(Alignment.BottomStart),
+            ) {
                 if (cinema) {
-                    CinemaLockPill(navBottom = navBottom, onClick = unlock, modifier = Modifier.align(Alignment.BottomStart))
+                    CinemaLockPill(navBottom = navBottom, onClick = unlock)
                 } else {
-                    LockPill(navBottom = navBottom, onClick = unlock, modifier = Modifier.align(Alignment.BottomStart))
+                    LockPill(navBottom = navBottom, onClick = unlock)
                 }
             }
         }
