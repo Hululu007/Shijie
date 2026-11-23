@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import master.flame.danmaku.danmaku.model.AbsDanmakuSync;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 import master.flame.danmaku.danmaku.model.IDanmakus;
 import master.flame.danmaku.danmaku.model.IDisplayer;
@@ -40,6 +41,8 @@ public class DanmuLoadController {
     private final AtomicInteger loadSeq = new AtomicInteger();
     /** 引擎时钟与视频进度的容差，超过才对齐 */
     private static final long CLOCK_TOLERANCE_MS = 800L;
+    /** 时钟同步阈值，引擎要求不小于 1000ms，太小会频繁重排同屏弹幕 */
+    private static final long CLOCK_SYNC_THRESHOLD_MS = 1000L;
     private ExecutorService executor;
     private String danmuText = "";
     private String danmuTitle = "";
@@ -63,11 +66,42 @@ public class DanmuLoadController {
         this.danmuView = danmuView;
         this.danmakuContext = DanmakuContext.create();
         this.danmakuContext.setCacheStuffer(new EffectCacheStuffer(), null);
+        bindClockSync();
         if (this.videoView != null) {
             this.videoView.setDanmuView(this.danmuView);
             this.videoView.setDanmuSeekListener(this::onDanmuSeek);
         }
+        if (danmuView instanceof DanmakuFlagsHook) {
+            ((DanmakuFlagsHook) danmuView).setFlagsApplier(this::applyEngineParams);
+        }
         applySettings(false);
+    }
+
+    /**
+     * 弹幕时钟跟随视频进度。引擎自带时钟按真实时间走，1.25x 以上倍速、长按快进、缓冲
+     * 之后都会落在视频后面；之前靠 seekTo 追进度会把同屏弹幕全部清掉再重新滚入，
+     * 走引擎的 sync 通道只重排运行中条目的时间轴，画面不中断。
+     */
+    private void bindClockSync() {
+        danmakuContext.setDanmakuSync(new AbsDanmakuSync() {
+            @Override
+            public long getUptimeMillis() {
+                // 没起播时返回引擎自己的时间，等于不参与同步
+                if (videoView == null || danmuView == null) return 0;
+                long position = videoView.getDanmuClockPosition();
+                return position > 0 ? position : danmuView.getCurrentTime();
+            }
+
+            @Override
+            public int getSyncState() {
+                return SYNC_STATE_PLAYING;
+            }
+
+            @Override
+            public long getThresholdTimeMills() {
+                return CLOCK_SYNC_THRESHOLD_MS;
+            }
+        });
     }
 
     public void applySettings(boolean reload) {
@@ -77,19 +111,7 @@ public class DanmuLoadController {
             if (controller != null) controller.setHasDanmu(!TextUtils.isEmpty(danmuText));
             return;
         }
-        HashMap<Integer, Integer> maxLines = new HashMap<>();
-        int maxLine = DanmuHelper.getMaxLine();
-        maxLines.put(BaseDanmaku.TYPE_FIX_TOP, maxLine);
-        maxLines.put(BaseDanmaku.TYPE_SCROLL_RL, maxLine);
-        maxLines.put(BaseDanmaku.TYPE_SCROLL_LR, maxLine);
-        maxLines.put(BaseDanmaku.TYPE_FIX_BOTTOM, maxLine);
-        danmakuContext.setMaximumLines(maxLines)
-                .setScrollSpeedFactor(DanmuHelper.getSpeed())
-                .setDanmakuTransparency(DanmuHelper.getAlpha())
-                .setScaleTextSize(DanmuHelper.getSizeScale());
-        applyStroke(DanmuHelper.getStroke());
-        danmakuContext.setDanmakuMargin(DanmuHelper.getMargin());
-        applyStyle();
+        applyEngineParams();
         // WS 实时弹幕没有数据体可重载，参数直接生效即可
         if (reload && !liveMode && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()) {
             prepare(danmuText);
@@ -97,10 +119,25 @@ public class DanmuLoadController {
     }
 
     /**
+     * 按落盘设置下发显示参数。弹幕层重建（关掉再打开、切集、重新 prepare）后引擎是全新的，
+     * 而参数只在会话开始时推过一次，所以每次绘制前再补发一遍。
+     */
+    private void applyEngineParams() {
+        if (danmuView == null || danmakuContext == null) return;
+        pushParams(DanmuHelper.getMaxLine(), DanmuHelper.getSpeed(), DanmuHelper.getAlpha(),
+                DanmuHelper.getSizeScale(), DanmuHelper.getStroke(), DanmuHelper.getMargin());
+        applyStyle();
+    }
+
+    /**
      * 移动端滑条拖动时的实时预览：参数直推引擎，不读 Hawk、不落盘、不重载。
      * 与 applySettings 的区别仅在于参数来源，绘制逻辑完全一致。
      */
     public void applyLiveSettings(int maxLine, float speed, float alpha, float scale, int stroke, int margin) {
+        pushParams(maxLine, speed, alpha, scale, stroke, margin);
+    }
+
+    private void pushParams(int maxLine, float speed, float alpha, float scale, int stroke, int margin) {
         if (danmuView == null || danmakuContext == null) return;
         HashMap<Integer, Integer> maxLines = new HashMap<>();
         maxLines.put(BaseDanmaku.TYPE_FIX_TOP, maxLine);
@@ -494,17 +531,6 @@ public class DanmuLoadController {
         if (danmuView.isPaused()) danmuView.start(position);
         startedSeq = seq;
         LOG.i("echo-danmu start at: " + position);
-    }
-
-    /** 播放中按视频进度对齐弹幕时钟：只补落后的部分，不重放已经过去的弹幕 */
-    public void syncClock(long position) {
-        if (danmuView == null || videoView == null || liveMode || !DanmuHelper.isOpen()) return;
-        if (!danmuView.isPrepared() || danmuView.isPaused()) return;
-        if (videoView.getSpeed() != 1f) return;
-        long engineTime = danmuView.getCurrentTime();
-        if (engineTime <= 0 || position <= 0) return;
-        if (position - engineTime <= CLOCK_TOLERANCE_MS) return;
-        danmuView.seekTo(position);
     }
 
     private boolean isVideoReady() {

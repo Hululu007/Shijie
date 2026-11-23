@@ -26,6 +26,7 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
     private DanmakuView danmuView;
     private ImageView artworkView;
     private DanmuSeekListener danmuSeekListener;
+    private volatile long danmuClockPosition;
 
 
     public MyVideoView(@NonNull Context context) {
@@ -95,6 +96,18 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
     }
 
     @Override
+    public long getCurrentPosition() {
+        long position = super.getCurrentPosition();
+        if (position > 0) danmuClockPosition = position;
+        return position;
+    }
+
+    /** 弹幕时钟用：最近一次读到的播放位置，不走播放器，弹幕线程可以随便读 */
+    public long getDanmuClockPosition() {
+        return danmuClockPosition;
+    }
+
+    @Override
     public void seekTo(long pos) {
         super.seekTo(pos);
         if (danmuSeekListener != null) {
@@ -116,15 +129,10 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
         syncDanmu();
     }
 
-    /** 弹幕时钟按当前播放位置对齐：resume 恢复的旧时间轴会把弹幕拽回暂停那一刻 */
+    /** 弹幕时钟对齐交给 DanmakuSync，这里只恢复；seekTo 会清屏 */
     private void syncDanmu() {
         if (danmuView == null || !danmuView.isPrepared()) return;
-        long position = getCurrentPosition();
-        if (position > 0) {
-            danmuView.seekTo(position);
-        } else {
-            danmuView.resume();
-        }
+        danmuView.resume();
     }
 
     @Override
