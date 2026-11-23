@@ -231,6 +231,8 @@ jobs:
           python3 tools/ci/test-protection.py
           python3 tools/ci/test-mobile-release.py
           python3 tools/ci/test-release-metadata.py
+          # 更新日志按完整 git log 重新生成（本 job 的 checkout 已是 fetch-depth: 0），产物里永远是最新记录
+          pwsh -NoProfile -File tools/gen-changelog.ps1
           ./gradlew ':app-mobile:assembleUniversalRelease' --no-daemon --stacktrace --max-workers=2 \
             "-PmobileReleaseVersionFile=$GITHUB_WORKSPACE/dist/versions.json" \
             "-PpythonExe=$(command -v python3)" ${KOREPLAY_OLLVM_DIR:+"-PmobileOllvmDir=$KOREPLAY_OLLVM_DIR"} ${KOREPLAY_OLLVM_PREBUILT:+"-PmobileOllvmPrebuilt=$KOREPLAY_OLLVM_PREBUILT"} ${KOREPLAY_OLLVM_ABIS:+"-PmobileOllvmAbis=$KOREPLAY_OLLVM_ABIS"} \
