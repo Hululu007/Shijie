@@ -324,6 +324,34 @@ class RfwThemeKitTest {
         assertEquals(false, grid.bool("refreshing"))
     }
 
+    /** 开发文档里的完整示例主题必须能直接用：解析、语法检查无错误、横竖屏都能渲染 */
+    @Test
+    fun docExamplesRender() {
+        val doc = listOf(java.io.File("../docs/首页DIY主题开发文档.md"), java.io.File("docs/首页DIY主题开发文档.md"))
+            .first { it.isFile }.readText()
+        val blocks = Regex("```rfwtxt\\n(.*?)```", RegexOption.DOT_MATCHES_ALL).findAll(doc)
+            .map { it.groupValues[1] }
+            .filter { it.startsWith("// ") && it.contains("widget root") }
+            .toList()
+        assertTrue("文档里应当至少有 2 个完整示例", blocks.size >= 2)
+        blocks.forEachIndexed { n, source ->
+            val label = "文档示例 ${n + 1}（${source.lineSequence().first().take(24)}）"
+            val report = RfwLint.check(source)
+            assertTrue("$label 语法检查没过：" + report.issues.filter { it.level == RfwLint.Level.Error }.joinToString { "第${it.line}行 ${it.message}" }, report.ok)
+            val compiled = RfwCompiledTheme.compile(RfwTheme("doc$n", "doc$n", false, source))
+            assertTrue("$label 解析失败", compiled != null)
+            val state = RfwFixtures.state()
+            listOf(400.0 to 890.0, 1280.0 to 800.0).forEach { (w, h) ->
+                assertTrue("$label ${w.toInt()} 首页为空", compiled!!.runtime.render(data = RfwFixtures.data(state, w, h, compiled = compiled)) != null)
+                if (compiled.runtime.has(CATEGORY_PAGE)) {
+                    assertTrue("$label ${w.toInt()} 二级页为空", compiled.runtime.render(CATEGORY_PAGE, data = RfwFixtures.data(state, w, h, categoryOpen = true, compiled = compiled)) != null)
+                }
+            }
+            val warnings = report.issues.filter { it.level == RfwLint.Level.Warning }
+            assertTrue("$label 有语法警告：" + warnings.joinToString { "第${it.line}行 ${it.message}" }, warnings.isEmpty())
+        }
+    }
+
     private fun findElements(root: RfwElement): List<RfwElement> {
         val out = ArrayList<RfwElement>()
         fun walk(node: RfwElement) {
