@@ -205,8 +205,9 @@ fun DiyDetailPage(
                 Column(
                     Modifier
                         .fillMaxHeight()
-                        .widthIn(max = 420.dp)
-                        .fillMaxWidth(0.38f)
+                        // 先定宽再限宽：之前 widthIn(max) 写在 fillMaxWidth(0.38f) 前面，变成了 420 的 38%（约 160dp），
+                        // 左栏挤得描述、语法提示和按钮都显示不全
+                        .width((layout.widthDp * 0.34f).dp.coerceIn(300.dp, 420.dp))
                         .padding(start = 16.dp, end = 8.dp, bottom = 16.dp)
                         .navigationBarsPadding(),
                 ) {
@@ -301,7 +302,7 @@ private fun HeaderCard(theme: RfwTheme, lint: RfwLint.Report?, onPreview: () -> 
                 Text(theme.kind.label + "主题", fontSize = 12.sp, color = scheme.onSurfaceVariant)
                 Text(theme.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(theme.description.ifBlank { "没有描述" }, fontSize = 13.sp, lineHeight = 18.sp, color = scheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(theme.description.ifBlank { "没有描述" }, fontSize = 13.sp, lineHeight = 18.sp, color = scheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 LintPill(lint)
                 Spacer(Modifier.weight(1f, fill = false))
@@ -325,7 +326,8 @@ private fun SidePreview(theme: RfwTheme, lint: RfwLint.Report?, onPreview: () ->
             RfwPreviewFrame(compiled, state, 400f, 860f, Modifier.fillMaxSize(), cornerRadius = 22.dp)
         }
         Spacer(Modifier.height(12.dp))
-        Text(theme.description.ifBlank { theme.name }, fontSize = 13.sp, lineHeight = 18.sp, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // 描述完整显示，不截断；预览框按剩余高度自动缩放
+        Text(theme.description.ifBlank { theme.name }, fontSize = 13.sp, lineHeight = 19.sp, color = scheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         LintPill(lint)
         Spacer(Modifier.height(12.dp))
