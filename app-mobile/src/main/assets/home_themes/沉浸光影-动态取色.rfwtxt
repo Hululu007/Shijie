@@ -1,241 +1,313 @@
-// 沉浸光影：参考 TMDB 详情页主视觉，顶部 Hero 独立承载海报与取色。
+// 沉浸光影：动态取色沉浸主视觉。同时开启 TMDB 集成和自动刮削后，轮播换成 TMDB 无字横图、标题 logo 和宣传语，横屏附带简介；没开时用站源的图文。
+//
+// 想写同款？这些能力对所有主题开放：
+//   data.home.tmdb.enabled      TMDB 集成 + 自动刮削都开着（且配了 Token）时为 true，另有 integration / autoScrape / configured 单项
+//   推荐项 item.tmdb            这一项的 TMDB 素材已到齐
+//   item.titleLogo / backdrop / tmdbPoster   标题 logo、无字横图、竖版海报，地址已拼好，直接给 T4Image
+//   item.tagline / overview / subtitle / tmdbYear / tmdbType / genres / rating / runtime   宣传语、简介、副标题、年份、电影或剧集、类型、评分、时长或集数
+//   data.home.immersive.primaryColor / secondaryColor / backgroundColor / accentColor   从当前主视觉取的四个颜色
+//   T4Image(fadeBottom: 0.4, fadeLeft: 0.5, fadeLeftMin: 0.2, drift: true)   大图边缘渐隐成透明、缓慢推拉
+//   PeekCarousel(style: "bleed", indicatorInset: 36.0, indicatorBottom: 30.0)   通栏转场、指示器位置
+// 主题里写到 TMDB 字段，壳子才会去查 TMDB，并把沉浸取色的主视觉换成 TMDB 横图；编辑器「片段」里有现成写法。
 import core.widgets;
 import peek.home;
 
-widget HeroTapLayer = GestureDetector(
-  onTap: event "openRecommend" { index: args.item.index },
-  child: Container(color: 0x00000000),
+// ================================================================ Hero（电影感主视觉）
+// 每一页自己画图：TMDB 无字横图（没有就是站源图）底部 / 左侧渐隐，融进背后的沉浸取色背景，
+// 翻页时整页慢移淡出（PeekCarousel style: "bleed"），图片带极慢的推拉（T4Image drift）。
+// 竖屏：标题 logo + 宣传语 + 一行信息；横屏 / 平板左下角：logo、宣传语、信息和两行简介，不放按钮，整页可点。
+// TMDB 没开或这一项还没查到时，同一套排版自动换成站源的片名、年份、类型和更新信息。
+
+widget HeroArt = T4Image(
+  url: switch args.item.backdrop {
+    "": args.item.pic,
+    default: args.item.backdrop,
+  },
+  fit: "cover",
+  alignment: switch args.item.backdrop {
+    "": "topCenter",
+    default: "center",
+  },
+  placeholderColor: 0x00000000,
+  useOldImageOnUrlChange: true,
+  fadeBottom: switch data.home.gridColumns {
+    3: 0.48,
+    default: 0.36,
+  },
+  fadeLeft: switch data.home.gridColumns {
+    3: 0.0,
+    default: 0.58,
+  },
+  fadeLeftMin: 0.16,
+  drift: true,
 );
 
-widget HeroLogoPlate = Padding(
-  padding: [ 2.0, 1.0 ],
-  child: T4Image(
-    url: args.url,
-    fit: "contain",
-    alignment: args.alignment,
-    placeholderColor: 0x00000000,
-    useOldImageOnUrlChange: true,
-  ),
+// 顶部压一点暗给状态栏；竖屏文字区再压一层，最底部回到透明，和下面的页面接得上
+widget HeroShade = Container(
+  decoration: {
+    type: "box",
+    gradient: {
+      type: "linear",
+      begin: { x: 0.0, y: -1.0 },
+      end: { x: 0.0, y: 1.0 },
+      colors: switch data.home.gridColumns {
+        3: [ 0x59000000, 0x00000000, 0x00000000, 0x47000000, 0x00000000 ],
+        default: [ 0x47000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 ],
+      },
+      stops: [ 0.0, 0.26, 0.50, 0.80, 1.0 ],
+    },
+  },
 );
 
-widget HeroTitlePortrait = switch args.item.titleLogo {
+// ---------------------------------------------------------------- 标题：logo 优先，没有就是大字片名
+widget HeroTitle = switch args.item.titleLogo {
   "": Text(
     text: args.item.name,
     maxLines: 2,
     overflow: "ellipsis",
-    textAlign: "center",
+    textAlign: args.align,
     style: {
       color: 0xFFFFFFFF,
-      fontSize: 28.0,
+      fontSize: args.size,
       fontWeight: "w900",
-      height: 1.02,
-      shadows: [
-        { color: 0xAA000000, blurRadius: 12.0 },
-        { color: 0x66000000, blurRadius: 28.0 },
-      ],
+      height: 1.08,
+      letterSpacing: -0.3,
+      shadows: [ { color: 0x8C000000, blurRadius: 20.0, offset: { x: 0.0, y: 2.0 } } ],
     },
   ),
   default: Container(
-    height: 72.0,
-    constraints: { maxWidth: 292.0 },
-    child: HeroLogoPlate(
+    height: args.height,
+    constraints: { maxWidth: args.maxWidth },
+    alignment: args.box,
+    child: T4Image(
       url: args.item.titleLogo,
-      alignment: "center",
+      fit: "contain",
+      alignment: args.alignment,
+      placeholderColor: 0x00000000,
+      useOldImageOnUrlChange: true,
     ),
   ),
 };
 
-widget HeroTitleLandscape = switch args.item.titleLogo {
-  "": Text(
-    text: args.item.name,
-    maxLines: 2,
-    overflow: "ellipsis",
-    textAlign: "left",
-    style: {
-      color: 0xFFFFFFFF,
-      fontSize: 25.0,
-      fontWeight: "w900",
-      height: 1.02,
-      shadows: [
-        { color: 0xAA000000, blurRadius: 12.0 },
-        { color: 0x66000000, blurRadius: 28.0 },
-      ],
-    },
+// ---------------------------------------------------------------- 信息行：★ 8.6   2026 · 剧情 / 悬疑   [全 24 集]
+widget InfoText = Text(
+  text: args.text,
+  maxLines: 1,
+  overflow: "ellipsis",
+  style: {
+    color: 0xEBFFFFFF,
+    fontSize: 12.0,
+    fontWeight: "w600",
+    height: 1.0,
+    letterSpacing: 0.2,
+    shadows: [ { color: 0x73000000, blurRadius: 10.0 } ],
+  },
+);
+
+widget InfoPart = switch args.text {
+  "": SizedBoxShrink(),
+  default: Row(
+    mainAxisSize: "min",
+    crossAxisAlignment: "center",
+    children: [
+      switch args.dot {
+        "": SizedBoxShrink(),
+        default: Padding(
+          padding: [ 7.0, 0.0 ],
+          child: Container(
+            width: 3.0,
+            height: 3.0,
+            decoration: { type: "box", color: 0x99FFFFFF, borderRadius: [ { x: 1.5 } ] },
+          ),
+        ),
+      },
+      InfoText(text: args.text),
+    ],
   ),
-  default: Container(
-    height: 60.0,
-    constraints: { maxWidth: 360.0 },
-    alignment: { x: -1.0, y: 1.0 },
-    child: HeroLogoPlate(
-      url: args.item.titleLogo,
-      alignment: "centerLeft",
+};
+
+// 评分：金色星 + 粗体数字，不加底框，和 Apple TV / Netflix 一样轻
+widget RatingMark = switch args.rating {
+  "": SizedBoxShrink(),
+  default: Padding(
+    padding: [ 0.0, 0.0, 12.0, 0.0 ],
+    child: Row(
+      mainAxisSize: "min",
+      crossAxisAlignment: "center",
+      children: [
+        Text(
+          text: "★",
+          style: { color: 0xFFF5C518, fontSize: 12.0, height: 1.0 },
+        ),
+        Padding(
+          padding: [ 3.0, 0.0, 0.0, 0.0 ],
+          child: Text(
+            text: args.rating,
+            maxLines: 1,
+            style: {
+              color: 0xFFFFFFFF,
+              fontSize: 13.0,
+              fontWeight: "w800",
+              height: 1.0,
+              shadows: [ { color: 0x73000000, blurRadius: 10.0 } ],
+            },
+          ),
+        ),
+      ],
     ),
   ),
 };
 
+// 集数 / 时长 / 更新信息：细描边小方标，像片源里的「4K」「HD」角标
+widget InfoBadge = switch args.text {
+  "": SizedBoxShrink(),
+  default: Padding(
+    padding: [ 12.0, 0.0, 0.0, 0.0 ],
+    child: Container(
+      padding: [ 6.0, 3.0 ],
+      constraints: { maxWidth: 132.0 },
+      decoration: {
+        type: "box",
+        borderRadius: [ { x: 4.0 } ],
+        border: [ { color: 0x8CFFFFFF, width: 1.0 } ],
+      },
+      child: Text(
+        text: args.text,
+        maxLines: 1,
+        overflow: "ellipsis",
+        style: {
+          color: 0xEBFFFFFF,
+          fontSize: 10.0,
+          fontWeight: "w700",
+          height: 1.0,
+          letterSpacing: 0.3,
+        },
+      ),
+    ),
+  ),
+};
+
+widget HeroInfoLine = switch args.item.tmdb {
+  true: Row(
+    mainAxisSize: "min",
+    crossAxisAlignment: "center",
+    children: [
+      RatingMark(rating: args.item.rating),
+      InfoPart(text: args.item.tmdbYear, dot: ""),
+      InfoPart(text: args.item.genres, dot: args.item.tmdbYear),
+      InfoBadge(text: args.item.runtime),
+    ],
+  ),
+  false: Row(
+    mainAxisSize: "min",
+    crossAxisAlignment: "center",
+    children: [
+      InfoPart(text: args.item.year, dot: ""),
+      InfoPart(text: args.item.typeName, dot: args.item.year),
+      InfoBadge(text: args.item.remarks),
+    ],
+  ),
+};
+
+// ---------------------------------------------------------------- 横屏专用：简介
+// 副标题：TMDB 宣传语，标题正下方一行；没有就不占位
+widget HeroTagline = switch args.item.tagline {
+  "": SizedBoxShrink(),
+  default: Padding(
+    padding: [ 0.0, 10.0, 0.0, 0.0 ],
+    child: Text(
+      text: args.item.tagline,
+      maxLines: 1,
+      overflow: "ellipsis",
+      textAlign: args.align,
+      style: {
+        color: 0xE6FFFFFF,
+        fontSize: args.size,
+        fontWeight: "w500",
+        height: 1.2,
+        letterSpacing: 0.8,
+        shadows: [ { color: 0x8C000000, blurRadius: 12.0 } ],
+      },
+    ),
+  ),
+};
+
+widget HeroOverview = switch args.item.tmdb {
+  true: switch args.item.overview {
+    "": SizedBoxShrink(),
+    default: Padding(
+      padding: [ 0.0, 12.0, 0.0, 0.0 ],
+      child: Text(
+        text: args.item.overview,
+        maxLines: 2,
+        overflow: "ellipsis",
+        style: {
+          color: 0xC7FFFFFF,
+          fontSize: 12.5,
+          height: 1.5,
+          letterSpacing: 0.15,
+          shadows: [ { color: 0x8C000000, blurRadius: 12.0 } ],
+        },
+      ),
+    ),
+  },
+  false: SizedBoxShrink(),
+};
+
+// ---------------------------------------------------------------- 竖屏：底部居中，只有标题和一行信息
 widget HeroMetaPortrait = Align(
   alignment: { x: 0.0, y: 1.0 },
   child: Padding(
-    padding: [ 22.0, 0.0, 22.0, 30.0 ],
+    padding: [ 24.0, 0.0, 24.0, 38.0 ],
     child: Column(
       mainAxisSize: "min",
       crossAxisAlignment: "center",
       children: [
-        switch args.item.year {
-          "": switch args.item.typeName {
-            "": SizedBoxShrink(),
-            default: Container(
-              padding: [ 12.0, 5.0 ],
-              decoration: {
-                type: "box",
-                color: 0x2BFFFFFF,
-                borderRadius: [ { x: 16.0 } ],
-                border: [ { color: 0x30FFFFFF, width: 1.0 } ],
-              },
-              child: Text(
-                text: args.item.typeName,
-                maxLines: 1,
-                overflow: "ellipsis",
-                style: {
-                  color: 0xF5FFFFFF,
-                  fontSize: 11.0,
-                  fontWeight: "w700",
-                  letterSpacing: 0.8,
-                },
-              ),
-            ),
-          },
-          default: Container(
-            padding: [ 12.0, 5.0 ],
-            decoration: {
-              type: "box",
-              color: 0x2BFFFFFF,
-              borderRadius: [ { x: 16.0 } ],
-              border: [ { color: 0x30FFFFFF, width: 1.0 } ],
-            },
-            child: Text(
-              text: switch args.item.typeName {
-                "": args.item.year,
-                default: [ args.item.year, " / ", args.item.typeName ],
-              },
-              maxLines: 1,
-              overflow: "ellipsis",
-              style: {
-                color: 0xF5FFFFFF,
-                fontSize: 11.0,
-                fontWeight: "w700",
-                letterSpacing: 0.8,
-              },
-            ),
-          ),
-        },
-        Padding(
-          padding: [ 0.0, 10.0, 0.0, 0.0 ],
-          child: HeroTitlePortrait(item: args.item),
+        HeroTitle(
+          item: args.item,
+          align: "center",
+          size: 28.0,
+          height: 64.0,
+          maxWidth: 240.0,
+          alignment: "bottomCenter",
+          box: { x: 0.0, y: 1.0 },
         ),
-        switch args.item.remarks {
-          "": SizedBoxShrink(),
-          default: Padding(
-            padding: [ 0.0, 8.0, 0.0, 0.0 ],
-            child: Text(
-              text: args.item.remarks,
-              maxLines: 3,
-              overflow: "ellipsis",
-              textAlign: "center",
-              style: {
-                color: 0xEBFFFFFF,
-                fontSize: 13.0,
-                height: 1.22,
-                shadows: [ { color: 0x88000000, blurRadius: 10.0 } ],
-              },
-            ),
-          ),
-        },
+        HeroTagline(item: args.item, align: "center", size: 13.0),
+        Padding(
+          padding: [ 0.0, 12.0, 0.0, 0.0 ],
+          child: HeroInfoLine(item: args.item),
+        ),
       ],
     ),
   ),
 );
 
-widget HeroMetaLandscape = Align(
+// ---------------------------------------------------------------- 横屏 / 平板：左下角一列，左对齐
+widget HeroMetaWide = Align(
   alignment: { x: -1.0, y: 1.0 },
   child: Padding(
-    padding: [ 20.0, 0.0, 20.0, 16.0 ],
+    padding: [ 36.0, 0.0, 36.0, 30.0 ],
     child: Container(
-      width: 388.0,
+      constraints: { maxWidth: 420.0 },
       child: Column(
         mainAxisSize: "min",
         crossAxisAlignment: "start",
         children: [
-          switch args.item.year {
-            "": switch args.item.typeName {
-              "": SizedBoxShrink(),
-              default: Container(
-                padding: [ 12.0, 5.0 ],
-                decoration: {
-                  type: "box",
-                  color: 0x2BFFFFFF,
-                  borderRadius: [ { x: 16.0 } ],
-                  border: [ { color: 0x30FFFFFF, width: 1.0 } ],
-                },
-                child: Text(
-                  text: args.item.typeName,
-                  maxLines: 1,
-                  overflow: "ellipsis",
-                  style: {
-                    color: 0xF5FFFFFF,
-                    fontSize: 11.0,
-                    fontWeight: "w700",
-                    letterSpacing: 0.8,
-                  },
-                ),
-              ),
-            },
-            default: Container(
-              padding: [ 12.0, 5.0 ],
-              decoration: {
-                type: "box",
-                color: 0x2BFFFFFF,
-                borderRadius: [ { x: 16.0 } ],
-                border: [ { color: 0x30FFFFFF, width: 1.0 } ],
-              },
-              child: Text(
-                text: switch args.item.typeName {
-                  "": args.item.year,
-                  default: [ args.item.year, " / ", args.item.typeName ],
-                },
-                maxLines: 1,
-                overflow: "ellipsis",
-                style: {
-                  color: 0xF5FFFFFF,
-                  fontSize: 11.0,
-                  fontWeight: "w700",
-                  letterSpacing: 0.8,
-                },
-              ),
-            ),
-          },
-          Padding(
-            padding: [ 0.0, 4.0, 0.0, 0.0 ],
-            child: HeroTitleLandscape(item: args.item),
+          HeroTitle(
+            item: args.item,
+            align: "left",
+            size: 34.0,
+            height: 84.0,
+            maxWidth: 360.0,
+            alignment: "centerLeft",
+            box: { x: -1.0, y: 1.0 },
           ),
-          switch args.item.remarks {
-            "": SizedBoxShrink(),
-            default: Padding(
-              padding: [ 0.0, 2.0, 0.0, 0.0 ],
-              child: Text(
-                text: args.item.remarks,
-                maxLines: 2,
-                overflow: "ellipsis",
-                textAlign: "left",
-                style: {
-                  color: 0xEBFFFFFF,
-                  fontSize: 12.0,
-                  height: 1.22,
-                  shadows: [ { color: 0x88000000, blurRadius: 10.0 } ],
-                },
-              ),
-            ),
-          },
+          HeroTagline(item: args.item, align: "left", size: 14.0),
+          Padding(
+            padding: [ 0.0, 14.0, 0.0, 0.0 ],
+            child: HeroInfoLine(item: args.item),
+          ),
+          HeroOverview(item: args.item),
         ],
       ),
     ),
@@ -244,8 +316,21 @@ widget HeroMetaLandscape = Align(
 
 widget HeroMeta = switch data.home.gridColumns {
   3: HeroMetaPortrait(item: args.item),
-  default: HeroMetaLandscape(item: args.item),
+  default: HeroMetaWide(item: args.item),
 };
+
+// 一页轮播：图 + 压暗 + 文字，整页可点
+widget HeroSlide = GestureDetector(
+  onTap: event "openRecommend" { index: args.item.index },
+  child: Stack(
+    fit: "expand",
+    children: [
+      HeroArt(item: args.item),
+      HeroShade(),
+      HeroMeta(item: args.item),
+    ],
+  ),
+);
 
 widget CategoryChip = GestureDetector(
   onTap: event "selectType" { typeId: args.item.typeId },
@@ -1238,7 +1323,7 @@ widget root = Container(
       PeekStickyGrid(
         heroHeight: switch data.home.hasRecommend {
           true: switch data.home.gridColumns {
-            3: 272.0,
+            3: 300.0,
             4: 338.0,
             5: 372.0,
             6: 404.0,
@@ -1287,40 +1372,28 @@ widget root = Container(
         },
         bottomPadding: 106.0,
         hero: switch data.home.hasRecommend {
-          true: PeekImmersiveHero(
-            imageUrl: data.home.immersive.imageUrl,
-            primaryColor: data.home.immersive.primaryColor,
-            secondaryColor: data.home.immersive.secondaryColor,
-            backgroundColor: data.home.immersive.backgroundColor,
-            fit: "cover",
-            portraitFit: "cover",
-            landscapeFit: "cover",
-            portraitAlignment: "topCenter",
-            landscapeAlignment: "center",
-            child: Stack(
-              fit: "expand",
-              children: [
-                PeekCarousel(
-                  autoPlay: true,
-                  style: "standard",
-                  showIndicators: true,
-                  indicatorAlignment: switch data.home.gridColumns {
-                    3: "center",
-                    default: "end",
-                  },
-                  syncImmersivePalette: true,
-                  interval: 5200,
-                  viewportFraction: 1.0,
-                  activeColor: 0xFFFFFFFF,
-                  inactiveColor: 0x55FFFFFF,
-                  children: [
-                    ...for item in data.home.home.recommend:
-                      HeroTapLayer(item: item),
-                  ],
-                ),
-                HeroMeta(item: data.home.immersive.active),
-              ],
-            ),
+          true: PeekCarousel(
+            autoPlay: true,
+            style: "bleed",
+            showIndicators: true,
+            indicatorAlignment: switch data.home.gridColumns {
+              3: "center",
+              default: "end",
+            },
+            indicatorInset: 36.0,
+            indicatorBottom: switch data.home.gridColumns {
+              3: 16.0,
+              default: 34.0,
+            },
+            syncImmersivePalette: true,
+            interval: 6500,
+            viewportFraction: 1.0,
+            activeColor: data.home.immersive.accentColor,
+            inactiveColor: 0x47FFFFFF,
+            children: [
+              ...for item in data.home.home.recommend:
+                HeroSlide(item: item),
+            ],
           ),
           false: SizedBoxShrink(),
         },

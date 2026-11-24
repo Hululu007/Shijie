@@ -4,7 +4,11 @@ import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -35,11 +39,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -110,14 +118,74 @@ internal fun peekAlignmentOf(name: String?): RAlign? = when (name?.trim()?.lower
 
 @Composable
 internal fun T4Image(e: RfwElement, modifier: Modifier) {
+    // 扩展参数（壳子独有，PeekPro 没有）：
+    //   fadeBottom  底部多高比例渐隐成透明（0~1），大图融进下面的沉浸背景色
+    //   fadeLeft    左侧多宽比例渐隐（0~1），fadeLeftMin 是最左边保留的不透明度
+    //   drift       缓慢推拉（Ken Burns），缩略图/静态渲染时不动
+    val fadeBottom = (e.double("fadeBottom") ?: 0.0).toFloat().coerceIn(0f, 1f)
+    val fadeLeft = (e.double("fadeLeft") ?: 0.0).toFloat().coerceIn(0f, 1f)
+    val fadeLeftMin = (e.double("fadeLeftMin") ?: 0.0).toFloat().coerceIn(0f, 1f)
+    val drift = e.bool("drift") == true && !LocalRfwStatic.current
+    val outer = if (fadeBottom > 0f || fadeLeft > 0f || drift) {
+        modifier.clipToBounds().edgeFade(fadeBottom, fadeLeft, fadeLeftMin)
+    } else modifier
     T4ImageView(
         rawUrl = e.string("url") ?: "",
         fit = boxFitOf(e.string("fit")) ?: ContentScale.Crop,
         fitIsContain = e.string("fit")?.trim()?.lowercase() == "contain",
         alignment = peekAlignmentOf(e.string("alignment")) ?: RAlign.Center,
         placeholderColor = RfwArgs.color(e.args["placeholderColor"]),
-        modifier = modifier,
+        modifier = outer,
+        contentModifier = if (drift) driftModifier() else Modifier,
     )
+}
+
+/** 用 DstIn 蒙版把边缘擦成透明：缓入曲线，过渡比线性渐变柔和，看不出分界 */
+private fun Modifier.edgeFade(bottom: Float, left: Float, leftMin: Float): Modifier {
+    if (bottom <= 0f && left <= 0f) return this
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            if (bottom > 0f) {
+                val s = 1f - bottom
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.Black,
+                        s to Color.Black,
+                        (s + bottom * 0.35f) to Color.Black.copy(alpha = 0.78f),
+                        (s + bottom * 0.70f) to Color.Black.copy(alpha = 0.32f),
+                        1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            if (left > 0f) {
+                val floor = leftMin
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to Color.Black.copy(alpha = floor),
+                        (left * 0.45f) to Color.Black.copy(alpha = floor + (1f - floor) * 0.30f),
+                        (left * 0.80f) to Color.Black.copy(alpha = floor + (1f - floor) * 0.78f),
+                        left to Color.Black,
+                        1f to Color.Black,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }
+}
+
+/** 16 秒一个来回、放大 6% 的慢推拉；只在绘制阶段读值，不触发重组 */
+@Composable
+private fun driftModifier(): Modifier {
+    val transition = rememberInfiniteTransition(label = "drift")
+    val scale = transition.animateFloat(
+        1f, 1.06f,
+        infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "driftScale",
+    )
+    return Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
 }
 
 /**
@@ -135,6 +203,7 @@ internal fun T4ImageView(
     modifier: Modifier = Modifier,
     blurSigma: Float = 0f,
     sampleSizePx: Int? = null,
+    contentModifier: Modifier = Modifier,
 ) {
     val host = LocalRfwPeekHost.current
     val transparent = placeholderColor == Color.Transparent || (placeholderColor == null && fitIsContain)
@@ -166,7 +235,7 @@ internal fun T4ImageView(
                 contentDescription = null,
                 contentScale = fit,
                 alignment = align,
-                modifier = Modifier.fillMaxSize().then(blurMod),
+                modifier = Modifier.fillMaxSize().then(contentModifier).then(blurMod),
             )
             if (state is AsyncImagePainter.State.Error && bg != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -370,6 +439,10 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
     val stackOffset = (e.double("stackOffset") ?: 0.18).toFloat()
     val stackRotation = (e.double("stackRotation") ?: 0.025).toFloat()
     val syncPalette = e.bool("syncImmersivePalette") == true
+    // 扩展：指示器离边距离（start/end 对齐时生效）和离底距离，默认与 PeekPro 一致
+    val indicatorInset = (e.double("indicatorInset") ?: 24.0).toFloat()
+    val indicatorBottom = (e.double("indicatorBottom") ?: 14.0).toFloat()
+    val bleed = style == "bleed"
     val host = LocalRfwPeekHost.current
     val onImmersive = rememberUpdatedState(host.onImmersivePage)
     val onOpen = rememberUpdatedState(host.onOpenRecommend)
@@ -400,6 +473,16 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
             delay(interval)
             if (!pager.isScrollInProgress) {
                 pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(420, easing = EaseOutCubic))
+            }
+        }
+    }
+
+    // 手动拖动后偶尔会停在两页之间（翻到一半时换取色触发重排、或纵向列表抢走手势让 fling 提前结束），
+    // 静止时补一次吸附，保证一定整页对齐，不会在边上露出一条空缺
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && abs(pager.currentPageOffsetFraction) > 0.001f) {
+                runCatching { pager.animateScrollToPage(pager.currentPage, animationSpec = tween(260, easing = EaseOutCubic)) }
             }
         }
     }
@@ -453,24 +536,61 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
                     flingBehavior = rememberFlutterPageFling(pager),
                 ) { page ->
                     val a = actual(page)
-                    val vertical by animateDpAsState(if (a == index) 0.dp else 8.dp, tween(260, easing = LinearEasing), label = "carouselPad")
-                    Layout(content = { RfwNode(children[a]) }, modifier = Modifier.fillMaxSize()) { ms, c ->
-                        val pw = c.maxWidth
-                        val ph = c.maxHeight
-                        val hp = 5.dp.roundToPx()
-                        val vp = vertical.roundToPx()
-                        val p = ms.firstOrNull()?.measure(Constraints.fixed((pw - 2 * hp).coerceAtLeast(0), (ph - 2 * vp).coerceAtLeast(0)))
-                        layout(pw, ph) { p?.place(hp, vp) }
+                    if (bleed) {
+                        // 通栏：页与页之间没有缝，翻页时当前页慢移 + 淡出、下一页叠上来，像镜头切换而不是卡片滑动
+                        Layout(
+                            content = { RfwNode(children[a]) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    // rel：这一页相对视口的位置，0 = 正中，-1 = 完全移到左边外，1 = 在右边外待命。
+                                    // 只处理正在离开（rel < 0）的那页：反向补偿 70% 让它只走 30% 的距离并淡出，
+                                    // 进来的一页正常滑入、压在上面。rel 到 -1 时透明度归零，静止时绝不会露出相邻页。
+                                    val rel = ((page - pager.currentPage) - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                                    if (rel < 0f) {
+                                        translationX = -rel * size.width * 0.7f
+                                        alpha = 1f + rel
+                                    } else {
+                                        translationX = 0f
+                                        alpha = 1f
+                                    }
+                                },
+                        ) { ms, c ->
+                            val pw = c.maxWidth
+                            val ph = c.maxHeight
+                            val p = ms.firstOrNull()?.measure(Constraints.fixed(pw, ph))
+                            layout(pw, ph) { p?.place(0, 0) }
+                        }
+                    } else {
+                        val vertical by animateDpAsState(if (a == index) 0.dp else 8.dp, tween(260, easing = LinearEasing), label = "carouselPad")
+                        Layout(content = { RfwNode(children[a]) }, modifier = Modifier.fillMaxSize()) { ms, c ->
+                            val pw = c.maxWidth
+                            val ph = c.maxHeight
+                            val hp = 5.dp.roundToPx()
+                            val vp = vertical.roundToPx()
+                            val p = ms.firstOrNull()?.measure(Constraints.fixed((pw - 2 * hp).coerceAtLeast(0), (ph - 2 * vp).coerceAtLeast(0)))
+                            layout(pw, ph) { p?.place(hp, vp) }
+                        }
                     }
                 }
             }
             if (showIndicators && count > 1) {
-                val bottom = 14.dp
+                val bottom = indicatorBottom.dp
                 Box(
                     Modifier.fillMaxSize(),
-                    contentAlignment = if (indicatorAlignment == "center") Alignment.BottomCenter else Alignment.BottomEnd,
+                    contentAlignment = when (indicatorAlignment) {
+                        "center" -> Alignment.BottomCenter
+                        "start" -> Alignment.BottomStart
+                        else -> Alignment.BottomEnd
+                    },
                 ) {
-                    Box(Modifier.padding(end = if (indicatorAlignment == "center") 0.dp else 24.dp, bottom = bottom)) {
+                    Box(
+                        Modifier.padding(
+                            start = if (indicatorAlignment == "start") indicatorInset.dp else 0.dp,
+                            end = if (indicatorAlignment == "center" || indicatorAlignment == "start") 0.dp else indicatorInset.dp,
+                            bottom = bottom,
+                        ),
+                    ) {
                         Indicators(count, index, activeColor, inactiveColor)
                     }
                 }

@@ -51,11 +51,17 @@ object RfwSchema {
         "Wrap" to mapOf("spacing" to "D", "runSpacing" to "D", "direction" to "S", "alignment" to "S", "runAlignment" to "S", "crossAxisAlignment" to "S", "textDirection" to "S", "verticalDirection" to "S", "clipBehavior" to "S", "children" to "WL"),
         // peek.home
         "PeekThemeInspector" to mapOf("name" to "S", "line" to "I", "child" to "W"),
-        "T4Image" to mapOf("url" to "S", "fit" to "S", "alignment" to "S", "placeholderColor" to "C", "useOldImageOnUrlChange" to "B"),
+        // fadeBottom / fadeLeft / fadeLeftMin / drift 是壳子扩展：边缘渐隐、慢推拉
+        "T4Image" to mapOf(
+            "url" to "S", "fit" to "S", "alignment" to "S", "placeholderColor" to "C", "useOldImageOnUrlChange" to "B",
+            "fadeBottom" to "D", "fadeLeft" to "D", "fadeLeftMin" to "D", "drift" to "B",
+        ),
         "PeekCarousel" to mapOf(
             "children" to "WL", "autoPlay" to "B", "style" to "S", "showIndicators" to "B", "indicatorAlignment" to "S",
             "interval" to "I", "viewportFraction" to "D", "activeColor" to "C", "inactiveColor" to "C", "stackScale" to "D",
             "stackOpacity" to "D", "stackOffset" to "D", "stackRotation" to "D", "syncImmersivePalette" to "B",
+            // 壳子扩展：style 多一个 "bleed"（通栏转场），指示器位置可调
+            "indicatorInset" to "D", "indicatorBottom" to "D",
         ),
         "PeekGlass" to mapOf("child" to "W", "blur" to "D", "radius" to "D", "tintColor" to "C", "borderColor" to "C"),
         "PeekImmersiveScaffold" to mapOf("imageUrl" to "S", "primaryColor" to "C", "secondaryColor" to "C", "backgroundColor" to "C", "child" to "W"),

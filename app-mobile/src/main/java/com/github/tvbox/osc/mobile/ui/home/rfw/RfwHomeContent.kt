@@ -143,6 +143,8 @@ data class RfwHostOptions(
     val avoidNavRail: Boolean = true,
     /** 缩略图用的小尺寸渲染：逻辑尺寸不变，按比例降低像素密度 */
     val renderScale: Float = 1f,
+    /** 允许为轮播去 TMDB 查素材（预览、录缩略图时关掉，免得白跑网络） */
+    val allowTmdb: Boolean = true,
 )
 
 @Composable
@@ -194,11 +196,20 @@ private fun RfwHomeContentInner(
     // 沉浸取色
     var immersive by remember(compiled) { mutableStateOf(RfwImmersive()) }
     var paletteRequest by remember { mutableStateOf(0) }
+
+    // 轮播的 TMDB 素材：TMDB 集成和自动刮削都开着、而且主题里用到了 TMDB 字段才去查
+    val tmdbFlags = RfwTmdbFlags.read()
+    val themeUsesTmdb = remember(compiled) { RfwTmdbFlags.usedBy(compiled.theme.source) }
+    val tmdbActive = tmdbFlags.enabled && options.allowTmdb && themeUsesTmdb
+    var tmdbArt by remember(compiled) { mutableStateOf<Map<String, RfwTmdbArt>>(emptyMap()) }
+    fun heroImage(vod: com.github.tvbox.osc.mobile.data.VodItem): String =
+        tmdbArt[vod.id]?.hero?.takeIf { it.isNotBlank() } ?: vod.pic
+
     fun setImmersiveIndex(index: Int, force: Boolean = false) {
         val recommend = currentState.recommend
         if (recommend.isEmpty()) return
         val safe = index.coerceIn(0, recommend.size - 1)
-        val url = recommend[safe].pic
+        val url = heroImage(recommend[safe])
         if (safe != immersive.index || url != immersive.imageUrl || force) {
             immersive = immersive.copy(index = safe, imageUrl = url)
         }
@@ -208,7 +219,7 @@ private fun RfwHomeContentInner(
             val colors = RfwPalette.extract(context, url)
             if (request == paletteRequest) immersive = immersive.copy(colors = colors)
             listOf(safe - 1, safe + 1).forEach { n ->
-                recommend.getOrNull(n)?.pic?.takeIf { it.isNotBlank() }?.let { launch { RfwPalette.extract(context, it) } }
+                recommend.getOrNull(n)?.let(::heroImage)?.takeIf { it.isNotBlank() }?.let { launch { RfwPalette.extract(context, it) } }
             }
         }
     }
@@ -221,6 +232,21 @@ private fun RfwHomeContentInner(
         } else {
             setImmersiveIndex(immersive.index.coerceIn(0, state.recommend.size - 1), force = true)
         }
+    }
+    // 素材是异步到的：主视觉换成 TMDB 横图后重新取色
+    LaunchedEffect(tmdbArt) {
+        val vod = state.recommend.getOrNull(immersive.index) ?: return@LaunchedEffect
+        val url = heroImage(vod)
+        if (url.isNotBlank() && url != immersive.imageUrl) setImmersiveIndex(immersive.index, force = true)
+    }
+    LaunchedEffect(compiled, state.recommend, state.sourceKey, tmdbActive) {
+        if (!tmdbActive || state.recommend.isEmpty()) {
+            tmdbArt = emptyMap()
+            return@LaunchedEffect
+        }
+        val sourceKey = state.sourceKey
+        tmdbArt = state.recommend.mapNotNull { vod -> RfwTmdbArtStore.cached(vod, sourceKey)?.let { vod.id to it } }.toMap()
+        RfwTmdbArtStore.load(sourceKey, state.recommend) { vod, art -> tmdbArt = tmdbArt + (vod.id to art) }
     }
 
     val schemeColors = RfwSchemeColors(
@@ -303,8 +329,8 @@ private fun RfwHomeContentInner(
     BoxWithConstraints(modifier, propagateMinConstraints = true) {
         val width = maxWidth.value.toDouble()
         val height = maxHeight.value.toDouble()
-        val data = remember(state, immersive, schemeColors, width, height, compiled) {
-            mapOf("home" to RfwHomeData.build(state, compiled.theme.name, width, height, immersive, schemeColors))
+        val data = remember(state, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags) {
+            mapOf("home" to RfwHomeData.build(state, compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags))
         }
         val root = remember(compiled, data) {
             runCatching { compiled.runtime.render(data = data) }.getOrNull()

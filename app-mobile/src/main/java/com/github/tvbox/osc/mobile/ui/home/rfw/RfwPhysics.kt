@@ -66,7 +66,8 @@ internal fun rememberFlutterPageFling(state: PagerState): TargetedFlingBehavior 
                     consumed += used
                     velocityLeft = velocity
                     onRemainingDistanceUpdated(distance - consumed)
-                    if (abs(used - delta) > 0.5f) throw kotlinx.coroutines.CancellationException("edge")
+                    // 只有真的一点都滚不动（到头了）才停；翻页途中重排导致少吃几个像素时继续，避免停在两页之间
+                    if (abs(delta) > 0.5f && abs(used) < 0.01f) throw kotlinx.coroutines.CancellationException("edge")
                 }
                 return if (abs(consumed - distance) < 1f) 0f else velocityLeft
             }

@@ -46,6 +46,7 @@ data class RfwTheme(
             }
             if (source.contains("PeekImmersive") || text.contains("取色")) out += "沉浸取色"
             if (source.contains("PeekGlass")) out += "毛玻璃"
+            if (RfwTmdbFlags.usedBy(source)) out += "TMDB"
             return out
         }
 }

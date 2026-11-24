@@ -5,7 +5,7 @@ import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.VodItem
 
 /**
- * 沉浸取色状态：当前轮播下标、主视觉图、三色（ARGB）。
+ * 沉浸取色状态：当前轮播下标、主视觉图、四色（ARGB：primary / secondary / background / accent）。
  * 默认值与 PeekPro `_PeekCustomHomeHostState` 初始值一致。
  */
 data class RfwImmersive(
@@ -14,7 +14,7 @@ data class RfwImmersive(
     val colors: List<Long> = DEFAULT_COLORS,
 ) {
     companion object {
-        val DEFAULT_COLORS = listOf(0xFF263238L, 0xFF182126L, 0xFF080C0FL)
+        val DEFAULT_COLORS = listOf(0xFF263238L, 0xFF182126L, 0xFF080C0FL, 0xFFC9D3DCL)
     }
 }
 
@@ -64,6 +64,7 @@ object RfwHomeData {
         "api" to 0xf0616L,
         "expand" to 0xf82bL,
         "open" to 0xf63bL,
+        "play" to 0xe4cbL,
     )
 
     fun gridColumnsFor(width: Double): Int = when {
@@ -80,6 +81,8 @@ object RfwHomeData {
         viewportHeight: Double,
         immersive: RfwImmersive,
         scheme: RfwSchemeColors,
+        art: Map<String, RfwTmdbArt> = emptyMap(),
+        tmdb: RfwTmdbFlags = RfwTmdbFlags(),
     ): Map<String, Any?> {
         val width = viewportWidth
         val height = viewportHeight
@@ -105,31 +108,51 @@ object RfwHomeData {
 
         val siteNames = state.sites.associate { it.key to it.name }
 
-        fun item(v: VodItem, index: Int): Map<String, Any?> = linkedMapOf(
-            "index" to index.toLong(),
-            "immersiveSelected" to (index == immersive.index),
-            "indexLabel" to "${index + 1}",
-            "rankLabel" to (index + 1).toString().padStart(2, '0'),
-            "id" to v.id,
-            "name" to v.name,
-            "titleLogo" to "",
-            "pic" to v.pic,
-            "remarks" to v.note,
-            "year" to (if (v.year > 0) v.year.toString() else v.yearText),
-            "typeName" to v.type,
-            "sourceName" to (siteNames[v.sourceKey] ?: ""),
-            "sourceKey" to v.sourceKey,
-            "sourceType" to 0L,
-            "style" to linkedMapOf(
-                "type" to (v.style?.type ?: "rect"),
-                "ratio" to (v.style?.ratio?.toDouble() ?: 0.75),
-            ),
-            "vodTag" to v.tag,
-            "action" to (v.action ?: ""),
-            "radarTrackIndex" to -1L,
-            "radarEpisodeName" to "",
-            "radarPlaySourceName" to "",
-        )
+        fun item(v: VodItem, index: Int): Map<String, Any?> {
+            val tmdbArt = art[v.id]
+            return linkedMapOf(
+                "index" to index.toLong(),
+                "immersiveSelected" to (index == immersive.index),
+                "indexLabel" to "${index + 1}",
+                "rankLabel" to (index + 1).toString().padStart(2, '0'),
+                "id" to v.id,
+                "name" to v.name,
+                "titleLogo" to tmdbArt?.logo.orEmpty(),
+                "pic" to v.pic,
+                "remarks" to v.note,
+                "year" to (if (v.year > 0) v.year.toString() else v.yearText),
+                "typeName" to v.type,
+                "sourceName" to (siteNames[v.sourceKey] ?: ""),
+                "sourceKey" to v.sourceKey,
+                "sourceType" to 0L,
+                "style" to linkedMapOf(
+                    "type" to (v.style?.type ?: "rect"),
+                    "ratio" to (v.style?.ratio?.toDouble() ?: 0.75),
+                ),
+                "vodTag" to v.tag,
+                "action" to (v.action ?: ""),
+                "radarTrackIndex" to -1L,
+                "radarEpisodeName" to "",
+                "radarPlaySourceName" to "",
+                // ---- TMDB 素材（只有推荐项会查；data.home.tmdb.enabled 为 false 或还没查到时都是空串 / false）
+                // tmdb：这一项素材已到齐；titleLogo：标题 logo（透明 png）；backdrop：横图；tmdbPoster：竖版海报；
+                // tmdbYear / genres / rating / runtime：年份、类型、评分、时长或集数；tagline：宣传语；overview：简介；
+                // subtitle：副标题，有宣传语用宣传语，没有就用简介。图片地址都已拼好，直接给 T4Image(url: ...)。
+                // 主题里只要写到 .tmdb / .titleLogo / .tmdbPoster / .tmdbYear / .backdrop 任意一个，壳子才会去查，
+                // 并把沉浸取色的主视觉（data.home.immersive.imageUrl）换成 TMDB 横图。
+                "tmdb" to (tmdbArt != null),
+                "backdrop" to tmdbArt?.backdrop.orEmpty(),
+                "tmdbPoster" to tmdbArt?.poster.orEmpty(),
+                "tmdbYear" to tmdbArt?.year.orEmpty(),
+                "tmdbType" to (tmdbArt?.let { if (it.isMovie) "电影" else "剧集" }.orEmpty()),
+                "rating" to tmdbArt?.rating.orEmpty(),
+                "genres" to tmdbArt?.genres.orEmpty(),
+                "runtime" to tmdbArt?.runtime.orEmpty(),
+                "tagline" to tmdbArt?.tagline.orEmpty(),
+                "overview" to tmdbArt?.overview.orEmpty(),
+                "subtitle" to (tmdbArt?.let { it.tagline.ifBlank { it.overview } }.orEmpty()),
+            )
+        }
 
         fun filterGroup(groupIndex: Int): Map<String, Any?> {
             val group = filterGroups[groupIndex]
@@ -159,6 +182,20 @@ object RfwHomeData {
                 "name" to "",
                 "pic" to "",
                 "remarks" to "",
+                "year" to "",
+                "typeName" to "",
+                "titleLogo" to "",
+                "tmdb" to false,
+                "backdrop" to "",
+                "tmdbPoster" to "",
+                "tmdbYear" to "",
+                "tmdbType" to "",
+                "rating" to "",
+                "genres" to "",
+                "runtime" to "",
+                "tagline" to "",
+                "overview" to "",
+                "subtitle" to "",
             )
         } else item(activeRecommend, activeRecommendIndex)
 
@@ -177,6 +214,14 @@ object RfwHomeData {
                 "type" to 0L,
                 "hikerSkipEr" to false,
                 "recommend" to recommend.mapIndexed { i, v -> item(v, i) },
+            ),
+            // 壳子的 TMDB 开关：integration = TMDB 集成，autoScrape = 自动刮削，configured = 已配 Token；
+            // enabled = 三个都满足，主题一般只判断它：switch data.home.tmdb.enabled { true: ..., false: ... }
+            "tmdb" to linkedMapOf(
+                "enabled" to tmdb.enabled,
+                "integration" to tmdb.integration,
+                "autoScrape" to tmdb.autoScrape,
+                "configured" to tmdb.configured,
             ),
             "classes" to state.classes.map {
                 linkedMapOf(
@@ -231,6 +276,8 @@ object RfwHomeData {
                 "primaryColor" to immersive.colors[0],
                 "secondaryColor" to immersive.colors[1],
                 "backgroundColor" to immersive.colors[2],
+                // 明亮点缀色：从画面里挑的亮色，深色背景上清晰可读，适合强调条 / 指示器 / 小图标
+                "accentColor" to immersive.colors.getOrElse(3) { RfwImmersive.DEFAULT_COLORS[3] },
                 "active" to activeMap,
             ),
             "theme" to linkedMapOf(

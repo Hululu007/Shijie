@@ -131,6 +131,11 @@ private val SNIPPETS = listOf(
     "阴影" to "boxShadow: [ { color: 0x55000000, blurRadius: 16.0, offset: { x: 0.0, y: 6.0 } } ],",
     "毛玻璃" to "PeekGlass(blur: 18.0, radius: 16.0, tintColor: 0x33FFFFFF, borderColor: 0x55FFFFFF, child: SizedBoxShrink())",
     "轮播" to "PeekCarousel(\n  autoPlay: true,\n  interval: 4500,\n  viewportFraction: 0.92,\n  activeColor: 0xFFFFFFFF,\n  inactiveColor: 0x66FFFFFF,\n  children: [ ...for item in data.home.home.recommend: Slide(item: item) ],\n)",
+    "TMDB 开关" to "// 设置里 TMDB 集成 + 自动刮削都开着（且配了 Token）才为 true\nswitch data.home.tmdb.enabled {\n  true: SizedBoxShrink(),\n  false: SizedBoxShrink(),\n}",
+    "TMDB 标题logo" to "// 有 TMDB 标题 logo 就放图，没有就用片名\nswitch args.item.titleLogo {\n  \"\": Text(text: args.item.name, maxLines: 2, overflow: \"ellipsis\", style: { color: 0xFFFFFFFF, fontSize: 24.0, fontWeight: \"w900\" }),\n  default: Container(\n    height: 56.0,\n    constraints: { maxWidth: 300.0 },\n    child: T4Image(url: args.item.titleLogo, fit: \"contain\", alignment: \"centerLeft\", placeholderColor: 0x00000000, useOldImageOnUrlChange: true),\n  ),\n}",
+    "TMDB 海报" to "// TMDB 竖版海报，没有就退回站源图；横图用 args.item.backdrop\nClipRRect(\n  borderRadius: [ { x: 12.0 } ],\n  child: T4Image(\n    url: switch args.item.tmdbPoster { \"\": args.item.pic, default: args.item.tmdbPoster },\n    fit: \"cover\",\n    useOldImageOnUrlChange: true,\n  ),\n)",
+    "TMDB 副标题" to "// 宣传语优先，没有就是简介；也可以分开用 args.item.tagline / args.item.overview\nswitch args.item.subtitle {\n  \"\": SizedBoxShrink(),\n  default: Text(text: args.item.subtitle, maxLines: 2, overflow: \"ellipsis\", style: { color: 0xDEFFFFFF, fontSize: 12.0, height: 1.3 }),\n}",
+    "渐隐大图" to "// TMDB 无字横图（没有就站源图），底部和左侧渐隐融进沉浸背景，带慢推拉；轮播里配 PeekCarousel(style: \"bleed\")\nT4Image(\n  url: switch args.item.backdrop { \"\": args.item.pic, default: args.item.backdrop },\n  fit: \"cover\",\n  placeholderColor: 0x00000000,\n  useOldImageOnUrlChange: true,\n  fadeBottom: 0.4,\n  fadeLeft: 0.5,\n  fadeLeftMin: 0.2,\n  drift: true,\n)",
 )
 
 private val SYMBOLS = listOf("  ", "{", "}", "[", "]", "(", ")", ":", ",", "\"", ".", ";", "0x")

@@ -48,7 +48,8 @@ class RfwHomeDataTest {
         assertEquals(0xe567L, icons["search"])
         assertEquals(0xf82bL, icons["expand"])
         assertEquals(0xf01faL, icons["source"])
-        assertEquals(13, icons.size)
+        assertEquals(0xe4cbL, icons["play"])
+        assertEquals(14, icons.size)
     }
 
     @Test

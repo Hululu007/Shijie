@@ -66,9 +66,30 @@ object RfwFixtures {
         state: HomeUiState,
         width: Double = 400.0,
         height: Double = 890.0,
+        art: Map<String, RfwTmdbArt> = emptyMap(),
+        tmdb: RfwTmdbFlags = RfwTmdbFlags(),
     ): Map<String, Any?> = mapOf(
-        "home" to RfwHomeData.build(state, "test", width, height, RfwImmersive(), RfwSchemeColors.Baseline),
+        "home" to RfwHomeData.build(state, "test", width, height, RfwImmersive(), RfwSchemeColors.Baseline, art, tmdb),
     )
+
+    /** TMDB 集成 + 自动刮削都开着、Token 也配好了 */
+    val tmdbOn = RfwTmdbFlags(integration = true, autoScrape = true, configured = true)
+
+    /** 推荐项各配一份 TMDB 素材，用来跑主题的 TMDB 分支 */
+    fun tmdbArt(state: HomeUiState): Map<String, RfwTmdbArt> = state.recommend.associate { vod ->
+        vod.id to RfwTmdbArt(
+            isMovie = true,
+            backdrop = "https://img.example.com/backdrop-${vod.id}.jpg",
+            poster = "https://img.example.com/poster-${vod.id}.jpg",
+            logo = "https://img.example.com/logo-${vod.id}.png",
+            tagline = "标签 ${vod.name}",
+            overview = "简介 ${vod.name}",
+            genres = "剧情 / 悬疑",
+            year = "2026",
+            rating = "8.6",
+            runtime = "全 24 集",
+        )
+    }
 
     /** 内置主题目录：Gradle 单测的工作目录是模块根目录 */
     fun themeDir(): File = listOf(File("src/main/assets/home_themes"), File("app-mobile/src/main/assets/home_themes"))
