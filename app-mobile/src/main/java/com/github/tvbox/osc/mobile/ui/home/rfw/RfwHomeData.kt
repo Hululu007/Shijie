@@ -65,7 +65,22 @@ object RfwHomeData {
         "expand" to 0xf82bL,
         "open" to 0xf63bL,
         "play" to 0xe4cbL,
+        // 分区 / 二级页 / 抽屉常用
+        "chevronRight" to 0xe15fL,
+        "backIos" to 0xe094L,
+        "tune" to 0xe683L,
+        "sparkle" to 0xe0b7L,
+        "dropDown" to 0xe098L,
+        "dropUp" to 0xe09aL,
+        "close" to 0xe16aL,
+        "apps" to 0xe08fL,
+        "gridView" to 0xe2eaL,
+        "swap" to 0xe625L,
+        "menu" to 0xe3dcL,
     )
+
+    /** 分区每行预览几部（data.home.sections[].items） */
+    const val SECTION_PREVIEW = 6
 
     fun gridColumnsFor(width: Double): Int = when {
         width >= 1200 -> 6
@@ -83,6 +98,10 @@ object RfwHomeData {
         scheme: RfwSchemeColors,
         art: Map<String, RfwTmdbArt> = emptyMap(),
         tmdb: RfwTmdbFlags = RfwTmdbFlags(),
+        /** 二级分类页（widget categoryPage）当前是否打开 */
+        categoryOpen: Boolean = false,
+        /** 多风格：当前风格的键值表，和全部风格的列表（见 RfwSkins） */
+        skin: RfwSkins.Resolved = RfwSkins.Resolved.None,
     ): Map<String, Any?> {
         val width = viewportWidth
         val height = viewportHeight
@@ -173,6 +192,71 @@ object RfwHomeData {
             )
         }
 
+        // ---- 分区首页：每个分类一行（排除合成的「精选」），预览前 6 部；还没拉到时 loading = true、items 为空
+        val sectionClasses = state.classes.filter { it.id != com.github.tvbox.osc.mobile.data.RECOMMEND_TYPE_ID && !it.name.startsWith("http") }
+        val sections = sectionClasses.mapIndexed { i, c ->
+            val sec = state.sections[c.id]
+            val all = sec?.items.orEmpty()
+            val phase = sec?.phase ?: LoadPhase.Loading
+            linkedMapOf(
+                "index" to i.toLong(),
+                "typeId" to c.id,
+                "typeName" to c.name,
+                "phase" to when (phase) {
+                    LoadPhase.Ready -> "ready"
+                    LoadPhase.Empty -> "empty"
+                    LoadPhase.Error -> "error"
+                    else -> "loading"
+                },
+                "loading" to (phase == LoadPhase.Loading || phase == LoadPhase.NeedApi),
+                "hasItems" to all.isNotEmpty(),
+                "count" to all.size.toLong(),
+                "items" to all.take(SECTION_PREVIEW).mapIndexed { j, v -> item(v, j) },
+                "allItems" to all.mapIndexed { j, v -> item(v, j) },
+            )
+        }
+
+        // ---- 尺寸：主题语法里没有四则运算，常用的按视口算好给出来（逻辑像素）
+        val landscapeView = width > height
+        val rowPad = if (gridColumns == 3) 20.0 else 32.0
+        val rowGap = if (gridColumns == 3) 12.0 else 16.0
+        val rowCardWidth = if (gridColumns == 3) {
+            (width - rowPad - rowGap * 3) / 3.3
+        } else {
+            ((width - rowPad * 2 - rowGap * (SECTION_PREVIEW - 1)) / SECTION_PREVIEW).coerceAtMost(220.0)
+        }.coerceAtLeast(80.0)
+        val rowCardHeight = rowCardWidth * 1.5
+        val rowTextHeight = 48.0
+        val gridPad = if (gridColumns == 3) 14.0 else 28.0
+        val gridGap = if (gridColumns == 3) 10.0 else 16.0
+        val gridColumnsPoster = gridColumns + if (gridColumns >= 5) 1 else 0
+        val gridCardWidth = (width - gridPad * 2 - gridGap * (gridColumnsPoster - 1)) / gridColumnsPoster
+        val metrics = linkedMapOf(
+            "landscape" to landscapeView,
+            // 竖版海报主视觉：竖屏铺满宽度、按 2:3 留出大半屏
+            "posterHero" to minOf(width * 1.42, height * 0.74),
+            // 横图主视觉：横屏 / 平板
+            "backdropHero" to minOf(width * 0.47, height * 0.82).coerceIn(280.0, 680.0),
+            "rowPadding" to rowPad,
+            "rowGap" to rowGap,
+            "rowCardWidth" to rowCardWidth,
+            "rowCardHeight" to rowCardHeight,
+            "rowHeight" to rowCardHeight + rowTextHeight,
+            "sectionHeight" to rowCardHeight + rowTextHeight + 58.0,
+            "gridPadding" to gridPad,
+            "gridGap" to gridGap,
+            "gridColumns" to gridColumnsPoster.toLong(),
+            "gridCardWidth" to gridCardWidth,
+            // 海报 2:3 + 下方两行字
+            "gridRatio" to gridCardWidth / (gridCardWidth * 1.5 + 46.0),
+        )
+
+        val selectedName = state.classes.firstOrNull { it.id == state.selectedTypeId }?.name.orEmpty()
+        val filterSummary = filterGroups.mapNotNull { g ->
+            val v = state.selectedFilters[g.key].orEmpty()
+            if (v.isEmpty()) null else g.options.firstOrNull { it.value == v }?.name
+        }.joinToString(" · ")
+
         val activeMap: Map<String, Any?> = if (activeRecommend == null) {
             linkedMapOf(
                 "index" to 0L,
@@ -231,12 +315,28 @@ object RfwHomeData {
                 )
             },
             "classCount" to state.classes.size.toLong(),
+            "selectedTypeName" to selectedName,
+            // 已选筛选项的名字，「全部」不算；一个没选就是空串
+            "filterSummary" to filterSummary,
+            "sections" to sections,
+            "sectionCount" to sections.size.toLong(),
+            "sectionCountLabel" to "${sections.size}",
+            "categoryOpen" to categoryOpen,
+            "metrics" to metrics,
+            "skin" to skin.skin,
+            "skins" to skin.list,
+            "skinId" to skin.id,
+            // 骨架占位：分区还在加载时循环它画灰块
+            "skeleton" to (0 until SECTION_PREVIEW).map { linkedMapOf("index" to it.toLong()) },
             "hasManyClasses" to (state.classes.size > 5),
             "selectedTypeId" to state.selectedTypeId,
             "filters" to filterGroups.indices.map(::filterGroup),
             "visibleFilters" to filterGroups.indices.take(visibleFilterGroupCount).map(::filterGroup),
             "showFilters" to showFilterPanel,
             "hasFilters" to filterGroups.isNotEmpty(),
+            "filterCount" to filterGroups.size.toLong(),
+            // 筛选组多于 visibleFilters（前 4 组）时才需要「更多筛选」
+            "hasMoreFilters" to (filterGroups.size > visibleFilterGroupCount),
             "filterPanelHeight" to filterPanelHeight,
             "immersiveFilterPanelHeight" to immersiveFilterPanelHeight,
             "immersiveStickyHeaderHeight" to
@@ -258,6 +358,8 @@ object RfwHomeData {
             },
             "heroHeight" to (if (width >= 900) 300.0 else 220.0),
             "loading" to (state.listPhase == LoadPhase.Loading),
+            // 下拉刷新进行中（列表还保留着旧内容）
+            "refreshing" to state.refreshing,
             "errorMessage" to (if (state.listPhase == LoadPhase.Error) state.listMessage else ""),
             "canNavigateBack" to state.canGoBack,
             "page" to page.toLong(),

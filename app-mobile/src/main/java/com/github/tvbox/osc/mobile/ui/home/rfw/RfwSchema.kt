@@ -74,6 +74,20 @@ object RfwSchema {
             "hero" to "W", "pinnedHeader" to "W", "sectionHeader" to "W", "empty" to "W", "children" to "WL",
             "heroHeight" to "D", "pinnedHeight" to "D", "sectionHeight" to "D", "crossAxisCount" to "I", "childAspectRatio" to "D",
             "mainAxisSpacing" to "D", "crossAxisSpacing" to "D", "horizontalPadding" to "D", "bottomPadding" to "D",
+            // 壳子扩展：heroHeight 填负数 = 按内容自适应；悬浮顶栏让位；滚动后浮出的精简条
+            "topPadding" to "D", "collapsedHeader" to "W", "collapsedHeight" to "D", "keepScrollWhenEmpty" to "B",
+            // 壳子扩展：顶部下拉刷新
+            "onRefresh" to "E", "refreshing" to "B", "refreshColor" to "C", "refreshBackground" to "C",
+        ),
+        // 壳子扩展：原地变形的液态玻璃块（胶囊 ↔ 面板）
+        "PeekMorph" to mapOf(
+            "open" to "B", "onDismiss" to "E", "alignment" to "S", "padding" to "P", "safeArea" to "B", "fillWidth" to "B",
+            "radius" to "D", "expandedRadius" to "D", "tintColor" to "C", "borderColor" to "C", "blur" to "D", "scrimColor" to "C",
+            "stiffness" to "D", "damping" to "D", "collapsed" to "W", "expanded" to "W", "hideWhenCollapsed" to "B",
+        ),
+        // 壳子扩展：抽屉 / 底部弹层
+        "PeekDrawer" to mapOf(
+            "open" to "B", "side" to "S", "onDismiss" to "E", "scrimColor" to "C", "duration" to "I", "child" to "W",
         ),
     )
 
@@ -83,6 +97,10 @@ object RfwSchema {
         "cycleDisplayStyle", "showDisplayStylePicker", "openSearch", "openPush", "openHistory", "openFavorite",
         "showSourcePicker", "showApiConfigPicker", "openItem", "openRecommend", "longPressItem", "refresh", "loadMore",
         "navigateBack",
+        // 壳子扩展：二级分类页、分区条目、回到顶部
+        "openCategory", "closeCategory", "openSectionItem", "scrollToTop",
+        // 壳子扩展：多风格切换、强制刷新接口（接口按钮的长按会自动补上，也可以自己绑）
+        "selectSkin", "refreshApi",
     )
 
     /** 主题里常用到的字段名在 data.home 里的位置，给“字段拼错”提示用 */

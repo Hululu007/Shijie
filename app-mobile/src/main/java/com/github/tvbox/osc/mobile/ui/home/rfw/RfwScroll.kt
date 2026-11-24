@@ -1,5 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -227,6 +231,22 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
     val crossSpacing = (e.double("crossAxisSpacing") ?: 12.0).toFloat()
     val hPad = (e.double("horizontalPadding") ?: 16.0).toFloat()
     val bottomPad = (e.double("bottomPadding") ?: 90.0).toFloat()
+    // 壳子扩展：
+    //   heroHeight 小于 0 → 按内容自适应高度（筛选面板这种行数不固定的头部）
+    //   topPadding      → 在系统栏之外再让出一段（主题自己画的悬浮顶栏）
+    //   collapsedHeader / collapsedHeight → hero 滚出屏幕后，在顶部浮出的精简条（例如「电视剧 · 最热 ▾」）
+    val topExtra = (e.double("topPadding") ?: 0.0).toFloat().coerceAtLeast(0f)
+    val collapsed = e.child("collapsedHeader")
+    val collapsedHeight = (e.double("collapsedHeight") ?: 44.0).toFloat()
+    // 换筛选时列表先清空再重拉：空态撑满整屏，已经滚过头部的位置不会被弹回顶部
+    val keepScroll = e.bool("keepScrollWhenEmpty") == true
+    // 顶部下拉刷新：写了 onRefresh 才有；refreshing 一般绑 data.home.refreshing
+    val refreshEvent = e.event("onRefresh")
+    val refreshing = e.bool("refreshing") == true
+    val refreshColor = RfwArgs.color(e.args["refreshColor"])
+    val refreshBackground = RfwArgs.color(e.args["refreshBackground"])
+    val dispatchEvent = rememberUpdatedState(LocalRfwEvents.current)
+    val refreshEnabled = refreshEvent != null && !LocalRfwStatic.current && LocalRfwInspector.current == null
     val hero = e.child("hero")
     val pinned = e.child("pinnedHeader")
     val section = e.child("sectionHeader")
@@ -251,13 +271,18 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
         }.collect { after -> if (after < 360f) nearEnd.value() }
     }
 
-    FPadding(REdges(0f, view.top, 0f, view.bottom), modifier) {
+    FPadding(REdges(0f, view.top + topExtra, 0f, view.bottom), modifier) {
         BoxWithConstraints(propagateMinConstraints = true) {
             val viewportH = constraints.maxHeight
+            RefreshWrap(refreshEnabled, refreshing, refreshColor, refreshBackground, { refreshEvent?.let(dispatchEvent.value) }) {
             LazyColumn(Modifier.viewportFill(), state = state, userScrollEnabled = !LocalRfwStatic.current) {
-                if (heroHeight > 0f) {
+                if (heroHeight != 0f) {
                     item(key = "hero", contentType = "hero") {
-                        FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(heroHeight)) }) { RfwNode(hero) }
+                        if (heroHeight < 0f) {
+                            FForce(transform = { c -> Constraints(c.maxWidth, c.maxWidth, 0, Constraints.Infinity) }) { RfwNode(hero) }
+                        } else {
+                            FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(heroHeight)) }) { RfwNode(hero) }
+                        }
                     }
                 }
                 stickyHeader(key = "pinned", contentType = "pinned") {
@@ -274,7 +299,8 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
                     item(key = "empty", contentType = "empty") {
                         FForce(transform = { c ->
                             val used = px(heroHeight.coerceAtLeast(0f)) + px(pinnedHeight) + px(sectionHeight.coerceAtLeast(0f))
-                            val remaining = if (viewportH == INF) 0 else max(0, viewportH - used)
+                            val fill = if (keepScroll) px(pinnedHeight) + px(sectionHeight.coerceAtLeast(0f)) else used
+                            val remaining = if (viewportH == INF) 0 else max(0, viewportH - fill)
                             Constraints.fixed(c.maxWidth, remaining)
                         }) { RfwNode(empty) }
                     }
@@ -288,6 +314,57 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
                     }
                 }
             }
+            }
+            if (collapsed != null && heroHeight != 0f) {
+                val show by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 } }
+                // 外层 BoxWithConstraints 会把最小高度传给子节点，直接放会被撑满整屏再居中（之前就是浮在屏幕中间）
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = show,
+                    enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                        androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { -it / 2 },
+                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)),
+                ) {
+                    CompositionLocalProvider(LocalRfwMediaPadding provides REdges.Zero) {
+                        FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(collapsedHeight)) }) { RfwNode(collapsed) }
+                    }
+                }
+                }
+            }
         }
     }
+}
+
+
+/** 下拉刷新外壳：不开就原样放内容 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun RefreshWrap(
+    enabled: Boolean,
+    refreshing: Boolean,
+    color: androidx.compose.ui.graphics.Color?,
+    background: androidx.compose.ui.graphics.Color?,
+    onRefresh: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (!enabled) {
+        content()
+        return
+    }
+    val ptr = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        state = ptr,
+        modifier = Modifier.fillMaxSize(),
+        indicator = {
+            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                state = ptr,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter),
+                containerColor = background ?: androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = color ?: androidx.compose.material3.MaterialTheme.colorScheme.primary,
+            )
+        },
+    ) { content() }
 }

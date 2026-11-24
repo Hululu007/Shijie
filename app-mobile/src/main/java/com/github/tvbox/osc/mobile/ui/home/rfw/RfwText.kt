@@ -125,7 +125,9 @@ internal fun RfwText(e: RfwElement, modifier: Modifier) {
     val raw = e.args["text"]
     val text = when (raw) {
         is String -> raw
-        is List<*> -> raw.joinToString("") { it as? String ?: "" }
+        // 壳子放宽：数组里的数字也拼进去（PeekPro 只认字符串，数字会变成空）
+        is List<*> -> RfwValues.joinText(raw)
+        is Number -> RfwValues.asString(raw).orEmpty()
         else -> ""
     }
     val style = defaults.style.merge(RfwArgs.textStyle(e.args["style"]))

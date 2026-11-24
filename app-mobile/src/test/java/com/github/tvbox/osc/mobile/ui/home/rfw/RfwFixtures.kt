@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.ui.home.rfw
 import com.github.tvbox.osc.mobile.data.CategoryItem
 import com.github.tvbox.osc.mobile.data.FilterGroup
 import com.github.tvbox.osc.mobile.data.FilterOption
+import com.github.tvbox.osc.mobile.data.HomeSection
 import com.github.tvbox.osc.mobile.data.HomeUiState
 import com.github.tvbox.osc.mobile.data.ListDisplayStyle
 import com.github.tvbox.osc.mobile.data.LoadPhase
@@ -60,6 +61,12 @@ object RfwFixtures {
         listPhase = listPhase,
         page = 1,
         pageCount = 3,
+        sections = mapOf(
+            "tv" to HomeSection("tv", (0 until 9).map { vod(it, "剧集") }, LoadPhase.Ready),
+            "movie" to HomeSection("movie", emptyList(), LoadPhase.Empty),
+            "anime" to HomeSection("anime", emptyList(), LoadPhase.Error),
+            // show / doc 还没拉到：Loading
+        ),
     )
 
     fun data(
@@ -68,8 +75,15 @@ object RfwFixtures {
         height: Double = 890.0,
         art: Map<String, RfwTmdbArt> = emptyMap(),
         tmdb: RfwTmdbFlags = RfwTmdbFlags(),
+        categoryOpen: Boolean = false,
+        compiled: RfwCompiledTheme? = null,
+        skinId: String? = null,
+        immersive: RfwImmersive = RfwImmersive(),
     ): Map<String, Any?> = mapOf(
-        "home" to RfwHomeData.build(state, "test", width, height, RfwImmersive(), RfwSchemeColors.Baseline, art, tmdb),
+        "home" to RfwHomeData.build(
+            state, "test", width, height, immersive, RfwSchemeColors.Baseline, art, tmdb, categoryOpen,
+            compiled?.let { RfwSkins.resolve(RfwSkins.of(it.runtime), skinId, immersive.colors) } ?: RfwSkins.Resolved.None,
+        ),
     )
 
     /** TMDB 集成 + 自动刮削都开着、Token 也配好了 */

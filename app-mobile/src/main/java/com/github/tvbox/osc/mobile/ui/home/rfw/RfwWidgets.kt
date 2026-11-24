@@ -214,6 +214,8 @@ private fun RfwNodeContent(e: RfwElement, modifier: Modifier) {
         "PeekImmersiveHero" -> PeekImmersiveHero(e, modifier)
         "PeekImmersiveBackdrop" -> PeekImmersiveBackdrop(e, modifier)
         "PeekStickyGrid" -> PeekStickyGrid(e, modifier)
+        "PeekDrawer" -> PeekDrawer(e, modifier)
+        "PeekMorph" -> PeekMorph(e, modifier)
         else -> RfwUnknown(e, modifier)
     }
 }
@@ -372,12 +374,33 @@ private fun RfwListBody(e: RfwElement, modifier: Modifier) {
 
 // ============================================================ 手势
 
+/** 这两个事件是「接口」入口：主题没给它写长按时，壳子补一个长按 = 强制刷新接口 */
+private val API_ENTRY_EVENTS = setOf("showApiConfigPicker", "showNativeAppBar")
+
+private fun apiLongPress(tap: RfwEvent?): RfwEvent? = when {
+    tap == null -> null
+    tap.name in API_ENTRY_EVENTS -> RfwEvent("refreshApi", emptyMap())
+    tap.name == RfwRuntime.BATCH -> {
+        val list = tap.arguments["events"] as? List<*>
+        // 事件数组（比如先收起面板再换接口）：把换接口那一步换成刷新接口，其余照旧
+        if (list != null && list.any { (it as? RfwEvent)?.name in API_ENTRY_EVENTS }) {
+            RfwEvent(RfwRuntime.BATCH, mapOf("events" to list.map { ev ->
+                if ((ev as? RfwEvent)?.name in API_ENTRY_EVENTS) RfwEvent("refreshApi", emptyMap()) else ev
+            }))
+        } else null
+    }
+    else -> null
+}
+
 @Composable
 private fun RfwGesture(e: RfwElement, modifier: Modifier) {
     val ignore = LocalRfwIgnorePointer.current || LocalRfwInspector.current != null || LocalRfwStatic.current
     val dispatch = rememberUpdatedState(LocalRfwEvents.current)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val onTap = e.event("onTap")
-    val onLong = e.event("onLongPress")
+    val explicitLong = e.event("onLongPress")
+    val autoLong = if (explicitLong == null) apiLongPress(onTap) else null
+    val onLong = explicitLong ?: autoLong
     val onDouble = e.event("onDoubleTap")
     val tap = rememberUpdatedState(onTap)
     val long = rememberUpdatedState(onLong)
@@ -386,7 +409,10 @@ private fun RfwGesture(e: RfwElement, modifier: Modifier) {
     else modifier.pointerInput(onTap != null, onLong != null, onDouble != null) {
         detectTapGestures(
             onTap = if (onTap != null) { _: Offset -> tap.value?.let(dispatch.value) } else null,
-            onLongPress = if (onLong != null) { _: Offset -> long.value?.let(dispatch.value) } else null,
+            onLongPress = if (onLong != null) { _: Offset ->
+                if (autoLong != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                long.value?.let(dispatch.value)
+            } else null,
             onDoubleTap = if (onDouble != null) { _: Offset -> dbl.value?.let(dispatch.value) } else null,
         )
     }

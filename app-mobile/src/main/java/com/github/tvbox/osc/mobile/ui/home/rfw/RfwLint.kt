@@ -68,7 +68,7 @@ object RfwLint {
         val used = HashSet<String>()
         library.declarations.forEach { decl -> walk(decl.root, decl, declarations, issues, used) }
         library.declarations.forEach { decl ->
-            if (decl.name != RfwLibrary.ROOT && decl.name !in used) {
+            if (decl.name != RfwLibrary.ROOT && decl.name != CATEGORY_PAGE && decl.name != RfwSkins.DECL && decl.name !in used) {
                 issues += Issue(Level.Info, declLines[decl.name] ?: 1, 1, "组件 ${decl.name} 没有被用到")
             }
         }
@@ -79,15 +79,39 @@ object RfwLint {
         if (scenarios && library.root != null && issues.none { it.level == Level.Error }) {
             val runtime = RfwRuntime(listOf(library))
             val failures = LinkedHashMap<String, String>()
+            val skinTable = RfwSkins.of(runtime)
+            val skin = RfwSkins.resolve(skinTable, null)
+            // 每套风格各跑一遍首页和二级页
+            skinTable?.order?.forEach { id ->
+                for (size in listOf(400.0 to 880.0, 1100.0 to 700.0)) {
+                    count++
+                    try {
+                        val state = RfwDemoData.state()
+                        val each = RfwSkins.resolve(skinTable, id)
+                        runtime.render(data = mapOf("home" to RfwHomeData.build(state, "lint", size.first, size.second, RfwImmersive(), RfwSchemeColors.Baseline, skin = each)))
+                        if (runtime.has(CATEGORY_PAGE)) {
+                            runtime.render(CATEGORY_PAGE, data = mapOf("home" to RfwHomeData.build(state, "lint", size.first, size.second, RfwImmersive(), RfwSchemeColors.Baseline, categoryOpen = true, skin = each)))
+                        }
+                    } catch (e: Exception) {
+                        failures.putIfAbsent(e.message ?: e.javaClass.simpleName, "风格 $id")
+                    }
+                }
+            }
             ListDisplayStyle.entries.forEach { style ->
                 for (recommend in listOf(true, false)) for (filters in listOf(false, true)) for (size in listOf(400.0 to 880.0, 1100.0 to 700.0)) {
                     count++
                     try {
                         val state = RfwDemoData.state(style = style, hasRecommend = recommend, showFilters = filters)
-                        val data = mapOf("home" to RfwHomeData.build(state, "lint", size.first, size.second, RfwImmersive(), RfwSchemeColors.Baseline))
+                        val data = mapOf("home" to RfwHomeData.build(state, "lint", size.first, size.second, RfwImmersive(), RfwSchemeColors.Baseline, skin = skin))
                         val root = runtime.render(data = data)
                         if (root == null) failures.putIfAbsent("求值结果为空", "${style.label}${if (recommend) "" else " · 无推荐"}")
                         else maxNodes = maxOf(maxNodes, countNodes(root))
+                        if (runtime.has(CATEGORY_PAGE)) {
+                            count++
+                            val page = runtime.render(CATEGORY_PAGE, data = mapOf("home" to RfwHomeData.build(state, "lint", size.first, size.second, RfwImmersive(), RfwSchemeColors.Baseline, categoryOpen = true, skin = skin)))
+                            if (page == null) failures.putIfAbsent("二级分类页求值结果为空", style.label)
+                            else maxNodes = maxOf(maxNodes, countNodes(page))
+                        }
                     } catch (e: Exception) {
                         failures.putIfAbsent(e.message ?: e.javaClass.simpleName, "${style.label}${if (recommend) "" else " · 无推荐"}${if (filters) " · 筛选展开" else ""}")
                     }
@@ -98,7 +122,7 @@ object RfwLint {
                 count++
                 try {
                     val state = RfwDemoData.state(listPhase = phase)
-                    runtime.render(data = mapOf("home" to RfwHomeData.build(state, "lint", 400.0, 880.0, RfwImmersive(), RfwSchemeColors.Baseline)))
+                    runtime.render(data = mapOf("home" to RfwHomeData.build(state, "lint", 400.0, 880.0, RfwImmersive(), RfwSchemeColors.Baseline, skin = skin)))
                 } catch (e: Exception) {
                     failures.putIfAbsent(e.message ?: e.javaClass.simpleName, if (phase == LoadPhase.Loading) "加载中" else "空列表")
                 }

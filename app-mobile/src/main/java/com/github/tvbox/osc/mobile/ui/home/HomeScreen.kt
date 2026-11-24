@@ -105,6 +105,8 @@ fun HomeScreen(
     onPush: () -> Unit,
     onHistory: () -> Unit = {},
     onFavorite: () -> Unit = {},
+    onEnsureSections: () -> Unit = {},
+    onSubPageChanged: (Boolean) -> Unit = {},
 ) {
     // 自定义 .rfwtxt 主题优先：按 DIY 里的规则（接口/站源/分类/横竖屏/设备/深浅色/时段）选出生效主题；
     // 和 PeekPro 一样只在首页数据就绪后接管，加载中/出错仍走原生首页；主题解析失败同样回落
@@ -165,6 +167,9 @@ fun HomeScreen(
                 onPush = onPush,
                 onHistory = onHistory,
                 onFavorite = onFavorite,
+                onEnsureSections = onEnsureSections,
+                onSubPage = onSubPageChanged,
+                onRefreshApi = onRefreshApi,
             ),
             modifier = Modifier.fillMaxSize(),
             options = com.github.tvbox.osc.mobile.ui.home.rfw.RfwHostOptions(

@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.ui.home.rfw
 import com.github.tvbox.osc.mobile.data.CategoryItem
 import com.github.tvbox.osc.mobile.data.FilterGroup
 import com.github.tvbox.osc.mobile.data.FilterOption
+import com.github.tvbox.osc.mobile.data.HomeSection
 import com.github.tvbox.osc.mobile.data.HomeUiState
 import com.github.tvbox.osc.mobile.data.ListDisplayStyle
 import com.github.tvbox.osc.mobile.data.LoadPhase
@@ -79,5 +80,8 @@ object RfwDemoData {
         listPhase = listPhase,
         page = 1,
         pageCount = 3,
+        sections = classes.drop(1).mapIndexed { n, c ->
+            c.id to HomeSection(c.id, (0 until 12).map { vod(it + n * 5, c.id) }, LoadPhase.Ready)
+        }.toMap(),
     )
 }

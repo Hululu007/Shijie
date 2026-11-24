@@ -62,7 +62,16 @@ data class RfwHomeCallbacks(
     val onPush: () -> Unit = {},
     val onHistory: () -> Unit = {},
     val onFavorite: () -> Unit = {},
+    /** 主题用到 data.home.sections 时请求宿主拉分区预览 */
+    val onEnsureSections: () -> Unit = {},
+    /** 二级分类页开 / 关：宿主据此隐藏底部导航 */
+    val onSubPage: (Boolean) -> Unit = {},
+    /** 长按接口按钮：强制重新拉取接口配置和首页（和原生首页长按 logo 一样） */
+    val onRefreshApi: () -> Unit = {},
 )
+
+/** 主题里声明了这个组件，就作为二级分类页（openCategory 打开） */
+const val CATEGORY_PAGE = "categoryPage"
 
 /** 编译后的主题：解析一次，数据变化只重新求值 */
 class RfwCompiledTheme(val theme: RfwTheme, val runtime: RfwRuntime, val topBackdrop: Long?) {
@@ -78,11 +87,29 @@ class RfwCompiledTheme(val theme: RfwTheme, val runtime: RfwRuntime, val topBack
     }
 }
 
+/** 壳子扩展的导航动作：二级分类页开关、回到顶部 */
+private class RfwNav(
+    val openCategory: (String) -> Unit,
+    val closeCategory: () -> Boolean,
+    val scrollToTop: () -> Unit,
+    val selectSkin: (String) -> Unit = {},
+)
+
 /** _handleEvent */
-private fun dispatch(event: RfwEvent, state: HomeUiState, callbacks: RfwHomeCallbacks, openRecommend: (Int) -> Unit) {
+private fun dispatch(event: RfwEvent, state: HomeUiState, callbacks: RfwHomeCallbacks, nav: RfwNav, openRecommend: (Int) -> Unit) {
     val args = event.arguments
     fun index(): Int? = RfwValues.strictLong(args["index"])?.toInt()
     when (event.name) {
+        // 壳子扩展
+        "openCategory" -> (args["typeId"] as? String)?.let(nav.openCategory)
+        "closeCategory" -> nav.closeCategory()
+        "openSectionItem" -> {
+            val typeId = args["typeId"] as? String
+            index()?.let { i -> state.sections[typeId]?.items?.getOrNull(i) }?.let(callbacks.onOpenItem)
+        }
+        "scrollToTop" -> nav.scrollToTop()
+        "selectSkin" -> (args["id"] as? String)?.let(nav.selectSkin)
+        "refreshApi" -> callbacks.onRefreshApi()
         "showNativeAppBar" -> callbacks.onShowNativeAppBar()
         "selectType" -> (args["typeId"] as? String)?.let(callbacks.onSelectCategory)
         "selectFilter" -> {
@@ -106,7 +133,8 @@ private fun dispatch(event: RfwEvent, state: HomeUiState, callbacks: RfwHomeCall
         "longPressItem" -> index()?.let { state.items.getOrNull(it) }?.let(callbacks.onLongPressItem)
         "refresh" -> callbacks.onRefresh()
         "loadMore" -> callbacks.onLoadMore()
-        "navigateBack" -> callbacks.onFolderBack()
+        // 文件夹里先退文件夹；不在文件夹时关掉二级分类页
+        "navigateBack" -> if (state.canGoBack) callbacks.onFolderBack() else nav.closeCategory()
     }
 }
 
@@ -193,8 +221,61 @@ private fun RfwHomeContentInner(
     val currentState by rememberUpdatedState(state)
     val currentCallbacks by rememberUpdatedState(callbacks)
 
+    // 主题本地状态（state.xxx / set state.xxx），换主题清空
+    val stateStore = remember(compiled) { RfwStateStore() }
+
+    // 二级分类页：主题声明了 widget categoryPage 才有；跨页面（进详情再回来）保留开关
+    val hasCategoryPage = remember(compiled) { compiled.runtime.has(CATEGORY_PAGE) }
+    var categoryOpen by androidx.compose.runtime.saveable.rememberSaveable(compiled.theme.id) { mutableStateOf(false) }
+    val showCategory = hasCategoryPage && (categoryOpen || state.canGoBack)
+    val categoryGrid = rememberLazyListState()
+    var categoryTypeId by androidx.compose.runtime.saveable.rememberSaveable(compiled.theme.id) { mutableStateOf("") }
+    LaunchedEffect(state.selectedTypeId, showCategory) {
+        // 换了分类才回到顶部；从详情页回来不动
+        if (showCategory && state.selectedTypeId != categoryTypeId) {
+            categoryTypeId = state.selectedTypeId
+            categoryGrid.scrollToItem(0)
+        }
+    }
+    var lastFilters by remember { mutableStateOf(state.selectedFilters) }
+    LaunchedEffect(state.selectedFilters) {
+        if (state.selectedFilters == lastFilters) return@LaunchedEffect
+        lastFilters = state.selectedFilters
+        if (showCategory && categoryGrid.firstVisibleItemIndex > 0) categoryGrid.scrollToItem(1)
+    }
+    LaunchedEffect(showCategory) { currentCallbacks.onSubPage(showCategory) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { currentCallbacks.onSubPage(false) } }
+    androidx.activity.compose.BackHandler(enabled = showCategory) {
+        if (currentState.canGoBack) currentCallbacks.onFolderBack() else categoryOpen = false
+    }
+    val rfwNav = RfwNav(
+        openCategory = { typeId ->
+            if (hasCategoryPage) categoryOpen = true
+            if (typeId.isNotEmpty() && (typeId != currentState.selectedTypeId || currentState.listPhase == com.github.tvbox.osc.mobile.data.LoadPhase.Error)) {
+                currentCallbacks.onSelectCategory(typeId)
+            }
+        },
+        closeCategory = {
+            val was = categoryOpen
+            categoryOpen = false
+            was
+        },
+        scrollToTop = { },
+    )
+
+    // 分区首页：主题用到 data.home.sections 才去拉
+    val usesSections = remember(compiled) { compiled.theme.source.contains("data.home.sections") }
+    LaunchedEffect(usesSections, state.sourceKey, state.classes) {
+        if (usesSections && state.classes.isNotEmpty()) currentCallbacks.onEnsureSections()
+    }
+
     // 沉浸取色
     var immersive by remember(compiled) { mutableStateOf(RfwImmersive()) }
+
+    // 多风格：主题声明了 widget skins 才有；选择按主题记住
+    val skinTable = remember(compiled) { RfwSkins.of(compiled.runtime) }
+    var skinId by remember(compiled) { mutableStateOf(RfwThemeStore.skin(compiled.theme.id)) }
+    val skin = remember(skinTable, skinId, immersive.colors) { RfwSkins.resolve(skinTable, skinId, immersive.colors) }
     var paletteRequest by remember { mutableStateOf(0) }
 
     // 轮播的 TMDB 素材：TMDB 集成和自动刮削都开着、而且主题里用到了 TMDB 字段才去查
@@ -263,11 +344,13 @@ private fun RfwHomeContentInner(
     )
 
     // 系统栏图标
-    val topBackdrop = compiled.topBackdrop?.let { Color(it.toInt()) }
+    // 多风格主题按当前风格的 bg 定系统栏图标深浅
+    val topBackdrop = ((skin.skin["bg"] as? Long) ?: compiled.topBackdrop)?.let { Color(it.toInt()) }
     val uiStyle = if (state.recommend.isEmpty()) {
         SystemUiStyle(
             top = blendBackdrop(topBackdrop, scheme.primary.copy(alpha = 0.18f).compositeOver(scheme.surface)),
-            bottom = scheme.surfaceContainerHigh.copy(alpha = 0.56f).compositeOver(scheme.surface),
+            // 主题根节点写了实色背景（比如奶油色）时，导航条图标也跟着它定深浅
+            bottom = blendBackdrop(topBackdrop, scheme.surfaceContainerHigh.copy(alpha = 0.56f).compositeOver(scheme.surface)),
         )
     } else {
         val primary = Color(immersive.colors[0].toInt())
@@ -276,7 +359,7 @@ private fun RfwHomeContentInner(
         val topBase = secondary.copy(alpha = 0.24f).compositeOver(background)
         SystemUiStyle(
             top = blendBackdrop(topBackdrop, primary.copy(alpha = 0.22f).compositeOver(topBase)),
-            bottom = secondary.copy(alpha = 0.12f).compositeOver(background),
+            bottom = blendBackdrop(topBackdrop, secondary.copy(alpha = 0.12f).compositeOver(background)),
         )
     }
     val view = LocalView.current
@@ -329,19 +412,43 @@ private fun RfwHomeContentInner(
     BoxWithConstraints(modifier, propagateMinConstraints = true) {
         val width = maxWidth.value.toDouble()
         val height = maxHeight.value.toDouble()
-        val data = remember(state, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags) {
-            mapOf("home" to RfwHomeData.build(state, compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags))
+        val data = remember(state, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags, showCategory, skin) {
+            mapOf("home" to RfwHomeData.build(state, compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags, showCategory, skin))
         }
-        val root = remember(compiled, data) {
-            runCatching { compiled.runtime.render(data = data) }.getOrNull()
+        val revision = stateStore.revision
+        val root = remember(compiled, data, revision) {
+            runCatching { compiled.runtime.render(data = data, states = stateStore) }.getOrNull()
         }
+        val categoryVisible = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        categoryVisible.targetState = showCategory
+        val categoryActive = hasCategoryPage && (categoryVisible.currentState || categoryVisible.targetState)
+        val categoryRoot = if (categoryActive) {
+            remember(compiled, data, revision) {
+                runCatching { compiled.runtime.render(CATEGORY_PAGE, data = data, states = stateStore) }.getOrNull()
+            }
+        } else null
         var loadMoreRequestedForPage by remember { mutableStateOf<Int?>(null) }
         LaunchedEffect(state.page, state.listPhase) { loadMoreRequestedForPage = null }
 
         CompositionLocalProvider(
             LocalRfwEvents provides { event ->
-                dispatch(event, currentState, currentCallbacks) { index ->
-                    currentState.recommend.getOrNull(index)?.let(currentCallbacks.onOpenItem)
+                stateStore.handle(event) { e ->
+                    val navNow = RfwNav(
+                        selectSkin = { id ->
+                            skinId = id
+                            RfwThemeStore.setSkin(compiled.theme.id, id)
+                        },
+                        openCategory = rfwNav.openCategory,
+                        closeCategory = rfwNav.closeCategory,
+                        scrollToTop = {
+                            scope.launch {
+                                if (categoryVisible.targetState) categoryGrid.animateScrollToItem(0) else gridState.animateScrollToItem(0)
+                            }
+                        },
+                    )
+                    dispatch(e, currentState, currentCallbacks, navNow) { index ->
+                        currentState.recommend.getOrNull(index)?.let(currentCallbacks.onOpenItem)
+                    }
                 }
             },
             LocalRfwText provides textDefaults,
@@ -368,10 +475,28 @@ private fun RfwHomeContentInner(
                 },
             ),
         ) {
-            if (root == null) {
-                FProxy(Modifier.background(scheme.surface), null)
-            } else {
-                RfwNode(root, Modifier.hazeSource(hazeState))
+            androidx.compose.foundation.layout.Box(Modifier.hazeSource(hazeState), propagateMinConstraints = true) {
+                if (root == null) {
+                    FProxy(Modifier.background(scheme.surface), null)
+                } else {
+                    RfwNode(root)
+                }
+                // 二级分类页：盖在首页上，首页不销毁（返回时滚动位置、轮播都还在）
+                if (hasCategoryPage) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visibleState = categoryVisible,
+                        enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it } +
+                            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+                        exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it } +
+                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240)),
+                    ) {
+                        CompositionLocalProvider(
+                            LocalRfwScrollHost provides RfwScrollHost(gridState = categoryGrid, onNearEnd = LocalRfwScrollHost.current.onNearEnd),
+                        ) {
+                            if (categoryRoot != null) RfwNode(categoryRoot)
+                        }
+                    }
+                }
             }
         }
     }

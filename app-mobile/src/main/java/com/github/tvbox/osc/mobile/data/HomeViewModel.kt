@@ -87,6 +87,10 @@ class HomeViewModel : ViewModel() {
     /** 分类列表缓存，无筛选时先出缓存 */
     private val categoryCache = HashMap<String, Feed>()
 
+    /** 分区预览的加载任务；换源时取消，避免旧源的结果写进新源 */
+    private var sectionsJob: Job? = null
+    private var sectionsSourceKey = ""
+
     /** listResult 是共用的，同一时刻只允许一个分类请求在飞 */
     private val listMutex = Mutex()
     /** UI 末尾监听和首屏自动补页可能同时回调，补页入口必须不可重入。 */
@@ -376,6 +380,9 @@ class HomeViewModel : ViewModel() {
         folderSourceKey = ""
         recommend = emptyList()
         categoryCache.clear()
+        sectionsJob?.cancel()
+        sectionsJob = null
+        sectionsSourceKey = ""
         _state.update {
             it.copy(
                 phase = LoadPhase.Loading,
@@ -395,6 +402,7 @@ class HomeViewModel : ViewModel() {
                 showFilters = showFiltersOf(bean.key),
                 items = emptyList(),
                 recommend = emptyList(),
+                sections = emptyMap(),
                 listPhase = LoadPhase.Loading,
                 listMessage = "",
                 page = 1,
@@ -436,6 +444,55 @@ class HomeViewModel : ViewModel() {
         loadList(refresh = true)
     }
 
+    /**
+     * 分区首页：按分类顺序把每个分类的第一页拉下来做预览（主题用到 data.home.sections 时才调）。
+     * 和分类列表共用缓存：拉过的分区再点进去秒开，点进去过的分类分区也直接用。
+     * 一次一个请求（和分类列表共用互斥锁），拉到一个刷新一个，不用等全部完成。
+     */
+    fun ensureSections() {
+        val snapshot = _state.value
+        if (snapshot.phase != LoadPhase.Ready || snapshot.sourceKey.isEmpty()) return
+        if (sectionsSourceKey == snapshot.sourceKey && sectionsJob?.isActive == true) return
+        val pending = sortDataList.filter { sort ->
+            !sort.name.orEmpty().startsWith("http") &&
+                snapshot.sections[sort.id]?.phase.let { it == null || it == LoadPhase.Loading || it == LoadPhase.Error }
+        }
+        if (pending.isEmpty()) return
+        sectionsSourceKey = snapshot.sourceKey
+        val sourceKey = snapshot.sourceKey
+        _state.update { s ->
+            s.copy(sections = s.sections + pending.associate { it.id to (s.sections[it.id]?.copy(phase = LoadPhase.Loading) ?: HomeSection(it.id)) })
+        }
+        sectionsJob = viewModelScope.launch {
+            for (sort in pending) {
+                if (_state.value.sourceKey != sourceKey) return@launch
+                val cacheKey = cacheKeyOf(sort.id, emptyMap())
+                val feed = categoryCache[cacheKey] ?: run {
+                    val movie = try {
+                        fetchList(sort, 1)
+                    } catch (e: Throwable) {
+                        android.util.Log.w("HomeVM", "section request failed", e)
+                        null
+                    }
+                    if (_state.value.sourceKey != sourceKey) return@launch
+                    movie?.let {
+                        val page = loadedPageOf(if (it.page > 0) it.page else 0, 1)
+                        val videos = it.videoList.orEmpty()
+                        Feed(page, pageCountOf(it.pagecount, page, videos.isEmpty()), it.pagesize, videos, videos.size)
+                            .also { f -> categoryCache[cacheKey] = f }
+                    }
+                }
+                val items = feed?.videos.orEmpty().map(::toVodItem)
+                val phase = when {
+                    feed == null -> LoadPhase.Error
+                    items.isEmpty() -> LoadPhase.Empty
+                    else -> LoadPhase.Ready
+                }
+                _state.update { s -> s.copy(sections = s.sections + (sort.id to HomeSection(sort.id, items, phase))) }
+            }
+        }
+    }
+
     /** 拉当前层第一页或下一页；分类走 sortData，文件夹走条目自己的源 + id */
     private suspend fun loadList(refresh: Boolean, requestedPage: Int? = null) {
         val requestId = ++listRequestId
@@ -453,7 +510,10 @@ class HomeViewModel : ViewModel() {
         val currentFolder = folderId
         val typeId = _state.value.selectedTypeId
 
-        if (refresh) {
+        // 下拉刷新：旧内容留在屏幕上转圈，新的一页到了再整体替换，不闪成空白
+        val keepWhileRefreshing = refresh && _state.value.refreshing && _state.value.items.isNotEmpty() &&
+            _state.value.listPhase == LoadPhase.Ready
+        if (refresh && !keepWhileRefreshing) {
             _state.update {
                 it.copy(
                     page = 1,
@@ -539,7 +599,9 @@ class HomeViewModel : ViewModel() {
         if (requestId != listRequestId) return
 
         if (movie == null) {
-            if (refresh) {
+            if (refresh && keepWhileRefreshing) {
+                _actionMessage.value = "刷新失败，已保留原来的内容"
+            } else if (refresh) {
                 _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "分类内容加载失败") }
             } else {
                 // 补页失败按到底处理，已经出来的条目留着
@@ -562,7 +624,16 @@ class HomeViewModel : ViewModel() {
             videos = videos,
             lastPageSize = videos.size,
         )
-        if (sortData != null && refresh && filters.isEmpty()) categoryCache[cacheKey] = feed
+        if (sortData != null && refresh && filters.isEmpty()) {
+            categoryCache[cacheKey] = feed
+            // 首页分区里有这个分类的话一起换成新的
+            if (_state.value.sections.containsKey(typeId)) {
+                val preview = feed.videos.map(::toVodItem)
+                _state.update { s ->
+                    s.copy(sections = s.sections + (typeId to HomeSection(typeId, preview, if (preview.isEmpty()) LoadPhase.Empty else LoadPhase.Ready)))
+                }
+            }
+        }
 
         if (refresh) {
             val mapped = feed.videos.map(::toVodItem)

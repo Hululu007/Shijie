@@ -255,6 +255,8 @@ fun MobileRoot() {
     // 扩展登记的整页（设置项打开的配置页等）
     var extensionPage by remember { mutableStateOf<String?>(null) }
     var liveFullscreen by remember { mutableStateOf(false) }
+    /** 首页主题打开了二级分类页：这时不显示底部导航 */
+    var homeSubPage by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showApiPicker by remember { mutableStateOf(false) }
     var showPush by rememberSaveable { mutableStateOf(false) }
@@ -914,7 +916,7 @@ fun MobileRoot() {
                 }
                 val density = LocalDensity.current
                 val imeVisible = WindowInsets.ime.getBottom(density) > 0
-                val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible
+                val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible && !(homeSubPage && tab == Tab.Home)
                 val endRail = customNav && navigationConfig.railOnRight
                 val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
                 val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset() else 0.dp
@@ -1029,6 +1031,8 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.Favorite
                                 },
+                                onEnsureSections = homeVm::ensureSections,
+                                onSubPageChanged = { homeSubPage = it },
                             )
 
                             Tab.Channel -> LiveScreen(

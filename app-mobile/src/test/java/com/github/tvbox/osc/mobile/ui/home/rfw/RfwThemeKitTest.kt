@@ -38,13 +38,20 @@ class RfwThemeKitTest {
                                 val label = "$name[${style.key},推荐=$hasRecommend,筛选=$showFilters,${w.toInt()}x${h.toInt()},$phase]"
                                 try {
                                     val state = RfwFixtures.state(style, hasRecommend, showFilters, listPhase = phase)
-                                    val root = compiled.runtime.render(data = RfwFixtures.data(state, w, h))
+                                    val root = compiled.runtime.render(data = RfwFixtures.data(state, w, h, compiled = compiled))
+                                    // 声明了二级分类页的主题，二级页也要在同样的场景下跑通
+                                    val page = if (compiled.runtime.has(CATEGORY_PAGE)) {
+                                        compiled.runtime.render(CATEGORY_PAGE, data = RfwFixtures.data(state, w, h, categoryOpen = true, compiled = compiled))
+                                            ?: run { failures += "$label 二级分类页求值为空"; null }
+                                    } else null
                                     if (root == null) {
                                         failures += "$label 求值为空"
                                     } else {
-                                        maxNodes = maxOf(maxNodes, countNodes(root))
-                                        collectTypes(root).filterNot { it in RfwCatalog.ALL }.forEach { type ->
-                                            unknown.getOrPut(type) { sortedSetOf() } += name
+                                        listOfNotNull(root, page).forEach { tree ->
+                                            maxNodes = maxOf(maxNodes, countNodes(tree))
+                                            collectTypes(tree).filterNot { it in RfwCatalog.ALL }.forEach { type ->
+                                                unknown.getOrPut(type) { sortedSetOf() } += name
+                                            }
                                         }
                                     }
                                 } catch (e: Exception) {
@@ -77,7 +84,7 @@ class RfwThemeKitTest {
             listOf(400.0 to 890.0, 890.0 to 400.0, 1280.0 to 800.0).forEach { (w, h) ->
                 val label = "$name[${w.toInt()}x${h.toInt()} +TMDB]"
                 try {
-                    val root = compiled.runtime.render(data = RfwFixtures.data(state, w, h, art, RfwFixtures.tmdbOn))
+                    val root = compiled.runtime.render(data = RfwFixtures.data(state, w, h, art, RfwFixtures.tmdbOn, compiled = compiled))
                     if (root == null) failures += "$label 求值为空"
                 } catch (e: Exception) {
                     failures += "$label 求值失败：${e.message}"
@@ -98,7 +105,7 @@ class RfwThemeKitTest {
         val active = art.getValue(state.recommend.first().id)
 
         listOf(400.0 to 890.0, 890.0 to 400.0).forEach { (w, h) ->
-            val root = compiled!!.runtime.render(data = RfwFixtures.data(state, w, h, art, RfwFixtures.tmdbOn))
+            val root = compiled!!.runtime.render(data = RfwFixtures.data(state, w, h, art, RfwFixtures.tmdbOn, compiled = compiled))
             assertTrue("${w.toInt()}x${h.toInt()} 求值为空", root != null)
             val strings = collectStrings(root!!)
             val label = "${w.toInt()}x${h.toInt()}"
@@ -147,6 +154,193 @@ class RfwThemeKitTest {
         assertEquals(true, on["autoScrape"])
         assertEquals(true, on["configured"])
     }
+
+    // ------------------------------------------------------------ 百变 Emby
+
+    private val emby = "百变Emby-多风格分区"
+
+    /** 分区首页：每个分类一行、只预览前 6 部；竖屏主视觉用竖版海报，横屏用横图 */
+    @Test
+    fun embyHomeSectionsAndHero() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))
+        assertTrue("$emby 解析失败", compiled != null)
+        val state = RfwFixtures.state(hasRecommend = true)
+        val art = RfwFixtures.tmdbArt(state)
+        val active = art.getValue(state.recommend.first().id)
+
+        val portrait = collectStrings(compiled!!.runtime.render(data = RfwFixtures.data(state, 400.0, 890.0, art, RfwFixtures.tmdbOn, compiled = compiled))!!)
+        listOf("剧集", "电影", "动漫", "综艺", "纪录片").forEach { assertTrue("分区缺少 $it", it in portrait) }
+        assertTrue("合成的「精选」不该成为分区", "精选" !in portrait)
+        assertTrue("分区应当预览第 1 部", "剧集 标题 0" in portrait)
+        assertTrue("分区只预览前 6 部", "剧集 标题 5" in portrait && "剧集 标题 6" !in portrait)
+        assertTrue("竖屏主视觉应当用 TMDB 竖版海报", active.poster in portrait)
+        assertTrue("竖屏主视觉不该用横图", active.backdrop !in portrait)
+        assertTrue("竖屏应当有 TMDB 标题 logo", active.logo in portrait)
+        assertTrue("竖屏应当有简介", active.overview in portrait)
+
+        val wide = collectStrings(compiled.runtime.render(data = RfwFixtures.data(state, 1280.0, 800.0, art, RfwFixtures.tmdbOn, compiled = compiled))!!)
+        assertTrue("横屏主视觉应当用 TMDB 横图", active.backdrop in wide)
+        assertTrue("横屏应当有 TMDB 标题 logo", active.logo in wide)
+
+        // 没开 TMDB 时退回站源海报
+        val plain = collectStrings(compiled.runtime.render(data = RfwFixtures.data(state, 400.0, 890.0, compiled = compiled))!!)
+        assertTrue("没开 TMDB 时用站源海报", state.recommend.first().pic in plain)
+    }
+
+    /** 二级分类页：分类页签、筛选组、条目网格；筛选多于 4 组时可以展开 */
+    @Test
+    fun embyCategoryPage() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        assertTrue("$emby 应当声明 categoryPage", compiled.runtime.has(CATEGORY_PAGE))
+        val base = RfwFixtures.state()
+        val many = base.copy(
+            filters = (1..6).map { n ->
+                com.github.tvbox.osc.mobile.data.FilterGroup("g$n", "筛选组$n", listOf(com.github.tvbox.osc.mobile.data.FilterOption("全部", ""), com.github.tvbox.osc.mobile.data.FilterOption("选项$n", "v$n")))
+            },
+        )
+        val store = RfwStateStore()
+        fun render() = compiled.runtime.render(CATEGORY_PAGE, data = RfwFixtures.data(many, categoryOpen = true), states = store)!!
+        val first = render()
+        val strings = collectStrings(first)
+        listOf("剧集", "电影", "筛选组1", "筛选组4", "影片 标题 0", "更多筛选").forEach { assertTrue("二级页缺少 $it", it in strings) }
+        assertTrue("默认只显示前 4 组筛选", "筛选组5" !in strings)
+
+        val toggle = findEvents(first).first { it.name == RfwRuntime.SET_STATE && (it.arguments["path"] as List<*>) == listOf("more") }
+        store.handle(toggle) {}
+        val expanded = collectStrings(render())
+        assertTrue("展开后应当显示全部筛选组", "筛选组5" in expanded && "筛选组6" in expanded && "少一些" in expanded)
+    }
+
+    /** 滚动后点精简条：只是原地展开下拉筛选，不能触发回到顶部 */
+    @Test
+    fun embyCollapsedBarOpensDropdownInPlace() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val store = RfwStateStore()
+        fun render() = compiled.runtime.render(CATEGORY_PAGE, data = RfwFixtures.data(RfwFixtures.state(), categoryOpen = true), states = store)!!
+        fun dropdown(root: RfwElement) = findElements(root).first { it.type == "PeekMorph" }
+
+        val page = render()
+        assertEquals(false, dropdown(page).bool("open"))
+        val bar = findElements(page).first { it.type == "PeekStickyGrid" }.child("collapsedHeader")!!
+        val tap = findElements(bar).mapNotNull { it.event("onTap") }.first()
+        val fired = ArrayList<String>()
+        store.handle(tap) { fired += it.name }
+        assertTrue("点精简条不该触发任何宿主动作（尤其是 scrollToTop）", fired.isEmpty())
+        assertEquals(true, dropdown(render()).bool("open"))
+        assertTrue("下拉里应当是完整筛选", "收起" in collectStrings(dropdown(render()).child("expanded")!!))
+    }
+
+    /** 本地状态 + 原地变形面板：点胶囊展开，面板里的入口先收起面板再执行动作；数字能拼进文字 */
+    @Test
+    fun embyMorphMenuUsesLocalState() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val store = RfwStateStore()
+        val state = RfwFixtures.state()
+        fun render() = compiled.runtime.render(data = RfwFixtures.data(state), states = store)!!
+        fun morph(root: RfwElement) = findElements(root).first { it.type == "PeekMorph" }
+
+        val closed = render()
+        assertEquals(false, morph(closed).bool("open"))
+        assertTrue("不该再用弹窗式抽屉", findElements(closed).none { it.type == "PeekDrawer" })
+        val open = findEvents(closed).first { it.name == RfwRuntime.SET_STATE && it.arguments["value"] == true }
+        store.handle(open) {}
+        val opened = render()
+        assertEquals(true, morph(opened).bool("open"))
+        assertTrue("面板里应当显示分类数", "5" in collectStrings(morph(opened).child("expanded")!!))
+
+        val fired = ArrayList<String>()
+        val pushTile = findEvents(opened).first { e ->
+            e.name == RfwRuntime.BATCH && (e.arguments["events"] as List<*>).any { (it as? RfwEvent)?.name == "openPush" }
+        }
+        store.handle(pushTile) { fired += it.name }
+        assertEquals(listOf("openPush"), fired)
+        assertEquals(false, morph(render()).bool("open"))
+    }
+
+    /** 每套风格都能渲染首页和二级页；底色真的换了；默认是奶油；切换器列出全部风格 */
+    @Test
+    fun embySkinsAllRender() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val table = RfwSkins.of(compiled.runtime)
+        assertTrue("$emby 应当声明 skins", table != null)
+        assertEquals("默认风格应当是奶油", "cream", table!!.order.first())
+        assertTrue("至少 6 套风格", table.order.size >= 6)
+        val state = RfwFixtures.state()
+        val backgrounds = HashSet<Long>()
+        table.order.forEach { id ->
+            listOf(400.0 to 890.0, 1280.0 to 800.0).forEach { (w, h) ->
+                val home = compiled.runtime.render(data = RfwFixtures.data(state, w, h, compiled = compiled, skinId = id))
+                assertTrue("$id ${w.toInt()} 首页为空", home != null)
+                val page = compiled.runtime.render(CATEGORY_PAGE, data = RfwFixtures.data(state, w, h, categoryOpen = true, compiled = compiled, skinId = id))
+                assertTrue("$id ${w.toInt()} 二级页为空", page != null)
+                val bg = home!!.args["color"] as? Long
+                assertTrue("$id 根节点没拿到底色", bg != null)
+                backgrounds += bg!!
+            }
+        }
+        assertTrue("各风格底色应当不同", backgrounds.size >= table.order.size - 1)
+        val menu = RfwStateStore()
+        val open = findEvents(compiled.runtime.render(data = RfwFixtures.data(state, compiled = compiled), states = menu)!!)
+            .first { it.name == RfwRuntime.SET_STATE && it.arguments["value"] == true }
+        menu.handle(open) {}
+        val opened = compiled.runtime.render(data = RfwFixtures.data(state, compiled = compiled), states = menu)!!
+        val ids = findEvents(opened).filter { it.name == "selectSkin" }.map { it.arguments["id"] }.toSet()
+        assertEquals("切换器应当列出全部风格", table.order.toSet(), ids)
+    }
+
+    /** 流光：底色跟着主视觉取色变，而且始终是浅色 */
+    @Test
+    fun embyDynamicSkinFollowsPoster() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val table = RfwSkins.of(compiled.runtime)!!
+        val red = RfwSkins.resolve(table, "glow", listOf(0xFFB0302AL, 0xFF401010L, 0xFF100606L, 0xFFF0A0A0L)).skin
+        val blue = RfwSkins.resolve(table, "glow", listOf(0xFF2A50B0L, 0xFF101840L, 0xFF060810L, 0xFFA0B8F0L)).skin
+        val redBg = red["bg"] as Long
+        val blueBg = blue["bg"] as Long
+        assertTrue("不同海报应当得到不同底色", redBg != blueBg)
+        assertTrue("流光底色应当是浅色", RfwSkins.luminance(redBg) > 0.6 && RfwSkins.luminance(blueBg) > 0.6)
+        assertTrue("偏红海报的底色应当偏红", ((redBg shr 16) and 0xFF) > (redBg and 0xFF))
+        assertTrue("偏蓝海报的底色应当偏蓝", (blueBg and 0xFF) > ((blueBg shr 16) and 0xFF))
+        val ink = red["ink"] as Long
+        assertTrue("正文和底色对比度要够", (RfwSkins.luminance(redBg) + 0.05) / (RfwSkins.luminance(ink) + 0.05) > 7.0)
+    }
+
+    /** 所有内置主题都有接口入口（长按由壳子自动补成强制刷新） */
+    @Test
+    fun everyThemeHasApiEntry() {
+        val missing = RfwFixtures.themes().filterValues { src ->
+            !src.contains("\"showApiConfigPicker\"") && !src.contains("\"showNativeAppBar\"") && !src.contains("\"refreshApi\"")
+        }.keys
+        assertTrue("这些主题没有接口入口：$missing", missing.isEmpty())
+    }
+
+    /** 二级页在顶部下拉刷新当前分类 */
+    @Test
+    fun embyCategoryPullToRefresh() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val page = compiled.runtime.render(CATEGORY_PAGE, data = RfwFixtures.data(RfwFixtures.state(), categoryOpen = true, compiled = compiled))!!
+        val grid = findElements(page).first { it.type == "PeekStickyGrid" }
+        assertEquals("refresh", grid.event("onRefresh")?.name)
+        assertEquals(false, grid.bool("refreshing"))
+    }
+
+    private fun findElements(root: RfwElement): List<RfwElement> {
+        val out = ArrayList<RfwElement>()
+        fun walk(node: RfwElement) {
+            out += node
+            node.args.values.forEach { value ->
+                when (value) {
+                    is RfwElement -> walk(value)
+                    is List<*> -> value.filterIsInstance<RfwElement>().forEach(::walk)
+                }
+            }
+        }
+        walk(root)
+        return out
+    }
+
+    private fun findEvents(root: RfwElement): List<RfwEvent> =
+        findElements(root).flatMap { it.args.values.filterIsInstance<RfwEvent>() }
 
     private fun collectStrings(element: RfwElement): Set<String> {
         val out = sortedSetOf<String>()

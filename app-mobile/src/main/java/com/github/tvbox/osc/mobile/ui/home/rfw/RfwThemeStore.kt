@@ -47,6 +47,7 @@ data class RfwTheme(
             if (source.contains("PeekImmersive") || text.contains("取色")) out += "沉浸取色"
             if (source.contains("PeekGlass")) out += "毛玻璃"
             if (RfwTmdbFlags.usedBy(source)) out += "TMDB"
+            if (Regex("""widget\s+skins\s*\{""").containsMatchIn(source)) out += "多风格"
             return out
         }
 }
@@ -87,6 +88,7 @@ object RfwThemeStore {
         "云幕典藏-竖版轮播" to "云幕典藏",
         "暖阳影廊-明亮层叠" to "暖阳影廊",
         "沉浸光影-动态取色" to "沉浸光影",
+        "百变Emby-多风格分区" to "百变Emby",
         "ANIBK番组百科" to "ANIBK 番组百科",
         "蓝天白云" to "蓝天白云",
     )
@@ -233,6 +235,13 @@ object RfwThemeStore {
     // ------------------------------------------------------------ 规则
 
     fun enabled(): Boolean = Hawk.get(KEY_ENABLED, true)
+
+    // ------------------------------------------------------------ 多风格
+
+    /** 主题里选中的风格 id；没选过是空串（用第一套） */
+    fun skin(themeId: String): String = Hawk.get("home_rfw_skin_$themeId", "").orEmpty()
+
+    fun setSkin(themeId: String, skinId: String) = Hawk.put("home_rfw_skin_$themeId", skinId)
 
     /** 规则命中的主题 id（[themes] 里找不到的忽略） */
     fun activeIds(): Set<String> = rules().filter { it.enabled }.map { it.themeId }.toSet()

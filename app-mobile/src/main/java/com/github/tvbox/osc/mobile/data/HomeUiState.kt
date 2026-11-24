@@ -42,6 +42,13 @@ data class VodItem(
 /** 站源 */
 data class SiteItem(val key: String, val name: String, val searchable: Boolean)
 
+/** 首页分区：一个分类的第一页预览（Emby 式分区首页用），phase 为 Loading 时 items 为空 */
+data class HomeSection(
+    val typeId: String,
+    val items: List<VodItem> = emptyList(),
+    val phase: LoadPhase = LoadPhase.Loading,
+)
+
 /** 首页状态，界面只读这一份 */
 data class HomeUiState(
     val phase: LoadPhase = LoadPhase.Loading,
@@ -70,6 +77,8 @@ data class HomeUiState(
     val page: Int = 1,
     val pageCount: Int = 1,
     val loadingMore: Boolean = false,
+    /** 分区预览，按分类 id；只有主题用到 data.home.sections 时才会去拉 */
+    val sections: Map<String, HomeSection> = emptyMap(),
 ) {
     val hasMore: Boolean get() = page < pageCount
 }
