@@ -245,7 +245,8 @@ fun SettingsScreen(
                     }
                 }
             }
-
+        }
+        val tailGroups: @Composable () -> Unit = {
             SettingsGroup("其他") {
                 ExtensionRows("其他", before = true)
                 SettingsRow(icon = Icons.Rounded.Tune, iconColor = SettingsTint.Green, title = "插件管理",
@@ -267,13 +268,18 @@ fun SettingsScreen(
         }
 
         if (twoColumns) {
+            // 右栏本来就比左栏长，「其他」挪到左边，两栏高度差不多
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(1f)) { contentGroups() }
+                Column(Modifier.weight(1f)) {
+                    contentGroups()
+                    tailGroups()
+                }
                 Column(Modifier.weight(1f)) { otherGroups() }
             }
         } else {
             contentGroups()
             otherGroups()
+            tailGroups()
         }
     }
 
