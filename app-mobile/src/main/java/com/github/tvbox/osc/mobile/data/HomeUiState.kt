@@ -61,6 +61,8 @@ data class HomeUiState(
     val manualStyle: Boolean = false,
     val sourceStyle: VodStyle? = null,
     val items: List<VodItem> = emptyList(),
+    /** 首页接口自带的推荐（homeVideoContent），自定义首页主题拿它做轮播 */
+    val recommend: List<VodItem> = emptyList(),
     val listPhase: LoadPhase = LoadPhase.Loading,
     val listMessage: String = "",
     /** 下拉刷新的指示器开关，由列表请求自己收尾 */

@@ -394,6 +394,7 @@ class HomeViewModel : ViewModel() {
                 selectedFilters = emptyMap(),
                 showFilters = showFiltersOf(bean.key),
                 items = emptyList(),
+                recommend = emptyList(),
                 listPhase = LoadPhase.Loading,
                 listMessage = "",
                 page = 1,
@@ -429,7 +430,8 @@ class HomeViewModel : ViewModel() {
         }
 
         val first = classes.first().id
-        _state.update { it.copy(phase = LoadPhase.Ready, classes = classes, selectedTypeId = first) }
+        val recommendItems = recommend.map(::toVodItem)
+        _state.update { it.copy(phase = LoadPhase.Ready, classes = classes, selectedTypeId = first, recommend = recommendItems) }
         applyFilters(first)
         loadList(refresh = true)
     }
@@ -634,6 +636,7 @@ class HomeViewModel : ViewModel() {
                 it.copy(
                     listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = mapped,
+                    recommend = mapped,
                     sourceStyle = listStyle(mapped),
                     page = 1,
                     pageCount = 1,

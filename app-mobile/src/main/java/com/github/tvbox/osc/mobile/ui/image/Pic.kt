@@ -77,9 +77,9 @@ private fun parse(raw: String): Pair<String, NetworkHeaders?> {
 }
 
 @Composable
-fun rememberPicModel(raw: String?, sizePx: Int? = null): ImageRequest? {
+fun rememberPicModel(raw: String?, sizePx: Int? = null, crossfadeMs: Int = 180): ImageRequest? {
     val context = LocalContext.current
-    return remember(raw, sizePx, context) {
+    return remember(raw, sizePx, crossfadeMs, context) {
         if (raw.isNullOrBlank()) return@remember null
         val (url, headers) = parse(raw)
         if (url.isEmpty()) null
@@ -88,7 +88,7 @@ fun rememberPicModel(raw: String?, sizePx: Int? = null): ImageRequest? {
             .apply { headers?.let { httpHeaders(it) } }
             // sizePx 用于动图 logo：容器虽小，但按较大分辨率解码，避免动图被压成单帧
             .apply { sizePx?.let { size(it) } }
-            .crossfade(180)
+            .crossfade(crossfadeMs)
             .build()
     }
 }
