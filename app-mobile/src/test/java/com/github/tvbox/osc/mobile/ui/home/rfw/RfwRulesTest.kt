@@ -56,6 +56,18 @@ class RfwRulesTest {
         assertTrue(RfwThemeRule("a").isUnconditional)
         assertTrue(RfwThemeRule("b", sites = RfwMatch(RfwMatchMode.Only, setOf("s"))).specificity > RfwThemeRule("c", sites = RfwMatch(RfwMatchMode.Except, setOf("s"))).specificity)
     }
+
+    @Test
+    fun orphanRulesFollowThemeFiles() {
+        val ids = setOf("百变Emby-多风格分区", "u1")
+        // 主题还在：留着
+        assertFalse(RfwThemeStore.isOrphanRule(RfwThemeRule("u1"), ids))
+        // 主题没了：清掉
+        assertTrue(RfwThemeStore.isOrphanRule(RfwThemeRule("u9"), ids))
+        // 外置目录读不到时，外置主题的规则先留着
+        assertFalse(RfwThemeStore.isOrphanRule(RfwThemeRule("ext_某个主题"), ids, externalReadable = false))
+        assertTrue(RfwThemeStore.isOrphanRule(RfwThemeRule("ext_某个主题"), ids, externalReadable = true))
+    }
 }
 
 class RfwLintTest {

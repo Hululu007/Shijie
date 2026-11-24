@@ -221,6 +221,8 @@ object RfwThemeStore {
         apiOptions()
         siteOptions()
         themes.forEach { runCatching { compile(it) } }
+        // 主题文件没了的规则顺手清掉，规则页不再出现「已删除的主题」
+        pruneOrphanRules(context)
     }
 
     /** 解析结果按主题 id + 源码哈希缓存，首页切站源、转屏都不再重复解析 */
@@ -287,6 +289,27 @@ object RfwThemeStore {
     }
 
     fun removeRule(themeId: String) = setRules(rules().filterNot { it.themeId == themeId })
+
+    /**
+     * 主题已经不在的规则：用户在外置目录删了文件、换版本改了名字、覆盖导入换了 id 都会留下这种。
+     * 读不到外置目录时不判外置主题的死活，免得好好的规则被一次权限问题清空。
+     */
+    fun pruneOrphanRules(context: Context): Int {
+        // 旧版规则里存的是显示名，id 和名字都算数
+        val known = list(context).flatMap { listOf(it.id, it.name) }.toSet()
+        val readable = externalReadable()
+        val all = rules()
+        val kept = all.filterNot { isOrphanRule(it, known, readable) }
+        if (kept.size == all.size) return 0
+        setRules(kept)
+        return all.size - kept.size
+    }
+
+    fun isOrphanRule(rule: RfwThemeRule, knownThemes: Set<String>, externalReadable: Boolean = true): Boolean =
+        rule.themeId !in knownThemes && (externalReadable || !rule.themeId.startsWith("ext_"))
+
+    private fun externalReadable(): Boolean =
+        runCatching { externalDirectory().listFiles() }.getOrNull() != null
 
     fun moveRule(themeId: String, delta: Int) {
         val list = rules().toMutableList()

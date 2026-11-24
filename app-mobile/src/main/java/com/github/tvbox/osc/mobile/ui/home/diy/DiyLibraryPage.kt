@@ -188,7 +188,12 @@ fun DiyLibraryPage(
                         DiyActions.import(context, null, DiyActions.clipboardText(context))?.let { onOpen(it.id) }
                     }
                     HorizontalDivider()
-                    MenuRow("重新扫描外部目录", Icons.Rounded.Refresh) { menu = false; RfwThemeStore.refresh(); DiyActions.toast(context, "已刷新") }
+                    MenuRow("重新扫描外部目录", Icons.Rounded.Refresh) {
+                        menu = false
+                        RfwThemeStore.refresh()
+                        val dropped = RfwThemeStore.pruneOrphanRules(context)
+                        DiyActions.toast(context, if (dropped > 0) "已刷新，清掉 $dropped 条失效规则" else "已刷新")
+                    }
                 }
             }
         }
