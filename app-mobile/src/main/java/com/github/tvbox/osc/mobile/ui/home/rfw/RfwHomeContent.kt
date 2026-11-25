@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
+import androidx.compose.animation.core.animateFloat
 import android.app.Activity
 import android.content.res.Resources
 import androidx.compose.ui.unit.Density
@@ -177,6 +178,11 @@ data class RfwHostOptions(
     val renderScale: Float = 1f,
     /** 允许为轮播去 TMDB 查素材（预览、录缩略图时关掉，免得白跑网络） */
     val allowTmdb: Boolean = true,
+    /**
+     * 首页首次加载中：state 是 [RfwSkeleton] 生成的占位数据，占位海报和文字画成呼吸的骨架，
+     * 不查 TMDB、不取色、不拉分区。
+     */
+    val booting: Boolean = false,
 )
 
 @Composable
@@ -273,8 +279,8 @@ private fun RfwHomeContentInner(
 
     // 分区首页：主题用到 data.home.sections 才去拉
     val usesSections = remember(compiled) { compiled.theme.source.contains("data.home.sections") }
-    LaunchedEffect(usesSections, state.sourceKey, state.classes) {
-        if (usesSections && state.classes.isNotEmpty()) currentCallbacks.onEnsureSections()
+    LaunchedEffect(usesSections, state.sourceKey, state.classes, options.booting) {
+        if (usesSections && state.classes.isNotEmpty() && !options.booting) currentCallbacks.onEnsureSections()
     }
 
     // 沉浸取色
@@ -289,7 +295,7 @@ private fun RfwHomeContentInner(
     // 轮播的 TMDB 素材：TMDB 集成和自动刮削都开着、而且主题里用到了 TMDB 字段才去查
     val tmdbFlags = RfwTmdbFlags.read()
     val themeUsesTmdb = remember(compiled) { RfwTmdbFlags.usedBy(compiled.theme.source) }
-    val tmdbActive = tmdbFlags.enabled && options.allowTmdb && themeUsesTmdb
+    val tmdbActive = tmdbFlags.enabled && options.allowTmdb && themeUsesTmdb && !options.booting
     // 本地已有的素材在第一次组合时就带上：冷启动第一帧就是 TMDB 横图，不会先出站源海报再换
     // （素材文件在界面挂载时已经预读进内存，这里只是查表）
     var tmdbArt by remember(compiled) {
@@ -309,7 +315,8 @@ private fun RfwHomeContentInner(
         if (safe != immersive.index || url != immersive.imageUrl || force) {
             immersive = immersive.copy(index = safe, imageUrl = url)
         }
-        if (url.isBlank()) return
+        // 骨架的占位图没有可取的颜色，沉浸色保持主题默认
+        if (url.isBlank() || RfwSkeleton.isPlaceholderPic(url)) return
         val request = ++paletteRequest
         scope.launch {
             val colors = RfwPalette.extract(context, url)
@@ -427,9 +434,20 @@ private fun RfwHomeContentInner(
     BoxWithConstraints(modifier, propagateMinConstraints = true) {
         val width = maxWidth.value.toDouble()
         val height = maxHeight.value.toDouble()
-        val data = remember(state, refresh.holding, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags, showCategory, skin) {
-            mapOf("home" to RfwHomeData.build(refresh.shown(state), compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags, showCategory, skin))
+        val data = remember(state, refresh.holding, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags, showCategory, skin, options.booting) {
+            mapOf("home" to RfwHomeData.build(refresh.shown(state), compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags, showCategory, skin, options.booting))
         }
+        // 骨架的呼吸：一个共享的进度，占位色块和文字条在绘制阶段读它，不触发重组
+        val skeletonPulse = if (options.booting) {
+            androidx.compose.animation.core.rememberInfiniteTransition(label = "rfwSkeleton").animateFloat(
+                0f, 1f,
+                androidx.compose.animation.core.infiniteRepeatable(
+                    androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    androidx.compose.animation.core.RepeatMode.Reverse,
+                ),
+                label = "rfwSkeletonPulse",
+            )
+        } else null
         val revision = stateStore.revision
         val root = remember(compiled, data, revision) {
             runCatching { compiled.runtime.render(data = data, states = stateStore) }.getOrNull()
@@ -470,6 +488,7 @@ private fun RfwHomeContentInner(
             },
             LocalRfwText provides textDefaults,
             LocalRfwRefreshPulse provides refresh.pulse,
+            RfwSkeleton.LocalPulse provides skeletonPulse,
             LocalRfwIconTheme provides iconDefaults,
             LocalRfwViewPadding provides viewPadding,
             LocalRfwMediaPadding provides viewPadding,

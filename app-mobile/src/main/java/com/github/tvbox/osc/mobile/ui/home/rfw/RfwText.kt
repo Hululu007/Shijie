@@ -1,5 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -139,6 +143,39 @@ internal fun RfwText(e: RfwElement, modifier: Modifier) {
     val compose = remember(style, align, density, scale) {
         val s = if (scale != null && style.fontSize != null) style.copy(fontSize = style.fontSize * scale) else style
         s.toCompose(density, align)
+    }
+    val skeletonPulse = RfwSkeleton.LocalPulse.current
+    if (skeletonPulse != null && RfwSkeleton.isPlaceholderText(text)) {
+        // 骨架：文字照常排版（宽度、行数、对齐都和真内容一致），字本身透明，按每行的实际宽度画一条圆角灰条
+        var layout by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+        val ink = if (compose.color.isSpecified) compose.color else Color(0xFF808080)
+        BasicText(
+            text = text,
+            modifier = modifier.drawBehind {
+                val l = layout ?: return@drawBehind
+                val a = 0.10f + 0.08f * skeletonPulse.value
+                for (i in 0 until l.lineCount) {
+                    val left = l.getLineLeft(i)
+                    val right = l.getLineRight(i)
+                    if (right - left < 1f) continue
+                    val top = l.getLineTop(i)
+                    val h = l.getLineBottom(i) - top
+                    val inset = h * 0.2f
+                    drawRoundRect(
+                        color = ink.copy(alpha = ink.alpha * a),
+                        topLeft = androidx.compose.ui.geometry.Offset(left, top + inset),
+                        size = androidx.compose.ui.geometry.Size(right - left, h - inset * 2),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius((h - inset * 2) / 2.5f),
+                    )
+                }
+            },
+            style = compose.copy(color = Color.Transparent),
+            overflow = overflow,
+            softWrap = softWrap,
+            maxLines = (maxLines ?: Int.MAX_VALUE).coerceAtLeast(1),
+            onTextLayout = { layout = it },
+        )
+        return
     }
     BasicText(
         text = text,

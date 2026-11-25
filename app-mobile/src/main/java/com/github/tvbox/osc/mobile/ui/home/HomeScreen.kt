@@ -110,7 +110,7 @@ fun HomeScreen(
     onSubPageChanged: (Boolean) -> Unit = {},
 ) {
     // 自定义 .rfwtxt 主题优先：按 DIY 里的规则（接口/站源/分类/横竖屏/设备/深浅色/时段）选出生效主题；
-    // 和 PeekPro 一样只在首页数据就绪后接管，加载中/出错仍走原生首页；主题解析失败同样回落
+    // 首次加载中也交给主题：喂一份占位数据，画成主题自己版式的骨架（见 RfwSkeleton）；出错、没配接口、主题解析失败仍走原生首页
     val rfwContext = androidx.compose.ui.platform.LocalContext.current
     val rfwRevision by com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.revision.collectAsState()
     val rfwLayout = windowLayout()
@@ -141,34 +141,45 @@ fun HomeScreen(
         androidx.compose.runtime.SideEffect { com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.latestHomeState = state }
     }
     val rfwCompiled = rfwResolved?.second
-    if (rfwCompiled != null && state.phase == LoadPhase.Ready) {
+    if (rfwCompiled != null && (state.phase == LoadPhase.Ready || state.phase == LoadPhase.Loading)) {
+        val booting = state.phase == LoadPhase.Loading
+        val themeState = if (booting) {
+            remember(state.sourceKey, state.sourceName, state.apiLogo, state.classes, state.displayStyle, state.sites) {
+                com.github.tvbox.osc.mobile.ui.home.rfw.RfwSkeleton.state(state)
+            }
+        } else state
         var rfwSites by remember { mutableStateOf(false) }
         var rfwCategories by remember { mutableStateOf(false) }
         var rfwFilterKey by remember { mutableStateOf<String?>(null) }
         com.github.tvbox.osc.mobile.ui.home.rfw.RfwHomeContent(
             compiled = rfwCompiled,
-            state = state,
+            state = themeState,
             callbacks = com.github.tvbox.osc.mobile.ui.home.rfw.RfwHomeCallbacks(
                 onOpenApi = onOpenApi,
                 onOpenSitePicker = { rfwSites = true },
-                onOpenCategoryPicker = { rfwCategories = true },
-                onOpenFilterPicker = { key -> rfwFilterKey = key },
-                onSelectCategory = onSelectCategory,
-                onSelectFilter = onSelectFilter,
-                onToggleFilters = onToggleFilters,
-                onCycleStyle = onCycleStyle,
-                onShowStylePicker = onCycleStyle,
+                // 骨架里的分类、条目、筛选都是占位，点了没有意义；换接口、换站源、搜索、历史这些照常能用
+                onOpenCategoryPicker = { if (!booting) rfwCategories = true },
+                onOpenFilterPicker = { key -> if (!booting) rfwFilterKey = key },
+                onSelectCategory = { if (!booting) onSelectCategory(it) },
+                onSelectFilter = { k, v -> if (!booting) onSelectFilter(k, v) },
+                onToggleFilters = { if (!booting) onToggleFilters() },
+                onCycleStyle = { if (!booting) onCycleStyle() },
+                onShowStylePicker = { if (!booting) onCycleStyle() },
                 onShowNativeAppBar = onOpenApi,
-                onLoadMore = onLoadMore,
-                onRefresh = onRefresh,
-                onOpenItem = { item -> if (item.isCategoryEntry) onOpenFolder(item) else onOpenDetail(item) },
-                onLongPressItem = onItemLongPress,
+                onLoadMore = { if (!booting) onLoadMore() },
+                onRefresh = { if (!booting) onRefresh() },
+                onOpenItem = { item ->
+                    if (!booting && !com.github.tvbox.osc.mobile.ui.home.rfw.RfwSkeleton.isPlaceholder(item)) {
+                        if (item.isCategoryEntry) onOpenFolder(item) else onOpenDetail(item)
+                    }
+                },
+                onLongPressItem = { item -> if (!booting && !com.github.tvbox.osc.mobile.ui.home.rfw.RfwSkeleton.isPlaceholder(item)) onItemLongPress(item) },
                 onFolderBack = onFolderBack,
                 onSearch = onSearch,
                 onPush = onPush,
                 onHistory = onHistory,
                 onFavorite = onFavorite,
-                onEnsureSections = onEnsureSections,
+                onEnsureSections = { if (!booting) onEnsureSections() },
                 onSubPage = onSubPageChanged,
                 onRefreshApi = onRefreshApi,
             ),
@@ -176,6 +187,7 @@ fun HomeScreen(
             options = com.github.tvbox.osc.mobile.ui.home.rfw.RfwHostOptions(
                 lockedStyle = rfwResolved?.first?.lockedStyle,
                 barIcons = rfwResolved?.first?.barIcons ?: com.github.tvbox.osc.mobile.ui.home.rfw.RfwBarIcons.Auto,
+                booting = booting,
             ),
         )
         if (rfwSites) {

@@ -102,6 +102,8 @@ object RfwHomeData {
         categoryOpen: Boolean = false,
         /** 多风格：当前风格的键值表，和全部风格的列表（见 RfwSkins） */
         skin: RfwSkins.Resolved = RfwSkins.Resolved.None,
+        /** 首页首次加载中，[state] 是 RfwSkeleton 生成的占位数据 */
+        booting: Boolean = false,
     ): Map<String, Any?> {
         val width = viewportWidth
         val height = viewportHeight
@@ -150,6 +152,8 @@ object RfwHomeData {
                 ),
                 "vodTag" to v.tag,
                 "action" to (v.action ?: ""),
+                // 【壳子扩展】首页还在首次加载、这是壳子生成的占位条目（见 RfwSkeleton）
+                "placeholder" to RfwSkeleton.isPlaceholder(v),
                 "radarTrackIndex" to -1L,
                 "radarEpisodeName" to "",
                 "radarPlaySourceName" to "",
@@ -290,10 +294,16 @@ object RfwHomeData {
             "viewportHeight" to height,
             "isLandscape" to (width > height),
             "source" to linkedMapOf(
-                "name" to state.sourceName.ifEmpty { "T4" },
+                // 首次加载还不知道站源名时给占位（骨架模式下画成灰条），不再露出 T4 这种内部名字
+                "name" to state.sourceName.ifEmpty { if (booting) RfwSkeleton.text(4) else "T4" },
                 "key" to state.sourceKey,
                 "type" to 0L,
+                // 【壳子扩展】接口配置里的 logo（完整地址，可能是 GIF）；没有时为空串
+                "logo" to state.apiLogo,
+                "hasLogo" to state.apiLogo.isNotBlank(),
             ),
+            // 【壳子扩展】首页首次加载中：分类、列表、推荐、分区都是壳子按主题版式生成的占位数据
+            "booting" to booting,
             "home" to linkedMapOf(
                 "type" to 0L,
                 "hikerSkipEr" to false,

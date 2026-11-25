@@ -224,6 +224,21 @@ internal fun T4ImageView(
             DemoPoster(url.removePrefix("rfwdemo:").toIntOrNull() ?: 0)
             return@FConstrained
         }
+        if (RfwSkeleton.isPlaceholderPic(url)) {
+            // 骨架：主题自己的占位色，呼吸明暗；不画图标。透明占位（logo 一类）什么都不画
+            val pulse = RfwSkeleton.LocalPulse.current
+            Box(
+                Modifier.then(
+                    if (bg == null) Modifier else Modifier
+                        .graphicsLayer {
+                            val p = pulse?.value ?: 1f
+                            alpha = 0.55f + 0.45f * p
+                        }
+                        .background(bg),
+                ),
+            )
+            return@FConstrained
+        }
         if (url.isEmpty() || url.startsWith("assets/")) {
             Box(Modifier.then(if (bg != null) Modifier.background(bg) else Modifier), contentAlignment = Alignment.Center) {
                 if (bg != null) {

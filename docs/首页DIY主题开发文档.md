@@ -472,7 +472,7 @@ widget Panel { open: false } = Column(children: [
 | 组件名写错 | 那个位置画一条红色「未知组件 X」 |
 | 参数名或类型写错 | 参数被忽略，按默认值渲染；语法检查会给出警告 |
 
-壳子只在首页数据就绪（`phase == Ready`）后才交给主题渲染；首次加载中、接口出错、未配置接口时显示壳子原生的加载和错误界面。
+首页数据就绪后由主题渲染；**首次加载中也交给主题**：壳子喂一份占位数据，主题照常求值，画出来就是这套主题自己版式的骨架屏（见 [6.13](#613-首次加载的骨架屏壳子扩展)），数据到了原地换成真内容。接口出错、未配置接口时仍显示壳子原生的错误界面。
 
 ## 6. 数据契约 data.home
 
@@ -499,9 +499,11 @@ widget Panel { open: false } = Column(children: [
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `source.name` | S | 当前站源名，空时为 `T4` |
+| `source.name` | S | 当前站源名，空时为 `T4`（首次加载的骨架里是占位文字） |
 | `source.key` | S | 当前站源 key |
 | `source.type` | I | 固定 `0` |
+| `source.logo` / `source.hasLogo` | S / B | 【壳子扩展】接口配置里的 logo 地址 / 有没有配，见 [6.14](#614-站源与接口-logo壳子扩展) |
+| `booting` | B | 【壳子扩展】正在首次加载，整页是占位数据，见 [6.13](#613-首次加载的骨架屏壳子扩展) |
 | `home.type` | I | 固定 `0` |
 | `home.recommend` | L | 首页推荐（站源 `homeVideoContent`），元素是[条目](#64-条目)；做轮播用 |
 | `hasRecommend` | B | 推荐非空 |
@@ -702,6 +704,48 @@ widget Panel { open: false } = Column(children: [
 | | | | `menu` | `0xe3dc` | 菜单 |
 
 `back` 到 `open` 与 PeekPro 一致；`play` 之后是【壳子扩展】。
+
+
+### 6.13 首次加载的骨架屏（【壳子扩展】）
+
+首页第一次加载（还没有任何数据：首次配置接口、换接口、换到没有快照的站源）时，壳子不再切回原生加载界面，而是把下面这份**占位数据**交给主题渲染：
+
+- 分类：沿用已知的真实分类；还不知道时是「精选」+ 5 个占位分类，默认选中「精选」。
+- `items`、`home.recommend`、每个分区的 `items`：若干占位条目，`pic` 是占位图，`name` 是几个全角空格，`remarks` 为空串。
+- `source.name`：知道站源名就是真名，否则是占位文字；`source.logo` 照常给真实值。
+
+渲染上：`T4Image` 遇到占位图画成**这套主题自己的占位色**并呼吸明暗（不画电影图标；`placeholderColor` 透明的什么都不画）；`Text` 遇到占位文字（含全角空格）照常排版，字本身透明，按每一行的实际宽度画一条与文字同色、低透明度的呼吸圆角条。所以每套主题都自动拥有和正式页面版式一致的骨架，**一般不需要为骨架写任何东西**。
+
+骨架期间分类、条目、筛选、下拉刷新的点击都不生效；搜索、推送、历史、收藏、换接口、换站源照常可用。不查 TMDB、不取沉浸色、不拉分区。
+
+想单独处理时可以用：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `booting` | B | 正在首次加载，整页是占位数据 |
+| 条目 `placeholder` | B | 这一项是占位条目 |
+
+```
+// 例：骨架期间不画评分角标
+switch args.item.placeholder { true: SizedBoxShrink(), default: RatingBadge(item: args.item) }
+```
+
+### 6.14 站源与接口 logo（【壳子扩展】）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `source.name` / `source.key` | S | 当前站源 |
+| `source.logo` | S | 接口配置里的 `logo`（完整地址，可能是 GIF）；没有时为空串 |
+| `source.hasLogo` | B | 接口配置了 logo |
+
+```
+// 有接口 logo 显示 logo，没有用自己的图标
+switch data.home.source.hasLogo {
+  true: SizedBox(width: 30.0, height: 30.0, child: ClipRRect(borderRadius: [ { x: 9.0 } ],
+    child: T4Image(url: data.home.source.logo, fit: "contain", placeholderColor: 0x00000000))),
+  default: MyGlyph(),
+}
+```
 
 ## 7. 事件
 

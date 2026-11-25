@@ -738,22 +738,33 @@ widget RecommendOnly = switch data.home.sectionCount {
 
 // ================================================================ 首页：左上角站源胶囊（轻点原地长成控制面板）
 
-widget PillGlyph = Container(
-  width: 30.0,
-  height: 30.0,
-  alignment: { x: 0.0, y: 0.0 },
-  decoration: {
-    type: "box",
-    borderRadius: [ { x: data.home.skin.glyphRadius } ],
-    gradient: {
-      type: "linear",
-      begin: { x: -1.0, y: -1.0 },
-      end: { x: 1.0, y: 1.0 },
-      colors: [ data.home.skin.glyphA, data.home.skin.glyphB ],
+// 接口配置里有 logo 就显示接口 logo（和原生首页一样按比例完整放进 30 点的圆角方块），没有才用渐变图标
+widget PillGlyph = switch data.home.source.hasLogo {
+  true: SizedBox(
+    width: 30.0,
+    height: 30.0,
+    child: ClipRRect(
+      borderRadius: [ { x: data.home.skin.glyphRadius } ],
+      child: T4Image(url: data.home.source.logo, fit: "contain", placeholderColor: 0x00000000),
+    ),
+  ),
+  default: Container(
+    width: 30.0,
+    height: 30.0,
+    alignment: { x: 0.0, y: 0.0 },
+    decoration: {
+      type: "box",
+      borderRadius: [ { x: data.home.skin.glyphRadius } ],
+      gradient: {
+        type: "linear",
+        begin: { x: -1.0, y: -1.0 },
+        end: { x: 1.0, y: 1.0 },
+        colors: [ data.home.skin.glyphA, data.home.skin.glyphB ],
+      },
     },
-  },
-  child: Icon(icon: data.home.icons.gridView, fontFamily: "MaterialIcons", size: 15.0, color: data.home.skin.onAccent),
-);
+    child: Icon(icon: data.home.icons.gridView, fontFamily: "MaterialIcons", size: 15.0, color: data.home.skin.onAccent),
+  ),
+};
 
 widget PillCollapsed = GestureDetector(
   onTap: set state.menu = true,
