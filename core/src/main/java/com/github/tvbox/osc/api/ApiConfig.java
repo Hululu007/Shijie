@@ -1974,14 +1974,25 @@ public class ApiConfig {
     }
 
     public List<SourceBean> getSourceBeanList() {
-        return new ArrayList<>(sourceBeanList.values());
+        return copySources();
     }
     public List<SourceBean> getSwitchSourceBeanList() {
-        List<SourceBean> filteredList = new ArrayList<>();
-        for (SourceBean bean : sourceBeanList.values()) {
-            filteredList.add(bean);
+        return copySources();
+    }
+
+    /**
+     * 配置可能正在后台线程解析（冷启动读缓存、Node 接口合并站点），界面线程这时来拷贝
+     * 会撞上 ConcurrentModificationException：撞上就重拷，几次都不行先给空表，解析完界面会再取。
+     */
+    private List<SourceBean> copySources() {
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                return new ArrayList<>(sourceBeanList.values());
+            } catch (java.util.ConcurrentModificationException | ArrayIndexOutOfBoundsException | NullPointerException ignored) {
+                Thread.yield();
+            }
         }
-        return filteredList;
+        return new ArrayList<>();
     }
 
     private List<SourceBean> searchSourceBeanList;
