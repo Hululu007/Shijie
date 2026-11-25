@@ -50,7 +50,8 @@ object NavigationCodec {
             addProperty("horizontalLabels", c.horizontalLabels)
             addProperty("expandSelected", c.expandSelected)
             addProperty("boldSelected", c.boldSelected)
-            addProperty("maxVisibleItems", c.maxVisibleItems)
+            // v2 语义：含「更多」在内的按钮上限，0 = 自动。旧键 maxVisibleItems 不再写
+        addProperty("maxItems", c.maxVisibleItems)
             addProperty("colorMode", c.colorMode.name)
             add("lightColors", colors(c.lightColors))
             add("darkColors", colors(c.darkColors))
@@ -110,7 +111,7 @@ object NavigationCodec {
             horizontalLabels = o.bool("horizontalLabels", d.horizontalLabels),
             expandSelected = o.bool("expandSelected", d.expandSelected),
             boldSelected = o.bool("boldSelected", d.boldSelected),
-            maxVisibleItems = o.int("maxVisibleItems", d.maxVisibleItems),
+            maxVisibleItems = maxItemsOf(o, d.maxVisibleItems),
             colorMode = o.enumValue("colorMode", d.colorMode),
             lightColors = o.obj("lightColors")?.let(::readColors) ?: d.lightColors,
             darkColors = o.obj("darkColors")?.let(::readColors) ?: d.darkColors,
@@ -232,4 +233,16 @@ object NavigationCodec {
             ?.mapNotNull { it.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString }?.toList() ?: fallback
     private inline fun <reified E : Enum<E>> JsonObject.enumValue(key: String, fallback: E): E =
         enumValues<E>().firstOrNull { it.name.equals(text(key), ignoreCase = true) } ?: fallback
+
+    /**
+     * 主栏按钮上限。新键 maxItems（含「更多」，0 = 自动）直接用；
+     * 只有旧键 maxVisibleItems 时：旧默认值 5 当作「自动」（几乎所有人都没改过，旧逻辑下它会把第 6 个入口挤进「更多」），
+     * 用户改过的值按旧语义（不含「更多」）换算成按钮数，主栏显示的项目数不变。
+     */
+    private fun maxItemsOf(o: JsonObject, fallback: Int): Int {
+        if (o.has("maxItems")) return o.int("maxItems", fallback)
+        if (!o.has("maxVisibleItems")) return fallback
+        val legacy = o.int("maxVisibleItems", 5)
+        return if (legacy == 5) 0 else (legacy + 1).coerceAtMost(7)
+    }
 }

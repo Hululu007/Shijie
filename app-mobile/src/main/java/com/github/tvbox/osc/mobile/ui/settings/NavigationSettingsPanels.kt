@@ -44,8 +44,13 @@ internal fun NavigationLayoutPanel(c: NavigationConfig) {
     ) {
         NavIntRange("栏高", c.heightDp, d.heightDp, 48..96) { v -> previewNav { it.copy(heightDp = v) } }
         NavIntRange("项目间距", c.itemGapDp, d.itemGapDp, 0..24) { v -> previewNav { it.copy(itemGapDp = v) } }
-        NavIntRange("主栏最多项目", c.maxVisibleItems, d.maxVisibleItems, 3..7, unit = "项",
-            hint = "摆不下时才收进「更多」；窄屏会按空间自动减少", divider = false) { v -> previewNav { it.copy(maxVisibleItems = v) } }
+        NavChoices(
+            "主栏按钮数",
+            listOf(0 to "自动") + (3..7).map { it to "最多 $it 个" },
+            c.maxVisibleItems,
+            { v -> changeNav { it.copy(maxVisibleItems = v) } },
+            hint = "按钮数含「更多」。自动：摆得下就全部直接显示，摆不下才收进「更多」；「更多」里至少放两个入口，不会为了一个入口单独占一格。",
+        )
     }
     NavSection(
         "留白与宽度",

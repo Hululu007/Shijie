@@ -117,6 +117,37 @@ private fun navMarkerSpace(config: NavigationConfig): Dp {
     return (config.indicatorInsetDp + thickness + config.indicatorBorder * 2 - 2).coerceAtLeast(0f).dp
 }
 
+/** 主栏摆法：[direct] 直接显示，[overflow] 收进「更多」（按原顺序） */
+internal data class NavPlan(val direct: List<String>, val overflow: List<String>) {
+    val hasMore: Boolean get() = overflow.isNotEmpty()
+}
+
+/**
+ * 决定哪些入口直接显示、哪些收进「更多」。纯函数，主栏、侧栏、设置页预览共用。
+ *
+ * - [slots] 是这条栏能放的按钮数（含「更多」那一格）：按屏幕空间算出来，再和用户设的上限取小。
+ * - [pinned] 是用户手动放进「更多」的入口，一定在菜单里。
+ * - 其余入口全部放得下（[slots] 格以内）就全部直接显示，没有「更多」。
+ * - 放不下才把最后一格让给「更多」；「更多」占的就是一格，所以它至少装两个，
+ *   不会出现「更多」里只有一个、而那一个本来就放得下的情况。
+ */
+internal fun planNavigation(keys: List<String>, pinned: Set<String>, slots: Int): NavPlan {
+    val main = keys.filter { it !in pinned }
+    val forced = keys.filter { it in pinned }
+    val room = slots.coerceAtLeast(1)
+    if (forced.isEmpty() && main.size <= room) return NavPlan(main, emptyList())
+    // 要放「更多」：它占一格，其余格子按顺序放
+    val directCount = (room - 1).coerceIn(minOf(1, main.size), main.size)
+    return NavPlan(main.take(directCount), main.drop(directCount) + forced)
+}
+
+/** 「更多」菜单：收进去的可用入口，后面附上不可用的（灰着、带原因）；没有「更多」时为空 */
+private fun menuOf(plan: NavPlan, eligible: List<NavigationItem>, available: List<NavigationItem>): List<NavigationItem> {
+    if (!plan.hasMore) return emptyList()
+    val byKey = eligible.associateBy { it.key }
+    return plan.overflow.mapNotNull(byKey::get) + available.filter { !it.available }
+}
+
 @Composable
 fun SharedNavigationBar(
     items: List<NavigationItem>,
@@ -183,10 +214,11 @@ fun SharedNavigationBar(
     if (vertical) {
         val railHeight = navigationBarHeight(config.copy(horizontalLabels = false))
         val railPadding = minOf(5.dp, ((config.railWidthDp.dp - 48.dp) / 2).coerceAtLeast(0.dp))
-        val direct = eligible.filter { it.key !in config.overflow }.take(config.maxVisibleItems)
-        val menu = available.filter { item -> direct.none { it.key == item.key } }
-        // 只有可用项目被挤掉才给“更多”
-        val entries = if (menu.any { it.available }) direct + more else direct
+        // 侧栏可以滚动，不按空间收；只有用户设了上限或手动放进「更多」的才收
+        val plan = planNavigation(eligible.map { it.key }, config.overflow, config.maxVisibleItems.takeIf { it > 0 } ?: Int.MAX_VALUE)
+        val direct = plan.direct.mapNotNull { key -> eligible.firstOrNull { it.key == key } }
+        val menu = menuOf(plan, eligible, available)
+        val entries = if (plan.hasMore) direct + more else direct
         val selectedIndex = entries.indexOfFirst { it.key == selectedKey }.let { if (it < 0 && menu.any { e -> e.key == selectedKey }) entries.lastIndex else it }
         val lensY by androidx.compose.animation.core.animateDpAsState(
             5.dp + (railHeight + config.itemGapDp.dp) * selectedIndex.coerceAtLeast(0),
@@ -238,12 +270,12 @@ fun SharedNavigationBar(
         // 每项最低 40dp：和经典底栏一样能把 7 项塞进 360dp 的手机，再挤才收进“更多”
         val itemUnit = 40f
         val capacity = floor((mainWidth.value - 8f + config.itemGapDp - itemUnit * expansion) / (itemUnit + config.itemGapDp)).toInt().coerceAtLeast(1)
-        // 摆得下就全摆出来，摆不下才留最后一格给“更多”
-        val wanted = eligible.filter { it.key !in config.overflow }.take(config.maxVisibleItems)
-        val direct = if (wanted.size <= capacity) wanted else wanted.take((capacity - 1).coerceAtLeast(1))
-        val menu = available.filter { item -> direct.none { it.key == item.key } }
-        // 只有可用项目被挤掉才给“更多”
-        val entries = if (menu.any { it.available }) direct + more else direct
+        // 一格放得下的就直接放：「更多」只在真能省出位置时出现（见 planNavigation）
+        val slots = if (config.maxVisibleItems > 0) minOf(capacity, config.maxVisibleItems) else capacity
+        val plan = planNavigation(eligible.map { it.key }, config.overflow, slots)
+        val direct = plan.direct.mapNotNull { key -> eligible.firstOrNull { it.key == key } }
+        val menu = menuOf(plan, eligible, available)
+        val entries = if (plan.hasMore) direct + more else direct
         // 靠左、靠右时栏宽收到内容宽度
         val naturalWidth = 44.dp * entries.size + config.itemGapDp.dp * (entries.size - 1).coerceAtLeast(0) + 8.dp
         val rowWidth = if (config.layout != NavLayout.DOCKED && config.alignment != NavAlignment.CENTER && config.widthPercent >= 100) {

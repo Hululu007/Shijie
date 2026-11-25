@@ -68,7 +68,11 @@ class NavigationConfigTest {
         assertEquals(18, config.labelSizeSp)
         assertEquals(0, config.labelGapDp)
         assertEquals(24, config.itemGapDp)
-        assertEquals(3, config.maxVisibleItems)
+        // 0 是「自动」，保持；负数归成自动，其余夹到 3..7
+        assertEquals(0, config.maxVisibleItems)
+        assertEquals(0, normalizeNavigation(NavigationConfig(maxVisibleItems = -4)).maxVisibleItems)
+        assertEquals(3, normalizeNavigation(NavigationConfig(maxVisibleItems = 1)).maxVisibleItems)
+        assertEquals(7, normalizeNavigation(NavigationConfig(maxVisibleItems = 99)).maxVisibleItems)
         assertEquals(360, config.gradientAngle)
         assertEquals(NavigationConfig().borderWidthDp, config.borderWidthDp)
         assertEquals(NavigationConfig().indicatorOpacity, config.indicatorOpacity)
@@ -226,5 +230,21 @@ class NavigationConfigTest {
         assertEquals(listOf("one", "long"), restored.navigationPresets.map { it.id })
         assertEquals(96, restored.navigationPresets.first().config.heightDp)
         assertEquals(24, restored.navigationPresets.last().name.length)
+    }
+
+    @Test fun legacyMaxVisibleItemsMigratesWithoutAddingAnUnneededMoreButton() {
+        fun decode(json: String) = NavigationCodec.decodeObject(com.google.gson.JsonParser.parseString(json).asJsonObject)
+        // 旧默认 5 → 自动（旧逻辑会把第 6 个入口挤进「更多」）
+        assertEquals(0, decode("""{"maxVisibleItems":5}""").maxVisibleItems)
+        // 改过的旧值：旧语义不含「更多」，换算成按钮数
+        assertEquals(4, decode("""{"maxVisibleItems":3}""").maxVisibleItems)
+        assertEquals(7, decode("""{"maxVisibleItems":7}""").maxVisibleItems)
+        // 新键优先
+        assertEquals(5, decode("""{"maxVisibleItems":3,"maxItems":5}""").maxVisibleItems)
+        assertEquals(0, decode("""{}""").maxVisibleItems)
+        // 往返只写新键
+        val encoded = NavigationCodec.encodeObject(NavigationConfig(maxVisibleItems = 6))
+        assertFalse(encoded.has("maxVisibleItems"))
+        assertEquals(6, NavigationCodec.decodeObject(encoded).maxVisibleItems)
     }
 }

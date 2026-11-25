@@ -66,7 +66,11 @@ data class NavigationConfig(
     val horizontalLabels: Boolean = false,
     val expandSelected: Boolean = false,
     val boldSelected: Boolean = true,
-    val maxVisibleItems: Int = 5,
+    /**
+     * 主栏最多放几个按钮（含「更多」）。0 = 自动：屏幕摆得下就全部直接显示，摆不下才收进「更多」。
+     * 「更多」只在确实省出位置时出现，不会出现「更多」里只装一个、而它本来就放得下的情况。
+     */
+    val maxVisibleItems: Int = 0,
     val colorMode: NavColorMode = NavColorMode.THEME,
     val lightColors: NavColors = NavColors(),
     val darkColors: NavColors = NavColors(),
@@ -171,7 +175,7 @@ fun normalizeNavigation(config: NavigationConfig): NavigationConfig {
         labelSizeSp = config.labelSizeSp.coerceIn(8, 18),
         labelGapDp = config.labelGapDp.coerceIn(0, 12),
         itemGapDp = config.itemGapDp.coerceIn(0, 24),
-        maxVisibleItems = config.maxVisibleItems.coerceIn(3, 7),
+        maxVisibleItems = if (config.maxVisibleItems <= 0) 0 else config.maxVisibleItems.coerceIn(3, 7),
         lightColors = config.lightColors.normalized(),
         darkColors = config.darkColors.normalized(),
         glass = config.glass.normalized(),
