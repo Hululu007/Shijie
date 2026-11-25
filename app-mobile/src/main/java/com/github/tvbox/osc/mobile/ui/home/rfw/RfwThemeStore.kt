@@ -124,7 +124,9 @@ object RfwThemeStore {
     fun find(context: Context, id: String): RfwTheme? = list(context).firstOrNull { it.id == id || it.name == id }
 
     private fun builtin(context: Context): List<RfwTheme> {
-        val files = context.assets.list(ASSET_DIR).orEmpty()
+        // 正式包的 home_themes 在 UI 插件里，只有 Application 的 assets 挂到了插件资源
+        val assets = context.applicationContext.assets
+        val files = assets.list(ASSET_DIR).orEmpty()
             .filter { it.endsWith(".rfwtxt", true) }
             .map { it.removeSuffix(".rfwtxt") }
             .toSet()
@@ -132,7 +134,7 @@ object RfwThemeStore {
             (files - BUILTIN_ORDER.map { it.first }.toSet()).sorted().map { it to it }
         return ordered.mapNotNull { (file, name) ->
             runCatching {
-                val text = context.assets.open("$ASSET_DIR/$file.rfwtxt").bufferedReader().use { it.readText() }
+                val text = assets.open("$ASSET_DIR/$file.rfwtxt").bufferedReader().use { it.readText() }
                 RfwTheme(file, name, true, text, description(text), RfwThemeKind.Builtin)
             }.getOrNull()
         }

@@ -153,7 +153,8 @@ internal fun RfwText(e: RfwElement, modifier: Modifier) {
 /** Material Icons 字体：直接用 Flutter SDK 里的 MaterialIcons-Regular.otf，码位与 PeekPro 完全一致 */
 @Composable
 internal fun rememberMaterialIconsFamily(): FontFamily {
-    val assets = LocalContext.current.assets
+    // 正式包的 fonts 在 UI 插件里，只有 Application 的 assets 挂到了插件资源
+    val assets = LocalContext.current.applicationContext.assets
     return remember(assets) { FontFamily(Font("fonts/MaterialIcons-Regular.otf", assets)) }
 }
 
