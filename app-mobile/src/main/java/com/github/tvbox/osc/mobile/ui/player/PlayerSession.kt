@@ -324,6 +324,10 @@ class PlayerSession(context: Context) {
         )
         exoSubtitleView.visibility = View.GONE
         host.addView(exoSubtitleView, FrameLayout.LayoutParams(-1, -1))
+        // 外挂字幕的留白按画面高度算：转屏、进出全屏后重新算一次
+        host.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) layoutExternalSubtitle()
+        }
         applySubtitlePosition(subtitlePosition)
         applySubtitleColor(subtitleColor)
         exoSubtitleView.setSubtitleStyle(subtitleColorValue, subtitleStroke)
@@ -763,17 +767,22 @@ class PlayerSession(context: Context) {
         exoSubtitleView.setSubtitleSize(size)
     }
 
-    /** 字幕离底部的距离，0 低 / 1 中 / 2 高 */
+    /**
+     * 字幕位置，0 低 / 1 中 / 2 高。内挂字幕（Exo）和外挂字幕（SimpleSubtitleView）用同一组比例，
+     * 都按画面高度算：以前外挂字幕写的是固定像素（72 / 160 / 280），竖屏小窗里「高」会跑到画面中间以上，
+     * 内挂字幕的比例又填反了，两种字幕同一档位置差得很远。
+     */
     fun applySubtitlePosition(level: Int) {
         subtitlePosition = level.coerceIn(0, 2)
         Hawk.put("mobile_sub_pos", subtitlePosition)
-        val bottom = when (subtitlePosition) {
-            0 -> 72
-            1 -> 160
-            else -> 280
-        }
-        subtitleView.setPadding(48, 0, 48, bottom)
+        layoutExternalSubtitle()
         exoSubtitleView.setSubtitlePosition(subtitlePosition)
+    }
+
+    private fun layoutExternalSubtitle() {
+        val height = host.height.takeIf { it > 0 } ?: return subtitleView.setPadding(48, 0, 48, 72)
+        val bottom = (height * (SubtitleBaseGap + subtitleLift(subtitlePosition))).toInt()
+        if (subtitleView.paddingBottom != bottom) subtitleView.setPadding(48, 0, 48, bottom)
     }
 
     /** 字幕颜色，0 白 / 1 黄 / 2 粉 */

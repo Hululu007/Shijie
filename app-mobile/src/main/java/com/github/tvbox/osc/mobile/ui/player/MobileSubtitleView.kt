@@ -40,9 +40,13 @@ internal class MobileSubtitleView(context: Context) : FrameLayout(context) {
 
     fun setSubtitleSize(size: Int) = output.setTextSizeScale(size / 24f)
 
+    /**
+     * 字幕整体上移多少（画面高度的比例）。SubtitleView 的 bottomPosition 是「往上挪」的量，
+     * 不是「离顶部的位置」：以前填的 0.78 / 0.60 会把字幕抬到画面顶上，而且「中」比「高」还高。
+     * 低 = 0 保留 PGS / ASS 自带的位置。
+     */
     fun setSubtitlePosition(level: Int) {
-        // Default preserves positions authored into PGS and ASS cues.
-        output.setBottomPosition(when (level) { 1 -> .78f; 2 -> .60f; else -> 0f })
+        output.setBottomPosition(subtitleLift(level))
     }
 
     fun setSubtitleStyle(color: Int, stroke: Boolean) {
@@ -67,3 +71,13 @@ internal class MobileSubtitleView(context: Context) : FrameLayout(context) {
         output.layout(x, y, x + output.measuredWidth, y + output.measuredHeight)
     }
 }
+
+/** 字幕位置档位对应的上移量（画面高度的比例）：低 0、中 0.10、高 0.20。内挂和外挂字幕共用 */
+internal fun subtitleLift(level: Int): Float = when (level) {
+    1 -> 0.10f
+    2 -> 0.20f
+    else -> 0f
+}
+
+/** 外挂字幕（SimpleSubtitleView）贴底的基础留白，和「低」档一致 */
+internal const val SubtitleBaseGap = 0.06f

@@ -405,6 +405,10 @@ import org.checkerframework.checker.nullness.qual.RequiresNonNull;
     }
 
     textTop = textTop - (int) (bottomPositionReferenceHeight * bottomPosition);
+    // 上移后不能出画面
+    if (bottomPosition != 0 && textTop < parentTop) {
+      textTop = parentTop;
+    }
 
     // Update the derived drawing variables.
     this.textLayout =
