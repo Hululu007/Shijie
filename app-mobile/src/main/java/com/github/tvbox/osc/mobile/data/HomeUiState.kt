@@ -79,6 +79,11 @@ data class HomeUiState(
     val loadingMore: Boolean = false,
     /** 分区预览，按分类 id；只有主题用到 data.home.sections 时才会去拉 */
     val sections: Map<String, HomeSection> = emptyMap(),
+    /**
+     * 屏幕上是冷启动铺的上次首页，接口还在后台初始化。
+     * 这时不弹阻塞的加载框，点条目会等接口就绪后再打开。
+     */
+    val fromSnapshot: Boolean = false,
 ) {
     val hasMore: Boolean get() = page < pageCount
 }

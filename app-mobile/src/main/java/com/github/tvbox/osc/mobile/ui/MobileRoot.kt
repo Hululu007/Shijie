@@ -1004,7 +1004,18 @@ fun MobileRoot() {
                                     activity?.let { homeVm.load(it, force = true) }
                                 },
                                 onOpenFolder = { homeVm.openFolder(it) },
-                                onOpenDetail = { openVodItem(it) { item -> homeVm.openFolder(item) } },
+                                onOpenDetail = { tapped ->
+                                    if (configurationReady) {
+                                        openVodItem(tapped) { item -> homeVm.openFolder(item) }
+                                    } else {
+                                        // 冷启动显示的是上次的首页快照：接口就绪后立刻打开
+                                        Toast.makeText(context, "正在连接接口，马上打开", Toast.LENGTH_SHORT).show()
+                                        scope.launch {
+                                            snapshotFlow { configurationReady }.first { it }
+                                            openVodItem(tapped) { item -> homeVm.openFolder(item) }
+                                        }
+                                    }
+                                },
                                 onItemLongPress = openQuickSearch,
                                 onFolderBack = homeVm::closeFolder,
                                 onSelectCategory = homeVm::selectCategory,
@@ -1616,7 +1627,8 @@ fun MobileRoot() {
 
     // Show the loading overlay globally, including a fresh application launch.
     // ApiList presents the same dialog for its activation transaction.
-    if (page != Page.ApiList &&
+    // 冷启动铺着上次的首页时不弹：页面照常可看可滑，点条目会等服务就绪后再打开。
+    if (page != Page.ApiList && !homeState.fromSnapshot &&
         (nodeState.phase == com.github.tvbox.osc.mobile.node.NodePhase.Preparing ||
             nodeState.phase == com.github.tvbox.osc.mobile.node.NodePhase.Starting)) {
         com.github.tvbox.osc.mobile.ui.node.NodeLoadingDialog(

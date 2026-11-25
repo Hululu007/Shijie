@@ -290,7 +290,14 @@ private fun RfwHomeContentInner(
     val tmdbFlags = RfwTmdbFlags.read()
     val themeUsesTmdb = remember(compiled) { RfwTmdbFlags.usedBy(compiled.theme.source) }
     val tmdbActive = tmdbFlags.enabled && options.allowTmdb && themeUsesTmdb
-    var tmdbArt by remember(compiled) { mutableStateOf<Map<String, RfwTmdbArt>>(emptyMap()) }
+    // 本地已有的素材在第一次组合时就带上：冷启动第一帧就是 TMDB 横图，不会先出站源海报再换
+    // （素材文件在界面挂载时已经预读进内存，这里只是查表）
+    var tmdbArt by remember(compiled) {
+        val initial = if (tmdbActive && state.recommend.isNotEmpty()) {
+            state.recommend.mapNotNull { vod -> RfwTmdbArtStore.cached(vod, state.sourceKey)?.let { vod.id to it } }.toMap()
+        } else emptyMap()
+        mutableStateOf(initial)
+    }
     fun heroImage(vod: com.github.tvbox.osc.mobile.data.VodItem): String =
         tmdbArt[vod.id]?.hero?.takeIf { it.isNotBlank() } ?: vod.pic
 

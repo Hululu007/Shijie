@@ -8,6 +8,8 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.AbsSortXml
 import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.MovieSort
+import com.github.tvbox.osc.mobile.cache.CachePrefs
+import com.github.tvbox.osc.mobile.cache.CacheStats
 import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.util.DefaultConfig
 import com.github.tvbox.osc.util.HawkConfig
@@ -17,7 +19,10 @@ import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +92,17 @@ class HomeViewModel : ViewModel() {
     /** 分类列表缓存，无筛选时先出缓存 */
     private val categoryCache = HashMap<String, Feed>()
 
+    /** 首页快照里各分类的第一页：先拿来显示，联网拿到新的就替换（先旧后新） */
+    private val staleFeeds = HashMap<String, Feed>()
+    /** 接口和爬虫已经就绪，可以真正发分类请求；冷启动先铺快照时为 false */
+    private var sourcesReady = false
+    /** 当前屏幕上铺的是哪个快照（接口|站源），loadHome 据此决定接着用还是重置 */
+    private var shownSnapshot: String? = null
+    /** 快照之后的那次联网重拉：列表保持原样，新的到了再整体替换 */
+    private var revalidating = false
+    private var snapshotSaveJob: Job? = null
+    private var staleNoticeShown = false
+
     /** 分区预览的加载任务；换源时取消，避免旧源的结果写进新源 */
     private var sectionsJob: Job? = null
     private var sectionsSourceKey = ""
@@ -104,11 +120,26 @@ class HomeViewModel : ViewModel() {
         val lastPageSize: Int = videos.size,
     )
 
+    /** 屏幕上那份快照是什么时候存的；太旧的快照接口就绪后照常换成最新 */
+    private var shownSnapshotSavedAt = 0L
+
+    init {
+        // 界面挂载时已经在后台预读了快照：读好了就在 ViewModel 创建时直接铺上，首帧就是上次的首页
+        if (CachePrefs.homeInstant) {
+            val apiUrl = Hawk.get(HawkConfig.API_URL, "")
+            HomeSnapshotStore.prefetchedNow(apiUrl)?.let { snapshot ->
+                if (ApiConfig.get().sourceBeanList.isEmpty()) applySnapshot(snapshot, emptyList())
+            }
+        }
+    }
+
     /** force 为真时重新拉取接口配置 */
     fun load(activity: Activity, force: Boolean = false) {
         _configurationReady.value = false
         startHomeLoad load@{
-            _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
+            // 已经铺着快照就别切回加载态，不然会闪一下骨架屏
+            val snapshotOnScreen = !force && shownSnapshot != null && _state.value.phase == LoadPhase.Ready
+            if (!snapshotOnScreen) _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
 
             if (Hawk.get(HawkConfig.API_URL, "").isBlank()) {
                 _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList()) }
@@ -116,9 +147,13 @@ class HomeViewModel : ViewModel() {
                 return@load
             }
             if (force || ApiConfig.get().sourceBeanList.isEmpty()) {
+                sourcesReady = false
+                // 冷启动：接口和爬虫还在初始化，先把上次的首页铺出来
+                if (!force) showLatestSnapshot()
                 if (!initConfig(activity, useCache = !force)) {
+                    shownSnapshot = null
                     _state.update {
-                        it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络")
+                        it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络", fromSnapshot = false)
                     }
                     _configurationReady.value = true
                     return@load
@@ -256,6 +291,7 @@ class HomeViewModel : ViewModel() {
         if (folderId == null) {
             val filters = selectedFiltersOf(sortDataList.firstOrNull { it.id == typeId })
             categoryCache.remove(cacheKeyOf(typeId, filters))
+            staleFeeds.remove(cacheKeyOf(typeId, filters))
         }
         viewModelScope.launch { loadList(refresh = true) }
     }
@@ -351,6 +387,7 @@ class HomeViewModel : ViewModel() {
     fun loadMore() {
         val snapshot = _state.value
         if (snapshot.phase != LoadPhase.Ready) return
+        if (!sourcesReady) return
         if (snapshot.selectedTypeId.isEmpty()) return
         if (folderId == null && snapshot.selectedTypeId == RECOMMEND_TYPE_ID) return
         if (snapshot.page >= snapshot.pageCount) return
@@ -364,6 +401,7 @@ class HomeViewModel : ViewModel() {
         invalidateListRequests()
         val requestApiUrl = Hawk.get(HawkConfig.API_URL, "")
         loadedApiUrl = requestApiUrl
+        sourcesReady = true
         // Results from the previous interface cannot enter this request's LiveData.
         val requestSource = SourceViewModel()
         source = requestSource
@@ -372,17 +410,170 @@ class HomeViewModel : ViewModel() {
         homeRequestSourceKey = bean.key
         val sites = sitesOf()
         if (bean.key.isBlank()) {
+            shownSnapshot = null
             _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites) }
             return
         }
 
-        sortDataList = emptyList()
+        var fromSnapshot = shownSnapshot == snapshotIdOf(requestApiUrl, bean.key) &&
+            _state.value.phase == LoadPhase.Ready && _state.value.sourceKey == bean.key
+        if (fromSnapshot) {
+            // 冷启动先铺的正好是这个站源：接着用；快照期间点进的文件夹不保留
+            levelStack.clear()
+            folderId = null
+            folderSourceKey = ""
+            _state.update {
+                it.copy(
+                    sites = sites,
+                    sourceName = bean.name,
+                    apiLogo = ApiConfig.get().logo.orEmpty().ifEmpty { it.apiLogo },
+                    canGoBack = false,
+                )
+            }
+        } else {
+            val snapshot = if (CachePrefs.homeInstant) {
+                withContext(Dispatchers.IO) { runCatching { HomeSnapshotStore.read(requestApiUrl, bean.key) }.getOrNull() }
+            } else null
+            if (requestId != homeRequestId) return
+            fromSnapshot = snapshot != null && applySnapshot(snapshot, sites)
+            if (!fromSnapshot) resetForSource(bean.key, bean.name, bean.style, sites)
+        }
+
+        requestSource.getSort(bean.key)
+        val xml = requestSource.sortResult.awaitNext()
+        if (requestId != homeRequestId || requestApiUrl != Hawk.get(HawkConfig.API_URL, "")) return
+
+        if (xml == null) {
+            if (fromSnapshot) {
+                // 没网或源挂了：上次的首页留着，能看能点
+                _state.update { it.copy(fromSnapshot = false) }
+                showStaleNotice()
+                markLive()
+                return
+            }
+            _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据") }
+            return
+        }
+
+        sortDataList = DefaultConfig.adjustSort(bean.key, xml.classes?.sortList.orEmpty(), false)
         declaredStyle = parseSourceStyle(bean.style)
+        recommend = homeVideosOf(xml)
+        val classes = classesOf()
+
+        if (classes.isEmpty()) {
+            shownSnapshot = null
+            _state.update {
+                it.copy(
+                    phase = LoadPhase.Empty, message = "这个源没有返回分类", listPhase = LoadPhase.Empty,
+                    classes = emptyList(), items = emptyList(), recommend = emptyList(),
+                )
+            }
+            return
+        }
+
+        categoryCache.clear()
+        val recommendItems = recommend.map(::toVodItem)
+        val snapshotTypeId = _state.value.selectedTypeId
+        val keepOnScreen = fromSnapshot && folderId == null &&
+            classes.any { it.id == snapshotTypeId } &&
+            System.currentTimeMillis() - shownSnapshotSavedAt in 0 until KeepSnapshotMs
+        if (keepOnScreen) {
+            // 冷启动铺的上次首页原样留着，接口就绪后不再整页换一遍（那一下刷新只会让人觉得卡）。
+            // 最新数据悄悄进缓存和下次的快照：下拉刷新、重新点分类、切到别的分类时才用上。
+            _state.update { s ->
+                s.copy(
+                    classes = if (s.classes.map { it.id } == classes.map { it.id }) s.classes else classes,
+                    fromSnapshot = false,
+                )
+            }
+            applyFilters(snapshotTypeId)
+            refreshQuietly(snapshotTypeId)
+        } else if (fromSnapshot) {
+            // 停在用户正在看的分类；分区预览留着旧内容并标成待更新，后面逐个换新
+            val current = _state.value.selectedTypeId
+            val keep = classes.firstOrNull { it.id == current }?.id ?: classes.first().id
+            _state.update { s ->
+                s.copy(
+                    phase = LoadPhase.Ready,
+                    classes = classes,
+                    selectedTypeId = keep,
+                    recommend = recommendItems,
+                    sections = s.sections.mapValues { (_, section) -> section.copy(phase = LoadPhase.Loading) },
+                    fromSnapshot = false,
+                )
+            }
+            applyFilters(keep)
+            revalidating = true
+            try {
+                loadList(refresh = true)
+            } finally {
+                revalidating = false
+            }
+        } else {
+            val first = classes.first().id
+            _state.update { it.copy(phase = LoadPhase.Ready, classes = classes, selectedTypeId = first, recommend = recommendItems) }
+            applyFilters(first)
+            loadList(refresh = true)
+        }
+        shownSnapshot = null
+        markLive()
+        scheduleSnapshotSave()
+    }
+
+    /**
+     * 冷启动快照留在屏幕上时，把当前分类的第一页在后台拉一遍：只进分类缓存和下一次的快照，
+     * 屏幕上的条目不动。翻页照常按当前列表往下接，下拉刷新才整体换成最新。
+     */
+    private fun refreshQuietly(typeId: String) {
+        if (typeId == RECOMMEND_TYPE_ID) return // 精选的最新数据已经在 recommend 里，快照随后会存
+        val sort = sortDataList.firstOrNull { it.id == typeId } ?: return
+        if (selectedFiltersOf(sort).isNotEmpty()) return
+        val sourceKey = _state.value.sourceKey
+        viewModelScope.launch {
+            val movie = try {
+                fetchList(sort, 1)
+            } catch (e: Throwable) {
+                android.util.Log.w("HomeVM", "quiet refresh failed", e)
+                null
+            } ?: return@launch
+            if (_state.value.sourceKey != sourceKey) return@launch
+            val key = cacheKeyOf(typeId, emptyMap())
+            // 这期间用户自己刷新过，以那次为准
+            if (categoryCache.containsKey(key)) return@launch
+            val page = loadedPageOf(if (movie.page > 0) movie.page else 0, 1)
+            val videos = movie.videoList.orEmpty()
+            val feed = Feed(page, pageCountOf(movie.pagecount, page, videos.isEmpty()), movie.pagesize, videos, videos.size)
+            categoryCache[key] = feed
+            staleFeeds.remove(key)
+            // 快照存的总页数可能过时，翻页按最新的走
+            if (_state.value.selectedTypeId == typeId && folderId == null) {
+                _state.update { it.copy(pageCount = maxOf(it.pageCount, feed.pageCount, 1)) }
+            }
+            scheduleSnapshotSave()
+        }
+    }
+
+    /** 有推荐数据但源没给推荐分类时补一个「精选」 */
+    private fun classesOf(): List<CategoryItem> {
+        val classes = ArrayList<CategoryItem>(sortDataList.size + 1)
+        if (recommend.isNotEmpty() && sortDataList.none { it.name == "推荐" || it.name == "精选" }) {
+            classes.add(CategoryItem(RECOMMEND_TYPE_ID, "精选"))
+        }
+        sortDataList.forEach { classes.add(CategoryItem(it.id, it.name)) }
+        return classes
+    }
+
+    /** 没有快照可用：清空成加载态，等首页接口 */
+    private fun resetForSource(key: String, name: String, style: String?, sites: List<SiteItem>) {
+        sortDataList = emptyList()
+        declaredStyle = parseSourceStyle(style)
         levelStack.clear()
         folderId = null
         folderSourceKey = ""
         recommend = emptyList()
         categoryCache.clear()
+        staleFeeds.clear()
+        shownSnapshot = null
         sectionsJob?.cancel()
         sectionsJob = null
         sectionsSourceKey = ""
@@ -391,18 +582,18 @@ class HomeViewModel : ViewModel() {
                 phase = LoadPhase.Loading,
                 message = "",
                 sites = sites,
-                sourceKey = bean.key,
-                sourceName = bean.name,
+                sourceKey = key,
+                sourceName = name,
                 apiLogo = ApiConfig.get().logo.orEmpty(),
-                sourceStyle = parseSourceStyle(bean.style),
-                displayStyle = styleOf(bean.key),
-                manualStyle = manualStyleOf(bean.key),
+                sourceStyle = parseSourceStyle(style),
+                displayStyle = styleOf(key),
+                manualStyle = manualStyleOf(key),
                 classes = emptyList(),
                 selectedTypeId = "",
                 canGoBack = false,
                 filters = emptyList(),
                 selectedFilters = emptyMap(),
-                showFilters = showFiltersOf(bean.key),
+                showFilters = showFiltersOf(key),
                 items = emptyList(),
                 recommend = emptyList(),
                 sections = emptyMap(),
@@ -411,41 +602,145 @@ class HomeViewModel : ViewModel() {
                 page = 1,
                 pageCount = 1,
                 loadingMore = false,
+                fromSnapshot = false,
             )
         }
-
-        requestSource.getSort(bean.key)
-        val xml = requestSource.sortResult.awaitNext()
-        if (requestId != homeRequestId || requestApiUrl != Hawk.get(HawkConfig.API_URL, "")) return
-
-        if (xml == null) {
-            _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据") }
-            return
-        }
-
-        sortDataList = DefaultConfig.adjustSort(bean.key, xml.classes?.sortList.orEmpty(), false)
-        recommend = homeVideosOf(xml)
-
-        // 有推荐数据但源没给推荐分类时补一个「精选」
-        val classes = ArrayList<CategoryItem>(sortDataList.size + 1)
-        if (recommend.isNotEmpty() && sortDataList.none { it.name == "推荐" || it.name == "精选" }) {
-            classes.add(CategoryItem(RECOMMEND_TYPE_ID, "精选"))
-        }
-        sortDataList.forEach { classes.add(CategoryItem(it.id, it.name)) }
-
-        if (classes.isEmpty()) {
-            _state.update {
-                it.copy(phase = LoadPhase.Empty, message = "这个源没有返回分类", listPhase = LoadPhase.Empty)
-            }
-            return
-        }
-
-        val first = classes.first().id
-        val recommendItems = recommend.map(::toVodItem)
-        _state.update { it.copy(phase = LoadPhase.Ready, classes = classes, selectedTypeId = first, recommend = recommendItems) }
-        applyFilters(first)
-        loadList(refresh = true)
     }
+
+    /** 冷启动：按接口找最近一次的快照先铺出来 */
+    private suspend fun showLatestSnapshot() {
+        if (!CachePrefs.homeInstant) return
+        val apiUrl = Hawk.get(HawkConfig.API_URL, "")
+        if (apiUrl.isBlank()) return
+        // ViewModel 创建时已经铺上预读的快照了，不用再读
+        if (shownSnapshot != null && _state.value.phase == LoadPhase.Ready) return
+        // 界面挂载时已经开始预读，这里只是等它读完（没有预读才现读）
+        val snapshot = withContext(Dispatchers.IO) { runCatching { HomeSnapshotStore.takePrefetched(apiUrl) }.getOrNull() } ?: return
+        if (apiUrl != Hawk.get(HawkConfig.API_URL, "")) return
+        applySnapshot(snapshot, emptyList())
+    }
+
+    /**
+     * 把快照铺成一个可用的首页：分类、精选、首个分类的列表都有，各分类第一页进 [staleFeeds]。
+     * 接口没就绪前点别的分类照样秒出（[loadListRequest] 先用 staleFeeds），就绪后逐个换成最新。
+     */
+    private fun applySnapshot(snapshot: HomeSnapshotStore.Snapshot, sites: List<SiteItem>): Boolean {
+        if (snapshot.sorts.isEmpty() && snapshot.recommend.isEmpty()) return false
+        sortDataList = snapshot.sorts
+        declaredStyle = parseSourceStyle(snapshot.sourceStyle)
+        levelStack.clear()
+        folderId = null
+        folderSourceKey = ""
+        recommend = snapshot.recommend
+        categoryCache.clear()
+        staleFeeds.clear()
+        snapshot.feeds.forEach { (typeId, feed) ->
+            staleFeeds[cacheKeyOf(typeId, emptyMap())] =
+                Feed(1, maxOf(feed.pageCount, 1), feed.limit, feed.videos, feed.videos.size)
+        }
+        sectionsJob?.cancel()
+        sectionsJob = null
+        sectionsSourceKey = ""
+        val classes = classesOf()
+        if (classes.isEmpty()) return false
+        val first = classes.first().id
+        // toVodItem 用 state 里的站源给条目兜底，先把站源换过来
+        _state.update { it.copy(sourceKey = snapshot.sourceKey, selectedTypeId = first) }
+        val firstFeed = staleFeeds[cacheKeyOf(first, emptyMap())]
+        val items = (if (first == RECOMMEND_TYPE_ID) recommend else firstFeed?.videos.orEmpty()).map(::toVodItem)
+        val recommendItems = recommend.map(::toVodItem)
+        _state.update {
+            it.copy(
+                phase = LoadPhase.Ready,
+                message = "",
+                sites = sites,
+                sourceKey = snapshot.sourceKey,
+                sourceName = snapshot.sourceName,
+                apiLogo = snapshot.apiLogo,
+                displayStyle = styleOf(snapshot.sourceKey),
+                manualStyle = manualStyleOf(snapshot.sourceKey),
+                classes = classes,
+                selectedTypeId = first,
+                canGoBack = false,
+                filters = emptyList(),
+                selectedFilters = emptyMap(),
+                showFilters = showFiltersOf(snapshot.sourceKey),
+                items = items,
+                recommend = recommendItems,
+                sections = emptyMap(),
+                listPhase = if (items.isEmpty()) LoadPhase.Loading else LoadPhase.Ready,
+                listMessage = "",
+                page = 1,
+                pageCount = if (first == RECOMMEND_TYPE_ID) 1 else maxOf(firstFeed?.pageCount ?: 1, 1),
+                loadingMore = false,
+                refreshing = false,
+                fromSnapshot = true,
+            )
+        }
+        _state.update { it.copy(sourceStyle = listStyle(items)) }
+        applyFilters(first)
+        shownSnapshot = snapshotIdOf(snapshot.apiUrl, snapshot.sourceKey)
+        shownSnapshotSavedAt = snapshot.savedAt
+        markInstant()
+        return true
+    }
+
+    private fun snapshotIdOf(apiUrl: String, sourceKey: String) = "$apiUrl|$sourceKey"
+
+    private fun showStaleNotice() {
+        if (staleNoticeShown) return
+        staleNoticeShown = true
+        _actionMessage.value = "网络不佳，先显示上次的内容"
+    }
+
+    /**
+     * 首页有新内容就记一份快照：分类、精选、各分类第一页。
+     * 连续几次变化（首页、分区预览、下拉刷新）合并成一次写，写盘在后台。
+     */
+    private fun scheduleSnapshotSave() {
+        val st = _state.value
+        if (!sourcesReady || st.phase != LoadPhase.Ready || st.sourceKey.isEmpty() || loadedApiUrl.isEmpty()) return
+        if (sortDataList.isEmpty() && recommend.isEmpty()) return
+        val feeds = LinkedHashMap<String, HomeSnapshotStore.Feed>()
+        sortDataList.forEach { sort ->
+            val feed = categoryCache[sort.id] ?: staleFeeds[sort.id] ?: return@forEach
+            feeds[sort.id] = HomeSnapshotStore.Feed(feed.pageCount, feed.limit, feed.videos.toList())
+        }
+        val snapshot = HomeSnapshotStore.Snapshot(
+            apiUrl = loadedApiUrl,
+            sourceKey = st.sourceKey,
+            sourceName = st.sourceName,
+            sourceStyle = runCatching { ApiConfig.get().getSource(st.sourceKey)?.style }.getOrNull().orEmpty(),
+            apiLogo = st.apiLogo,
+            savedAt = System.currentTimeMillis(),
+            sorts = sortDataList.toList(),
+            recommend = recommend.toList(),
+            feeds = feeds,
+        )
+        snapshotSaveJob?.cancel()
+        snapshotSaveJob = snapshotIo.launch {
+            delay(1500)
+            runCatching { HomeSnapshotStore.write(snapshot) }
+                .onFailure { android.util.Log.w("HomeVM", "snapshot save failed", it) }
+        }
+    }
+
+    /** 冷启动计时：快照出现的时间（进程起算） */
+    private fun markInstant() {
+        if (startupRecorded || instantAtMs >= 0) return
+        instantAtMs = sinceProcessStart()
+    }
+
+    /** 冷启动计时：最新内容到齐，本次进程只记一次 */
+    private fun markLive() {
+        if (startupRecorded) return
+        startupRecorded = true
+        val live = sinceProcessStart()
+        runCatching { CacheStats.recordHomeStartup(instantAtMs, live) }
+    }
+
+    private fun sinceProcessStart(): Long =
+        android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
 
     /**
      * 分区首页：按分类顺序把每个分类的第一页拉下来做预览（主题用到 data.home.sections 时才调）。
@@ -474,6 +769,17 @@ class HomeViewModel : ViewModel() {
             for (sort in pending) {
                 if (_state.value.sourceKey != sourceKey) return@launch
                 val cacheKey = cacheKeyOf(sort.id, emptyMap())
+                if (!sourcesReady) {
+                    // 接口还没就绪：快照里有就先铺上，没有的等就绪后再拉
+                    val stale = staleFeeds[cacheKey] ?: continue
+                    val staleItems = stale.videos.map(::toVodItem)
+                    _state.update { s ->
+                        s.copy(sections = s.sections + (sort.id to HomeSection(
+                            sort.id, staleItems, if (staleItems.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
+                        )))
+                    }
+                    continue
+                }
                 val feed = categoryCache[cacheKey] ?: run {
                     val movie = try {
                         fetchList(sort, 1)
@@ -486,7 +792,11 @@ class HomeViewModel : ViewModel() {
                         val page = loadedPageOf(if (it.page > 0) it.page else 0, 1)
                         val videos = it.videoList.orEmpty()
                         Feed(page, pageCountOf(it.pagecount, page, videos.isEmpty()), it.pagesize, videos, videos.size)
-                            .also { f -> categoryCache[cacheKey] = f }
+                            .also { f ->
+                                categoryCache[cacheKey] = f
+                                staleFeeds.remove(cacheKey)
+                                scheduleSnapshotSave()
+                            }
                     }
                 }
                 val items = feed?.videos.orEmpty().map(::toVodItem)
@@ -536,9 +846,33 @@ class HomeViewModel : ViewModel() {
         val currentFolder = folderId
         val typeId = _state.value.selectedTypeId
 
-        // 下拉刷新：旧内容留在屏幕上转圈，新的一页到了再整体替换，不闪成空白
-        val keepWhileRefreshing = refresh && _state.value.refreshing && _state.value.items.isNotEmpty() &&
-            _state.value.listPhase == LoadPhase.Ready
+        // 快照里有这个分类的第一页：先显示出来，下面照常联网，新的到了再整体替换
+        var showedStale = false
+        if (refresh && currentFolder == null && typeId != RECOMMEND_TYPE_ID) {
+            val staleKey = cacheKeyOf(typeId, emptyMap())
+            val staleSort = sortDataList.firstOrNull { it.id == typeId }
+            val stale = staleFeeds[staleKey]
+            if (staleSort != null && stale != null && selectedFiltersOf(staleSort).isEmpty() && !categoryCache.containsKey(staleKey)) {
+                val mapped = stale.videos.map(::toVodItem)
+                if (mapped.isNotEmpty()) {
+                    showedStale = true
+                    _state.update {
+                        it.copy(
+                            listPhase = LoadPhase.Ready,
+                            listMessage = "",
+                            items = mapped,
+                            sourceStyle = listStyle(mapped),
+                            page = 1,
+                            pageCount = maxOf(stale.pageCount, 1),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 下拉刷新 / 快照换新：旧内容留在屏幕上，新的一页到了再整体替换，不闪成空白
+        val keepWhileRefreshing = refresh && (_state.value.refreshing || revalidating || showedStale) &&
+            _state.value.items.isNotEmpty() && _state.value.listPhase == LoadPhase.Ready
         if (refresh && !keepWhileRefreshing) {
             _state.update {
                 it.copy(
@@ -608,6 +942,12 @@ class HomeViewModel : ViewModel() {
             }
         }
 
+        if (!sourcesReady) {
+            // 接口还没就绪：有快照的已经铺上了，没有的先转圈，loadHome 就绪后会重拉当前分类
+            if (!keepWhileRefreshing) _state.update { it.copy(listPhase = LoadPhase.Loading) }
+            return
+        }
+
         // 补页使用调用方锁定的页码；不要先把 page 写进 state，再等请求回来。
         // 请求被取消/失败时，state 仍保持最后一页，下一次会重试正确的页码。
         val page = if (refresh) 1 else (requestedPage ?: _state.value.page)
@@ -625,7 +965,9 @@ class HomeViewModel : ViewModel() {
         if (requestId != listRequestId) return
 
         if (movie == null) {
-            if (refresh && keepWhileRefreshing) {
+            if (refresh && keepWhileRefreshing && (revalidating || showedStale)) {
+                showStaleNotice()
+            } else if (refresh && keepWhileRefreshing) {
                 _actionMessage.value = "刷新失败，已保留原来的内容"
             } else if (refresh) {
                 _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "分类内容加载失败") }
@@ -652,6 +994,8 @@ class HomeViewModel : ViewModel() {
         )
         if (sortData != null && refresh && filters.isEmpty()) {
             categoryCache[cacheKey] = feed
+            staleFeeds.remove(cacheKey)
+            scheduleSnapshotSave()
             // 首页分区里有这个分类的话一起换成新的
             if (_state.value.sections.containsKey(typeId)) {
                 val preview = feed.videos.map(::toVodItem)
@@ -729,6 +1073,7 @@ class HomeViewModel : ViewModel() {
             }
             recommend = homeVideosOf(xml)
             val mapped = recommend.map(::toVodItem)
+            scheduleSnapshotSave()
             _state.update {
                 it.copy(
                     listPhase = if (mapped.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
@@ -988,7 +1333,11 @@ class HomeViewModel : ViewModel() {
         return true
     }
 
-    private suspend fun loadConfig(activity: Activity, useCache: Boolean): Boolean =
+    /**
+     * 有本地缓存时 ApiConfig 会在调用线程上直接读文件、解析整份配置（大接口几百毫秒），
+     * 放在主线程上会把刚铺好的快照首页卡住、图片也回不来，所以挪到 IO 线程。
+     */
+    private suspend fun loadConfig(activity: Activity, useCache: Boolean): Boolean = withContext(Dispatchers.IO) {
         suspendCancellableCoroutine { cont ->
             ApiConfig.get().loadConfig(useCache, object : ApiConfig.LoadConfigCallback {
                 override fun success() {
@@ -1003,6 +1352,7 @@ class HomeViewModel : ViewModel() {
                 override fun notice(msg: String) = Unit
             }, activity)
         }
+    }
 
     /** jar 加载失败也继续 */
     private suspend fun loadJar(useCache: Boolean, spider: String): Boolean =
@@ -1025,5 +1375,15 @@ class HomeViewModel : ViewModel() {
     private companion object {
         /** 分类请求的最长等待：源不回包时放掉互斥锁，别把后面所有分类一起卡住 */
         const val RequestTimeoutMs = 30_000L
+
+        /** 一天内的快照冷启动后原样保留；再旧的接口就绪后照常换成最新 */
+        const val KeepSnapshotMs = 24L * 60 * 60 * 1000
+
+        /** 快照写盘不跟 ViewModel 走：页面关了也要写完 */
+        val snapshotIo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /** 冷启动计时只记进程里的第一次首页 */
+        @Volatile var startupRecorded = false
+        @Volatile var instantAtMs = -1L
     }
 }
