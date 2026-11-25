@@ -49,10 +49,17 @@ object TmdbApi {
         return "$imageUrlBase/$size$path"
     }
 
+    /** 先查本地缓存（见 [TmdbResponseCache]），没有或过期才联网 */
     private suspend fun request(
         endpoint: String,
         query: Map<String, String?> = emptyMap(),
     ): JSONObject = withContext(Dispatchers.IO) {
+        val key = TmdbResponseCache.key(endpoint, query)
+        JSONObject(TmdbResponseCache.get(endpoint, key) { network(endpoint, query) })
+    }
+
+    /** 只有 2xx 且是合法 JSON 才返回，失败的响应不会进缓存 */
+    private suspend fun network(endpoint: String, query: Map<String, String?>): String = withContext(Dispatchers.IO) {
         val httpUrl = okhttp3.HttpUrl.parse("$apiUrl$endpoint") ?: throw IllegalStateException("非法 TMDB 地址")
         val builder = httpUrl.newBuilder()
         builder.addQueryParameter("language", "zh-CN")
@@ -67,8 +74,12 @@ object TmdbApi {
             val body = response.body()?.string().orEmpty()
             if (!response.isSuccessful) throw IllegalStateException("TMDB 请求失败: HTTP ${response.code()}")
             JSONObject(body)
+            body
         }
     }
+
+    /** 清掉全部 TMDB 本地缓存（存储页「TMDB 资料」） */
+    fun clearCache() = TmdbResponseCache.clear()
 
     // ---------- 搜索 ----------
     suspend fun searchMovie(query: String, page: Int = 1) =
