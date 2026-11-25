@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.res.Resources
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
 import com.github.tvbox.osc.mobile.data.HomeUiState
+import com.github.tvbox.osc.mobile.ui.home.rememberRefreshFeedback
 import com.github.tvbox.osc.mobile.data.VodItem
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -93,6 +96,7 @@ private class RfwNav(
     val closeCategory: () -> Boolean,
     val scrollToTop: () -> Unit,
     val selectSkin: (String) -> Unit = {},
+    val refresh: () -> Unit = {},
 )
 
 /** _handleEvent */
@@ -131,7 +135,7 @@ private fun dispatch(event: RfwEvent, state: HomeUiState, callbacks: RfwHomeCall
         "openItem" -> index()?.let { state.items.getOrNull(it) }?.let(callbacks.onOpenItem)
         "openRecommend" -> index()?.let(openRecommend)
         "longPressItem" -> index()?.let { state.items.getOrNull(it) }?.let(callbacks.onLongPressItem)
-        "refresh" -> callbacks.onRefresh()
+        "refresh" -> nav.refresh()
         "loadMore" -> callbacks.onLoadMore()
         // 文件夹里先退文件夹；不在文件夹时关掉二级分类页
         "navigateBack" -> if (state.canGoBack) callbacks.onFolderBack() else nav.closeCategory()
@@ -223,6 +227,10 @@ private fun RfwHomeContentInner(
 
     // 主题本地状态（state.xxx / set state.xxx），换主题清空
     val stateStore = remember(compiled) { RfwStateStore() }
+
+    // 刷新反馈：指示器至少转 650ms；结束后网格按行淡入（LocalRfwRefreshPulse），
+    // 页面里没有网格时整页轻闪一下。数据没变也能看出刷新过了。
+    val refresh = rememberRefreshFeedback(state.refreshing)
 
     // 二级分类页：主题声明了 widget categoryPage 才有；跨页面（进详情再回来）保留开关
     val hasCategoryPage = remember(compiled) { compiled.runtime.has(CATEGORY_PAGE) }
@@ -412,8 +420,8 @@ private fun RfwHomeContentInner(
     BoxWithConstraints(modifier, propagateMinConstraints = true) {
         val width = maxWidth.value.toDouble()
         val height = maxHeight.value.toDouble()
-        val data = remember(state, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags, showCategory, skin) {
-            mapOf("home" to RfwHomeData.build(state, compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags, showCategory, skin))
+        val data = remember(state, refresh.holding, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags, showCategory, skin) {
+            mapOf("home" to RfwHomeData.build(refresh.shown(state), compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags, showCategory, skin))
         }
         val revision = stateStore.revision
         val root = remember(compiled, data, revision) {
@@ -434,6 +442,8 @@ private fun RfwHomeContentInner(
             LocalRfwEvents provides { event ->
                 stateStore.handle(event) { e ->
                     val navNow = RfwNav(
+                        // 和壳子原生首页的下拉刷新是同一个动作：刷新当前分类（精选重拉首页推荐）
+                        refresh = { currentCallbacks.onRefresh() },
                         selectSkin = { id ->
                             skinId = id
                             RfwThemeStore.setSkin(compiled.theme.id, id)
@@ -452,6 +462,7 @@ private fun RfwHomeContentInner(
                 }
             },
             LocalRfwText provides textDefaults,
+            LocalRfwRefreshPulse provides refresh.pulse,
             LocalRfwIconTheme provides iconDefaults,
             LocalRfwViewPadding provides viewPadding,
             LocalRfwMediaPadding provides viewPadding,
@@ -475,12 +486,36 @@ private fun RfwHomeContentInner(
                 },
             ),
         ) {
-            androidx.compose.foundation.layout.Box(Modifier.hazeSource(hazeState), propagateMinConstraints = true) {
+            // 页面里没有 PeekStickyGrid 网格（比如分区首页）时，刷新结束整页轻闪一下
+            val gridless = remember(root, categoryRoot, showCategory) {
+                (if (showCategory) categoryRoot else root)?.let(::hasStickyGrid) != true
+            }
+            val pulse = refresh.pulse
+            androidx.compose.foundation.layout.Box(
+                Modifier
+                    .hazeSource(hazeState)
+                    .then(
+                        if (!gridless) Modifier else Modifier.graphicsLayer {
+                            val p = pulse.value
+                            if (p < 1f) {
+                                val t = (p * 1.6f).coerceIn(0f, 1f)
+                                alpha = 0.5f + 0.5f * (1f - (1f - t) * (1f - t) * (1f - t))
+                            }
+                        },
+                    ),
+                propagateMinConstraints = true,
+            ) {
                 if (root == null) {
                     FProxy(Modifier.background(scheme.surface), null)
                 } else {
                     RfwNode(root)
                 }
+                // 刷新指示器：和原生首页下拉刷新同一个 M3 指示器。刷新时旧内容留着，没有它就看不出点了刷新。
+                // 主题自己用 PeekStickyGrid(onRefresh) 做了下拉刷新的页面，由它画，这里不重复
+                val selfPull = remember(root, categoryRoot, showCategory) {
+                    (if (showCategory) categoryRoot else root)?.let(::hasPullToRefresh) == true
+                }
+                if (!selfPull) HostRefreshIndicator(state.refreshing || refresh.holding, viewPadding.top)
                 // 二级分类页：盖在首页上，首页不销毁（返回时滚动位置、轮播都还在）
                 if (hasCategoryPage) {
                     androidx.compose.animation.AnimatedVisibility(
@@ -498,6 +533,44 @@ private fun RfwHomeContentInner(
                     }
                 }
             }
+        }
+    }
+}
+
+
+/** 元素树里有没有自带下拉刷新的 PeekStickyGrid */
+private fun hasPullToRefresh(e: RfwElement): Boolean {
+    if (e.type == "PeekStickyGrid" && e.event("onRefresh") != null) return true
+    return e.args.values.any { v ->
+        when (v) {
+            is RfwElement -> hasPullToRefresh(v)
+            is List<*> -> v.any { it is RfwElement && hasPullToRefresh(it) }
+            else -> false
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun HostRefreshIndicator(refreshing: Boolean, top: Float) {
+    val ptr = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    // 外层 Box 传下来的最小约束是整屏，这里自己再包一层，指示器才是原本的小圆
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize().padding(top = top.dp),
+        contentAlignment = androidx.compose.ui.Alignment.TopCenter,
+    ) {
+        androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(state = ptr, isRefreshing = refreshing)
+    }
+}
+
+
+private fun hasStickyGrid(e: RfwElement): Boolean {
+    if (e.type == "PeekStickyGrid") return true
+    return e.args.values.any { v ->
+        when (v) {
+            is RfwElement -> hasStickyGrid(v)
+            is List<*> -> v.any { it is RfwElement && hasStickyGrid(it) }
+            else -> false
         }
     }
 }

@@ -205,6 +205,7 @@ class HomeViewModel : ViewModel() {
             )
         }
         applyFilters(snapshot.typeId)
+        resumeSections()
     }
 
     /** value 为空表示取消这个筛选组 */
@@ -326,6 +327,8 @@ class HomeViewModel : ViewModel() {
 
     /** 让旧列表请求失效，并释放属于旧列表的补页占用。 */
     private fun invalidateListRequests() {
+        // 分区预览和分类列表共用一条请求通道（listMutex），先让用户这次请求插队
+        pauseSections()
         ++listRequestId
         ++listGeneration
         loadingMore = false
@@ -460,8 +463,12 @@ class HomeViewModel : ViewModel() {
         if (pending.isEmpty()) return
         sectionsSourceKey = snapshot.sourceKey
         val sourceKey = snapshot.sourceKey
+        // 已经有内容的分区在重拉期间保持原样，没内容的显示加载中
         _state.update { s ->
-            s.copy(sections = s.sections + pending.associate { it.id to (s.sections[it.id]?.copy(phase = LoadPhase.Loading) ?: HomeSection(it.id)) })
+            s.copy(sections = s.sections + pending.associate { sort ->
+                val old = s.sections[sort.id]
+                sort.id to if (old != null && old.items.isNotEmpty()) old else (old?.copy(phase = LoadPhase.Loading) ?: HomeSection(sort.id))
+            })
         }
         sectionsJob = viewModelScope.launch {
             for (sort in pending) {
@@ -488,7 +495,13 @@ class HomeViewModel : ViewModel() {
                     items.isEmpty() -> LoadPhase.Empty
                     else -> LoadPhase.Ready
                 }
-                _state.update { s -> s.copy(sections = s.sections + (sort.id to HomeSection(sort.id, items, phase))) }
+                _state.update { s ->
+                    val old = s.sections[sort.id]
+                    // 刷新失败时保留原来的内容
+                    val next = if (feed == null && old != null && old.items.isNotEmpty()) old.copy(phase = LoadPhase.Ready)
+                    else HomeSection(sort.id, items, phase)
+                    s.copy(sections = s.sections + (sort.id to next))
+                }
             }
         }
     }
@@ -500,8 +513,21 @@ class HomeViewModel : ViewModel() {
             loadListRequest(refresh, requestId, requestedPage)
         } finally {
             // 被后面的一次请求顶掉时交给那次收尾，别提前关掉新一代的转圈
-            if (requestId == listRequestId) _state.update { it.copy(refreshing = false) }
+            if (requestId == listRequestId) {
+                _state.update { it.copy(refreshing = false) }
+                resumeSections()
+            }
         }
+    }
+
+    /** 用户的分类 / 筛选 / 刷新请求优先：分区预览先让路，用户请求结束后接着拉 */
+    private fun pauseSections() {
+        sectionsJob?.cancel()
+        sectionsJob = null
+    }
+
+    private fun resumeSections() {
+        if (_state.value.sections.isNotEmpty()) ensureSections()
     }
 
     private suspend fun loadListRequest(refresh: Boolean, requestId: Int, requestedPage: Int?) {
@@ -714,7 +740,10 @@ class HomeViewModel : ViewModel() {
                 )
             }
         } finally {
-            if (requestId == listRequestId) _state.update { it.copy(refreshing = false) }
+            if (requestId == listRequestId) {
+                _state.update { it.copy(refreshing = false) }
+                resumeSections()
+            }
         }
     }
 

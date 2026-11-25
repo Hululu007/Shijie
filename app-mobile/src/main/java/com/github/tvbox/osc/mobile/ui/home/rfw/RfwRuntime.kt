@@ -10,8 +10,10 @@ import androidx.compose.runtime.setValue
  * 所以主题里写 `width: 38`（整数）在 PeekPro 上是被忽略的。这里同样只认
  * Double 当小数、只认 Long/Int 当整数，避免两边渲染出不同尺寸。
  *
- * 用 data class 做结构相等，Compose 能跳过数据没变的子树。
+ * 用 data class 做结构相等，并标成 @Immutable：数据没变的子树 Compose 直接跳过重组
+ * （没有这个标记时 Map 参数让 Compose 认为它不稳定，任何一处数据变化都会让整棵主题树重组）。
  */
+@androidx.compose.runtime.Immutable
 data class RfwElement(
     val type: String,
     val args: Map<String, Any?>,
@@ -47,6 +49,7 @@ data class RfwElement(
 }
 
 /** 事件回调：名字 + 求值后的参数 */
+@androidx.compose.runtime.Immutable
 data class RfwEvent(val name: String, val arguments: Map<String, Any?>)
 
 /** `(x) => ...` 模板参数，保留捕获的作用域 */

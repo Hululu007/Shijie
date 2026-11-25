@@ -721,7 +721,7 @@ widget Panel { open: false } = Column(children: [
 | `openItem` | `index` | 打开 `data.home.items[index]`：普通条目进详情；文件夹条目下钻一层 |
 | `longPressItem` | `index` | 长按 `items[index]`：快速搜索同名资源 |
 | `openRecommend` | `index` | 打开 `data.home.home.recommend[index]` |
-| `refresh` | — | 刷新当前分类：丢掉缓存重拉第一页（「精选」重拉首页推荐）。下拉刷新期间旧内容保留 |
+| `refresh` | — | 与壳子原生首页的下拉刷新完全相同：丢掉当前分类（带当前筛选）的缓存重拉第一页，「精选」重拉首页推荐。刷新期间旧内容保留、`data.home.refreshing` 为 `true`，壳子在顶部显示刷新指示器（页面里有带 `onRefresh` 的 `PeekStickyGrid` 时由它显示），指示器至少转 650 ms；结束后 `PeekStickyGrid` 的网格按行依次淡入上浮，页面里没有网格时整页轻闪一下，数据没变也看得出刷新过了；失败时保留原内容并提示 |
 | `loadMore` | — | 请求下一页；`PeekStickyGrid` 会自动发，一般不用写 |
 | `navigateBack` | — | 在文件夹里返回上一层；【壳子扩展】不在文件夹里时关闭二级分类页 |
 
@@ -1069,7 +1069,15 @@ decoration: {
 | `stackRotation` | D | 0.025 | `stack`：两侧卡片旋转（0–0.10 圈） |
 | `syncImmersivePalette` | B | false | 翻页时通知壳子对当前页取色（[第 12 章](#12-沉浸取色)） |
 
-`stack` 样式的点击：左 18% 翻到上一页，右 18% 翻到下一页，中间打开当前推荐。其他样式由每页自己的 `GestureDetector` 处理点击。手动拖动松手后，壳子保证停在整页上。
+`stack` 样式的点击：左 18% 翻到上一页，右 18% 翻到下一页，中间打开当前推荐。其他样式由每页自己的 `GestureDetector` 处理点击。
+
+手势与性能：
+
+- 松手后按速度和位置一次吸附到整页，不过冲、不回弹；自动轮播在每次停稳后重新计时。
+- **停稳以后才算换页**：`syncImmersivePalette` 的取色通知、`data.home.immersive.index` 的变化都发生在停稳之后，拖动过程中主题树不会重新求值。圆点跟随手势的目标页实时移动。
+- `standard` 样式的非当前页缩小、`stack` 样式的位移 / 缩放 / 旋转 / 前后顺序、`bleed` 样式的慢移淡出，都按滚动位置逐帧计算，只在绘制或摆放阶段进行，不触发重组。
+- `bleed` 样式：手指拖动时离开的一页走 80%（跟手），自动翻页时走 30% 并淡出（镜头感）。
+- `T4Image(drift: true)` 只在停稳的当前页上推拉，相邻页静止。
 
 ### 10.4 PeekStickyGrid
 
@@ -1395,7 +1403,7 @@ PeekStickyGrid(
 ),
 ```
 
-`refresh` 只刷新当前分类，并带着当前筛选重拉第一页。刷新期间 `data.home.items` 保留旧内容、`data.home.refreshing` 为 `true`，新的一页到了再整体替换；失败时保留原内容并提示。
+`refresh` 刷新当前分类，并带着当前筛选重拉第一页（与原生首页下拉刷新相同，见 [7.1](#71-内容与分类)）。刷新期间 `data.home.items` 保留旧内容、`data.home.refreshing` 为 `true`，新的一页到了再整体替换；失败时保留原内容并提示。
 
 ### 11.9 接口按钮长按强制刷新
 
@@ -2016,3 +2024,10 @@ widget categoryPage = Container(
 | `RfwSchema.kt` / `RfwLint.kt` | 组件参数表、语法检查 |
 | `RfwRules.kt` / `RfwThemeStore.kt` | 生效规则、主题仓库 |
 | `../diy/` | 首页DIY 设置界面、编辑器、预览 |
+
+### 19.5 变更记录
+
+| 日期 | 变更 |
+| --- | --- |
+| 2026-11-25 | 轮播改用系统吸附、停稳后才换页取色、层叠样式拖动时只重摆不重组、`standard` 样式内缩改为随滚动连续变化；`refresh` 与原生首页下拉刷新统一，显示刷新指示器（至少 650 ms），结束后网格按行淡入（原生首页同样）；分区预览给用户请求让路；首页提示消息接通；主题元素树可跳过未变化子树的重组 |
+| 2026-11-24 | 新增首页DIY。壳子扩展：TMDB 字段与开关、`immersive.accentColor`、`T4Image` 渐隐与推拉、`PeekCarousel` 通栏样式与圆点位置、组件本地状态与 `set state`、事件数组、`PeekMorph`、`PeekDrawer`、`categoryPage`、`sections`、`metrics`、`skins`（含 dynamic）、`PeekStickyGrid` 自适应头部 / 精简条 / 保留滚动位置 / 下拉刷新、接口按钮长按强制刷新、`Text` 列表拼接数字、新增事件与图标 |

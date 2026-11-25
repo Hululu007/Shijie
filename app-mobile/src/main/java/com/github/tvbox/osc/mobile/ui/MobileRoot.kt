@@ -307,6 +307,14 @@ fun MobileRoot() {
 
     val homeVm: HomeViewModel = viewModel()
     val homeState by homeVm.state.collectAsStateWithLifecycle()
+    // 首页的提示（刷新失败、站源扩展动作的 msg 等）：之前没人接，提示一直发不出来
+    val homeActionMessage by homeVm.actionMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(homeActionMessage) {
+        homeActionMessage?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            homeVm.clearActionMessage()
+        }
+    }
     val configurationReady by homeVm.configurationReady.collectAsStateWithLifecycle()
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()

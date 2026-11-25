@@ -71,13 +71,16 @@ internal fun ModernHomeBody(
         }
         Box(Modifier.graphicsLayer { alpha = divider }) { Hairline() }
         Box(Modifier.fillMaxWidth().weight(1f)) {
+            // 指示器至少转一会儿，结束后列表按行淡入：数据没变也看得出刷新过
+            val refreshFeedback = com.github.tvbox.osc.mobile.ui.home.rememberRefreshFeedback(state.refreshing)
             PullToRefreshBox(
-                isRefreshing = state.refreshing,
+                isRefreshing = state.refreshing || refreshFeedback.holding,
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
                     .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
             ) {
+                androidx.compose.runtime.CompositionLocalProvider(com.github.tvbox.osc.mobile.ui.home.LocalRefreshPulse provides refreshFeedback.pulse) {
                 when {
                     state.listPhase == LoadPhase.Loading -> HomeSkeleton(Modifier.fillMaxSize(), withCategories = false)
 
@@ -106,6 +109,7 @@ internal fun ModernHomeBody(
                         onItemLongPress = onItemLongPress,
                         onScroll = onScroll,
                     )
+                }
                 }
             }
         }

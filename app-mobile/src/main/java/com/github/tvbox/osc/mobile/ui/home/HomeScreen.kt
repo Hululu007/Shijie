@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
@@ -400,13 +401,16 @@ private fun HomeBody(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
+            // 指示器至少转一会儿，结束后列表按行淡入：数据没变也看得出刷新过
+            val refreshFeedback = rememberRefreshFeedback(state.refreshing)
             PullToRefreshBox(
-                isRefreshing = state.refreshing,
+                isRefreshing = state.refreshing || refreshFeedback.holding,
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
                     .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
             ) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalRefreshPulse provides refreshFeedback.pulse) {
                 when {
                     state.listPhase == LoadPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = scheme.primary)
@@ -433,6 +437,7 @@ private fun HomeBody(
                         onItemLongPress = onItemLongPress,
                         onScroll = onScroll,
                     )
+                }
                 }
             }
         }
@@ -576,17 +581,19 @@ private fun PosterGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
-        gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
+        gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->
             val itemOval = item.style?.type.equals("oval", true) ||
                 (item.style == null && oval)
-            PosterCard(
-                item,
-                // oval holder 始终按 1:1 裁切，不能沿用海报比例导致椭圆。
-                ratio = if (itemOval) 1f else item.style?.ratio?.takeIf { it > 0f } ?: ratio,
-                oval = itemOval,
-                onClick = { onItemTap(item) },
-                onLongClick = { onItemLongPress(item) },
-            )
+            RefreshEntrance(index, columns, gridState) {
+                PosterCard(
+                    item,
+                    // oval holder 始终按 1:1 裁切，不能沿用海报比例导致椭圆。
+                    ratio = if (itemOval) 1f else item.style?.ratio?.takeIf { it > 0f } ?: ratio,
+                    oval = itemOval,
+                    onClick = { onItemTap(item) },
+                    onLongClick = { onItemLongPress(item) },
+                )
+            }
         }
         if (state.loadingMore) {
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
@@ -619,8 +626,10 @@ private fun BannerGrid(
         horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 8.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 2.dp),
     ) {
-        gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item ->
-            BannerCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
+        gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->
+            RefreshEntrance(index, columns, gridState) {
+                BannerCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
+            }
         }
         if (state.loadingMore) {
             item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
@@ -654,7 +663,9 @@ private fun CardList(
             contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding)),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            gridItems(state.items, key = { uniqueKeyOf(state.items, it) }) { item -> itemContent(item) }
+            gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->
+                RefreshEntrance(index, columns, gridState) { itemContent(item) }
+            }
             if (state.loadingMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
             }
@@ -817,4 +828,16 @@ private fun ErrorBody(
             OutlinedButton(onClick = onOpenApi) { Text("切换接口") }
         }
     }
+}
+
+
+/** 刷新结束时按行淡入上浮；没有刷新反馈（LocalRefreshPulse 为空）时原样放内容 */
+@Composable
+private fun RefreshEntrance(index: Int, columns: Int, grid: LazyGridState, content: @Composable () -> Unit) {
+    val pulse = LocalRefreshPulse.current
+    if (pulse == null) {
+        content()
+        return
+    }
+    Box(Modifier.refreshEntrance(pulse, index, columns, grid), propagateMinConstraints = true) { content() }
 }

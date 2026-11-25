@@ -1,5 +1,14 @@
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.PagerDefaults
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -125,7 +134,8 @@ internal fun T4Image(e: RfwElement, modifier: Modifier) {
     val fadeBottom = (e.double("fadeBottom") ?: 0.0).toFloat().coerceIn(0f, 1f)
     val fadeLeft = (e.double("fadeLeft") ?: 0.0).toFloat().coerceIn(0f, 1f)
     val fadeLeftMin = (e.double("fadeLeftMin") ?: 0.0).toFloat().coerceIn(0f, 1f)
-    val drift = e.bool("drift") == true && !LocalRfwStatic.current
+    // 慢推拉只在停稳的当前页上跑：相邻页（已组合但在屏外）不再每帧离屏重绘
+    val drift = e.bool("drift") == true && !LocalRfwStatic.current && LocalRfwPageActive.current
     val outer = if (fadeBottom > 0f || fadeLeft > 0f || drift) {
         modifier.clipToBounds().edgeFade(fadeBottom, fadeLeft, fadeLeftMin)
     } else modifier
@@ -422,6 +432,9 @@ private const val VIRTUAL_BASE = 1_000_000
  * standard 样式页间 AnimatedPadding(水平 5，非当前页上下各 8)，
  * stack 样式在不可见的 PageView 上叠一层按 page 偏移计算的缩放/旋转/透明卡片。
  */
+/** 轮播里这一页是不是停稳的当前页：不是的话大图的慢推拉停下，省掉相邻页每帧的离屏重绘 */
+val LocalRfwPageActive = compositionLocalOf { true }
+
 @Composable
 internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
     val children = e.children()
@@ -454,37 +467,71 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
     val virtual = count > 1
     val initial = if (virtual) VIRTUAL_BASE - (VIRTUAL_BASE % count) else 0
     val pager = rememberPagerState(initialPage = initial) { if (virtual) Int.MAX_VALUE else 1 }
-    var index by remember { mutableIntStateOf(0) }
     fun actual(page: Int): Int = ((page % count) + count) % count
+    val static = LocalRfwStatic.current
 
+    // 停稳以后才算换页：通知宿主取色、标记当前页都在这里。
+    // 之前一拖过半就换页取色，整棵主题树在手指底下重算，既掉帧又不跟手。
+    // 这个函数体里不读任何随滚动变化的状态，拖动时轮播本身不会重组。
+    var settled by remember { mutableIntStateOf(0) }
     LaunchedEffect(pager, count) {
-        snapshotFlow { pager.currentPage }.collect { page ->
+        snapshotFlow { pager.settledPage }.collect { page ->
             val a = actual(page)
-            if (a != index) {
-                index = a
+            if (a != settled) {
+                settled = a
                 if (syncPalette) onImmersive.value(a)
             }
         }
     }
-    val static = LocalRfwStatic.current
-    LaunchedEffect(autoPlay, interval, count, static) {
+
+    // 自动轮播：每次停稳重新计时，手动翻过一页后不会紧跟着又自己跳走
+    LaunchedEffect(pager, autoPlay, interval, count, static) {
         if (!autoPlay || count < 2 || static) return@LaunchedEffect
-        while (true) {
-            delay(interval)
-            if (!pager.isScrollInProgress) {
-                pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(420, easing = EaseOutCubic))
+        snapshotFlow { pager.settledPage }.collectLatest {
+            while (true) {
+                delay(interval)
+                if (!pager.isScrollInProgress) {
+                    try {
+                        pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(420, easing = EaseOutCubic))
+                    } catch (c: kotlinx.coroutines.CancellationException) {
+                        // 被手指打断：等下一次停稳重新计时
+                        if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw c
+                    }
+                }
             }
         }
     }
 
-    // 手动拖动后偶尔会停在两页之间（翻到一半时换取色触发重排、或纵向列表抢走手势让 fling 提前结束），
-    // 静止时补一次吸附，保证一定整页对齐，不会在边上露出一条空缺
+    // 保险：手势被纵向列表抢走之类的极少数情况下停在两页之间，静止 200ms 后补一次吸附。
+    // 正常拖动由下面的吸附逻辑直接停在整页上，不会走到这里。
     LaunchedEffect(pager) {
-        snapshotFlow { pager.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && abs(pager.currentPageOffsetFraction) > 0.001f) {
-                runCatching { pager.animateScrollToPage(pager.currentPage, animationSpec = tween(260, easing = EaseOutCubic)) }
+        snapshotFlow { !pager.isScrollInProgress && abs(pager.currentPageOffsetFraction) > 0.002f }
+            .collectLatest { stuck ->
+                if (stuck) {
+                    delay(200)
+                    if (!pager.isScrollInProgress) {
+                        runCatching { pager.animateScrollToPage(pager.currentPage, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) }
+                    }
+                }
             }
-        }
+    }
+
+    // 吸附：系统 Pager 的吸附算法，按松手速度和位置决定去哪页，一次滑到位，不过冲、不回弹
+    val fling = PagerDefaults.flingBehavior(
+        state = pager,
+        pagerSnapDistance = PagerSnapDistance.atMost(1),
+        snapAnimationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f),
+        snapPositionalThreshold = 0.35f,
+    )
+
+    // 通栏：手指拖动时离开的那页几乎跟手（走 80%），自动翻页时保持镜头感（走 30% 并淡出）。
+    // 停稳时它已经完全透明，切换系数不会有任何跳动。
+    val dragged by pager.interactionSource.collectIsDraggedAsState()
+    var userSwipe by remember { mutableStateOf(false) }
+    LaunchedEffect(dragged) { if (dragged) userSwipe = true }
+    LaunchedEffect(pager) {
+        snapshotFlow { !pager.isScrollInProgress && abs(pager.currentPageOffsetFraction) < 0.001f }
+            .collect { idle -> if (idle) userSwipe = false }
     }
 
     val scope = rememberCoroutineScope()
@@ -498,8 +545,7 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
         Box(Modifier.viewportFillBox(w, h)) {
             if (style == "stack") {
                 // 与 PeekPro 一致：可见卡片层只负责画（IgnorePointer），拖动交给透明的 PageView，点击按左/中/右三段处理。
-                // 卡片层画在下面、PageView 叠在最上面：Compose 只把触摸交给最上层命中的兄弟节点，
-                // 之前把点击层盖在 PageView 上面，拖动全被点击层吃掉，轮播就划不动了。
+                // 卡片层画在下面、PageView 叠在最上面：Compose 只把触摸交给最上层命中的兄弟节点。
                 StackVisuals(children, pager, count, w, h, stackScale, stackOpacity, stackOffset, stackRotation)
                 HorizontalPager(
                     state = pager,
@@ -514,7 +560,7 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
                                     when {
                                         x < size.width * 0.18f -> scope.launch { pager.animateScrollToPage(current - 1, animationSpec = tween(420, easing = EaseOutCubic)) }
                                         x > size.width * 0.82f -> scope.launch { pager.animateScrollToPage(current + 1, animationSpec = tween(420, easing = EaseOutCubic)) }
-                                        else -> onOpen.value(index)
+                                        else -> onOpen.value(actual(current))
                                     }
                                 }
                             },
@@ -523,7 +569,7 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
                     pageSize = PageSize.Fixed(pageDp),
                     contentPadding = PaddingValues(horizontal = sidePad),
                     beyondViewportPageCount = 0,
-                    flingBehavior = rememberFlutterPageFling(pager),
+                    flingBehavior = fling,
                 ) { Box(Modifier.fillMaxSize()) }
             } else {
                 HorizontalPager(
@@ -533,43 +579,55 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
                     pageSize = PageSize.Fixed(pageDp),
                     contentPadding = PaddingValues(horizontal = sidePad),
                     beyondViewportPageCount = 1,
-                    flingBehavior = rememberFlutterPageFling(pager),
+                    flingBehavior = fling,
                 ) { page ->
                     val a = actual(page)
-                    if (bleed) {
-                        // 通栏：页与页之间没有缝，翻页时当前页慢移 + 淡出、下一页叠上来，像镜头切换而不是卡片滑动
-                        Layout(
-                            content = { RfwNode(children[a]) },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    // rel：这一页相对视口的位置，0 = 正中，-1 = 完全移到左边外，1 = 在右边外待命。
-                                    // 只处理正在离开（rel < 0）的那页：反向补偿 70% 让它只走 30% 的距离并淡出，
-                                    // 进来的一页正常滑入、压在上面。rel 到 -1 时透明度归零，静止时绝不会露出相邻页。
-                                    val rel = ((page - pager.currentPage) - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                                    if (rel < 0f) {
-                                        translationX = -rel * size.width * 0.7f
-                                        alpha = 1f + rel
-                                    } else {
-                                        translationX = 0f
-                                        alpha = 1f
-                                    }
-                                },
-                        ) { ms, c ->
-                            val pw = c.maxWidth
-                            val ph = c.maxHeight
-                            val p = ms.firstOrNull()?.measure(Constraints.fixed(pw, ph))
-                            layout(pw, ph) { p?.place(0, 0) }
-                        }
-                    } else {
-                        val vertical by animateDpAsState(if (a == index) 0.dp else 8.dp, tween(260, easing = LinearEasing), label = "carouselPad")
-                        Layout(content = { RfwNode(children[a]) }, modifier = Modifier.fillMaxSize()) { ms, c ->
-                            val pw = c.maxWidth
-                            val ph = c.maxHeight
-                            val hp = 5.dp.roundToPx()
-                            val vp = vertical.roundToPx()
-                            val p = ms.firstOrNull()?.measure(Constraints.fixed((pw - 2 * hp).coerceAtLeast(0), (ph - 2 * vp).coerceAtLeast(0)))
-                            layout(pw, ph) { p?.place(hp, vp) }
+                    CompositionLocalProvider(LocalRfwPageActive provides (a == settled)) {
+                        if (bleed) {
+                            // 通栏：页与页之间没有缝，离开的一页慢移 + 淡出、进来的一页正常滑入压在上面
+                            Layout(
+                                content = { RfwNode(children[a]) },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        // rel：这一页相对视口的位置，0 = 正中，-1 = 完全移到左边外，1 = 在右边外待命。
+                                        // 只处理正在离开（rel < 0）的那页；rel 到 -1 时透明度归零，静止时绝不会露出相邻页。
+                                        val rel = ((page - pager.currentPage) - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                                        if (rel < 0f) {
+                                            val hold = if (userSwipe) 0.2f else 0.7f
+                                            translationX = -rel * size.width * hold
+                                            alpha = 1f + rel
+                                        } else {
+                                            translationX = 0f
+                                            alpha = 1f
+                                        }
+                                    },
+                            ) { ms, c ->
+                                val pw = c.maxWidth
+                                val ph = c.maxHeight
+                                val p = ms.firstOrNull()?.measure(Constraints.fixed(pw, ph))
+                                layout(pw, ph) { p?.place(0, 0) }
+                            }
+                        } else {
+                            // 普通：非当前页按离中心的距离连续缩小（上下各约 8dp），只在绘制阶段读滚动位置。
+                            // 之前是停稳后再做 260ms 的内缩动画，看起来像滑完又自己动了一下。
+                            Layout(
+                                content = { RfwNode(children[a]) },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val rel = abs((page - pager.currentPage) - pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                                        val s = 1f - (16.dp.toPx() / size.height.coerceAtLeast(1f)) * rel
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                            ) { ms, c ->
+                                val pw = c.maxWidth
+                                val ph = c.maxHeight
+                                val hp = 5.dp.roundToPx()
+                                val p = ms.firstOrNull()?.measure(Constraints.fixed((pw - 2 * hp).coerceAtLeast(0), ph))
+                                layout(pw, ph) { p?.place(hp, 0) }
+                            }
                         }
                     }
                 }
@@ -591,7 +649,7 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
                             bottom = bottom,
                         ),
                     ) {
-                        Indicators(count, index, activeColor, inactiveColor)
+                        Indicators(count, pager, activeColor, inactiveColor)
                     }
                 }
             }
@@ -606,8 +664,10 @@ private fun Modifier.viewportFillBox(w: Int, h: Int): Modifier = this.then(
     },
 )
 
+/** 圆点跟着手势的目标页走；只有这一小块会重组 */
 @Composable
-private fun Indicators(count: Int, index: Int, active: Color, inactive: Color) {
+private fun Indicators(count: Int, pager: androidx.compose.foundation.pager.PagerState, active: Color, inactive: Color) {
+    val index by remember(pager, count) { derivedStateOf { ((pager.targetPage % count) + count) % count } }
     val visible = if (count <= 7) (0 until count).toList() else {
         var start = (index - 3).coerceIn(0, count - 7)
         if (start + 7 > count) start = count - 7
@@ -628,7 +688,11 @@ private fun Indicators(count: Int, index: Int, active: Color, inactive: Color) {
     }
 }
 
-/** _buildStackVisuals：按距离从远到近绘制，近的压在上面 */
+/**
+ * _buildStackVisuals：层叠卡片。
+ * 哪几张卡在场只在跨过整页时才重算（重组）；拖动中的位置、缩放、透明度、旋转和前后顺序
+ * 全部在摆放阶段按滚动位置计算，每帧只重新摆放，不重组 —— 之前每帧整组卡片重组，掉帧明显。
+ */
 @Composable
 private fun StackVisuals(
     children: List<RfwElement>,
@@ -641,44 +705,48 @@ private fun StackVisuals(
     stackOffset: Float,
     stackRotation: Float,
 ) {
-    val page = pager.currentPage + pager.currentPageOffsetFraction
-    val candidates = (floor(page).toInt() - 2..ceil(page).toInt() + 2).sortedWith(
-        compareByDescending<Int> { abs(it - page) }.thenBy { it },
-    )
-    // 与 PeekPro 一致：按“由远到近”的顺序 putIfAbsent，同一张卡出现多次时保留最远的那个虚拟页
-    val visibleMap = LinkedHashMap<Int, Int>()
-    candidates.forEach { v ->
-        val child = ((v % count) + count) % count
-        visibleMap.putIfAbsent(child, v)
+    val base by remember(pager) { derivedStateOf { floor(pager.currentPage + pager.currentPageOffsetFraction).toInt() } }
+    // 同一张卡在窗口里出现多次（卡片很少时）只留离中心最近的那个虚拟页
+    val window = remember(base, count) {
+        val center = base + 0.5f
+        val picked = LinkedHashMap<Int, Int>()
+        (base - 2..base + 3).sortedBy { abs(it - center) }.forEach { v -> picked.putIfAbsent(((v % count) + count) % count, v) }
+        picked.values.toList()
     }
-    val visible = visibleMap.values.sortedWith(compareByDescending<Int> { abs(it - page) }.thenBy { it })
     val sideScale = stackScale.coerceIn(0.65f, 0.98f)
     val sideOpacity = stackOpacity.coerceIn(0.15f, 1f)
     val offsetFraction = stackOffset.coerceIn(0.08f, 0.32f)
     val rotation = stackRotation.coerceIn(0f, 0.10f)
     val density = LocalDensity.current.density
     CompositionLocalProvider(LocalRfwIgnorePointer provides true) {
-        Box(Modifier.fillMaxSize()) {
-            visible.forEach { v ->
-                androidx.compose.runtime.key(v) {
-                    val childIndex = ((v % count) + count) % count
+        Layout(
+            content = {
+                window.forEach { v ->
+                    androidx.compose.runtime.key(v) {
+                        Box(Modifier.layoutId(v), propagateMinConstraints = true) {
+                            RfwNode(children[((v % count) + count) % count])
+                        }
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) { measurables, _ ->
+            val placeables = measurables.map { (it.layoutId as Int) to it.measure(Constraints.fixed(w, h)) }
+            layout(w, h) {
+                val page = pager.currentPage + pager.currentPageOffsetFraction
+                placeables.forEach { (v, p) ->
                     val relative = v - page
-                    val distance = abs(relative).coerceIn(0f, 2f)
+                    val far = abs(relative)
+                    val distance = far.coerceIn(0f, 2f)
                     val scale = (1f - (1f - sideScale) * distance).coerceIn(0.62f, 1f)
                     val opacity = (1f - (1f - sideOpacity) * distance).coerceIn(0.12f, 1f)
-                    Layout(
-                        content = { RfwNode(children[childIndex]) },
-                        modifier = Modifier.graphicsLayer {
-                            alpha = opacity
-                            translationX = relative * w * offsetFraction
-                            translationY = 14f * density * distance.coerceIn(0f, 1.5f)
-                            rotationZ = (-relative * rotation) * (180f / Math.PI.toFloat())
-                            scaleX = scale
-                            scaleY = scale
-                        },
-                    ) { ms, _ ->
-                        val p = ms.firstOrNull()?.measure(Constraints.fixed(w, h))
-                        layout(w, h) { p?.place(0, 0) }
+                    p.placeWithLayer(0, 0, zIndex = -far) {
+                        alpha = if (far > 2.2f) 0f else opacity
+                        translationX = relative * w * offsetFraction
+                        translationY = 14f * density * distance.coerceIn(0f, 1.5f)
+                        rotationZ = (-relative * rotation) * (180f / Math.PI.toFloat())
+                        scaleX = scale
+                        scaleY = scale
                     }
                 }
             }

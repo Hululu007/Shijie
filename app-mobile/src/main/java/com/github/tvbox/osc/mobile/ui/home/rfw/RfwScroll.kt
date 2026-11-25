@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
+import com.github.tvbox.osc.mobile.ui.home.refreshEntrance
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -37,6 +39,12 @@ class RfwScrollHost(
 )
 
 val LocalRfwScrollHost = compositionLocalOf { RfwScrollHost() }
+
+/**
+ * 刷新完成后的入场进度（0 → 1，到 1 就是静止）。宿主在每次刷新结束时从 0 播一遍，
+ * PeekStickyGrid 的网格按行依次淡入上浮 —— 数据没变时用户也能看到「刷新过了」。
+ */
+val LocalRfwRefreshPulse = compositionLocalOf<androidx.compose.runtime.State<Float>?> { null }
 
 /** 视口：Flutter 的 RenderViewport 总是占满父约束（biggest） */
 private fun Modifier.viewportFill(): Modifier = layout { m, c ->
@@ -182,20 +190,24 @@ internal data class GridGeometry(
 )
 
 /** 一行网格：每格紧约束 (childCrossExtent, childMainExtent)，行间距记在除最后一行外的行底 */
-private fun androidx.compose.foundation.lazy.LazyListScope.gridRows(children: List<RfwElement>, g: GridGeometry) {
+private fun androidx.compose.foundation.lazy.LazyListScope.gridRows(
+    children: List<RfwElement>,
+    g: GridGeometry,
+    rowModifier: (Int) -> Modifier = { Modifier },
+) {
     if (children.isEmpty()) return
     val rows = (children.size + g.columns - 1) / g.columns
     items(rows) { row ->
         val from = row * g.columns
         val to = minOf(children.size, from + g.columns)
         val cells = children.subList(from, to)
-        GridRow(cells, g, isLast = row == rows - 1)
+        GridRow(cells, g, isLast = row == rows - 1, rowModifier(row))
     }
 }
 
 @Composable
-private fun GridRow(cells: List<RfwElement>, g: GridGeometry, isLast: Boolean) {
-    Layout(contents = cells.map { c -> @Composable { RfwNode(c) } }) { groups, c ->
+private fun GridRow(cells: List<RfwElement>, g: GridGeometry, isLast: Boolean, modifier: Modifier = Modifier) {
+    Layout(contents = cells.map { c -> @Composable { RfwNode(c) } }, modifier = modifier) { groups, c ->
         val d = density
         val width = c.maxWidth
         val crossExtent = width / d - g.paddingLeft - g.paddingRight
@@ -247,6 +259,7 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
     val refreshBackground = RfwArgs.color(e.args["refreshBackground"])
     val dispatchEvent = rememberUpdatedState(LocalRfwEvents.current)
     val refreshEnabled = refreshEvent != null && !LocalRfwStatic.current && LocalRfwInspector.current == null
+    val refreshPulse = LocalRfwRefreshPulse.current
     val hero = e.child("hero")
     val pinned = e.child("pinnedHeader")
     val section = e.child("sectionHeader")
@@ -308,7 +321,12 @@ internal fun PeekStickyGrid(e: RfwElement, modifier: Modifier) {
                     item(key = "gridTop", contentType = "gap") {
                         FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(9f)) }) {}
                     }
-                    gridRows(children, geometry)
+                    // 网格第一行在 LazyColumn 里的下标：hero、吸顶栏、分节栏、顶部间隙排在前面
+                    val gridOffset = (if (heroHeight != 0f) 1 else 0) + 1 + (if (sectionHeight > 0f) 1 else 0) + 1
+                    gridRows(children, geometry) { row ->
+                        if (refreshPulse == null) Modifier
+                        else Modifier.refreshEntrance(refreshPulse, gridOffset + row, state)
+                    }
                     item(key = "gridBottom", contentType = "gap") {
                         FForce(transform = { c -> Constraints.fixed(c.maxWidth, px(bottomPad)) }) {}
                     }
