@@ -88,6 +88,8 @@ object ThemeState {
 
     private const val KEY = "themeConfig"
     private const val LEGACY_DARK_KEY = "darkTheme"
+    /** 默认强调色从琥珀换成钴蓝后的一次性迁移标记 */
+    private const val ACCENT_MIGRATION_KEY = "themeAccentMigratedCobalt"
     const val MAX_CUSTOM_COLORS = 8
 
     private val _config = MutableStateFlow(load())
@@ -167,11 +169,28 @@ object ThemeState {
     }
 
     private fun load(): ThemeConfig {
-        Hawk.get<String>(KEY, null)?.let { saved -> ThemeCodec.decode(saved)?.let { return it } }
+        Hawk.get<String>(KEY, null)?.let { saved -> ThemeCodec.decode(saved)?.let { return migrateAccentOnce(it) } }
+        // 新装用户直接用新默认色，标记为已迁移，以后手动选琥珀不会被改掉
+        Hawk.put(ACCENT_MIGRATION_KEY, true)
         val legacyDark = Hawk.get<Boolean>(LEGACY_DARK_KEY, false) ?: false
         return ThemeConfig(mode = if (legacyDark) ThemeMode.DARK else ThemeMode.LIGHT)
     }
+
+    /** 老用户升级：旧默认琥珀只自动换成钴蓝一次，之后用户自己再选琥珀照常保留 */
+    private fun migrateAccentOnce(config: ThemeConfig): ThemeConfig {
+        if (Hawk.get<Boolean>(ACCENT_MIGRATION_KEY, false) == true) return config
+        val migrated = migrateLegacyDefaultAccent(config)
+        if (migrated != config) Hawk.put(KEY, ThemeCodec.encode(migrated))
+        Hawk.put(ACCENT_MIGRATION_KEY, true)
+        return migrated
+    }
 }
+
+/** 历届默认强调色：琥珀（正式版）与星曜蓝（仅测试包），升级时换成当前默认的钴蓝 */
+internal val LEGACY_DEFAULT_ACCENTS = setOf(AccentPresets.Amber.argb, 0xFF4B4ACF.toInt())
+
+internal fun migrateLegacyDefaultAccent(config: ThemeConfig): ThemeConfig =
+    if (config.accent in LEGACY_DEFAULT_ACCENTS) config.copy(accent = AccentPresets.Default.argb) else config
 
 /** Existing presets win ID/name conflicts; incoming presets fill remaining slots in their saved order. */
 internal fun mergeImportedTheme(current: ThemeConfig, imported: ThemeConfig): ThemeConfig = imported.copy(

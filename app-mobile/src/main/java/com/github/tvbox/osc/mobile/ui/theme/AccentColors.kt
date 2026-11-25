@@ -7,11 +7,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs
 
-/** 强调色快捷选项；第一项是默认的星曜蓝，原来的琥珀色保留在第二项 */
+/** 强调色快捷选项；第一项是默认的钴蓝，原来的琥珀色保留在第二项 */
 data class AccentPreset(val name: String, val argb: Int)
 
 object AccentPresets {
-    val Default = AccentPreset("星曜蓝", 0xFF4B4ACF.toInt())
+    val Default = AccentPreset("钴蓝", 0xFF2F45FF.toInt())
     /** 旧版默认色；已存过主题的老用户仍是这个值，保持可选 */
     val Amber = AccentPreset("琥珀", 0xFFB9821A.toInt())
 
@@ -52,16 +52,16 @@ data class AccentTones(
 /** 当前主题的强调色两套取值，供固定深色/浅色的模块（短剧、直播全屏、TMDB 面板）取用 */
 val LocalAccentTones = staticCompositionLocalOf { accentTones(AccentPresets.Default.argb) }
 
-/** 默认星曜蓝用手调色值，比自动推算的更干净 */
+/** 默认钴蓝用手调色值（与启动图标一致），比自动推算的更干净 */
 private val DefaultTones = AccentTones(
-    light = Indigo,
+    light = Cobalt,
     onLight = Surface,
-    lightContainer = IndigoSoft,
-    onLightContainer = IndigoDeep,
-    dark = NightIndigo,
-    onDark = NightOnIndigo,
-    darkContainer = NightIndigoSoft,
-    onDarkContainer = NightIndigo,
+    lightContainer = CobaltSoft,
+    onLightContainer = CobaltDeep,
+    dark = NightCobalt,
+    onDark = NightOnCobalt,
+    darkContainer = NightCobaltSoft,
+    onDarkContainer = NightCobalt,
 )
 
 /** 琥珀直接用原调好的色值，保证选了琥珀的老用户升级后外观不变 */

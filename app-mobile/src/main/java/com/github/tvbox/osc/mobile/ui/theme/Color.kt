@@ -12,10 +12,10 @@ val Line = Color(0xFFE1E4EC)
 // 玻璃基底色
 val GlassBase = Color(0xFFFFFFFF)
 
-// 默认强调色：星曜蓝（靛蓝偏紫），白字对比度约 6.6
-val Indigo = Color(0xFF4B4ACF)
-val IndigoSoft = Color(0xFFE6E5FA)
-val IndigoDeep = Color(0xFF24236E)
+// 默认强调色：包豪斯钴蓝，与启动图标同色，白字对比度约 6.2
+val Cobalt = Color(0xFF2F45FF)
+val CobaltSoft = Color(0xFFE2E6FF)
+val CobaltDeep = Color(0xFF141F8A)
 
 // 旧默认强调色：深琥珀，保留为可选预设，浅底上才有对比度
 val Amber = Color(0xFFB9821A)
@@ -35,10 +35,10 @@ val NightSurface = Color(0xFF17171E)
 val NightSurfaceAlt = Color(0xFF22222B)
 val NightLine = Color(0xFF2E2E3A)
 
-// 深色板上的星曜蓝：提亮到近黑底对比度约 9
-val NightIndigo = Color(0xFFA9A8FF)
-val NightIndigoSoft = Color(0xFF25244F)
-val NightOnIndigo = Color(0xFF12113D)
+// 深色板上的钴蓝：提亮到近黑底对比度约 8.7
+val NightCobalt = Color(0xFF9CA8FF)
+val NightCobaltSoft = Color(0xFF1C2366)
+val NightOnCobalt = Color(0xFF0A1050)
 
 val NightAmber = Color(0xFFF5B63F)
 val NightAmberSoft = Color(0xFF3A2C10)
