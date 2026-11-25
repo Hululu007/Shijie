@@ -66,6 +66,15 @@ public final class DanmuStyle {
     public final String font;
     public final boolean bold;
     public final int strokeStyle;
+    /** 特效弹幕开关与各皮肤开关，和配色一起快照，设置页改动时 DanmuHelper 会 invalidate */
+    public final boolean effectEnabled;
+    public final int effectStep;
+    public final boolean effectHeart;
+    public final boolean effectBlossom;
+    public final boolean effectBadge;
+    public final boolean effectAurora;
+    public final boolean effectCandy;
+    public final boolean effectSword;
     private Typeface typeface;
     private boolean typefaceLoaded;
 
@@ -82,6 +91,14 @@ public final class DanmuStyle {
         this.font = DanmuHelper.getFont();
         this.bold = DanmuHelper.isBold();
         this.strokeStyle = DanmuHelper.getStrokeStyle();
+        this.effectEnabled = DanmuHelper.isEffectEnabled();
+        this.effectStep = DanmuHelper.getEffectStep();
+        this.effectHeart = DanmuHelper.effectHeart();
+        this.effectBlossom = DanmuHelper.effectBlossom();
+        this.effectBadge = DanmuHelper.effectBadge();
+        this.effectAurora = DanmuHelper.effectAurora();
+        this.effectCandy = DanmuHelper.effectCandy();
+        this.effectSword = DanmuHelper.effectSword();
     }
 
     public static DanmuStyle current() {
@@ -118,6 +135,13 @@ public final class DanmuStyle {
 
     public int[] pickGradient(int seed) {
         return gradients[seed % gradients.length];
+    }
+
+    /** 这条弹幕要用的颜色（Integer）或渐变（int[]）；保持原色返回 null */
+    public Object pick(int originalColor, int index, CharSequence text) {
+        if (!recolors(originalColor)) return null;
+        int seed = seedOf(index, text);
+        return colorMode == COLOR_GRADIENT ? pickGradient(seed) : boxedColor(seed);
     }
 
     /** 文字包围盒内的线性渐变；只有一个颜色时退化成纯色 */

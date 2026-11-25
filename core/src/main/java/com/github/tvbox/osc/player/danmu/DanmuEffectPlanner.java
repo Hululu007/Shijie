@@ -1,7 +1,5 @@
 package com.github.tvbox.osc.player.danmu;
 
-import com.github.tvbox.osc.util.DanmuHelper;
-
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 
 /**
@@ -13,32 +11,39 @@ public final class DanmuEffectPlanner {
     private DanmuEffectPlanner() {
     }
 
+    /** 开关和权重都取 DanmuStyle 快照：测量每条弹幕时不再读 Hawk */
     static boolean enabled() {
-        return DanmuHelper.isEffectEnabled();
+        return DanmuStyle.current().effectEnabled;
     }
 
     static DanmuEffect decide(BaseDanmaku danmaku) {
-        if (danmaku == null || danmaku.lines != null) return null;
-        if (danmaku.getType() != BaseDanmaku.TYPE_SCROLL_RL) return null;
-        if (!DanmuHelper.isEffectEnabled()) return null;
-        if (danmaku.text == null || danmaku.text.length() == 0) return null;
-        int step = DanmuHelper.getEffectStep();
+        if (danmaku == null) return null;
+        return decide(danmaku.getType() == BaseDanmaku.TYPE_SCROLL_RL, danmaku.lines != null,
+                danmaku.index, danmaku.text);
+    }
+
+    /** 不依赖弹幕引擎的入口：只有单行、从右往左滚的弹幕才带皮肤 */
+    static DanmuEffect decide(boolean scrollRightToLeft, boolean multiLine, int index, CharSequence text) {
+        if (!scrollRightToLeft || multiLine) return null;
+        DanmuStyle style = DanmuStyle.current();
+        if (!style.effectEnabled) return null;
+        if (text == null || text.length() == 0) return null;
+        int step = style.effectStep;
         if (step < 2) return null;
-        int seed = DanmuStyle.seedOf(danmaku.index, danmaku.text);
+        int seed = DanmuStyle.seedOf(index, text);
         if (seed % step != 0) return null;
-        return pick(seed);
+        return pick(style, seed);
     }
 
     /** 各皮肤的权重：爱心、臻彩、樱花出现得多一些，糖果和剑匣留作惊喜 */
-    private static DanmuEffect pick(int seed) {
-        int total = 0;
-        int heart = DanmuHelper.effectHeart() ? 22 : 0;
-        int aurora = DanmuHelper.effectAurora() ? 18 : 0;
-        int blossom = DanmuHelper.effectBlossom() ? 16 : 0;
-        int badge = DanmuHelper.effectBadge() ? 15 : 0;
-        int candy = DanmuHelper.effectCandy() ? 9 : 0;
-        int sword = DanmuHelper.effectSword() ? 8 : 0;
-        total = heart + aurora + blossom + badge + candy + sword;
+    private static DanmuEffect pick(DanmuStyle style, int seed) {
+        int heart = style.effectHeart ? 22 : 0;
+        int aurora = style.effectAurora ? 18 : 0;
+        int blossom = style.effectBlossom ? 16 : 0;
+        int badge = style.effectBadge ? 15 : 0;
+        int candy = style.effectCandy ? 9 : 0;
+        int sword = style.effectSword ? 8 : 0;
+        int total = heart + aurora + blossom + badge + candy + sword;
         if (total <= 0) return null;
         int value = (seed >>> 7) % total;
         if ((value -= heart) < 0) return DanmuEffect.HEART;

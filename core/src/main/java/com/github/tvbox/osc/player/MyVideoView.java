@@ -23,9 +23,21 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
         void onDanmuSeek(long position);
     }
 
+    /** 逐帧弹幕引擎用：播放、暂停、倍速变化时立刻通知，不必等下一次位置采样 */
+    public interface DanmuPlaybackListener {
+        void onDanmuPlay();
+
+        void onDanmuPause();
+
+        void onDanmuSpeed(float speed);
+
+        void onDanmuRelease();
+    }
+
     private DanmakuView danmuView;
     private ImageView artworkView;
     private DanmuSeekListener danmuSeekListener;
+    private DanmuPlaybackListener danmuPlaybackListener;
     private volatile long danmuClockPosition;
 
 
@@ -121,12 +133,20 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
     public void resume() {
         super.resume();
         syncDanmu();
+        if (danmuPlaybackListener != null) danmuPlaybackListener.onDanmuPlay();
     }
 
     @Override
     public void start() {
         super.start();
         syncDanmu();
+        if (danmuPlaybackListener != null) danmuPlaybackListener.onDanmuPlay();
+    }
+
+    @Override
+    public void setSpeed(float speed) {
+        super.setSpeed(speed);
+        if (danmuPlaybackListener != null) danmuPlaybackListener.onDanmuSpeed(getSpeed());
     }
 
     /** 弹幕时钟对齐交给 DanmakuSync，这里只恢复；seekTo 会清屏 */
@@ -139,12 +159,14 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
     public void pause() {
         super.pause();
         if (haveDanmu()) danmuView.pause();
+        if (danmuPlaybackListener != null) danmuPlaybackListener.onDanmuPause();
     }
 
     @Override
     public void release() {
         super.release();
         if (haveDanmu()) danmuView.release();
+        if (danmuPlaybackListener != null) danmuPlaybackListener.onDanmuRelease();
     }
 
     private boolean haveDanmu() {
@@ -162,6 +184,10 @@ public class MyVideoView extends VideoView implements DrawHandler.Callback {
 
     public void setDanmuSeekListener(DanmuSeekListener listener) {
         danmuSeekListener = listener;
+    }
+
+    public void setDanmuPlaybackListener(DanmuPlaybackListener listener) {
+        danmuPlaybackListener = listener;
     }
 
     @Override

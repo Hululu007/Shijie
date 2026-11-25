@@ -3,6 +3,7 @@ package com.github.tvbox.osc.player.danmu;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -53,6 +54,21 @@ public enum DanmuEffect {
         float vertical() {
             return padTop + padBottom;
         }
+    }
+
+    /**
+     * 逐帧动效里用到的渐变按弹幕缓存：形状不变，每帧只平移本地矩阵，播放中不再分配 Shader。
+     * 逐帧引擎每条特效弹幕持有一份；旧引擎不传，照旧现建。
+     */
+    static final class OverlayState {
+        final Matrix matrix = new Matrix();
+        Shader shine;
+        int shineColor;
+        float shineBand;
+        float shineHeight;
+        Shader ring;
+        Shader avatarFill;
+        float avatarRadius = -1f;
     }
 
     static DanmuEffect of(BaseDanmaku danmaku) {
@@ -198,20 +214,25 @@ public enum DanmuEffect {
     /** 逐帧动效：心跳、上浮小心心、扫光、花瓣，画在缓存位图之上所以会动 */
     void drawOverlay(Canvas canvas, TextPaint paint, Layout l, float left, float top,
                      float width, float height, long tick, int index, int alpha) {
+        drawOverlay(canvas, paint, l, left, top, width, height, tick, index, alpha, null);
+    }
+
+    void drawOverlay(Canvas canvas, TextPaint paint, Layout l, float left, float top,
+                     float width, float height, long tick, int index, int alpha, OverlayState state) {
         switch (this) {
             case HEART:
                 heartLead(canvas, paint, l, left, top, height, tick, alpha);
                 bubbles(canvas, paint, left, top, width, height, tick, alpha, 0xFFFFB7C8);
                 break;
             case BADGE:
-                avatar(canvas, paint, l, left, top, height, tick, index, alpha);
-                shine(canvas, paint, left, top, width, height, tick, alpha, 0x66FFF0BD);
+                avatar(canvas, paint, l, left, top, height, tick, index, alpha, state);
+                shine(canvas, paint, left, top, width, height, tick, alpha, 0x66FFF0BD, state);
                 break;
             case AURORA:
-                shine(canvas, paint, left, top, width, height, tick, alpha, 0x4DFFFFFF);
+                shine(canvas, paint, left, top, width, height, tick, alpha, 0x4DFFFFFF, state);
                 break;
             case SWORD:
-                shine(canvas, paint, left, top, width, height, tick, alpha, 0x445EEAD4);
+                shine(canvas, paint, left, top, width, height, tick, alpha, 0x445EEAD4, state);
                 break;
             case CANDY:
                 bubbles(canvas, paint, left, top, width, height, tick, alpha, 0xFFFF9DBE);
@@ -419,11 +440,18 @@ public enum DanmuEffect {
 
     /** 演员头像：有图用图，没图用金色首字，外层一圈金环 + 偶尔闪一下 */
     private void avatar(Canvas canvas, TextPaint paint, Layout l, float left, float top,
-                        float height, long tick, int index, int alpha) {
+                        float height, long tick, int index, int alpha, OverlayState state) {
         float r = l.lead * 0.5f;
         float cx = left + l.padLeft + r;
         float cy = top + height / 2f;
         Bitmap bitmap = DanmuAvatarPool.bitmapFor(index);
+        if (state != null && state.avatarRadius != r) {
+            state.avatarRadius = r;
+            state.avatarFill = new LinearGradient(0f, -r, 0f, r,
+                    new int[]{0xFFF7D493, 0xFFCF8C2A}, null, Shader.TileMode.CLAMP);
+            state.ring = new LinearGradient(-r, -r, r, r,
+                    new int[]{0xFFFFF3C4, 0xFFF9A825, 0xFFFDE68A}, null, Shader.TileMode.CLAMP);
+        }
 
         int save = canvas.save();
         PATH.reset();
@@ -436,8 +464,14 @@ public enum DanmuEffect {
             TMP.set(cx - r, cy - r, cx + r, cy + r);
             canvas.drawBitmap(bitmap, null, TMP, paint);
         } else {
-            paint.setShader(new LinearGradient(cx, cy - r, cx, cy + r,
-                    new int[]{0xFFF7D493, 0xFFCF8C2A}, null, Shader.TileMode.CLAMP));
+            if (state != null) {
+                state.matrix.setTranslate(cx, cy);
+                state.avatarFill.setLocalMatrix(state.matrix);
+                paint.setShader(state.avatarFill);
+            } else {
+                paint.setShader(new LinearGradient(cx, cy - r, cx, cy + r,
+                        new int[]{0xFFF7D493, 0xFFCF8C2A}, null, Shader.TileMode.CLAMP));
+            }
             canvas.drawCircle(cx, cy, r, paint);
             paint.setShader(null);
             boolean wasBold = paint.isFakeBoldText();
@@ -456,8 +490,14 @@ public enum DanmuEffect {
         canvas.restoreToCount(save);
 
         paint.setStyle(Paint.Style.STROKE);
-        paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
-                new int[]{0xFFFFF3C4, 0xFFF9A825, 0xFFFDE68A}, null, Shader.TileMode.CLAMP));
+        if (state != null) {
+            state.matrix.setTranslate(cx, cy);
+            state.ring.setLocalMatrix(state.matrix);
+            paint.setShader(state.ring);
+        } else {
+            paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
+                    new int[]{0xFFFFF3C4, 0xFFF9A825, 0xFFFDE68A}, null, Shader.TileMode.CLAMP));
+        }
         paint.setAlpha(alpha);
         paint.setStrokeWidth(Math.max(1.4f, r * 0.2f));
         canvas.drawCircle(cx, cy, r, paint);
@@ -511,7 +551,7 @@ public enum DanmuEffect {
 
     /** 扫光：一条斜向高光从底板左侧掠过 */
     private static void shine(Canvas canvas, TextPaint paint, float left, float top, float width,
-                              float height, long tick, int alpha, int color) {
+                              float height, long tick, int alpha, int color, OverlayState state) {
         float phase = (tick % 2600L) / 2600f;
         float band = width * 0.4f;
         float x = left - band + phase * (width + band * 2f);
@@ -521,8 +561,22 @@ public enum DanmuEffect {
         PATH.addRoundRect(TMP, height / 2f, height / 2f, Path.Direction.CW);
         canvas.clipPath(PATH);
         paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(x, top, x + band, top + height,
-                new int[]{0x00FFFFFF, color, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+        if (state != null) {
+            if (state.shine == null || state.shineColor != color
+                    || state.shineBand != band || state.shineHeight != height) {
+                state.shine = new LinearGradient(0f, 0f, band, height,
+                        new int[]{0x00FFFFFF, color, 0x00FFFFFF}, null, Shader.TileMode.CLAMP);
+                state.shineColor = color;
+                state.shineBand = band;
+                state.shineHeight = height;
+            }
+            state.matrix.setTranslate(x, top);
+            state.shine.setLocalMatrix(state.matrix);
+            paint.setShader(state.shine);
+        } else {
+            paint.setShader(new LinearGradient(x, top, x + band, top + height,
+                    new int[]{0x00FFFFFF, color, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+        }
         paint.setAlpha(alpha);
         canvas.drawRect(left, top, left + width, top + height, paint);
         paint.setShader(null);

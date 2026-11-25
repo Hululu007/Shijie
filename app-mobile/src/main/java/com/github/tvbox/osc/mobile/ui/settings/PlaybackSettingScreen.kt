@@ -50,6 +50,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.tvbox.osc.mobile.ui.player.PipController
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
+import com.github.tvbox.osc.util.DanmuHelper
 import com.github.tvbox.osc.util.PlayerHelper
 
 /** 设置页入口副标题：渲染 · 内核 · 自动画中画 */
@@ -131,6 +132,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val autoFullscreen = remember(resetKey) { Pref(PlaybackPrefs.autoFullscreen) { PlaybackPrefs.autoFullscreen = it } }
     val cellularHint = remember(resetKey) { Pref(PlaybackPrefs.cellularHint) { PlaybackPrefs.cellularHint = it } }
     val danmakuToast = remember(resetKey) { Pref(PlaybackPrefs.danmakuToast) { PlaybackPrefs.danmakuToast = it } }
+    val frameDanmaku = remember(resetKey) { Pref(DanmuHelper.useFrameEngine()) { DanmuHelper.setFrameEngine(it) } }
     val doubleTap = remember(resetKey) { Pref(PlaybackPrefs.doubleTap) { PlaybackPrefs.doubleTap = it } }
     val seekStep = remember(resetKey) { Pref(PlaybackPrefs.seekStep) { PlaybackPrefs.seekStep = it } }
     val longPress = remember(resetKey) { Pref(PlaybackPrefs.longPressSpeed) { PlaybackPrefs.longPressSpeed = it } }
@@ -349,6 +351,12 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 subtitle = "关闭后弹幕加载、搜索、自动匹配、连接等提示都不再弹出",
                 checked = danmakuToast.value,
                 onCheckedChange = danmakuToast::set,
+            )
+            SettingsSwitchRow(
+                title = "逐帧弹幕引擎",
+                subtitle = "跟随屏幕刷新逐帧绘制，高刷屏更顺滑；关闭改用旧引擎，下次打开播放器生效",
+                checked = frameDanmaku.value,
+                onCheckedChange = frameDanmaku::set,
                 divider = false,
             )
         }

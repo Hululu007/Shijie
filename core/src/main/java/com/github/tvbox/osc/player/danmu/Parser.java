@@ -98,7 +98,7 @@ public class Parser extends BaseDanmakuParser {
     public Parser(String input, CancelChecker cancelChecker, long initialPosition) {
         this.cancelChecker = cancelChecker;
         this.initialPosition = Math.max(0, initialPosition);
-        this.danmu = Danmu.fromXml(resolveContent(input), this.initialPosition,
+        this.danmu = Danmu.fromXml(loadSource(input, cancelChecker), this.initialPosition,
                 cancelChecker == null ? null : cancelChecker::isCancelled);
     }
 
@@ -106,16 +106,17 @@ public class Parser extends BaseDanmakuParser {
         return danmu.getData().size();
     }
 
-    private String resolveContent(String input) {
-        if (isCancelled()) return "";
+    /** 取弹幕原文：file 读本地、http 拉网络（超时/证书失败各重试一次），其余当作 XML 本体 */
+    static String loadSource(String input, CancelChecker checker) {
+        if (isCancelled(checker)) return "";
         if (TextUtils.isEmpty(input)) return "";
         String source = input.trim();
         if (source.startsWith("file")) return FileUtils.read(source);
         if (source.startsWith("http")) {
             try {
-                if (isCancelled()) return "";
+                if (isCancelled(checker)) return "";
                 okhttp3.Response response = executeHttp(source);
-                if (isCancelled()) {
+                if (isCancelled(checker)) {
                     response.close();
                     return "";
                 }
@@ -128,9 +129,9 @@ public class Parser extends BaseDanmakuParser {
                 if (isLocalProxy(source)) {
                     try {
                         LOG.e("echo-danmu load timeout, retry local proxy");
-                        if (isCancelled()) return "";
+                        if (isCancelled(checker)) return "";
                         okhttp3.Response response = executeHttp(source);
-                        if (isCancelled()) {
+                        if (isCancelled(checker)) {
                             response.close();
                             return "";
                         }
@@ -149,9 +150,9 @@ public class Parser extends BaseDanmakuParser {
                 if (source.startsWith("https") && isSslError(th)) {
                     try {
                         LOG.i("echo-danmu ssl verify failed, retry unsafe ssl");
-                        if (isCancelled()) return "";
+                        if (isCancelled(checker)) return "";
                         okhttp3.Response response = executeUnsafeHttp(source);
-                        if (isCancelled()) {
+                        if (isCancelled(checker)) {
                             response.close();
                             return "";
                         }
@@ -175,6 +176,10 @@ public class Parser extends BaseDanmakuParser {
         return cancelChecker != null && cancelChecker.isCancelled();
     }
 
+    private static boolean isCancelled(CancelChecker checker) {
+        return checker != null && checker.isCancelled();
+    }
+
     private static OkHttpClient buildHttpClient(boolean unsafeSsl) {
         OkHttpClient base = OkGoHelper.getDefaultClient();
         OkHttpClient.Builder builder = base != null ? base.newBuilder() : new OkHttpClient.Builder().proxySelector(OkGoHelper.proxySelector()).proxyAuthenticator(OkGoHelper.proxyAuthenticator());
@@ -195,17 +200,17 @@ public class Parser extends BaseDanmakuParser {
         UNSAFE_HTTP_CLIENT = buildHttpClient(true);
     }
 
-    private okhttp3.Response executeHttp(String source) throws IOException {
+    private static okhttp3.Response executeHttp(String source) throws IOException {
         Request request = new Request.Builder().url(source).get().build();
         return HTTP_CLIENT.newCall(request).execute();
     }
 
-    private okhttp3.Response executeUnsafeHttp(String source) throws IOException {
+    private static okhttp3.Response executeUnsafeHttp(String source) throws IOException {
         Request request = new Request.Builder().url(source).get().build();
         return UNSAFE_HTTP_CLIENT.newCall(request).execute();
     }
 
-    private boolean isSslError(Throwable th) {
+    private static boolean isSslError(Throwable th) {
         while (th != null) {
             if (th instanceof SSLException) return true;
             th = th.getCause();
@@ -213,12 +218,12 @@ public class Parser extends BaseDanmakuParser {
         return false;
     }
 
-    private boolean isLocalProxy(String source) {
+    private static boolean isLocalProxy(String source) {
         return source.startsWith("http://127.0.0.1:")
                 || source.startsWith("http://localhost:");
     }
 
-    private String readBody(okhttp3.Response response) throws IOException {
+    private static String readBody(okhttp3.Response response) throws IOException {
         if (response.body() == null) return "";
         byte[] bytes = response.body().bytes();
         if (looksXml(bytes)) return new String(bytes, "UTF-8");
@@ -231,7 +236,7 @@ public class Parser extends BaseDanmakuParser {
         return new String(bytes, "UTF-8");
     }
 
-    private boolean looksXml(byte[] bytes) {
+    private static boolean looksXml(byte[] bytes) {
         if (bytes == null) return false;
         for (byte value : bytes) {
             char ch = (char) (value & 0xff);
@@ -241,7 +246,7 @@ public class Parser extends BaseDanmakuParser {
         return false;
     }
 
-    private byte[] inflate(byte[] bytes) throws IOException {
+    private static byte[] inflate(byte[] bytes) throws IOException {
         try {
             return readAll(new InflaterInputStream(new ByteArrayInputStream(bytes)));
         } catch (IOException e) {
@@ -254,7 +259,7 @@ public class Parser extends BaseDanmakuParser {
         }
     }
 
-    private byte[] readAll(InputStream input) throws IOException {
+    private static byte[] readAll(InputStream input) throws IOException {
         try {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
@@ -374,7 +379,7 @@ public class Parser extends BaseDanmakuParser {
         }
     }
 
-    private int parseType(String value) {
+    static int parseType(String value) {
         int type;
         try {
             type = Math.round(Float.parseFloat(value.trim()));
@@ -387,7 +392,7 @@ public class Parser extends BaseDanmakuParser {
         return type >= 1 && type <= 7 ? type : BaseDanmaku.TYPE_SCROLL_RL;
     }
 
-    private boolean looksLikeColor(String value) {
+    static boolean looksLikeColor(String value) {
         String text = value == null ? "" : value.trim();
         if (text.startsWith("#") || text.startsWith("0x") || text.startsWith("0X")) return true;
         try {
@@ -397,7 +402,7 @@ public class Parser extends BaseDanmakuParser {
         }
     }
 
-    private boolean looksLikeUserId(String value) {
+    static boolean looksLikeUserId(String value) {
         String text = value == null ? "" : value.trim();
         try {
             // In the alternate layout this slot is usually a uid, while a color is
@@ -408,7 +413,7 @@ public class Parser extends BaseDanmakuParser {
         }
     }
 
-    private int parseColor(String value) {
+    static int parseColor(String value) {
         String text = value == null ? "" : value.trim();
         try {
             long color;
@@ -502,11 +507,11 @@ public class Parser extends BaseDanmakuParser {
         DanmakuFactory.fillLinePathData(item, points, scaleX, scaleY);
     }
 
-    private boolean isPercentageNumber(String number) {
+    static boolean isPercentageNumber(String number) {
         return number != null && number.contains(".");
     }
 
-    private String decodeXmlString(String text) {
+    static String decodeXmlString(String text) {
         if (TextUtils.isEmpty(text)) return "";
         if (text.indexOf('&') < 0) return text;
         return text.replace("&amp;", "&")

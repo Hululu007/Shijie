@@ -87,5 +87,7 @@ public class HawkConfig {
     public static final String DANMU_EFFECT_CANDY = "danmu_effect_candy";
     public static final String DANMU_EFFECT_SWORD = "danmu_effect_sword";
     public static final String DANMU_API = "danmu_api";
+    /** 弹幕渲染引擎：0 = 逐帧引擎（默认），1 = 旧引擎 DFM */
+    public static final String DANMU_ENGINE = "danmu_engine";
     public static boolean hotVodDelete;
 }

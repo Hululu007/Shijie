@@ -25,7 +25,7 @@ import master.flame.danmaku.danmaku.util.DanmakuUtils;
 import master.flame.danmaku.ui.widget.DanmakuView;
 import xyz.doikki.videoplayer.player.VideoView;
 
-public class DanmuLoadController {
+public class DanmuLoadController implements DanmuController {
     public interface LoadCallback {
         void onFailed();
 

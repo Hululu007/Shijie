@@ -31,7 +31,10 @@ import com.github.tvbox.osc.player.ExoPlayer
 import com.github.tvbox.osc.player.IjkMediaPlayer
 import com.github.tvbox.osc.player.MyVideoView
 import com.github.tvbox.osc.player.TrackInfoBean
+import com.github.tvbox.osc.player.danmu.DanmuController
 import com.github.tvbox.osc.player.danmu.DanmuLoadController
+import com.github.tvbox.osc.player.danmu.FrameDanmakuView
+import com.github.tvbox.osc.player.danmu.FrameDanmuController
 import com.github.tvbox.osc.player.danmu.DanmuStateListener
 import com.github.tvbox.osc.subtitle.widget.SimpleSubtitleView
 import com.github.tvbox.osc.event.RefreshEvent
@@ -84,13 +87,16 @@ class PlayerSession(context: Context) {
 
     val videoView = MyVideoView(context)
 
-    private val danmakuView = MobileDanmakuView(context)
+    /** 弹幕渲染引擎按设置挑：逐帧引擎跟随屏幕刷新，旧引擎保留作对照和回退 */
+    private val frameDanmaku = DanmuHelper.useFrameEngine()
+    private val danmakuView: android.view.View =
+        if (frameDanmaku) FrameDanmakuView(context) else MobileDanmakuView(context)
     private val subtitleView = SimpleSubtitleView(context)
     internal val exoSubtitleView = MobileSubtitleView(context)
     private var subtitleGeneration = 0
     private var subtitleColorValue = android.graphics.Color.WHITE
     private var boundSubtitlePlayer: Any? = null
-    private var danmuController: DanmuLoadController? = null
+    private var danmuController: DanmuController? = null
 
     /** WS 实时弹幕：弹幕地址为 ws:// 时起连接，逐条推入弹幕层 */
     private var wsDanmaku: WsDanmakuService? = null
@@ -321,11 +327,15 @@ class PlayerSession(context: Context) {
         applySubtitlePosition(subtitlePosition)
         applySubtitleColor(subtitleColor)
         exoSubtitleView.setSubtitleStyle(subtitleColorValue, subtitleStroke)
-        danmuController = DanmuLoadController(
-            videoView,
-            DanmuStateListener { has -> hasDanmaku = has },
-            danmakuView,
-        )
+        val danmuListener = DanmuStateListener { has -> hasDanmaku = has }
+        danmuController = if (danmakuView is FrameDanmakuView) {
+            danmakuView.setStatsEnabled(
+                (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            )
+            FrameDanmuController(videoView, danmuListener, danmakuView)
+        } else {
+            DanmuLoadController(videoView, danmuListener, danmakuView as MobileDanmakuView)
+        }
         videoView.setProgressManager(progress)
         videoView.setScreenScaleType(scale)
         videoView.setSpeed(speed)
@@ -479,6 +489,9 @@ class PlayerSession(context: Context) {
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         videoView.setUrl(request.url, request.headers)
         videoView.start()
+        // start() 里已建好画面层：视频走 SurfaceView 时弹幕用独立 Surface + 渲染线程，
+        // 走 TextureView 时只能画在窗口里（SurfaceView 会挖穿 TextureView）
+        (danmakuView as? FrameDanmakuView)?.setSurfaceMode(videoView.surfaceView != null)
         // release 之后画面层是新建的，纯音频状态要再套一次
         applyAudioOnlyView()
         // 只预置画面：静音起播再暂停，避免抓首帧时出声
@@ -576,7 +589,9 @@ class PlayerSession(context: Context) {
     /** 小窗里弹幕挤成一团，按设置收起；字幕保留。显隐归弹幕开关管，这里只动透明度 */
     fun onPipModeChanged(inPip: Boolean) {
         val hide = inPip && PlaybackPrefs.pipHideDanmaku
-        danmakuView.alpha = if (hide) 0f else 1f
+        // SurfaceView 不吃 alpha，逐帧引擎单独收起
+        val frame = danmakuView as? FrameDanmakuView
+        if (frame != null) frame.setSuppressed(hide) else danmakuView.alpha = if (hide) 0f else 1f
     }
 
     /** 预置画面：播起来再压住，停在首帧；seek 一拍确保解码器出过一帧 */
