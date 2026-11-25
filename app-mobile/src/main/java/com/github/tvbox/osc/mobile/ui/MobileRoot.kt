@@ -205,7 +205,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 private sealed interface TmdbRoute {
@@ -316,6 +316,12 @@ fun MobileRoot() {
         }
     }
     val configurationReady by homeVm.configurationReady.collectAsStateWithLifecycle()
+    // 缓存：内存吃紧时放掉内存层、轮播素材预读；首页起来后再做每天一次的维护
+    LaunchedEffect(Unit) {
+        com.github.tvbox.osc.mobile.cache.CacheCenter.install(context)
+        kotlinx.coroutines.delay(20_000)
+        runCatching { com.github.tvbox.osc.mobile.cache.CacheCenter.maintainIfDue(context) }
+    }
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()
     val openingItem by detailVm.openingItem.collectAsStateWithLifecycle()
@@ -864,7 +870,7 @@ fun MobileRoot() {
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
                 page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
-                page == Page.Changelog ||
+                page == Page.Changelog || page == Page.CacheManage ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
@@ -1122,6 +1128,10 @@ fun MobileRoot() {
                                 onChangelog = {
                                     navForward = true
                                     page = Page.Changelog
+                                },
+                                onCacheManage = {
+                                    navForward = true
+                                    page = Page.CacheManage
                                 },
                             )
 
@@ -1382,6 +1392,17 @@ fun MobileRoot() {
                     navForward = false
                     page = Page.PlaybackSetting
                 })
+            }
+
+            Page.CacheManage -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.CacheManageScreen(
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
+                    },
+                    // 爬虫包清掉后按接口重新拉一遍，不然首页还是旧的 spider
+                    onSpiderCleared = { activity?.let { homeVm.load(it, force = true) } },
+                )
             }
 
             Page.Changelog -> WallpaperBackground(Modifier.fillMaxSize()) {

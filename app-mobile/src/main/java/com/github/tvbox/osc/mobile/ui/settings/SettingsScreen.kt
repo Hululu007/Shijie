@@ -81,6 +81,7 @@ fun SettingsScreen(
     onPlaybackSetting: () -> Unit = {},
     onChangelog: () -> Unit = {},
     onCacheCleared: () -> Unit = {},
+    onCacheManage: () -> Unit = {},
     onPluginManager: () -> Unit = {},
     onLocalBackup: () -> Unit = {},
     onLocalRestore: () -> Unit = {},
@@ -100,13 +101,15 @@ fun SettingsScreen(
     val wallpaperState by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
         .collectAsStateWithLifecycle()
     var cacheSize by remember { mutableStateOf<String?>(null) }
-    var showClearCache by remember { mutableStateOf(false) }
     var showDisclaimer by remember { mutableStateOf(false) }
     val tmdbConfigured = remember { com.github.tvbox.osc.mobile.tmdb.TmdbApi.isConfigured }
     var installedPluginCount by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) {
-        cacheSize = withContext(Dispatchers.IO) { formatSize(dirSize(context.cacheDir)) }
+        // 和「存储与缓存」页同一份统计（同样的目录归类、同样的单位换算），两边数字对得上
+        cacheSize = runCatching {
+            formatBytes(com.github.tvbox.osc.mobile.cache.CacheCenter.scan(context).total)
+        }.getOrNull()
         installedPluginCount = withContext(Dispatchers.IO) {
             com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller.installedPlugins(context).size
         }
@@ -215,16 +218,9 @@ fun SettingsScreen(
                     value = "接口、收藏、历史与设置", onClick = onLocalBackup)
                 SettingsRow(icon = Icons.Rounded.Restore, iconColor = SettingsTint.Green, title = "本地恢复",
                     value = "从备份文件恢复", onClick = onLocalRestore)
-                SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Gray, title = "清除缓存",
+                SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Teal, title = "存储与缓存",
                     value = cacheSize ?: "计算中…",
-                    onClick = {
-                        val size = cacheSize
-                        if (size == null || size == "0B") {
-                            Toast.makeText(context, "缓存已清空", Toast.LENGTH_SHORT).show()
-                        } else {
-                            showClearCache = true
-                        }
-                    },
+                    onClick = onCacheManage,
                     divider = hasTrailing("服务与存储"),
                 )
                 ExtensionRows("服务与存储", before = false)
@@ -280,48 +276,6 @@ fun SettingsScreen(
             contentGroups()
             otherGroups()
             tailGroups()
-        }
-    }
-
-    if (showClearCache) {
-        BaseThemeOverlay {
-        val scheme = MaterialTheme.colorScheme
-        AlertDialog(
-            onDismissRequest = { showClearCache = false },
-            containerColor = scheme.surface,
-            title = { Text("清除缓存", color = scheme.onSurface) },
-            text = {
-                Text(
-                    "将清除图片、网络请求缓存，以及已下载的爬虫包（jar / py / js）；清完重新拉一遍接口和首页。",
-                    color = scheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearCache = false
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                context.cacheDir.listFiles().orEmpty().forEach { it.deleteRecursively() }
-                                context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
-                                com.github.tvbox.osc.util.FileUtils.clearSpiderCacheFiles()
-                            }
-                            // 光删文件不够：内存里的 spider 和已编译的包还活着
-                            com.github.tvbox.osc.api.ApiConfig.get().clearSpiderCache()
-                            com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache()
-                            cacheSize = "0B"
-                            Toast.makeText(context, "已清除缓存，正在重新加载接口", Toast.LENGTH_SHORT).show()
-                            onCacheCleared()
-                        }
-                    },
-                ) {
-                    Text("清除", color = scheme.primary)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearCache = false }) { Text("取消") }
-            },
-        )
         }
     }
 
@@ -385,18 +339,3 @@ private fun wallpaperSubtitle(
 private fun versionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 }.getOrDefault("")
-
-private fun dirSize(dir: File): Long =
-    if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-
-private fun formatSize(bytes: Long): String {
-    if (bytes <= 0L) return "0B"
-    val units = arrayOf("B", "KB", "MB", "GB")
-    var value = bytes.toDouble()
-    var index = 0
-    while (value >= 1024 && index < units.lastIndex) {
-        value /= 1024
-        index++
-    }
-    return if (index == 0) "${value.toInt()}B" else "%.1f%s".format(value, units[index])
-}
