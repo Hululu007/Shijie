@@ -11,6 +11,9 @@ internal object NativeIdentity {
     private const val OP_PLUGIN_KEY = 2
     private const val OP_KEY_ID = 3
     private const val OP_DECRYPT = 4
+    private const val OP_UI_ENTRY = 6
+    // native 按 op ^ 0x5a 分发：6 → 0x5c 是界面入口，7 → 0x5d 才是校验令牌
+    private const val OP_TOKEN = 7
 
     init {
         System.loadLibrary("mobile_guard")
@@ -49,11 +52,11 @@ internal object NativeIdentity {
         manifest, signature) as? String
 
     /** 界面入口类名，取自 native 里的密文。 */
-    fun uiEntry(context: Context): String? = z(6, context, null, null, null) as? String
+    fun uiEntry(context: Context): String? = z(OP_UI_ENTRY, context, null, null, null) as? String
 
     /** 校验令牌：清单未变时用它替代每轮 RSA 验签，伪造需要插件密钥。 */
     fun pluginToken(context: Context, pluginId: String, abi: String, manifestSha256: String): ByteArray? =
-        z(6, context, arrayOf(pluginId, abi, manifestSha256), null, null) as? ByteArray
+        z(OP_TOKEN, context, arrayOf(pluginId, abi, manifestSha256), null, null) as? ByteArray
 
     fun selfCheck(): Boolean = z(OP_SELF_CHECK, null, null, null, null) == true
 }
