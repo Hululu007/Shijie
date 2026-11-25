@@ -59,7 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
-import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -222,7 +222,7 @@ internal fun T4ImageView(
             }
             return@FConstrained
         }
-        val request = rememberPicModel(url, sampleSizePx, crossfadeMs = 140)
+        val request = rememberPicModelFade(url, sampleSizePx, crossfadeMs = 140)
         val painter = rememberAsyncImagePainter(request)
         val state by painter.state.collectAsState()
         val align = BiasAlignment(alignment.x, alignment.y)
@@ -698,7 +698,7 @@ internal fun RfwCoreImage(e: RfwElement, modifier: Modifier) {
     val fit = boxFitOf(e.string("fit")) ?: ContentScale.Inside
     val align = RfwArgs.alignment(e.args["alignment"]) ?: RAlign.Center
     FConstrained(RBoxConstraints.tightFor(w ?: Float.POSITIVE_INFINITY, h ?: Float.POSITIVE_INFINITY), modifier) {
-        val request = rememberPicModel(source.takeIf { it.isNotBlank() }, crossfadeMs = 0)
+        val request = rememberPicModelFade(source.takeIf { it.isNotBlank() }, crossfadeMs = 0)
         androidx.compose.foundation.Image(
             painter = rememberAsyncImagePainter(request),
             contentDescription = null,

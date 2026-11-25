@@ -76,8 +76,14 @@ private fun parse(raw: String): Pair<String, NetworkHeaders?> {
     return url to if (hasHeader) builder.build() else null
 }
 
+/** 旧签名保持不动：已发布的插件按这个 ABI 调用，签名一变它们就得重发 */
 @Composable
-fun rememberPicModel(raw: String?, sizePx: Int? = null, crossfadeMs: Int = 180): ImageRequest? {
+fun rememberPicModel(raw: String?, sizePx: Int? = null): ImageRequest? =
+    rememberPicModelFade(raw, sizePx, 180)
+
+/** 主题预览要自己定渐变时长 */
+@Composable
+fun rememberPicModelFade(raw: String?, sizePx: Int? = null, crossfadeMs: Int = 180): ImageRequest? {
     val context = LocalContext.current
     return remember(raw, sizePx, crossfadeMs, context) {
         if (raw.isNullOrBlank()) return@remember null
