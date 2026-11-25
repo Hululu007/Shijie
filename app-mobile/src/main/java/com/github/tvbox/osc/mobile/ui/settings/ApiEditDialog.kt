@@ -1,37 +1,27 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import android.widget.Toast
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.ApiLine
 
 /** 新增 / 编辑接口弹窗，对应 T4ApiConfigPage 的 _showConfigDialog */
@@ -41,110 +31,76 @@ fun ApiEditDialog(
     onDismiss: () -> Unit,
     onConfirm: (name: String, url: String) -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var name by remember(original) { mutableStateOf(original?.name.orEmpty()) }
     var url by remember(original) { mutableStateOf(original?.url.orEmpty()) }
+    var nameError by remember { mutableStateOf<String?>(null) }
+    var urlError by remember { mutableStateOf<String?>(null) }
     // 本地配置包：存储权限 + 文件浏览，原地引用 clan://localhost/
     val pickLocal = com.github.tvbox.osc.mobile.ui.local.rememberLocalConfigPicker("选择点播配置文件") { api, fileName ->
         url = api
+        urlError = null
         if (name.isBlank()) name = fileName
     }
 
-    BaseThemeOverlay {
-    val scheme = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = scheme.surface,
-        title = {
-            Text(
-                text = if (original == null) "新增接口" else "编辑接口",
-                color = scheme.onSurface,
+    fun submit() {
+        nameError = if (name.isBlank()) "给这条线路起个名字，方便在列表里认出来" else null
+        urlError = if (url.isBlank()) "填写接口链接，或者选择一个本地配置文件" else null
+        if (nameError == null && urlError == null) onConfirm(name.trim(), url.trim())
+    }
+
+    SettingsFormDialog(
+        icon = Icons.Rounded.Hub,
+        iconColor = SettingsTint.Blue,
+        title = if (original == null) "新增接口" else "编辑接口",
+        subtitle = "支持 TVBox 配置链接、Node.js 接口和本地配置包",
+        confirmText = if (original == null) "添加" else "保存",
+        onConfirm = ::submit,
+        onDismiss = onDismiss,
+    ) {
+        SettingsFormField(
+            label = "线路名称",
+            value = name,
+            onValueChange = { name = it; nameError = null },
+            placeholder = "例如：家里用的",
+            error = nameError,
+            required = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        )
+        androidx.compose.foundation.layout.Column {
+            SettingsFormField(
+                label = "接口链接",
+                value = url,
+                onValueChange = { url = it; urlError = null },
+                placeholder = "https://… 或本地路径",
+                error = urlError,
+                required = true,
+                singleLine = false,
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                trailing = if (url.isEmpty()) null else ({
+                    IconButton(onClick = { url = "" }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Cancel, "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                    }
+                }),
             )
-        },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("线路名称") },
-                    placeholder = { Text("请输入线路名称") },
-                    shape = RoundedCornerShape(4.dp),
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("接口链接") },
-                        placeholder = { Text("输入网络链接或本地路径") },
-                        shape = RoundedCornerShape(4.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            val text = clipboard.getText()?.text
-                            if (text.isNullOrBlank()) {
-                                Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
-                            } else {
-                                url = text.trim()
-                            }
-                        },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = scheme.primary,
-                            contentColor = scheme.onPrimary,
-                        ),
-                    ) {
-                        Icon(
-                            Icons.Rounded.ContentPaste,
-                            contentDescription = "粘贴链接",
-                            modifier = Modifier.size(20.dp),
-                        )
+            SettingsFormChips {
+                SettingsFormChip(Icons.Rounded.ContentPaste, "粘贴链接", onClick = {
+                    val text = clipboard.getText()?.text
+                    if (text.isNullOrBlank()) {
+                        Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
+                    } else {
+                        url = text.trim()
+                        urlError = null
                     }
-                    IconButton(
-                        onClick = pickLocal,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(),
-                    ) {
-                        Icon(
-                            Icons.Rounded.FolderOpen,
-                            contentDescription = "选择本地文件",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "本地配置包放在同一文件夹（推荐 /Koreplay），spider.jar、.py 会按同目录读取",
-                    color = scheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                )
+                })
+                SettingsFormChip(Icons.Rounded.FolderOpen, "本地文件", onClick = pickLocal)
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (name.isBlank()) {
-                        Toast.makeText(context, "请输入线路名称", Toast.LENGTH_SHORT).show()
-                        return@TextButton
-                    }
-                    if (url.isBlank()) {
-                        Toast.makeText(context, "请输入接口链接", Toast.LENGTH_SHORT).show()
-                        return@TextButton
-                    }
-                    onConfirm(name.trim(), url.trim())
-                },
-            ) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+        SettingsFormHint(
+            "本地配置包放在同一个文件夹里（推荐 /Koreplay），spider.jar、.py 会按同目录读取。",
+            tags = listOf("JSON", "Node.js", "clan://", "本地"),
+        )
     }
 }
