@@ -118,9 +118,10 @@ internal fun ModernHomeHeader(
                 Text(
                     sourceName.ifBlank { "T4" },
                     color = palette.label,
-                    fontSize = 20.sp,
+                    // 20 太抢眼，压过了下面的分类和内容；17 和右侧 20 的图标视觉重量相当
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
+                    letterSpacing = (-0.2).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
