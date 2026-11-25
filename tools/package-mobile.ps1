@@ -52,7 +52,8 @@ $environment = @{
     JAVA_HOME = $JavaHome
     ANDROID_HOME = $sdk
     ANDROID_BUILD_TOOLS = $buildTools.Name
-    SOURCE_DATE_EPOCH = "0"
+    # Windows 的 zipfile 不接受 1980 年之前的时间戳，pip 生成启动脚本时会踩到
+    SOURCE_DATE_EPOCH = if ($IsWindows) { "315532800" } else { "0" }
     PYTHONHASHSEED = "0"
     RELEASE_FLAVOR = "universal"
     RELEASE_TAG = "stage-$timestamp"
@@ -174,8 +175,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Release comparison failed: $LASTEXITCODE" }
     $plan = Get-Content -LiteralPath (Join-Path $root "build\mobile-release-plan.json") -Raw | ConvertFrom-Json
     $plannedVersions = Join-Path $root "build\mobile-release-versions.json"
-    if ($plan.requiresRebuild -and -not $NoBuild) { Invoke-MobileReleaseBuild $plannedVersions }
-    elseif ($NoBuild -and $plan.requiresRebuild) { throw "-NoBuild cannot publish a release whose component versions need incrementing." }
+    if ($plan.requiresRebuild -and -not $NoBuild) {
+        Invoke-MobileReleaseBuild $plannedVersions
+        # 版本号写进了清单，重建后指纹会变，按新产物重新规划一次
+        & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") plan --root $root --dist $dist --stage $stage
+        if ($LASTEXITCODE -ne 0) { throw "Release comparison failed: $LASTEXITCODE" }
+    } elseif ($NoBuild -and $plan.requiresRebuild) { throw "-NoBuild cannot publish a release whose component versions need incrementing." }
 
     & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") publish --root $root --dist $dist --stage $stage
     if ($LASTEXITCODE -ne 0) { throw "Release publishing failed: $LASTEXITCODE" }
