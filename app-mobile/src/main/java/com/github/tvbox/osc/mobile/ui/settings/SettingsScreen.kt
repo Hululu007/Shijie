@@ -280,53 +280,7 @@ fun SettingsScreen(
     }
 
     if (showDisclaimer) {
-        BaseThemeOverlay {
-        val scheme = MaterialTheme.colorScheme
-        AlertDialog(
-            onDismissRequest = { showDisclaimer = false },
-            containerColor = scheme.surface,
-            title = { Text(Disclaimer.TITLE, color = scheme.onSurface) },
-            text = {
-                Column(
-                    Modifier
-                        .heightIn(max = minOf(420.dp, com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.6f, 0.55f)))
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        text = Disclaimer.LEAD,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.onSurface,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Disclaimer.clauses.forEachIndexed { index, (head, body) ->
-                        Text(
-                            text = "${index + 1}. $head",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = scheme.onSurface,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = body,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = scheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    Text(
-                        text = Disclaimer.FOOTER,
-                        fontSize = 12.sp,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDisclaimer = false }) { Text("我知道了") }
-            },
-        )
-        }
+        DisclaimerDialog(onDismiss = { showDisclaimer = false })
     }
 }
 

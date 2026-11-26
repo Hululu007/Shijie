@@ -117,9 +117,12 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
         title = "主题与外观",
         onBack = onBack,
         actions = { SettingsTopAction("恢复默认", onClick = { showReset = true }) },
+        // 宽屏：预览固定在左栏，右边改什么左边立刻看到；竖屏仍在最上面
+        aside = {
+            Spacer(Modifier.height(8.dp))
+            ThemePreviewCard()
+        },
     ) {
-        Spacer(Modifier.height(8.dp))
-        ThemePreviewCard()
 
         SettingsGroup(
             "界面风格",

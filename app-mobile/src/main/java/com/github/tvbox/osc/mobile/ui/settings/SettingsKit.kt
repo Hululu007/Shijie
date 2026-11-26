@@ -1,5 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.layout.layoutId
+import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
+import com.github.tvbox.osc.mobile.ui.adaptive.ReadableWidth
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -187,9 +191,28 @@ fun SettingsTopIcon(icon: ImageVector, description: String, onClick: () -> Unit)
     }
 }
 
+/** 宽屏设置页的内容最大宽度：两栏各约 560dp */
+internal val SettingsWideWidth = 1200.dp
+
+/**
+ * 横屏 / 平板上设置页走宽屏版式：窗口够宽（≥840dp）且是横向，或者本身就很宽（≥960dp，大平板竖放）
+ */
+@Composable
+internal fun settingsWide(): Boolean {
+    val layout = windowLayout()
+    return layout.widthDp >= 840 && (layout.landscape || layout.widthDp >= 960)
+}
+
 /**
  * 可滚动的二级配置页：顶栏 + 分组内容。背景由外层宿主提供（主题底色或壁纸），本身透明。
  * [intro] 是顶栏下的一句说明，可空。
+ *
+ * 宽屏（平板横放、折叠屏展开）有两种真正的横屏版式，竖屏手机上都和原来一样是单列：
+ * - 给了 [aside]（预览、概览这类「看效果」的内容）：左栏固定放 aside，右栏是设置项，两边各自滚动，
+ *   改参数时预览一直在眼前；
+ * - 没给 aside 且 [columns] 为真：分组按原顺序排成左右两栏（先排满左栏再排右栏，两栏高度尽量拉平），
+ *   分组标题不会和它的内容拆到两栏，组下的说明也跟着自己的组。
+ * 竖屏时 aside 放在内容最上面。
  */
 @Composable
 fun SettingsPage(
@@ -199,31 +222,121 @@ fun SettingsPage(
     intro: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: (@Composable () -> Unit)? = null,
+    aside: (@Composable ColumnScope.() -> Unit)? = null,
+    columns: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // 横屏/平板：让开挖孔与侧边导航栏，表单限宽居中（720dp），不会拉成一整排长条
+    val wide = settingsWide()
+    val maxWidth = if (wide) SettingsWideWidth else ReadableWidth
+    // 有底部按钮时键盘高度由底部栏让出来，内容区再垫一次会把滚动区挤成 0
+    val insets = if (bottomBar == null) Modifier.navigationBarsPadding().imePadding() else Modifier
     Column(modifier.fillMaxSize().horizontalSafePadding()) {
         SettingsTopBar(title = title, onBack = onBack, actions = actions)
-        Column(
-            Modifier
-                .weight(1f)
-                // 有底部按钮时键盘高度由底部栏让出来，内容区再垫一次会把滚动区挤成 0
-                .then(if (bottomBar == null) Modifier.navigationBarsPadding().imePadding() else Modifier)
-                .verticalScroll(rememberScrollState())
-                .readableWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-        ) {
-            if (intro != null) SettingsIntro(intro)
-            content()
+        when {
+            wide && aside != null -> Row(
+                Modifier
+                    .weight(1f)
+                    .readableWidth(maxWidth)
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                Column(
+                    Modifier
+                        .weight(0.44f)
+                        .fillMaxHeight()
+                        .then(insets)
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 4.dp, bottom = 28.dp),
+                    content = aside,
+                )
+                Column(
+                    Modifier
+                        .weight(0.56f)
+                        .fillMaxHeight()
+                        .then(insets)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 28.dp),
+                ) {
+                    if (intro != null) SettingsIntro(intro)
+                    content()
+                }
+            }
+            wide && columns -> Column(
+                Modifier
+                    .weight(1f)
+                    .then(insets)
+                    .verticalScroll(rememberScrollState())
+                    .readableWidth(maxWidth)
+                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            ) {
+                if (intro != null) SettingsIntro(intro)
+                val scope = this
+                SettingsColumns(gap = 24.dp) { with(scope) { content() } }
+            }
+            else -> Column(
+                Modifier
+                    .weight(1f)
+                    .then(insets)
+                    .verticalScroll(rememberScrollState())
+                    .readableWidth(maxWidth)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            ) {
+                if (intro != null) SettingsIntro(intro)
+                if (aside != null) aside()
+                content()
+            }
         }
         if (bottomBar != null) {
             Box(
                 Modifier
                     .navigationBarsPadding()
                     .imePadding()
-                    .readableWidth()
+                    .readableWidth(if (wide) 720.dp else ReadableWidth)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) { bottomBar() }
+        }
+    }
+}
+
+/** 两栏排布里「要和下一块待在同一栏」（分组标题、页说明）/「要和上一块待在同一栏」（组下说明） */
+private object KeepWithNext
+private object KeepWithPrevious
+
+/**
+ * 按原顺序把子块分成左右两栏：先排左栏再排右栏，挑一个分界让两栏高度最接近；
+ * 分界不会落在「标题 | 它的内容」或「内容 | 它的说明」之间。不量固有尺寸，子块里放什么布局都行。
+ */
+@Composable
+private fun SettingsColumns(gap: androidx.compose.ui.unit.Dp, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content) { measurables, constraints ->
+        val gapPx = gap.roundToPx()
+        val width = constraints.maxWidth
+        val columnWidth = ((width - gapPx) / 2).coerceAtLeast(0)
+        val child = androidx.compose.ui.unit.Constraints(minWidth = columnWidth, maxWidth = columnWidth)
+        val placeables = measurables.map { it.measure(child) }
+        val kinds = measurables.map { it.layoutId }
+        val heights = placeables.map { it.height }
+        val total = heights.sum()
+        var split = placeables.size
+        var best = Int.MAX_VALUE
+        var prefix = 0
+        for (k in 0..placeables.size) {
+            if (k > 0) prefix += heights[k - 1]
+            val allowed = k == 0 || k == placeables.size ||
+                (kinds[k - 1] !== KeepWithNext && kinds[k] !== KeepWithPrevious)
+            if (!allowed) continue
+            val score = maxOf(prefix, total - prefix)
+            if (score < best) {
+                best = score
+                split = k
+            }
+        }
+        val left = heights.take(split).sum()
+        layout(width, maxOf(left, total - left)) {
+            var y = 0
+            for (i in 0 until split) { placeables[i].place(0, y); y += heights[i] }
+            y = 0
+            for (i in split until placeables.size) { placeables[i].place(columnWidth + gapPx, y); y += heights[i] }
         }
     }
 }
@@ -236,7 +349,7 @@ fun SettingsIntro(text: String) {
         fontSize = 13.sp,
         lineHeight = 19.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
+        modifier = Modifier.layoutId(KeepWithNext).padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
     )
 }
 
@@ -252,6 +365,7 @@ fun SettingsGroupTitle(
 ) {
     Row(
         modifier
+            .layoutId(KeepWithNext)
             .fillMaxWidth()
             .padding(start = 6.dp, end = 2.dp, top = 20.dp, bottom = 6.dp)
             .heightIn(min = 24.dp),
@@ -333,7 +447,7 @@ fun SettingsFootnote(text: String) {
         fontSize = 12.sp,
         lineHeight = 17.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp),
+        modifier = Modifier.layoutId(KeepWithPrevious).padding(start = 6.dp, end = 6.dp, top = 8.dp),
     )
 }
 

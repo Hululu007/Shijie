@@ -210,7 +210,61 @@ fun NavigationSettingScreen(items: List<NavigationItem>, onBack: () -> Unit) {
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        val panel: @Composable () -> Unit = {
+            when (current) {
+                null -> NavigationRoot(c, theme, items, onOpen = { section = it })
+                NavSection.ITEMS -> NavigationItemsPanel(c, items)
+                NavSection.LAYOUT -> NavigationLayoutPanel(c)
+                NavSection.ICONS -> NavigationIconsPanel(c)
+                NavSection.GLASS -> NavigationGlassPanel(c, previewDark, theme.isDark()) { previewDark = it }
+                NavSection.COLORS -> NavigationColorsPanel(c, previewDark, theme.isDark()) { previewDark = it }
+                NavSection.ACTIONS -> NavigationInteractionPanel(c)
+                NavSection.SAVED -> NavigationSavedPanel(
+                    theme = theme,
+                    onSave = { saveDialog = true },
+                    onExport = { export() },
+                    onImport = { importDialog = true },
+                    onUndo = { undoDialog = true },
+                    onReset = { resetDialog = true },
+                )
+            }
+        }
+        if (settingsWide()) {
+            // 宽屏：预览常驻左栏（不再是压在底部、要点开的抽屉），右栏是参数，两边各自滚动
+            Row(
+                Modifier.weight(1f).readableWidth(SettingsWideWidth).padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                Column(
+                    Modifier.weight(0.42f).fillMaxHeight().navigationBarsPadding().verticalScroll(rememberScrollState()),
+                ) {
+                    Spacer(Modifier.height(16.dp))
+                    NavigationPreviewDrawer(
+                        items = items,
+                        current = c,
+                        original = initial,
+                        theme = theme,
+                        expanded = true,
+                        onExpandedChange = {},
+                        dark = previewDark,
+                        onDarkChange = { previewDark = it },
+                        pinned = true,
+                    )
+                    current?.let { SettingsFootnote(it.label + "：改动即时反映在上面的预览里，也会立刻作用到真实导航栏。") }
+                }
+                sectionStates.SaveableStateProvider(current?.name ?: "ROOT") {
+                    Column(
+                        Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 16.dp),
+                    ) { panel() }
+                }
+            }
+        } else Box(Modifier.weight(1f).fillMaxWidth()) {
             // 滚动位置跟着分区一起存，进二级再返回不会跳回顶部
             sectionStates.SaveableStateProvider(current?.name ?: "ROOT") {
                 Column(Modifier.fillMaxSize().readableWidth()) {
@@ -222,25 +276,7 @@ fun NavigationSettingScreen(items: List<NavigationItem>, onBack: () -> Unit) {
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp)
                             .padding(bottom = 12.dp),
-                    ) {
-                        when (current) {
-                            null -> NavigationRoot(c, theme, items, onOpen = { section = it })
-                            NavSection.ITEMS -> NavigationItemsPanel(c, items)
-                            NavSection.LAYOUT -> NavigationLayoutPanel(c)
-                            NavSection.ICONS -> NavigationIconsPanel(c)
-                            NavSection.GLASS -> NavigationGlassPanel(c, previewDark, theme.isDark()) { previewDark = it }
-                            NavSection.COLORS -> NavigationColorsPanel(c, previewDark, theme.isDark()) { previewDark = it }
-                            NavSection.ACTIONS -> NavigationInteractionPanel(c)
-                            NavSection.SAVED -> NavigationSavedPanel(
-                                theme = theme,
-                                onSave = { saveDialog = true },
-                                onExport = { export() },
-                                onImport = { importDialog = true },
-                                onUndo = { undoDialog = true },
-                                onReset = { resetDialog = true },
-                            )
-                        }
-                    }
+                    ) { panel() }
                     // 收起态的抽屉占位，内容滚不到它下面；展开时才盖住参数
                     if (current == null || current.preview) {
                         Spacer(Modifier.height(76.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))
@@ -362,6 +398,8 @@ private fun NavigationPreviewDrawer(
     dark: Boolean,
     onDarkChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** 宽屏左栏：常驻展开、更高，不能收起 */
+    pinned: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     var textured by rememberSaveable { mutableStateOf(true) }
@@ -378,7 +416,8 @@ private fun NavigationPreviewDrawer(
     }
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val headerHeight = 56.dp
-    val expandedHeight = (screenHeight * 0.42f).dp.coerceIn(240.dp, 340.dp)
+    val expandedHeight = if (pinned) (screenHeight * 0.66f).dp.coerceIn(300.dp, 560.dp)
+        else (screenHeight * 0.42f).dp.coerceIn(240.dp, 340.dp)
     // 高度和内容淡入淡出走同一条 transition，收起时不会先塌内容再缩高度
     val transition = updateTransition(expanded, label = "navPreviewDrawer")
     // 固定曲线、不带回弹；高度和内容淡入淡出同步收尾，收起时不会突然顿一下
@@ -413,9 +452,7 @@ private fun NavigationPreviewDrawer(
     Column(
         modifier
             .fillMaxWidth()
-            .readableWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .then(if (pinned) Modifier else Modifier.readableWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp))
             .height(height)
             .testTag("navSettingsPreview")
             .clip(shape)
@@ -423,8 +460,9 @@ private fun NavigationPreviewDrawer(
             .border(1.dp, settingsBorder(), shape),
     ) {
         Row(
-            Modifier.fillMaxWidth().height(headerHeight).clickable { onExpandedChange(!expanded) }
-                .pointerInput(expanded) {
+            Modifier.fillMaxWidth().height(headerHeight).clickable(enabled = !pinned) { onExpandedChange(!expanded) }
+                .pointerInput(expanded, pinned) {
+                    if (pinned) return@pointerInput
                     detectVerticalDragGestures(
                         onDragStart = { drag = 0f },
                         onDragEnd = { drag = 0f },
@@ -458,8 +496,8 @@ private fun NavigationPreviewDrawer(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(if (expanded) "收起" else "展开", fontSize = 12.sp, color = settingsAccent())
-            Icon(
+            if (!pinned) Text(if (expanded) "收起" else "展开", fontSize = 12.sp, color = settingsAccent())
+            if (!pinned) Icon(
                 if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
                 contentDescription = null,
                 tint = settingsAccent(),
