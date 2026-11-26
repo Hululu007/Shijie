@@ -42,15 +42,19 @@ jobs:
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Assemble public version catalog with private asset links
+      - name: Assemble public version metadata without installer links
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: python3 tools/ci/prepare-site.py --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --site-root website
-      - name: Verify generated download catalog
+      - name: Verify restricted website catalog
         run: python3 tools/ci/test-site-release.py
       - name: Publish website files and metadata only
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: python3 tools/ci/sync-site.py --public-repo "$PUBLIC_SITE_REPOSITORY" --site-root website --tag "$RELEASE_TAG"
+      - name: Publish verified Android domain association
+        env:
+          PUBLIC_APP_LINKS_DEPLOY_KEY: ${{ secrets.PUBLIC_APP_LINKS_DEPLOY_KEY }}
+        run: python3 tools/ci/sync-app-links.py --public-repo ingriddaleusag-dotcom/ingriddaleusag-dotcom.github.io --source website-domain
       - name: Add site URL to run summary
         run: 'echo "Official site: https://ingriddaleusag-dotcom.github.io/Koreplay-site/" >> "$GITHUB_STEP_SUMMARY"'

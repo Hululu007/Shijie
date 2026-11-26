@@ -90,7 +90,8 @@ class PublicDownloadCatalogTests(unittest.TestCase):
                 self.assertEqual(len(extensions), 2)
                 self.assertTrue(all(pkg["name"] == "日历扩展" for pkg in extensions))
                 self.assertTrue(all(pkg["kind"] == "extension" for pkg in extensions))
-                self.assertTrue(all(pkg["releaseTag"] == "v-old" for pkg in extensions))
+                self.assertEqual(catalog["distribution"], "restricted")
+                self.assertTrue(all("url" not in pkg and "releaseTag" not in pkg for pkg in catalog["packages"]))
                 self.assertEqual(download.call_count, 3)
                 saved = json.loads((root / "site/data/latest.json").read_text(encoding="utf-8"))
                 self.assertEqual(saved, catalog)
@@ -130,16 +131,31 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             (site / "assets" / "icon.png").write_bytes(b"icon")
             (site / "themes" / "studio").mkdir(parents=True)
             (site / "themes" / "studio" / "index.js").write_text("export default {}", encoding="utf-8")
-            (site / "data" / "latest.json").write_text("{}", encoding="utf-8")
+            (site / "data" / "latest.json").write_text('{"distribution":"restricted","packages":[]}', encoding="utf-8")
             (site / "data" / "SHA256SUMS").write_text("hash  private.apk\n", encoding="utf-8")
             (site / "downloads" / "private.apk").write_bytes(b"must stay private")
+            (site / "privacy").mkdir()
+            (site / "privacy" / "index.html").write_text("Privacy information", encoding="utf-8")
+            (site / "trakt" / "callback").mkdir(parents=True)
+            (site / "trakt" / "index.html").write_text("Trakt integration", encoding="utf-8")
+            (site / "trakt" / "callback" / "index.html").write_text("OAuth callback", encoding="utf-8")
 
             sync_site.sync("owner/site", site, "v1", str(bare))
             files = subprocess.check_output(["git", f"--git-dir={bare}", "ls-tree", "-r", "--name-only", "main"], text=True).splitlines()
             self.assertIn("data/latest.json", files)
             self.assertIn("assets/icon.png", files)
             self.assertIn("themes/studio/index.js", files)
+            self.assertIn("privacy/index.html", files)
+            self.assertIn("trakt/index.html", files)
+            self.assertIn("trakt/callback/index.html", files)
             self.assertNotIn("downloads/private.apk", files)
+            (site / "data" / "latest.json").write_text(
+                '{"distribution":"restricted","packages":[{"url":"https://example.com/private.apk"}]}',
+                encoding="utf-8",
+            )
+            with patch.object(sync_site, "run") as run, self.assertRaisesRegex(ValueError, "without installer URLs"):
+                sync_site.sync("owner/site", site, "v2", str(bare))
+            run.assert_not_called()
 
     def test_stamp_build_versions_every_entry_asset(self):
         with tempfile.TemporaryDirectory() as temporary:

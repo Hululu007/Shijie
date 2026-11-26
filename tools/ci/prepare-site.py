@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble public version metadata with package links to private releases."""
+"""Assemble public version metadata without exposing restricted installer URLs."""
 import argparse
 import hashlib
 import json
@@ -7,7 +7,6 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.parse import quote
 from zipfile import ZipFile
 
 
@@ -105,9 +104,6 @@ def assemble(repo, tag, site_root):
                 if actual_digest != digest:
                     raise ValueError(f"GitHub digest mismatch for extension package: {name}")
                 metadata = extension_metadata(extension_file, identity, abi, version)
-            asset_url = asset.get("browser_download_url") or (
-                f"https://github.com/{repo}/releases/download/{quote(asset['tag'], safe='')}/{quote(name)}"
-            )
             checksum_lines.append(f"{digest}  {name}")
             manifest_packages.append({
                 "id": identity,
@@ -115,14 +111,13 @@ def assemble(repo, tag, site_root):
                 "version": version,
                 **metadata,
                 "file": name,
-                "url": asset_url,
-                "releaseTag": asset["tag"],
                 "size": asset["size"],
                 "sha256": digest,
             })
 
     release = by_tag[tag]
     manifest = {
+        "distribution": "restricted",
         "releaseTag": tag,
         "releaseName": release.get("name") or tag,
         "publishedAt": release.get("published_at"),

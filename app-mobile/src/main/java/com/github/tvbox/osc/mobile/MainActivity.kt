@@ -197,11 +197,14 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         if (!importsScript) publishExternalPushIntent(intent)
     }
 
-    /** koreplay://<host>/... 交给登记了该 host 的扩展（见 OAuthCallbackActivity） */
+    /** 已验证的 HTTPS 授权链接先转为内部路由，再交给登记了该 host 的扩展。 */
     private fun dispatchDeepLink(intent: Intent?): Boolean {
-        val uri = intent?.data ?: return false
+        val raw = intent?.dataString ?: return false
         if (intent.action != Intent.ACTION_VIEW) return false
-        if (!uri.scheme.equals(com.github.tvbox.osc.mobile.extension.deepLinkScheme(this), ignoreCase = true)) return false
+        val route = com.github.tvbox.osc.mobile.security.OAuthCallbackLinks.route(
+            raw, com.github.tvbox.osc.mobile.extension.deepLinkScheme(this),
+        ) ?: return false
+        val uri = Uri.parse(route)
         val handled = runCatching { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.dispatchDeepLink(uri) }
             .getOrDefault(false)
         if (!handled) android.util.Log.w("MainActivity", "no handler for deep link host=${uri.host}")

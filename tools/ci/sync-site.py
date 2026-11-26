@@ -2,6 +2,7 @@
 """Copy generated public site files to the dedicated public website repository."""
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -44,12 +45,17 @@ def sync(public_repo, site_root, tag, remote_url=None):
         raise ValueError("Public site repository must be in owner/name form")
     site_root = site_root.resolve()
     files = ("index.html", "styles.css", "app.js", "data/latest.json", "data/SHA256SUMS")
+    if (site_root / "README.md").is_file():
+        files += ("README.md",)
     directories = ("assets", "themes")
-    # 有就发布：trakt/callback 是 Trakt 外部浏览器授权的回调页（App 内写死了这个地址）
-    optional_directories = tuple(name for name in ("trakt",) if (site_root / name).is_dir())
+    # Keep the public integration and privacy pages alongside the OAuth callback.
+    optional_directories = tuple(name for name in ("trakt", "privacy") if (site_root / name).is_dir())
     missing = [name for name in files + directories if not (site_root / name).exists()]
     if missing:
         raise ValueError(f"Generated website files are missing: {', '.join(missing)}")
+    catalog = json.loads((site_root / "data/latest.json").read_text(encoding="utf-8"))
+    if catalog.get("distribution") != "restricted" or any("url" in package for package in catalog.get("packages", [])):
+        raise ValueError("Public website must use restricted metadata without installer URLs")
     with tempfile.TemporaryDirectory(prefix="koreplay-public-site-") as temporary:
         checkout = Path(temporary) / "site"
         remote = remote_url or f"git@github.com:{public_repo}.git"
@@ -72,7 +78,7 @@ def sync(public_repo, site_root, tag, remote_url=None):
         (checkout / ".nojekyll").write_text("", encoding="utf-8")
         version = stamp_build(checkout, tag)
 
-        run(["git", "add", "--", ".nojekyll", "index.html", "styles.css", "app.js", "assets", "themes", "data", *optional_directories], cwd=checkout)
+        run(["git", "add", "--", ".nojekyll", *files, *directories, *optional_directories], cwd=checkout)
         changed = run(["git", "diff", "--cached", "--quiet"], cwd=checkout, check=False).returncode != 0
         if not changed:
             print("Public website is already current")

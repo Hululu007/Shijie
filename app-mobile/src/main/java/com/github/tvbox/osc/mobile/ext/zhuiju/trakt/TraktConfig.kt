@@ -13,7 +13,7 @@ object TraktConfig {
 
     const val DEFAULT_CLIENT_ID = "LTo6LIJk2OehzSRyWzENIpsNbYUfJUUrYMvdZ4Nm_WQ"
 
-    /** 网站上的静态回调页（website/trakt/callback），它再把 code 转给 koreplay:// */
+    /** 正式版通过已验证的 HTTPS App Link 接收；静态回调页为旧版和开发版提供返回入口。 */
     const val REDIRECT_URI = "https://ingriddaleusag-dotcom.github.io/Koreplay-site/trakt/callback/"
 
     /** 浏览器授权页所在的域名 */
