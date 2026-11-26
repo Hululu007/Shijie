@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.plugins.manager.files
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -194,14 +195,29 @@ internal fun FileBrowserScreen(
 
 @Composable
 private fun BrowserTitle(onOpenExtensions: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
+    // 没装界面插件时这里就是首页：标题右边直接放「插件管理」，不用再靠长按标题这种隐藏手势找入口
+    val colors = MaterialTheme.colorScheme
+    Row(
         modifier.fillMaxHeight().combinedClickable(
             interactionSource = null, indication = null,
             onClick = {}, onLongClick = onOpenExtensions,
         ),
-        contentAlignment = Alignment.CenterStart,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("文件管理", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text("文件管理", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Spacer(Modifier.width(12.dp))
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(colors.primary.copy(alpha = 0.12f))
+                .clickable(onClick = onOpenExtensions)
+                .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Extension, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("插件管理", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.primary, maxLines = 1)
+        }
     }
 }
 
