@@ -1,13 +1,13 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.data
 
 import android.util.Log
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
-import java.util.Locale
 
 /** 站源快照，够重新打开这部剧 */
 data class ZhuijuSourceSnapshot(
@@ -29,7 +29,7 @@ data class ZhuijuSourceSnapshot(
     }
 }
 
-/** 追更自己维护的播放记录 */
+/** 最后一次在壳子里播放的位置，用来「接着看」 */
 data class ZhuijuPlayRecord(
     val vodId: String,
     val vodName: String,
@@ -52,8 +52,8 @@ data class ZhuijuPlayRecord(
 
     val episodeText: String
         get() = when {
-            !episodeName.isNullOrEmpty() -> episodeName!!
-            episodeIndex != null -> "第${episodeIndex!! + 1}集"
+            !episodeName.isNullOrEmpty() -> episodeName
+            episodeIndex != null -> "第${episodeIndex + 1}集"
             else -> ""
         }
 
@@ -74,8 +74,7 @@ data class ZhuijuPlayRecord(
     companion object {
         fun fromJson(json: JSONObject): ZhuijuPlayRecord {
             val playedAt = json.optLong("playedAt", 0L)
-            fun longOf(name: String): Long? =
-                if (json.has(name) && !json.isNull(name)) json.getLong(name) else null
+            fun longOf(name: String): Long? = if (json.has(name) && !json.isNull(name)) json.getLong(name) else null
             return ZhuijuPlayRecord(
                 vodId = json.optString("vodId"),
                 vodName = json.optString("vodName"),
@@ -117,64 +116,36 @@ data class ZhuijuBinding(
     }
 }
 
-/** 追更条目：按内容身份保存，站源只是绑定 */
+/**
+ * 追更条目：按内容身份（tmdb）保存，站源只是绑定。
+ * 关系与进度（追了什么、看到哪）来自 Trakt 或本机；剧名、海报、剧照来自 TMDB 中文资料。
+ */
 data class ZhuijuFollow(
     val key: String,
     val title: String,
     val year: String = "",
     val poster: String = "",
+    val backdrop: String = "",
     val tmdbId: String? = null,
-    val zhuijuId: String? = null,
+    val traktId: Long? = null,
     val isMovie: Boolean = false,
-    val area: String = "",
     val genres: String = "",
-    val chinaTime: String = "",
+    /** 播出平台，最多两个 */
     val platforms: List<ZhuijuPlatform> = emptyList(),
-    val upcoming: List<ZhuijuUpcoming> = emptyList(),
-    val calendarFetchedAt: Long? = null,
+    /** 未来约一个月的播出（含最近 7 天），按时间排好 */
+    val airs: List<ZhuijuAiring> = emptyList(),
+    val scheduleFetchedAt: Long? = null,
+    val progress: ZhuijuProgress = ZhuijuProgress(),
+    val metaFetchedAt: Long? = null,
     val addedAt: Long,
     val updatedAt: Long,
     val lastPlay: ZhuijuPlayRecord? = null,
     val bindings: List<ZhuijuBinding> = emptyList(),
 ) {
-    val next: ZhuijuUpcoming? get() = upcoming.firstOrNull()
-    val hasSchedule: Boolean get() = upcoming.isNotEmpty()
+    val tmdbInt: Int? get() = tmdbId?.toIntOrNull()
 
-    fun copyWith(
-        title: String? = null,
-        year: String? = null,
-        poster: String? = null,
-        tmdbId: String? = null,
-        zhuijuId: String? = null,
-        isMovie: Boolean? = null,
-        area: String? = null,
-        genres: String? = null,
-        chinaTime: String? = null,
-        platforms: List<ZhuijuPlatform>? = null,
-        upcoming: List<ZhuijuUpcoming>? = null,
-        calendarFetchedAt: Long? = null,
-        updatedAt: Long? = null,
-        lastPlay: ZhuijuPlayRecord? = null,
-        bindings: List<ZhuijuBinding>? = null,
-    ): ZhuijuFollow = ZhuijuFollow(
-        key = key,
-        title = title ?: this.title,
-        year = year ?: this.year,
-        poster = poster ?: this.poster,
-        tmdbId = tmdbId ?: this.tmdbId,
-        zhuijuId = zhuijuId ?: this.zhuijuId,
-        isMovie = isMovie ?: this.isMovie,
-        area = area ?: this.area,
-        genres = genres ?: this.genres,
-        chinaTime = chinaTime ?: this.chinaTime,
-        platforms = platforms ?: this.platforms,
-        upcoming = upcoming ?: this.upcoming,
-        calendarFetchedAt = calendarFetchedAt ?: this.calendarFetchedAt,
-        addedAt = addedAt,
-        updatedAt = updatedAt ?: this.updatedAt,
-        lastPlay = lastPlay ?: this.lastPlay,
-        bindings = bindings ?: this.bindings,
-    )
+    /** 某一刻之后最近的一次播出 */
+    fun nextAiring(after: Long): ZhuijuAiring? = airs.filter { it.airsAt >= after }.minByOrNull { it.airsAt }
 
     fun toJson(): JSONObject {
         val obj = JSONObject()
@@ -182,15 +153,15 @@ data class ZhuijuFollow(
             .put("title", title)
             .put("year", year)
             .put("poster", poster)
+            .put("backdrop", backdrop)
         tmdbId?.let { obj.put("tmdbId", it) }
-        zhuijuId?.let { obj.put("zhuijuId", it) }
-        obj.put("isMovie", isMovie)
-            .put("area", area)
-            .put("genres", genres)
-            .put("chinaTime", chinaTime)
+        traktId?.let { obj.put("traktId", it) }
+        obj.put("isMovie", isMovie).put("genres", genres)
         obj.put("platforms", JSONArray().apply { platforms.forEach { put(it.toJson()) } })
-        obj.put("upcoming", JSONArray().apply { upcoming.forEach { put(it.toJson()) } })
-        calendarFetchedAt?.let { obj.put("calendarFetchedAt", it) }
+        obj.put("airs", JSONArray().apply { airs.forEach { put(it.toJson()) } })
+        scheduleFetchedAt?.let { obj.put("scheduleFetchedAt", it) }
+        obj.put("progress", progress.toJson())
+        metaFetchedAt?.let { obj.put("metaFetchedAt", it) }
         obj.put("addedAt", addedAt).put("updatedAt", updatedAt)
         lastPlay?.let { obj.put("lastPlay", it.toJson()) }
         obj.put("bindings", JSONArray().apply { bindings.forEach { put(it.toJson()) } })
@@ -199,30 +170,31 @@ data class ZhuijuFollow(
 
     companion object {
         fun fromJson(json: JSONObject): ZhuijuFollow {
-            val addedAt = json.optLong("addedAt", 0L)
-            val updatedAt = json.optLong("updatedAt", 0L)
+            val now = System.currentTimeMillis()
+            fun longOrNull(name: String): Long? = json.optLong(name, 0L).takeIf { it > 0 }
             return ZhuijuFollow(
                 key = json.optString("key"),
                 title = json.optString("title"),
                 year = json.optString("year"),
                 poster = json.optString("poster"),
+                backdrop = json.optString("backdrop"),
                 tmdbId = json.optString("tmdbId").takeIf { it.isNotEmpty() },
-                zhuijuId = json.optString("zhuijuId").takeIf { it.isNotEmpty() },
+                traktId = longOrNull("traktId"),
                 isMovie = json.optBoolean("isMovie", false),
-                area = json.optString("area"),
                 genres = json.optString("genres"),
-                chinaTime = json.optString("chinaTime"),
                 platforms = json.optJSONArray("platforms")
                     ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ZhuijuPlatform::fromJson) } }
                     .orEmpty(),
-                upcoming = json.optJSONArray("upcoming")
-                    ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ZhuijuUpcoming::fromJson) } }
-                    .orEmpty(),
-                calendarFetchedAt = if (json.has("calendarFetchedAt") && !json.isNull("calendarFetchedAt")) {
-                    json.getLong("calendarFetchedAt")
-                } else null,
-                addedAt = if (addedAt > 0) addedAt else System.currentTimeMillis(),
-                updatedAt = if (updatedAt > 0) updatedAt else System.currentTimeMillis(),
+                // 旧版的 upcoming（老追更服务按天给的排期）不再读取，下次同步重新生成
+                airs = json.optJSONArray("airs")
+                    ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ZhuijuAiring::fromJson) } }
+                    .orEmpty()
+                    .sortedBy { it.airsAt },
+                scheduleFetchedAt = longOrNull("scheduleFetchedAt"),
+                progress = ZhuijuProgress.fromJson(json.optJSONObject("progress")),
+                metaFetchedAt = longOrNull("metaFetchedAt"),
+                addedAt = longOrNull("addedAt") ?: now,
+                updatedAt = longOrNull("updatedAt") ?: now,
                 lastPlay = json.optJSONObject("lastPlay")?.let(ZhuijuPlayRecord::fromJson),
                 bindings = json.optJSONArray("bindings")
                     ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(ZhuijuBinding::fromJson) } }
@@ -232,12 +204,10 @@ data class ZhuijuFollow(
     }
 }
 
-/** 追更身份键：tmdb > 追更服务 id > 标题+年份 */
-fun zhuijuFollowKey(tmdbId: String?, zhuijuId: String?, title: String, year: String?): String {
+/** 追更身份键：tmdb > 标题+年份 */
+fun zhuijuFollowKey(tmdbId: String?, title: String, year: String?): String {
     val tmdb = tmdbId?.trim().orEmpty()
     if (tmdb.isNotEmpty()) return "tmdb:$tmdb"
-    val zhuiju = zhuijuId?.trim().orEmpty()
-    if (zhuiju.isNotEmpty()) return "zhuiju:$zhuiju"
     val name = zhuijuNormalizeTitle(title)
     val yearText = year?.trim().orEmpty()
     return if (yearText.isEmpty()) "title:$name" else "title:$name:$yearText"
@@ -247,27 +217,51 @@ fun zhuijuFollowKey(tmdbId: String?, zhuijuId: String?, title: String, year: Str
 fun zhuijuNormalizeTitle(raw: String): String =
     zhuijuCleanTitle(raw).lowercase().replace(Regex("""[^0-9a-z一-龥]"""), "")
 
-/** 追更列表，全局一份，不随接口配置切换 */
+/**
+ * 追更列表，全局一份。连了 Trakt 时它是 Trakt 的离线缓存（界面只读它，写操作先落这里再进待同步队列）；
+ * 没连时就是本机追更（本地模式）。
+ */
 object ZhuijuFollowStore {
 
     private const val TAG = "Zhuiju"
     private const val STORAGE_KEY = "zhuiju_follows"
 
-    /** 列表变更通知，周历页监听它刷新 */
+    /** 已经删掉的老追更服务留下的数据 */
+    private val LEGACY_KEYS = listOf("zhuiju_service_base", "zhuiju_saved_matches")
+
+    @Volatile private var cache: List<ZhuijuFollow>? = null
+    private val _follows = MutableStateFlow<List<ZhuijuFollow>>(emptyList())
+
+    /** 列表变更通知 */
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> get() = _revision
 
-    fun all(): List<ZhuijuFollow> = try {
-        val raw = Hawk.get(STORAGE_KEY, "[]")
-        val arr = JSONArray(raw)
-        (0 until arr.length()).mapNotNull { i ->
-            arr.optJSONObject(i)?.let { obj ->
-                runCatching { ZhuijuFollow.fromJson(obj) }.getOrNull()
-            }
-        }.filter { it.key.isNotEmpty() }
-    } catch (e: Exception) {
-        Log.w(TAG, "读取追更列表失败: ${e.message}")
-        emptyList()
+    /** 当前全部追更（界面直接收集它） */
+    val follows: StateFlow<List<ZhuijuFollow>>
+        get() {
+            if (cache == null) all()
+            return _follows.asStateFlow()
+        }
+
+    /** 插件注册时调用：清掉老追更服务的配置和匹配记录 */
+    fun cleanupLegacy() {
+        LEGACY_KEYS.forEach { key -> runCatching { if (Hawk.contains(key)) Hawk.delete(key) } }
+    }
+
+    fun all(): List<ZhuijuFollow> {
+        cache?.let { return it }
+        val loaded = try {
+            val arr = JSONArray(Hawk.get(STORAGE_KEY, "[]"))
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { obj -> runCatching { ZhuijuFollow.fromJson(obj) }.getOrNull() }
+            }.filter { it.key.isNotEmpty() }
+        } catch (e: Exception) {
+            Log.w(TAG, "读取追更列表失败: ${e.message}")
+            emptyList()
+        }
+        cache = loaded
+        _follows.value = loaded
+        return loaded
     }
 
     private fun saveAll(follows: List<ZhuijuFollow>) {
@@ -275,10 +269,12 @@ object ZhuijuFollowStore {
             val arr = JSONArray()
             follows.forEach { arr.put(it.toJson()) }
             Hawk.put(STORAGE_KEY, arr.toString())
-            _revision.value = _revision.value + 1
         } catch (e: Exception) {
             Log.w(TAG, "保存追更列表失败: ${e.message}")
         }
+        cache = follows
+        _follows.value = follows
+        _revision.value = _revision.value + 1
     }
 
     fun byKey(key: String): ZhuijuFollow? = all().firstOrNull { it.key == key }
@@ -286,75 +282,122 @@ object ZhuijuFollowStore {
     /** 按身份或站源绑定找 */
     fun find(
         tmdbId: String? = null,
-        zhuijuId: String? = null,
         title: String? = null,
         year: String? = null,
         sourceKey: String? = null,
         vodId: String? = null,
     ): ZhuijuFollow? {
-        val key = zhuijuFollowKey(tmdbId, zhuijuId, title.orEmpty(), year)
         val list = all()
-        list.firstOrNull { it.key == key }?.let { return it }
-        if (!title.isNullOrBlank()) {
-            val name = zhuijuNormalizeTitle(title)
-            list.firstOrNull { zhuijuNormalizeTitle(it.title) == name }?.let { return it }
+        val tmdb = tmdbId?.trim().orEmpty()
+        if (tmdb.isNotEmpty()) {
+            list.firstOrNull { it.tmdbId == tmdb || it.key == "tmdb:$tmdb" }?.let { return it }
         }
         if (!vodId.isNullOrEmpty()) {
             val wanted = sourceKey?.trim().orEmpty()
-            for (item in list) {
-                for (binding in item.bindings) {
-                    if (binding.vodId != vodId) continue
-                    if (wanted.isEmpty() || binding.sourceKey == wanted) return item
-                }
-            }
+            list.firstOrNull { item ->
+                item.bindings.any { it.vodId == vodId && (wanted.isEmpty() || it.sourceKey == wanted) } ||
+                    (item.lastPlay?.vodId == vodId && (wanted.isEmpty() || item.lastPlay.source.sourceKey == wanted))
+            }?.let { return it }
+        }
+        if (!title.isNullOrBlank()) {
+            val key = zhuijuFollowKey(null, title, year)
+            list.firstOrNull { it.key == key }?.let { return it }
+            // 只有本机按标题建的条目才按标题认；有 tmdb 的条目必须 tmdb 对得上，免得同名剧串台
+            val name = zhuijuNormalizeTitle(title)
+            if (tmdb.isEmpty()) list.firstOrNull { zhuijuNormalizeTitle(it.title) == name }?.let { return it }
         }
         return null
     }
 
-    fun isFollowed(
-        tmdbId: String? = null,
-        zhuijuId: String? = null,
-        title: String? = null,
-        year: String? = null,
-        sourceKey: String? = null,
-        vodId: String? = null,
-    ): Boolean = find(tmdbId, zhuijuId, title, year, sourceKey, vodId) != null
+    fun isFollowed(tmdbId: String? = null, title: String? = null, year: String? = null, sourceKey: String? = null, vodId: String? = null): Boolean =
+        find(tmdbId, title, year, sourceKey, vodId) != null
 
-    /** 新增或按身份合并更新 */
-    fun upsert(follow: ZhuijuFollow): ZhuijuFollow {
+    /**
+     * 新增或按身份合并更新。新增时同步给 Trakt（已连接时）；
+     * [fromSync] 为 true 表示这条本来就来自 Trakt，不再推回去。
+     */
+    @Synchronized
+    fun upsert(follow: ZhuijuFollow, fromSync: Boolean = false): ZhuijuFollow {
         val list = all().toMutableList()
         val now = System.currentTimeMillis()
         val next = follow.copy(updatedAt = now)
         val index = list.indexOfFirst { it.key == follow.key }
+        val saved: ZhuijuFollow
         if (index == -1) {
-            list.add(0, next)
+            saved = next
+            list.add(0, saved)
         } else {
             val old = list[index]
-            list[index] = next.copy(
-                calendarFetchedAt = next.calendarFetchedAt ?: old.calendarFetchedAt,
+            saved = next.copy(
+                addedAt = old.addedAt,
+                poster = next.poster.ifEmpty { old.poster },
+                backdrop = next.backdrop.ifEmpty { old.backdrop },
+                traktId = next.traktId ?: old.traktId,
+                platforms = next.platforms.ifEmpty { old.platforms },
+                airs = next.airs.ifEmpty { old.airs },
+                scheduleFetchedAt = next.scheduleFetchedAt ?: old.scheduleFetchedAt,
+                progress = if (next.progress.seasons.isEmpty()) old.progress else next.progress,
+                metaFetchedAt = next.metaFetchedAt ?: old.metaFetchedAt,
                 lastPlay = next.lastPlay ?: old.lastPlay,
-                bindings = next.bindings.ifEmpty { old.bindings },
-                upcoming = next.upcoming.ifEmpty { old.upcoming },
+                bindings = (next.bindings + old.bindings).distinctBy { it.sourceKey + ":" + it.vodId },
             )
+            list[index] = saved
         }
         saveAll(list)
-        return byKey(follow.key) ?: next
+        if (index == -1 && !fromSync) TraktSync.onLocalFollow(saved)
+        return saved
     }
 
     /** 就地改一条 */
+    @Synchronized
     fun update(key: String, transform: (ZhuijuFollow) -> ZhuijuFollow) {
         val list = all().toMutableList()
         val index = list.indexOfFirst { it.key == key }
         if (index == -1) return
-        list[index] = transform(list[index]).copy(updatedAt = System.currentTimeMillis())
+        val next = transform(list[index])
+        if (next == list[index]) return
+        list[index] = next.copy(updatedAt = System.currentTimeMillis())
         saveAll(list)
     }
 
-    fun remove(key: String) {
-        saveAll(all().filterNot { it.key == key })
+    /** 取消追更；同步给 Trakt（已连接时）。[fromSync] 见 [upsert] */
+    @Synchronized
+    fun remove(key: String, fromSync: Boolean = false) {
+        val list = all()
+        val removed = list.firstOrNull { it.key == key } ?: return
+        saveAll(list.filterNot { it.key == key })
+        if (!fromSync) TraktSync.onLocalUnfollow(removed)
     }
 
-    /** 记一次播放：写入自己的进度快照，同时更新站源绑定 */
+    /**
+     * 换身份键：找到了 tmdb id，按标题建的条目改用 tmdb:<id> 作 key。
+     * 新 key 已经有一条时两条合并（保留新的，补上旧条目的播放记录、站源绑定和已看记录）。
+     */
+    @Synchronized
+    fun rekey(oldKey: String, newKey: String, tmdbId: String) {
+        if (oldKey == newKey) return
+        val list = all().toMutableList()
+        val index = list.indexOfFirst { it.key == oldKey }
+        if (index == -1) return
+        val old = list.removeAt(index)
+        val target = list.indexOfFirst { it.key == newKey }
+        if (target == -1) {
+            list.add(index.coerceAtMost(list.size), old.copy(key = newKey, tmdbId = tmdbId))
+        } else {
+            val kept = list[target]
+            var progress = kept.progress
+            old.progress.seasons.forEach { s -> progress = progress.withWatched(s.number, s.watched, true, old.progress.lastWatchedAt ?: 0L) }
+            list[target] = kept.copy(
+                lastPlay = kept.lastPlay ?: old.lastPlay,
+                bindings = (kept.bindings + old.bindings).distinctBy { it.sourceKey + ":" + it.vodId },
+                progress = progress.copy(lastWatchedAt = listOfNotNull(kept.progress.lastWatchedAt, old.progress.lastWatchedAt).maxOrNull()),
+            )
+        }
+        saveAll(list)
+    }
+
+    /** 记一次播放：写入「接着看」的位置，同时更新站源绑定 */
+    @Synchronized
     fun recordPlay(key: String, record: ZhuijuPlayRecord) {
         update(key) { follow ->
             val sourceKey = record.source.sourceKey
@@ -363,168 +406,71 @@ object ZhuijuFollowStore {
                 bindings.removeAll { it.sourceKey == sourceKey }
                 bindings.add(
                     0,
-                    ZhuijuBinding(
-                        sourceKey = sourceKey,
-                        vodId = record.vodId,
-                        vodName = record.vodName,
-                        source = record.source,
-                        lastSeenAt = record.playedAt,
-                    ),
+                    ZhuijuBinding(sourceKey = sourceKey, vodId = record.vodId, vodName = record.vodName, source = record.source, lastSeenAt = record.playedAt),
                 )
             }
             follow.copy(lastPlay = record, bindings = bindings)
         }
     }
-}
 
-/** 周历里的一条更新 */
-data class ZhuijuWeekEntry(val follow: ZhuijuFollow, val upcoming: ZhuijuUpcoming)
+    /**
+     * 标记 / 取消标记看过：本机立刻生效，再进待同步队列推给 Trakt。
+     * [fromSync] 为 true 时只改本机（Trakt 拉下来的结果）。
+     */
+    @Synchronized
+    fun setWatched(key: String, season: Int, episodes: Collection<Int>, watched: Boolean, fromSync: Boolean = false) {
+        val target = byKey(key) ?: return
+        val changed = episodes.filter { target.progress.isWatched(season, it) != watched }
+        if (changed.isEmpty()) return
+        val at = System.currentTimeMillis()
+        update(key) { it.copy(progress = it.progress.withWatched(season, changed, watched, at)) }
+        if (!fromSync) byKey(key)?.let { TraktSync.onLocalWatch(it, season, changed, watched, at) }
+    }
 
-/** 周历的一天 */
-data class ZhuijuWeekDay(val date: Calendar, val entries: List<ZhuijuWeekEntry>) {
-    val dateKey: String
-        get() = String.format(
-            Locale.US,
-            "%04d-%02d-%02d",
-            date.get(Calendar.YEAR),
-            date.get(Calendar.MONTH) + 1,
-            date.get(Calendar.DAY_OF_MONTH),
-        )
-
-    val weekdayLabel: String
-        get() = listOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")[date.get(Calendar.DAY_OF_WEEK) - 1]
-
-    val monthDayText: String
-        get() = "${date.get(Calendar.MONTH) + 1}月${date.get(Calendar.DAY_OF_MONTH)}日"
-
-    fun isSameDay(other: Calendar): Boolean =
-        date.get(Calendar.YEAR) == other.get(Calendar.YEAR) &&
-            date.get(Calendar.MONTH) == other.get(Calendar.MONTH) &&
-            date.get(Calendar.DAY_OF_MONTH) == other.get(Calendar.DAY_OF_MONTH)
-
-    /** 今天 / 明天 / 还有N天 */
-    fun relativeLabel(today: Calendar): String {
-        fun midnight(c: Calendar): Long = (c.clone() as Calendar).run {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            timeInMillis
-        }
-        val days = ((midnight(date) - midnight(today)) / 86400000L).toInt()
-        return when {
-            days == 0 -> "今天"
-            days == 1 -> "明天"
-            days == -1 -> "昨天"
-            days > 0 -> "还有${days}天"
-            else -> "${-days}天前"
-        }
+    /** 看到这一集为止：之前没标的全部标为看过 */
+    fun markUpTo(key: String, season: Int, episode: Int) {
+        val target = byKey(key) ?: return
+        target.progress.episodesUpTo(season, episode).forEach { (s, eps) -> setWatched(key, s, eps, true) }
     }
 }
 
-/** 一周的更新 */
-data class ZhuijuWeek(val start: Calendar, val days: List<ZhuijuWeekDay>) {
-    val isEmpty: Boolean get() = days.all { it.entries.isEmpty() }
-    val entryCount: Int get() = days.sumOf { it.entries.size }
-    val rangeText: String
-        get() {
-            val last = days.last().date
-            return "${start.get(Calendar.MONTH) + 1}月${start.get(Calendar.DAY_OF_MONTH)}日 - " +
-                "${last.get(Calendar.MONTH) + 1}月${last.get(Calendar.DAY_OF_MONTH)}日"
-        }
-}
-
-/** 该日期所在周的周一 */
-fun zhuijuWeekStart(date: Calendar): Calendar {
-    val day = (date.clone() as Calendar).apply {
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-    }
-    // Calendar.DAY_OF_WEEK 周日=1 … 周六=7，换算成周一为起点
-    val backtrack = (day.get(Calendar.DAY_OF_WEEK) + 5) % 7
-    day.add(Calendar.DAY_OF_MONTH, -backtrack)
-    return day
-}
-
-/** 把追更排期摊进一周 */
-fun buildZhuijuWeek(follows: List<ZhuijuFollow>, weekStart: Calendar): ZhuijuWeek {
-    val days = mutableListOf<ZhuijuWeekDay>()
-    for (i in 0 until 7) {
-        val date = (weekStart.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, i) }
-        val key = String.format(
-            Locale.US,
-            "%04d-%02d-%02d",
-            date.get(Calendar.YEAR),
-            date.get(Calendar.MONTH) + 1,
-            date.get(Calendar.DAY_OF_MONTH),
-        )
-        val entries = mutableListOf<ZhuijuWeekEntry>()
-        for (follow in follows) {
-            for (item in follow.upcoming) {
-                if (item.date == key) entries.add(ZhuijuWeekEntry(follow, item))
-            }
-        }
-        entries.sortWith { a, b ->
-            val left = a.follow.chinaTime
-            val right = b.follow.chinaTime
-            when {
-                left != right && left.isEmpty() -> 1
-                left != right && right.isEmpty() -> -1
-                left != right -> left.compareTo(right)
-                else -> a.follow.title.compareTo(b.follow.title)
-            }
-        }
-        days.add(ZhuijuWeekDay(date, entries))
-    }
-    return ZhuijuWeek(weekStart, days)
-}
-
-/** 没有任何排期的追更（新剧/未定档） */
-fun zhuijuFollowsWithoutSchedule(follows: List<ZhuijuFollow>): List<ZhuijuFollow> = follows.filterNot { it.hasSchedule }
-
-/** 用户确认过的追更匹配，key 为 sourceKey:vodId */
+/**
+ * 用户在追更卡里手动选定的 TMDB 条目（按站源影片记，key 为 sourceKey:vodId）。
+ * 只给追更用，不改界面插件自己的 TMDB 匹配；优先级高于一切自动匹配。
+ */
 object ZhuijuMatchStore {
 
-    private const val STORAGE_KEY = "zhuiju_saved_matches"
+    data class Match(val tmdbId: Int, val isMovie: Boolean, val title: String)
 
-    private fun readAll(): MutableMap<String, JSONObject> = try {
-        val obj = JSONObject(Hawk.get(STORAGE_KEY, "{}"))
-        val map = mutableMapOf<String, JSONObject>()
-        obj.keys().forEach { key -> obj.optJSONObject(key)?.let { map[key] = it } }
-        map
-    } catch (e: Exception) {
-        mutableMapOf()
-    }
-
-    private fun writeAll(all: Map<String, JSONObject>) {
-        val obj = JSONObject()
-        all.forEach { (key, value) -> obj.put(key, value) }
-        Hawk.put(STORAGE_KEY, obj.toString())
-    }
+    private const val STORAGE_KEY = "zhuiju_tmdb_matches"
 
     private fun keyOf(sourceKey: String?, vodId: String) = "${sourceKey ?: "default"}:$vodId"
 
-    fun get(sourceKey: String?, vodId: String): ZhuijuCandidate? {
-        if (vodId.isEmpty()) return null
-        val raw = readAll()[keyOf(sourceKey, vodId)] ?: return null
-        return runCatching {
-            ZhuijuCandidate(
-                id = raw.optString("showId"),
-                name = raw.optString("name"),
-                poster = raw.optString("poster"),
-                year = raw.optString("year"),
-                isMovie = raw.optBoolean("isMovie", false),
-                score = 0.0,
-            )
-        }.getOrNull()?.takeIf { it.id.isNotEmpty() }
+    private fun readAll(): JSONObject = runCatching { JSONObject(Hawk.get(STORAGE_KEY, "{}")) }.getOrDefault(JSONObject())
+
+    fun get(sourceKey: String?, vodId: String?): Match? {
+        if (vodId.isNullOrEmpty()) return null
+        val obj = readAll().optJSONObject(keyOf(sourceKey, vodId)) ?: return null
+        val id = obj.optInt("tmdb", 0).takeIf { it > 0 } ?: return null
+        return Match(id, obj.optBoolean("movie"), obj.optString("title"))
     }
 
-    fun save(sourceKey: String?, vodId: String, show: ZhuijuCandidate) {
-        if (vodId.isEmpty() || show.id.isEmpty()) return
+    fun save(sourceKey: String?, vodId: String?, match: Match) {
+        if (vodId.isNullOrEmpty()) return
         val all = readAll()
-        all[keyOf(sourceKey, vodId)] = JSONObject()
-            .put("showId", show.id)
-            .put("name", show.name)
-            .put("poster", show.poster)
-            .put("year", show.year)
-            .put("isMovie", show.isMovie ?: false)
-            .put("savedAt", System.currentTimeMillis())
-        writeAll(all)
+        all.put(keyOf(sourceKey, vodId), JSONObject().put("tmdb", match.tmdbId).put("movie", match.isMovie).put("title", match.title).put("at", System.currentTimeMillis()))
+        // 只留最近 400 条
+        if (all.length() > 400) {
+            val keys = all.keys().asSequence().toList().sortedBy { all.optJSONObject(it)?.optLong("at") ?: 0L }
+            keys.take(all.length() - 400).forEach { all.remove(it) }
+        }
+        Hawk.put(STORAGE_KEY, all.toString())
+    }
+
+    fun clear(sourceKey: String?, vodId: String?) {
+        if (vodId.isNullOrEmpty()) return
+        val all = readAll()
+        all.remove(keyOf(sourceKey, vodId))
+        Hawk.put(STORAGE_KEY, all.toString())
     }
 }

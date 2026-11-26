@@ -45,6 +45,8 @@ def sync(public_repo, site_root, tag, remote_url=None):
     site_root = site_root.resolve()
     files = ("index.html", "styles.css", "app.js", "data/latest.json", "data/SHA256SUMS")
     directories = ("assets", "themes")
+    # 有就发布：trakt/callback 是 Trakt 外部浏览器授权的回调页（App 内写死了这个地址）
+    optional_directories = tuple(name for name in ("trakt",) if (site_root / name).is_dir())
     missing = [name for name in files + directories if not (site_root / name).exists()]
     if missing:
         raise ValueError(f"Generated website files are missing: {', '.join(missing)}")
@@ -57,7 +59,7 @@ def sync(public_repo, site_root, tag, remote_url=None):
             source, target = site_root / name, checkout / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-        for name in directories:
+        for name in directories + optional_directories:
             source, target = site_root / name, checkout / name
             if target.exists():
                 shutil.rmtree(target)
@@ -70,7 +72,7 @@ def sync(public_repo, site_root, tag, remote_url=None):
         (checkout / ".nojekyll").write_text("", encoding="utf-8")
         version = stamp_build(checkout, tag)
 
-        run(["git", "add", "--", ".nojekyll", "index.html", "styles.css", "app.js", "assets", "themes", "data"], cwd=checkout)
+        run(["git", "add", "--", ".nojekyll", "index.html", "styles.css", "app.js", "assets", "themes", "data", *optional_directories], cwd=checkout)
         changed = run(["git", "diff", "--cached", "--quiet"], cwd=checkout, check=False).returncode != 0
         if not changed:
             print("Public website is already current")

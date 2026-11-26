@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Recommend
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.RateReview
@@ -29,20 +30,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.EpisodeMapper
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollow
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollowStore
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuMeta
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuNowPlaying
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuPlayRecord
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuSourceSnapshot
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui.RecommendScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.review.ui.DoubanReviewDetailScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.review.ui.DoubanReviewTab
-import com.github.tvbox.osc.mobile.ext.zhuiju.settings.AdvancedConfigScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.settings.RecommendSettingScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.settings.RecommendStore
-import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ServiceConfig
-import com.github.tvbox.osc.mobile.ext.zhuiju.ui.TmdbZhuijuPanelContent
-import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuTab
-import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuWeekScreen
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
+import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPages
+import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ZhuijuSettingsScreen
+import com.github.tvbox.osc.mobile.ext.zhuiju.ui.follow.ZhuijuFollowTab
+import com.github.tvbox.osc.mobile.ext.zhuiju.ui.follow.ZhuijuTmdbPanel
+import com.github.tvbox.osc.mobile.ext.zhuiju.ui.week.ZhuijuWeekScreen
+import com.github.tvbox.osc.mobile.extension.DeepLinkHandler
 import com.github.tvbox.osc.mobile.extension.DetailTab
 import com.github.tvbox.osc.mobile.extension.ExtensionNavigator
 import com.github.tvbox.osc.mobile.extension.ExtensionPage
@@ -52,17 +59,33 @@ import com.github.tvbox.osc.mobile.extension.MobileExtension
 import com.github.tvbox.osc.mobile.extension.NavTab
 import com.github.tvbox.osc.mobile.extension.PlaySourcePreference
 import com.github.tvbox.osc.mobile.extension.PlaybackListener
+import com.github.tvbox.osc.mobile.extension.PlaybackProgress
 import com.github.tvbox.osc.mobile.extension.SettingsEntry
 import com.github.tvbox.osc.mobile.extension.TmdbAction
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 追剧扩展：高级配置、追剧推荐设置、推荐页、追更周历、详情页追更/剧评页签、TMDB 页追更/剧评面板。
+ * 追剧扩展：追更与剧评设置（Trakt 账号、剧评服务）、追剧推荐设置、推荐页、追更周历、详情页追更/剧评页签、TMDB 页追更/剧评面板。
+ * 追更以 Trakt 账号为准（本机是离线缓存），没连 Trakt 时在本机照常使用；剧名海报剧照与兜底排期来自 TMDB。
  * 没装这个插件，界面插件里一个入口都没有。
  */
 class PluginEntry : MobileExtension {
     override fun register(registry: ExtensionRegistry) {
+        ZhuijuFollowStore.cleanupLegacy()
+        TraktAuth.init()
+        TraktSync.init()
+
+        registry.page(ExtensionPage(ZhuijuPages.SETTINGS) { onBack -> ZhuijuSettingsScreen(onBack = onBack) })
+        // 外部浏览器授权跳回：koreplay://trakt/callback?code=…&state=…
+        registry.deepLink(DeepLinkHandler("trakt") { uri -> TraktAuth.handleCallback(uri) })
+        registry.onAppStart {
+            TraktSync.requestSync()
+            ZhuijuMeta.requestRefresh()
+        }
+
         registry.settingsEntry(
             SettingsEntry(
                 id = "zhuiju.recommend",
@@ -71,26 +94,24 @@ class PluginEntry : MobileExtension {
                 icon = Icons.Rounded.Recommend,
                 iconColor = SettingsTint.Amber,
                 value = { if (RecommendStore.enabled) "已启用" else "未启用" },
-                onClick = { it.openPage(PAGE_RECOMMEND_SETTING) },
+                onClick = { it.openPage(ZhuijuPages.RECOMMEND_SETTING) },
             ),
         )
         registry.settingsEntry(
             SettingsEntry(
-                id = "zhuiju.advanced",
+                id = "zhuiju.settings",
                 group = "服务与存储",
-                title = "高级配置",
-                icon = Icons.Rounded.Tune,
-                iconColor = SettingsTint.Slate,
-                order = -10,
+                title = "追更与剧评",
+                icon = Icons.Rounded.EventAvailable,
+                iconColor = SettingsTint.Red,
+                order = -20,
                 value = {
-                    val count = listOf(ServiceConfig.zhuijuAvailable, ServiceConfig.doubanReviewAvailable).count { it }
-                    if (count == 0) "未配置" else "已配置 $count 项"
+                    if (TraktAuth.isConnected) TraktAuth.user?.username?.takeIf { it.isNotBlank() } ?: "已连接 Trakt" else "未连接 Trakt"
                 },
-                onClick = { it.openPage(PAGE_ADVANCED) },
+                onClick = { it.openPage(ZhuijuPages.SETTINGS) },
             ),
         )
-        registry.page(ExtensionPage(PAGE_RECOMMEND_SETTING) { onBack -> RecommendSettingScreen(onBack = onBack) })
-        registry.page(ExtensionPage(PAGE_ADVANCED) { onBack -> AdvancedConfigScreen(onBack = onBack) })
+        registry.page(ExtensionPage(ZhuijuPages.RECOMMEND_SETTING) { onBack -> RecommendSettingScreen(onBack = onBack) })
 
         registry.navTab(
             NavTab(
@@ -117,29 +138,22 @@ class PluginEntry : MobileExtension {
                 icon = Icons.Outlined.CalendarMonth,
                 activeIcon = Icons.Rounded.CalendarMonth,
                 order = 20,
-                visible = { ServiceConfig.zhuijuAvailable },
+                // 连了 Trakt，或者本机已有追更，就显示周历
+                visible = { TraktAuth.isConnected || ZhuijuFollowStore.all().isNotEmpty() },
             ) { bottom ->
                 val navigator = LocalExtensionNavigator.current
                 ZhuijuWeekScreen(
                     onResume = { resume(navigator, it) },
+                    onOpenTrakt = { navigator.openPage(ZhuijuPages.TRAKT) },
+                    onOpenSearch = navigator::openSearch,
+                    onOpenTmdb = { follow -> follow.tmdbInt?.let { navigator.openTmdbDetail(it, follow.isMovie) } ?: navigator.openSearch(follow.title) },
                     contentPadding = PaddingValues(bottom = bottom),
                 )
             },
         )
 
         registry.detailTab(
-            DetailTab(id = "zhuiju.follow", title = "追更", order = 10) { ctx ->
-                ZhuijuTab(
-                    title = ctx.title,
-                    vodId = ctx.vodId,
-                    year = ctx.year,
-                    sourceKey = ctx.sourceKey,
-                    isMovieHint = ctx.isMovieHint,
-                    tmdbId = ctx.tmdbId,
-                    dark = ctx.dark,
-                    showKey = ctx.showKey,
-                )
-            },
+            DetailTab(id = "zhuiju.follow", title = "追更", order = 10) { ctx -> ZhuijuFollowTab(ctx) },
         )
         registry.detailTab(
             DetailTab(id = "zhuiju.review", title = "剧评", order = 20) { ctx ->
@@ -160,17 +174,7 @@ class PluginEntry : MobileExtension {
         )
 
         registry.tmdbAction(
-            TmdbAction(id = "zhuiju.follow", label = "追更", icon = Icons.Rounded.EventAvailable, order = 10) { ctx ->
-                TmdbZhuijuPanelContent(
-                    title = ctx.title,
-                    vodId = ctx.vodId.orEmpty(),
-                    tmdbId = ctx.tmdbId.toString(),
-                    sourceKey = ctx.sourceKey,
-                    year = ctx.year,
-                    isMovie = ctx.isMovie,
-                    onDismiss = ctx.dismiss,
-                )
-            },
+            TmdbAction(id = "zhuiju.follow", label = "追更", icon = Icons.Rounded.EventAvailable, order = 10) { ctx -> ZhuijuTmdbPanel(ctx) },
         )
         registry.tmdbAction(
             TmdbAction(id = "zhuiju.review", label = "剧评", icon = Icons.Rounded.RateReview, order = 20) { ctx ->
@@ -178,35 +182,7 @@ class PluginEntry : MobileExtension {
             },
         )
 
-        // 追更进度同步：已追更的剧把播放进度写进追更条目，周历里能接着看
-        val lastSync = AtomicLong(0)
-        registry.playbackListener(PlaybackListener { progress ->
-            if (progress.position <= 0) return@PlaybackListener
-            val now = System.currentTimeMillis()
-            // 节流：10 秒最多写一次
-            if (now - lastSync.get() < 10_000) return@PlaybackListener
-            lastSync.set(now)
-            val follow = ZhuijuFollowStore.find(
-                tmdbId = progress.tmdbId,
-                title = progress.title,
-                sourceKey = progress.sourceKey,
-                vodId = progress.vodId,
-            ) ?: return@PlaybackListener
-            ZhuijuFollowStore.recordPlay(
-                follow.key,
-                ZhuijuPlayRecord(
-                    vodId = progress.vodId,
-                    vodName = progress.title,
-                    vodPic = progress.pic,
-                    episodeName = progress.episodeName,
-                    episodeIndex = progress.episodeIndex,
-                    playPosition = progress.position,
-                    totalDuration = progress.duration,
-                    source = ZhuijuSourceSnapshot(sourceName = progress.sourceName, sourceKey = progress.sourceKey),
-                    playedAt = now,
-                ),
-            )
-        })
+        registry.playbackListener(PlaybackSync())
 
         // 追剧推荐绑定站源：TMDB 影片无关联站源时先在这个源里搜
         registry.playSource {
@@ -215,7 +191,7 @@ class PluginEntry : MobileExtension {
         }
     }
 
-    /** 追更周历「继续看」：绑定的源还在就直接开详情，否则跳搜索自动搜 */
+    /** 追更周历「接着看」：绑定的源还在就直接开详情，否则跳搜索自动搜 */
     private fun resume(navigator: ExtensionNavigator, follow: ZhuijuFollow) {
         val target = follow.lastPlay ?: follow.bindings.firstOrNull()?.let {
             ZhuijuPlayRecord(
@@ -233,13 +209,75 @@ class PluginEntry : MobileExtension {
         if (sourceMissing) {
             navigator.openSearch(follow.title)
         } else {
-            navigator.openVod(sourceKey!!, target!!.vodId, target.vodName.ifEmpty { follow.title }, follow.poster)
+            navigator.openVod(sourceKey, target.vodId, target.vodName.ifEmpty { follow.title }, follow.poster)
         }
     }
+}
 
-    private companion object {
-        const val PAGE_RECOMMEND_SETTING = "zhuiju.recommend-setting"
-        const val PAGE_ADVANCED = "zhuiju.advanced"
+/**
+ * 播放 → 追更：已追更的剧把播放位置写进追更条目（周历里能接着看），
+ * 对得上季/集号时看到 85% 自动标记看过（同步到 Trakt），对不上就不报（见 [EpisodeMapper]）。
+ */
+private class PlaybackSync : PlaybackListener {
+    private val lastRecord = AtomicLong(0)
+    private val marked: MutableSet<String> = Collections.synchronizedSet(HashSet())
+
+    override fun onProgress(progress: PlaybackProgress) {
+        if (progress.position <= 0) return
+        val follow = ZhuijuFollowStore.find(
+            tmdbId = progress.tmdbId,
+            title = progress.title,
+            sourceKey = progress.sourceKey,
+            vodId = progress.vodId,
+        ) ?: return
+        val now = System.currentTimeMillis()
+        val fraction = if (progress.duration > 0) (progress.position.toFloat() / progress.duration).coerceIn(0f, 1f) else 0f
+        val tmdb = follow.tmdbInt
+        val seasonCount = follow.progress.seasonCount.takeIf { it > 0 }
+            ?: tmdb?.let { ZhuijuMeta.cachedTv(it) }?.seasons?.count { it.seasonNumber > 0 }?.takeIf { it > 0 }
+        val mapped = if (follow.isMovie) null else EpisodeMapper.map(
+            episodeName = progress.episodeName,
+            episodeIndex = progress.episodeIndex,
+            selectedSeason = com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuSeasonHint(progress.title) ?: tmdb?.let { TmdbStore.selectedSeasonFor(it) },
+            seasonCount = seasonCount,
+        )
+        var isMarked = mapped != null && follow.progress.isWatched(mapped.season, mapped.episode)
+        if (mapped != null && !isMarked && fraction >= 0.85f && progress.duration >= 60_000 &&
+            marked.add("${follow.key}#${mapped.season}:${mapped.episode}")
+        ) {
+            ZhuijuFollowStore.setWatched(follow.key, mapped.season, listOf(mapped.episode), true)
+            isMarked = true
+        }
+        ZhuijuNowPlaying.update(
+            ZhuijuNowPlaying.State(
+                followKey = follow.key,
+                vodId = progress.vodId,
+                sourceKey = progress.sourceKey,
+                episodeText = progress.episodeName ?: progress.episodeIndex?.let { "第${it + 1}集" }.orEmpty(),
+                season = mapped?.season,
+                episode = mapped?.episode,
+                fraction = fraction,
+                marked = isMarked,
+                at = now,
+            ),
+        )
+        // 播放位置：10 秒最多写一次
+        if (now - lastRecord.get() < 10_000) return
+        lastRecord.set(now)
+        ZhuijuFollowStore.recordPlay(
+            follow.key,
+            ZhuijuPlayRecord(
+                vodId = progress.vodId,
+                vodName = progress.title,
+                vodPic = progress.pic,
+                episodeName = progress.episodeName,
+                episodeIndex = progress.episodeIndex,
+                playPosition = progress.position,
+                totalDuration = progress.duration,
+                source = ZhuijuSourceSnapshot(sourceName = progress.sourceName, sourceKey = progress.sourceKey),
+                playedAt = now,
+            ),
+        )
     }
 }
 
