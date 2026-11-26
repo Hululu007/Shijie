@@ -11,7 +11,8 @@ import com.orhanobut.hawk.Hawk
  */
 object TraktConfig {
 
-    const val DEFAULT_CLIENT_ID = "LTo6LIJk2OehzSRyWzENIpsNbYUfJUUrYMvdZ4Nm_WQ"
+    /** 已获批的 Production 应用；不要替换成 Development 应用的 Client ID。 */
+    const val DEFAULT_CLIENT_ID = "3OWylGMIcUjtlc-Ho8m1T4wUH3ySLcgPT3aLHsIkXn0"
 
     /** 正式版通过已验证的 HTTPS App Link 接收；静态回调页为旧版和开发版提供返回入口。 */
     const val REDIRECT_URI = "https://ingriddaleusag-dotcom.github.io/Koreplay-site/trakt/callback/"
