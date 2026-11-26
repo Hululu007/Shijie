@@ -1,5 +1,24 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
+import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -74,7 +93,75 @@ fun ShortDramaSourceAssignments(onBack: () -> Unit) {
     // 浅色普通页明确声明深色图标；深色主题、壁纸文字模式使用各自对应的图标亮度
     SystemBarIconClaim(lightIcons = if (wallpaper.isActive) wallpaper.useLightText else scheme.background.isDarkTone())
 
-    // 横屏/平板：让开挖孔，整页限宽居中
+    val searchField: @Composable (Modifier) -> Unit = { m ->
+        SettingsTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "搜索站源",
+            leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp)) },
+            trailingIcon = if (query.isNotEmpty()) {
+                { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") } }
+            } else {
+                null
+            },
+            modifier = m,
+        )
+    }
+    if (com.github.tvbox.osc.mobile.ui.settings.settingsWide()) {
+        // 宽屏：左栏搜索、统计和自动归类，右栏手动归类排成卡片网格，一屏能看到几十个源
+        Column(Modifier.fillMaxSize().horizontalSafePadding().imePadding()) {
+            SettingsTopBar(title = "短剧源归类", onBack = onBack) {
+                SettingsTopAction("重置手动", onClick = { ShortDramaRepository.clearManual() }, enabled = manualCount > 0)
+            }
+            Row(
+                Modifier.weight(1f).readableWidth(com.github.tvbox.osc.mobile.ui.settings.SettingsWideWidth).padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                Column(
+                    Modifier.weight(0.38f).fillMaxHeight().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+                ) {
+                    searchField(Modifier.padding(top = 4.dp))
+                    Spacer(Modifier.height(14.dp))
+                    AssignmentStats(selected.size, automatic.size, manualCount)
+                    SettingsFootnote("源声明为短剧（category 或 genre）或名称含 [短] 时自动归类，其它源可在右边手动加入；只对当前接口生效。")
+                    if (visibleAutomatic.isNotEmpty()) {
+                        SettingsGroupTitle("自动归类 · ${visibleAutomatic.size}")
+                        visibleAutomatic.forEachIndexed { index, source ->
+                            AssignmentRow(source, selected = true, automatic = true, first = index == 0, last = index == visibleAutomatic.lastIndex) {}
+                        }
+                        SettingsFootnote("由源自身识别，始终保留")
+                    }
+                }
+                Column(Modifier.weight(0.62f).fillMaxHeight()) {
+                    when {
+                        visibleManual.isNotEmpty() -> {
+                            SettingsGroupTitle("手动归类 · 已加入 $manualCount / ${visibleManual.size}")
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(220.dp),
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(
+                                    bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                                ),
+                            ) {
+                                items(visibleManual, key = { "manual:${it.key}" }) { source ->
+                                    val on = source.key in selected
+                                    ManualSourceCard(source, on) { ShortDramaRepository.setManual(source, !on) }
+                                }
+                            }
+                        }
+                        all.isEmpty() -> SettingsEmpty(Icons.Rounded.VideoLibrary, "当前接口暂无可归类的源")
+                        visibleAutomatic.isEmpty() -> SettingsEmpty(Icons.Rounded.Search, "没有匹配的站源", action = "清空搜索", onAction = { query = "" })
+                        else -> SettingsEmpty(Icons.Rounded.Search, "没有可以手动加入的站源")
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // 竖屏：整页单列
     Column(Modifier.fillMaxSize().adaptivePage().imePadding()) {
         SettingsTopBar(title = "短剧源归类", onBack = onBack) {
             SettingsTopAction("重置手动", onClick = { ShortDramaRepository.clearManual() }, enabled = manualCount > 0)
@@ -139,6 +226,61 @@ fun ShortDramaSourceAssignments(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** 宽屏左栏顶部的三格统计 */
+@Composable
+private fun AssignmentStats(total: Int, automatic: Int, manual: Int) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf("已归类" to total, "自动" to automatic, "手动" to manual).forEachIndexed { i, (label, value) ->
+            com.github.tvbox.osc.mobile.ui.settings.SettingsSurface(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        "$value",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (i == 0) settingsAccent() else scheme.onSurface,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    )
+                    Text(label, fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/** 宽屏右栏的手动归类卡片：选中时描强调色边 */
+@Composable
+private fun ManualSourceCard(source: SourceBean, selected: Boolean, onToggle: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val accent = settingsAccent()
+    com.github.tvbox.osc.mobile.ui.settings.SettingsSurface(selected = selected, onClick = onToggle) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                Text(source.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Text(if (selected) "已加入短剧" else "点击加入", fontSize = 11.5.sp, color = if (selected) accent else scheme.onSurfaceVariant, maxLines = 1)
+            }
+            Checkbox(
+                checked = selected,
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = accent,
+                    checkmarkColor = when {
+                        accent == scheme.primary -> scheme.onPrimary
+                        accent.luminance() > 0.5f -> Color.Black
+                        else -> Color.White
+                    },
+                    uncheckedColor = scheme.onSurfaceVariant,
+                ),
+                modifier = Modifier.padding(end = 4.dp),
+            )
         }
     }
 }
