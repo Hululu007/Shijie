@@ -38,6 +38,13 @@ final class FrameDanmakuEngine {
     private static final double MAX_LATE_MS = 1000d;
     /** 没有空轨道时最多等这么久 */
     private static final double MAX_WAIT_MS = 500d;
+    /**
+     * 特效弹幕要连着占两条轨道，密的时候很难一下排上：多等一会儿，并且优先排、可以预留轨道，
+     * 否则「特效密度」设成多少，实际上屏的特效都会少得多。
+     */
+    private static final double MAX_WAIT_EFFECT_MS = 3000d;
+    /** 等待队列满了以后，特效还能再多排这么多条 */
+    private static final int EFFECT_EXTRA_WAITING = 32;
     private static final double PREFETCH_MS = 600d;
     private static final long PREFETCH_BUDGET_NS = 2_000_000L;
     /** 拖动后补画的弹幕上限，太密时只取最近的 */
@@ -55,6 +62,7 @@ final class FrameDanmakuEngine {
 
     private final FrameClock clock = new FrameClock();
     private final FrameLanes lanes = new FrameLanes();
+    private final FrameEffectShare effectShare = new FrameEffectShare();
     private final FrameSpriteRecorder recorder;
     private final ArrayList<FrameSprite> active = new ArrayList<>(256);
     private final ArrayList<FrameSprite> waiting = new ArrayList<>(MAX_WAITING);
@@ -319,6 +327,7 @@ final class FrameDanmakuEngine {
 
     private void relayout(double t) {
         relayoutPending = false;
+        effectShare.reset();
         recycleAll(active);
         recycleAll(waiting);
         releasePrepared();
@@ -335,7 +344,7 @@ final class FrameDanmakuEngine {
             FrameSprite s = spriteFor(i);
             recorder.measure(s, config);
             if (place(s, comments.time[i], t) == PLACED && ensureRecorded(s)) {
-                active.add(s);
+                admit(s);
             } else {
                 recycle(s);
             }
@@ -369,8 +378,8 @@ final class FrameDanmakuEngine {
             recorder.measure(s, config);
             int result = place(s, t, t);
             if (result == PLACED && ensureRecorded(s)) {
-                active.add(s);
-            } else if (result == NO_LANE && waiting.size() < MAX_WAITING) {
+                admit(s);
+            } else if (result == NO_LANE && canWait(s)) {
                 waiting.add(s);
             } else {
                 recycle(s);
@@ -378,22 +387,56 @@ final class FrameDanmakuEngine {
         }
     }
 
+    /**
+     * 等待队列：特效先排；最近上屏的特效占比低于「特效密度」时，把最快空出来的那组轨道预留给
+     * 排在最前的特效（一次一组）。普通弹幕后排，避开预留的轨道。预留每帧重算，特效上屏或超时后自然释放。
+     */
     private void admitWaiting(double t) {
-        for (int k = 0; k < waiting.size(); ) {
+        lanes.clearReservations();
+        if (waiting.isEmpty()) return;
+        for (int k = 0; k < waiting.size(); k++) {
             FrameSprite s = waiting.get(k);
-            if (t - s.time > MAX_WAIT_MS) {
-                recycle(waiting.remove(k));
-                continue;
-            }
             if (!s.measured) recorder.measure(s, config);
-            if (place(s, t, t) == PLACED) {
-                waiting.remove(k);
-                if (ensureRecorded(s)) active.add(s);
-                else recycle(s);
-                continue;
-            }
-            k++;
         }
+        // 只有实际特效占比低于设置时才预留，一次只预留一组：特效够了就不再挤普通弹幕
+        boolean behind = effectShare.behind(DanmuStyle.current().effectStep);
+        boolean reservedOne = false;
+        for (int pass = 0; pass < 2; pass++) {
+            boolean effects = pass == 0;
+            for (int k = 0; k < waiting.size(); ) {
+                FrameSprite s = waiting.get(k);
+                if ((s.effect != null) != effects) {
+                    k++;
+                    continue;
+                }
+                if (t - s.time > (effects ? MAX_WAIT_EFFECT_MS : MAX_WAIT_MS)) {
+                    recycle(waiting.remove(k));
+                    continue;
+                }
+                if (place(s, t, t) == PLACED) {
+                    waiting.remove(k);
+                    if (ensureRecorded(s)) admit(s);
+                    else recycle(s);
+                    continue;
+                }
+                if (effects && behind && !reservedOne && s.isScroll() && s.type != FrameComments.TYPE_REVERSE) {
+                    int span = lanes.spanOf(s.height);
+                    reservedOne = lanes.reserveSoonest((width + s.width) / scrollDuration, span, span) >= 0;
+                }
+                k++;
+            }
+        }
+    }
+
+    /** 上屏，并记进特效占比 */
+    private void admit(FrameSprite s) {
+        active.add(s);
+        if (s.isScroll()) effectShare.onShown(s.effect != null);
+    }
+
+    private boolean canWait(FrameSprite s) {
+        int size = waiting.size();
+        return size < MAX_WAITING || (s.effect != null && size < MAX_WAITING + EFFECT_EXTRA_WAITING);
     }
 
     private void admitComments(double t) {
@@ -414,8 +457,8 @@ final class FrameDanmakuEngine {
             double start = special || late <= ON_TIME_MS ? data.time[i] : t;
             int result = place(s, start, t);
             if (result == PLACED && ensureRecorded(s)) {
-                active.add(s);
-            } else if (result == NO_LANE && waiting.size() < MAX_WAITING) {
+                admit(s);
+            } else if (result == NO_LANE && canWait(s)) {
                 waiting.add(s);
             } else {
                 recycle(s);

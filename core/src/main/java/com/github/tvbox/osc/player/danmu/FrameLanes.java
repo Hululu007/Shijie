@@ -7,6 +7,10 @@ package com.github.tvbox.osc.player.danmu;
  * 2. 不追尾：前一条完全离屏的那一刻，新弹幕的头还没到它的尾巴位置（即还在屏内）。
  *
  * 两条都是匀速直线，检查区间两端就够了。顶部、底部弹幕按显示时长占用轨道。
+ *
+ * 特效弹幕比一行高，要连着占两条轨道；弹幕一密，两条相邻轨道很难同时空出来。
+ * 所以排不上的特效可以把「最快空出来的那一组」滚动轨道预留下来（[reserveSoonest]），
+ * 预留期间别的滚动弹幕不进这几条，等前面的弹幕走开，特效就能上去。预留每帧重算。
  */
 final class FrameLanes {
     private float width;
@@ -20,6 +24,8 @@ final class FrameLanes {
     private final Lane[] reverse = newLanes();
     private final double[] topBusy = new double[MAX_LANES];
     private final double[] bottomBusy = new double[MAX_LANES];
+    /** 预留给排队特效的滚动轨道（按位，MAX_LANES = 64 正好一个 long） */
+    private long reserved;
 
     static final int MAX_LANES = 64;
 
@@ -48,6 +54,7 @@ final class FrameLanes {
     }
 
     void reset() {
+        reserved = 0L;
         for (int i = 0; i < MAX_LANES; i++) {
             scroll[i].used = false;
             reverse[i].used = false;
@@ -84,7 +91,7 @@ final class FrameLanes {
         for (int first = 0; first + span <= count; first++) {
             boolean ok = true;
             for (int k = first; k < first + span; k++) {
-                if (!scrollFits(lanes[k], start, speed)) {
+                if ((!reverseDirection && isReserved(k)) || !scrollFits(lanes[k], start, speed)) {
                     ok = false;
                     first = k; // 下一轮从 k + 1 开始
                     break;
@@ -102,6 +109,57 @@ final class FrameLanes {
             }
         }
         return -1;
+    }
+
+    // ------------------------------------------------------------ 特效预留
+
+    void clearReservations() {
+        reserved = 0L;
+    }
+
+    int reservedCount() {
+        return Long.bitCount(reserved);
+    }
+
+    boolean isReserved(int lane) {
+        return lane >= 0 && lane < MAX_LANES && (reserved & (1L << lane)) != 0L;
+    }
+
+    /**
+     * 给一条排不上的滚动弹幕预留「最快能放下它」的那组相邻轨道（跳过已预留的）。
+     * 预留总数不超过 [limit] 条轨道，免得普通弹幕全被挡住；成功返回首条轨道，否则 -1。
+     */
+    int reserveSoonest(double speed, int span, int limit) {
+        if (span <= 0 || span > count || reservedCount() + span > limit) return -1;
+        int best = -1;
+        double bestAt = Double.POSITIVE_INFINITY;
+        for (int first = 0; first + span <= count; first++) {
+            double at = Double.NEGATIVE_INFINITY;
+            boolean blocked = false;
+            for (int k = first; k < first + span; k++) {
+                if (isReserved(k)) {
+                    blocked = true;
+                    break;
+                }
+                at = Math.max(at, freeAt(scroll[k], speed));
+            }
+            if (!blocked && at < bestAt) {
+                bestAt = at;
+                best = first;
+            }
+        }
+        if (best < 0) return -1;
+        for (int k = best; k < best + span; k++) reserved |= 1L << k;
+        return best;
+    }
+
+    /** 这条轨道最早什么时候能放进一条速度为 [speed] 的新弹幕（和 [scrollFits] 同一套条件） */
+    private double freeAt(Lane prev, double speed) {
+        if (!prev.used) return Double.NEGATIVE_INFINITY;
+        double tailClear = prev.start + (prev.width + gap) / prev.speed;
+        double prevExit = prev.start + (width + prev.width) / prev.speed;
+        double noChase = prevExit - width / speed;
+        return Math.max(prev.start, Math.max(tailClear, noChase));
     }
 
     private boolean scrollFits(Lane prev, double start, double speed) {

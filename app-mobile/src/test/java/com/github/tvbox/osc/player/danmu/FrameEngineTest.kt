@@ -180,4 +180,109 @@ class FrameEngineTest {
         assertEquals(-1, lanes.placeFixed(false, 200.0, 3800.0, 1))
         assertEquals(0, lanes.placeFixed(false, 3800.0, 3800.0, 1))
     }
+
+    @Test fun reservedLanesBlockOtherScrollingComments() {
+        val lanes = FrameLanes()
+        lanes.configure(1920f, 1080f, 40f, 4f, 8)
+        val speed = (1920.0 + 300.0) / 9000.0
+        // 把 0~7 号轨道各放一条，0、1 号最早
+        for (i in 0 until 8) assertEquals(i, lanes.placeScroll(false, i * 10.0, speed, 300f, 1))
+        assertEquals(0, lanes.reserveSoonest(speed, 2, 4))
+        assertTrue(lanes.isReserved(0) && lanes.isReserved(1))
+        // 预留上限 4 条：再要 2 条可以，第三组不行
+        assertEquals(2, lanes.reserveSoonest(speed, 2, 4))
+        assertEquals(-1, lanes.reserveSoonest(speed, 2, 4))
+        // 很久以后轨道都空了，普通弹幕也进不了预留的轨道；反向弹幕不受影响
+        assertEquals(4, lanes.placeScroll(false, 60_000.0, speed, 300f, 1))
+        assertEquals(0, lanes.placeScroll(true, 60_000.0, speed, 300f, 1))
+        lanes.clearReservations()
+        assertEquals(0, lanes.placeScroll(false, 60_000.0, speed, 300f, 1))
+    }
+
+    /**
+     * 和 FrameDanmakuEngine 同一套入场规则：放不下进等待队列，每帧先排特效（排不上就预留轨道），
+     * 再排普通弹幕。密集弹幕下，实际上屏的特效比例要接近「特效密度」设置。
+     */
+    @Test fun effectDensitySurvivesDenseComments() {
+        val report = StringBuilder()
+        for (gap in listOf(400.0, 150.0, 60.0)) {
+            for (step in listOf(2, 4, 8)) {
+                val r = simulateDensity(step, gap, 8)
+                report.appendLine("1/$step 间隔${gap.toInt()}ms：应有 %.1f%% 实际 %.1f%% 特效存活 %.0f%% 普通存活 %.0f%%"
+                    .format(r[0], r[1], r[2], r[3]))
+                // 特效实际占比接近设置：不低于 70%，也不能挤掉普通弹幕变成满屏特效（不超过 140%）
+                assertTrue("1/$step 间隔${gap}ms 特效只剩 ${r[1]}%（应有 ${r[0]}%）", r[1] >= r[0] * 0.7)
+                assertTrue("1/$step 间隔${gap}ms 特效过多 ${r[1]}%（应有 ${r[0]}%）", r[1] <= r[0] * 1.4)
+            }
+        }
+        println("特效密度\n$report")
+    }
+
+    /** 返回 [应有特效占比, 实际上屏特效占比, 特效存活率, 普通存活率]，百分比 */
+    private fun simulateDensity(step: Int, gapMs: Double, lines: Int): DoubleArray {
+        val lanes = FrameLanes()
+        val width = 1920f
+        val laneHeight = 46f
+        lanes.configure(width, 1080f, laneHeight, 8f, lines)
+        val duration = 9000.0
+        val random = Random(11)
+        class Item(val time: Double, val w: Float, val effect: Boolean)
+        val items = ArrayList<Item>()
+        var t = 0.0
+        var index = 0
+        while (t < 600_000.0) {
+            t += random.nextDouble() * gapMs * 2
+            val text = "弹幕内容${random.nextInt(100000)}"
+            val effect = DanmuStyle.seedOf(index++, text) % step == 0
+            items += Item(t, 120f + random.nextFloat() * 500f + if (effect) 80f else 0f, effect)
+        }
+        val effectSpan = lanes.spanOf(laneHeight * 1.44f)
+        fun span(s: Item) = if (s.effect) effectSpan else 1
+        fun speed(s: Item) = (width + s.w) / duration
+        var inEffect = 0
+        var shownEffect = 0
+        var shownNormal = 0
+        val waiting = ArrayList<Item>()
+        val share = FrameEffectShare()
+        var cursor = 0
+        var now = 0.0
+        fun shown(s: Item) {
+            if (s.effect) shownEffect++ else shownNormal++
+            share.onShown(s.effect)
+        }
+        while (cursor < items.size || waiting.isNotEmpty()) {
+            now += 16.0
+            lanes.clearReservations()
+            for (effects in listOf(true, false)) {
+                val it = waiting.iterator()
+                while (it.hasNext()) {
+                    val s = it.next()
+                    if (s.effect != effects) continue
+                    if (now - s.time > if (effects) 3000.0 else 500.0) { it.remove(); continue }
+                    if (lanes.placeScroll(false, now, speed(s), s.w, span(s)) >= 0) {
+                        shown(s)
+                        it.remove()
+                    } else if (effects && share.behind(step)) {
+                        lanes.reserveSoonest(speed(s), span(s), span(s))
+                    }
+                }
+            }
+            while (cursor < items.size && items[cursor].time <= now) {
+                val s = items[cursor++]
+                if (s.effect) inEffect++
+                if (lanes.placeScroll(false, s.time, speed(s), s.w, span(s)) >= 0) {
+                    shown(s)
+                } else if (waiting.size < 96 || (s.effect && waiting.size < 128)) {
+                    waiting += s
+                }
+            }
+        }
+        val shown = (shownEffect + shownNormal).coerceAtLeast(1)
+        return doubleArrayOf(
+            inEffect * 100.0 / items.size,
+            shownEffect * 100.0 / shown,
+            shownEffect * 100.0 / inEffect.coerceAtLeast(1),
+            shownNormal * 100.0 / (items.size - inEffect).coerceAtLeast(1),
+        )
+    }
 }
