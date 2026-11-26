@@ -286,9 +286,13 @@ jobs:
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
       - name: Upload component release decisions
         if: always()
+        # Diagnostic storage quota/network failures must not block a valid release or site update.
+        continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
           name: component-release-decisions-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
           path: |
             build/mobile-release-plan.json
             build/mobile-release-versions.json

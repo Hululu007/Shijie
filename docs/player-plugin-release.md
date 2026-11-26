@@ -120,6 +120,8 @@ def symbols(encoded):
 
 发布日志中的 `PLUGIN_DECISION`、计划的 `changedPlugins`/`reusedPlugins` 和发布后的状态应一致。确认复用时检查旧包及其 fingerprint 原样保留；确认更新时检查变化组件的新版本及实际上传资产。临时下载、日志和取证 JSON 保存在 `build/plugin-release-audit/`，不提交到仓库。
 
+Actions 的诊断 artifact 上传属于辅助记录：存储配额或网络故障只产生警告，不能阻断已验证的 Release 和网站更新。它与构建、包校验、Release 上传等必须成功的步骤分开处理；正式发布的 `release.json` 和 `mobile-release-state.json` 仍保留组件决策及实际基线。
+
 ## 远端验收
 
 修改发布流程后，应在远端完成构建、Release 上传及网站目录发布，并记录验证提交、GitHub Actions run、基线 Release、计划中的变化及复用组件、实际资产，以及新状态中保持或变化的版本和指纹。同提交再次构建用于确认已复用包的指纹没有被本次未发布的产物污染；本地测试不能替代这些验收结果。
