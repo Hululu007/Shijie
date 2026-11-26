@@ -291,3 +291,14 @@
 # JS 源的请求/响应参数靠 Gson 反射填字段，混淆后类被合并会解析失败
 -keep class com.github.catvod.crawler.js.Req { *; }
 -keep class com.github.catvod.crawler.js.Res { *; }
+
+# media3 组件（androidx.media3 除 common/ui、doikki exo、ExoMediaPlayerFactory）整包 keep：
+# 否则整包裁剪一有变动，它就被判成有变化重发一次，实际内容没改
+-keep class androidx.media3.container.** { *; }
+-keep class androidx.media3.database.** { *; }
+-keep class androidx.media3.datasource.** { *; }
+-keep class androidx.media3.decoder.** { *; }
+-keep class androidx.media3.extractor.** { *; }
+-keep class androidx.media3.exoplayer.** { *; }
+-keep class xyz.doikki.videoplayer.exo.** { *; }
+-keep class com.github.tvbox.osc.player.Exo** { *; }
