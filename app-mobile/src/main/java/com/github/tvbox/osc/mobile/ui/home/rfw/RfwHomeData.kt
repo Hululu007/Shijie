@@ -239,8 +239,8 @@ object RfwHomeData {
             "landscape" to landscapeView,
             // 竖版海报主视觉：竖屏铺满宽度、按 2:3 留出大半屏
             "posterHero" to minOf(width * 1.42, height * 0.74),
-            // 横图主视觉：横屏 / 平板
-            "backdropHero" to minOf(width * 0.47, height * 0.82).coerceIn(280.0, 680.0),
+            // 横图主视觉：横屏 / 平板。以前占到屏高 82%，首屏几乎只剩轮播；留出下面第一排海报
+            "backdropHero" to minOf(width * 0.42, height * 0.66).coerceIn(260.0, 600.0),
             "rowPadding" to rowPad,
             "rowGap" to rowGap,
             "rowCardWidth" to rowCardWidth,

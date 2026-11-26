@@ -54,7 +54,7 @@ object RfwSchema {
         // fadeBottom / fadeLeft / fadeLeftMin / drift 是壳子扩展：边缘渐隐、慢推拉
         "T4Image" to mapOf(
             "url" to "S", "fit" to "S", "alignment" to "S", "placeholderColor" to "C", "useOldImageOnUrlChange" to "B",
-            "fadeBottom" to "D", "fadeLeft" to "D", "fadeLeftMin" to "D", "drift" to "B",
+            "fadeBottom" to "D", "fadeLeft" to "D", "fadeLeftMin" to "D", "drift" to "B", "blur" to "D",
         ),
         "PeekCarousel" to mapOf(
             "children" to "WL", "autoPlay" to "B", "style" to "S", "showIndicators" to "B", "indicatorAlignment" to "S",

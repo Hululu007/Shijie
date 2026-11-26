@@ -639,7 +639,7 @@ widget Panel { open: false } = Column(children: [
 | --- | --- |
 | `landscape` | 宽 > 高 |
 | `posterHero` | 竖版海报主视觉高度：`min(宽 × 1.42, 高 × 0.74)` |
-| `backdropHero` | 横图主视觉高度：`min(宽 × 0.47, 高 × 0.82)`，限制在 280–680 |
+| `backdropHero` | 横图主视觉高度：`min(宽 × 0.42, 高 × 0.66)`，限制在 260–600（首屏留得下第一排海报） |
 | `rowPadding` | 分区左右边距：竖屏手机 20，其余 32 |
 | `rowGap` | 分区卡片间距：12 / 16 |
 | `rowCardWidth` | 分区卡片宽：竖屏手机一屏露出 3.3 张；其余一屏正好 6 张，最宽 220；最窄 80 |

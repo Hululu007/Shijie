@@ -157,16 +157,47 @@ widget HeroPortrait = Stack(
   ],
 );
 
-// 横屏 / 平板：横图只占右侧 72%，左边一小段过渡进底色，文字放在左侧的纯底色上 ——
-// 画面本身不再被整幅压成半透明（之前整幅渐隐 62% 加顶部雾层，海报发灰发虚）。没有横图就把竖版海报立在右边
+// 横屏 / 平板：画面是主角。
+// 底层是同一张图放大模糊铺满整块（以前左边 40% 是一整片纯底色，比海报还抢眼），
+// 左侧只压一层半透明底色托住文字；清晰的横图占右侧 84%，只留一小段过渡。没有横图就把竖版海报立在右边，同样有模糊底
+widget HeroAmbient = T4Image(
+  url: switch args.item.backdrop {
+    "": args.item.pic,
+    default: args.item.backdrop,
+  },
+  fit: "cover",
+  alignment: "center",
+  blur: 36.0,
+  placeholderColor: 0x00000000,
+  useOldImageOnUrlChange: true,
+  fadeBottom: 0.32,
+);
+
 widget HeroWide = Stack(
   fit: "expand",
   children: [
+    HeroAmbient(item: args.item),
+    // 文字底：从左往右由实到虚，只到画面 60% 处
+    Opacity(
+      opacity: 0.80,
+      child: Container(
+        decoration: {
+          type: "box",
+          gradient: {
+            type: "linear",
+            begin: { x: -1.0, y: 0.0 },
+            end: { x: 1.0, y: 0.0 },
+            colors: [ data.home.skin.bg, data.home.skin.bg, data.home.skin.clear ],
+            stops: [ 0.0, 0.18, 0.60 ],
+          },
+        },
+      ),
+    ),
     switch args.item.backdrop {
       "": Align(
         alignment: { x: 1.0, y: 0.0 },
         child: Padding(
-          padding: [ 0.0, 72.0, 56.0, 40.0 ],
+          padding: [ 0.0, 72.0, 64.0, 40.0 ],
           child: AspectRatio(
             aspectRatio: 0.6667,
             child: Container(
@@ -186,7 +217,7 @@ widget HeroWide = Stack(
       ),
       default: FractionallySizedBox(
         alignment: { x: 1.0, y: 0.0 },
-        widthFactor: 0.72,
+        widthFactor: 0.84,
         heightFactor: 1.0,
         child: T4Image(
           url: args.item.backdrop,
@@ -194,8 +225,8 @@ widget HeroWide = Stack(
           alignment: "center",
           placeholderColor: 0x00000000,
           useOldImageOnUrlChange: true,
-          fadeBottom: 0.26,
-          fadeLeft: 0.34,
+          fadeBottom: 0.24,
+          fadeLeft: 0.24,
           fadeLeftMin: 0.0,
           drift: true,
         ),
@@ -217,16 +248,16 @@ widget HeroWide = Stack(
     Align(
       alignment: { x: -1.0, y: 1.0 },
       child: Padding(
-        padding: [ 48.0, 0.0, 48.0, 54.0 ],
+        padding: [ 48.0, 0.0, 48.0, 50.0 ],
         child: Container(
-          constraints: { maxWidth: 400.0 },
+          constraints: { maxWidth: 380.0 },
           child: Column(
             mainAxisSize: "min",
             crossAxisAlignment: "start",
             children: [
-              HeroTitle(item: args.item, align: "left", size: 36.0, height: 104.0, maxWidth: 380.0, alignment: "centerLeft", box: { x: -1.0, y: 1.0 }),
+              HeroTitle(item: args.item, align: "left", size: 34.0, height: 96.0, maxWidth: 360.0, alignment: "centerLeft", box: { x: -1.0, y: 1.0 }),
               HeroMetaLine(item: args.item),
-              HeroOverview(item: args.item, align: "left", lines: 3),
+              HeroOverview(item: args.item, align: "left", lines: 2),
             ],
           ),
         ),

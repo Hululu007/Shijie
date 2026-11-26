@@ -131,11 +131,13 @@ internal fun T4Image(e: RfwElement, modifier: Modifier) {
     //   fadeBottom  底部多高比例渐隐成透明（0~1），大图融进下面的沉浸背景色
     //   fadeLeft    左侧多宽比例渐隐（0~1），fadeLeftMin 是最左边保留的不透明度
     //   drift       缓慢推拉（Ken Burns），缩略图/静态渲染时不动
+    //   blur        高斯模糊（sigma，逻辑像素），做氛围底图用；按小尺寸解码，Android 12 以下靠低分辨率放大的柔化效果
     val fadeBottom = (e.double("fadeBottom") ?: 0.0).toFloat().coerceIn(0f, 1f)
     val fadeLeft = (e.double("fadeLeft") ?: 0.0).toFloat().coerceIn(0f, 1f)
     val fadeLeftMin = (e.double("fadeLeftMin") ?: 0.0).toFloat().coerceIn(0f, 1f)
     // 慢推拉只在停稳的当前页上跑：相邻页（已组合但在屏外）不再每帧离屏重绘
     val drift = e.bool("drift") == true && !LocalRfwStatic.current && LocalRfwPageActive.current
+    val blur = (e.double("blur") ?: 0.0).toFloat().coerceIn(0f, 80f)
     val outer = if (fadeBottom > 0f || fadeLeft > 0f || drift) {
         modifier.clipToBounds().edgeFade(fadeBottom, fadeLeft, fadeLeftMin)
     } else modifier
@@ -146,6 +148,9 @@ internal fun T4Image(e: RfwElement, modifier: Modifier) {
         alignment = peekAlignmentOf(e.string("alignment")) ?: RAlign.Center,
         placeholderColor = RfwArgs.color(e.args["placeholderColor"]),
         modifier = outer,
+        blurSigma = blur,
+        // 模糊底图不需要细节：小尺寸解码省内存，低版本系统放大后自然就是柔的
+        sampleSizePx = if (blur > 0f) 96 else null,
         contentModifier = if (drift) driftModifier() else Modifier,
     )
 }
