@@ -249,6 +249,8 @@ fun FilterGroupSheet(
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 壁纸模式下页面的 surface 是透明的：面板要换回原主题配色，不然底色透明、字和壁纸叠在一起
+    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -328,6 +330,7 @@ fun FilterGroupSheet(
                 }
             }
         }
+    }
     }
 }
 
