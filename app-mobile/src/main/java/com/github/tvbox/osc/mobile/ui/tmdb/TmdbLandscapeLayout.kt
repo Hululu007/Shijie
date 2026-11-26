@@ -15,7 +15,9 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +33,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -171,9 +172,6 @@ internal fun TmdbLandscapeLayout(
                         .align(Alignment.BottomStart)
                         .windowInsetsPadding(cutout)
                         .padding(start = Gutter, bottom = 40.dp)
-                        // 信息列约占屏宽 38%，右侧整片留给画面
-                        .fillMaxWidth(0.38f)
-                        .widthIn(min = 340.dp, max = 520.dp)
                         .graphicsLayer { alpha = (1f - progress * 1.4f).coerceIn(0f, 1f) },
                 )
             }
@@ -277,47 +275,56 @@ private fun HeroInfo(
     onAction: (com.github.tvbox.osc.mobile.extension.TmdbAction) -> Unit,
     modifier: Modifier,
 ) {
-    Column(modifier) {
-        val logo = TmdbApi.getImageUrl(state.logoPath, "w500")
-        if (logo.isNotEmpty()) {
-            AsyncImage(
-                model = rememberPicModel(logo),
-                contentDescription = state.title,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.BottomStart,
-                // 字标横向铺开、高度受限：竖排书法字标也不会一柱擎天
-                modifier = Modifier.fillMaxWidth(0.78f).height(88.dp),
-            )
-        } else {
-            Text(
-                state.title,
-                color = Color.White,
-                fontSize = 34.sp,
-                lineHeight = 38.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-0.6).sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        MetaLine(state, isMovie)
-        state.overview?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                it,
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 13.5.sp,
-                lineHeight = 20.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.height(20.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PlayButton(title = if (hasVod) "播放" else "搜索播放", subtitle = playSubtitle(state, isMovie), onClick = onPlay)
-            if (canShowEpisodes) GlassAction(Icons.Rounded.ViewList, "选集", onEpisodes)
-            actions.forEach { action -> GlassAction(action.icon, action.label) { onAction(action) } }
+    BoxWithConstraints(modifier) {
+        // 字标和简介按屏宽 38% 排版，右侧留给画面；操作行不吃这个宽度，按钮多了往右铺
+        val textWidth = (maxWidth * 0.38f).coerceIn(340.dp, 520.dp).coerceAtMost(maxWidth)
+        Column {
+            val logo = TmdbApi.getImageUrl(state.logoPath, "w500")
+            if (logo.isNotEmpty()) {
+                AsyncImage(
+                    model = rememberPicModel(logo),
+                    contentDescription = state.title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomStart,
+                    // 字标横向铺开、高度受限：竖排书法字标也不会一柱擎天
+                    modifier = Modifier.width(textWidth * 0.78f).height(88.dp),
+                )
+            } else {
+                Text(
+                    state.title,
+                    color = Color.White,
+                    fontSize = 34.sp,
+                    lineHeight = 38.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.6).sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(textWidth),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.width(textWidth)) { MetaLine(state, isMovie) }
+            state.overview?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    it,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(textWidth),
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PlayButton(title = if (hasVod) "播放" else "搜索播放", subtitle = playSubtitle(state, isMovie), onClick = onPlay)
+                if (canShowEpisodes) GlassAction(Icons.Rounded.ViewList, "选集", onEpisodes)
+                actions.forEach { action -> GlassAction(action.icon, action.label) { onAction(action) } }
+            }
         }
     }
 }
@@ -411,7 +418,7 @@ private fun PlayButton(title: String, subtitle: String?, onClick: () -> Unit) {
     ) {
         Icon(Icons.Rounded.PlayArrow, null, tint = Canvas, modifier = Modifier.size(26.dp))
         Spacer(Modifier.width(6.dp))
-        Text(title, color = Canvas, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = Canvas, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         subtitle?.let {
             Spacer(Modifier.width(8.dp))
             Text(it, color = Canvas.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -438,7 +445,7 @@ private fun GlassAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
