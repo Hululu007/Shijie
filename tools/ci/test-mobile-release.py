@@ -207,5 +207,23 @@ class MobileReleaseVersionTests(unittest.TestCase):
             self.assertEqual(entry["fingerprint"], mobile_release.digest({"content": "c" * 64, "compatibility": manifest["compatibility"]}))
 
 
+class ReleaseVersionSkipTests(unittest.TestCase):
+    def test_bump_skips_versions_containing_four(self):
+        self.assertEqual(mobile_release.bump("1.0.3"), "1.0.5")
+        self.assertEqual(mobile_release.bump("1.0.4"), "1.0.5")
+        self.assertEqual(mobile_release.bump("1.0.13"), "1.0.15")
+        self.assertEqual(mobile_release.bump("1.0.39"), "1.0.50")
+        self.assertEqual(mobile_release.bump("1.3.9"), "1.3.10")
+        self.assertEqual(mobile_release.bump("1.4.2"), "1.5.0")
+        self.assertEqual(mobile_release.bump("4.0.0"), "5.0.0")
+        self.assertEqual(mobile_release.bump("1.0.40"), "1.0.50")
+
+    def test_bumped_versions_never_contain_four(self):
+        version = "1.0.0"
+        for _ in range(400):
+            version = mobile_release.bump(version)
+            self.assertNotIn("4", version)
+
+
 if __name__ == "__main__":
     unittest.main()

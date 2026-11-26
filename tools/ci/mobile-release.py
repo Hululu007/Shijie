@@ -34,8 +34,17 @@ def digest(value):
 
 
 def bump(version):
+    """No version number may contain the digit 4; such values are skipped (1.0.4 -> 1.0.5, 1.4.0 -> 1.5.0)."""
     major, minor, patch = map(int, version.split("."))
-    return f"{major}.{minor}.{patch + 1}"
+    patch += 1
+    while "4" in f"{major}.{minor}.{patch}":
+        if "4" in str(major):
+            major, minor, patch = major + 1, 0, 0
+        elif "4" in str(minor):
+            major, minor, patch = major, minor + 1, 0
+        else:
+            patch += 1
+    return f"{major}.{minor}.{patch}"
 
 
 def host_fingerprint(protection):
