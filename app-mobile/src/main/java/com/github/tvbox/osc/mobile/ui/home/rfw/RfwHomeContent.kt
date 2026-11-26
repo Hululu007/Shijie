@@ -1,5 +1,15 @@
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
+import android.os.Build
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.animateFloat
 import android.app.Activity
 import android.content.res.Resources
@@ -195,7 +205,16 @@ fun RfwHomeContent(
 ) {
     val rail = if (options.avoidNavRail) com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset.current else 0.dp
     val endRail = if (options.avoidNavRail) com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailEndInset.current else 0.dp
-    val hosted = if (rail > 0.dp || endRail > 0.dp) modifier.padding(start = rail, end = endRail) else modifier
+    val hasRail = rail > 0.dp || endRail > 0.dp
+    // 有侧栏时把主题裁在内容区里：轮播的层叠卡片、出血效果会画出自己的边界，钻到侧栏底下透上来。
+    // 侧栏底下那一条由 RailExtension 用主题画面「延伸」出来，不会露出壁纸或页面底色
+    val extensionLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val hosted = if (hasRail) {
+        Modifier.fillMaxSize().padding(start = rail, end = endRail).clipToBounds().drawWithContent {
+            extensionLayer.record { this@drawWithContent.drawContent() }
+            drawLayer(extensionLayer)
+        }
+    } else modifier
     val effectiveState = options.lockedStyle
         ?.let { com.github.tvbox.osc.mobile.data.ListDisplayStyle.entries.firstOrNull { s -> s.key == it } }
         ?.let { state.copy(displayStyle = it) } ?: state
@@ -207,13 +226,70 @@ fun RfwHomeContent(
     }
     val viewConfiguration = LocalViewConfiguration.current
     val flutterGestures = remember(viewConfiguration, systemDensity) { flutterViewConfiguration(viewConfiguration, systemDensity) }
-    CompositionLocalProvider(
-        LocalDensity provides systemDensity,
-        LocalViewConfiguration provides flutterGestures,
-        LocalRfwInspector provides options.inspector,
-    ) {
-        RfwHomeContentInner(compiled, effectiveState, callbacks, hosted, options)
+    val content: @Composable () -> Unit = {
+        CompositionLocalProvider(
+            LocalDensity provides systemDensity,
+            LocalViewConfiguration provides flutterGestures,
+            LocalRfwInspector provides options.inspector,
+        ) {
+            RfwHomeContentInner(compiled, effectiveState, callbacks, hosted, options)
+        }
     }
+    if (!hasRail) {
+        content()
+        return
+    }
+    val fallback = (com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme.current ?: MaterialTheme.colorScheme).surface
+    androidx.compose.foundation.layout.Box(modifier) {
+        content()
+        // 画在内容之后：用的是这一帧刚录下的画面
+        if (rail > 0.dp) RailExtension(extensionLayer, fromStart = true, fallback = fallback,
+            modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight().width(rail))
+        if (endRail > 0.dp) RailExtension(extensionLayer, fromStart = false, fallback = fallback,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(endRail))
+    }
+}
+
+/**
+ * 侧栏底下的「画面延伸」（iPadOS / visionOS 侧边栏的背景延伸效果）：把主题紧挨侧栏那一侧的画面镜像过来，
+ * 再做大半径模糊、压一层很淡的底色。侧栏底下是主题自己颜色的柔光，和右边的画面连成一片，
+ * 不会有一条壁纸色或页面底色的竖带；悬浮的侧栏浮在主题上面，而不是浮在另一种颜色上。
+ * Android 12 以下没有实时模糊，退回主题配色的纯色。
+ */
+@Composable
+private fun RailExtension(
+    layer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    fromStart: Boolean,
+    fallback: Color,
+    modifier: Modifier,
+) {
+    val canBlur = Build.VERSION.SDK_INT >= 31
+    val veil = if (fallback.luminance() > 0.5f) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.22f)
+    androidx.compose.foundation.layout.Box(
+        modifier
+            .clipToBounds()
+            .then(if (canBlur) Modifier.blur(36.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle) else Modifier)
+            .drawBehind {
+                if (!canBlur) {
+                    drawRect(fallback)
+                    return@drawBehind
+                }
+                val contentWidth = layer.size.width.toFloat()
+                if (contentWidth <= 0f) {
+                    drawRect(fallback)
+                    return@drawBehind
+                }
+                // 以接缝为轴镜像：紧挨接缝的画面贴着接缝，越往外越是画面更里面的部分。
+                // 左侧条带的接缝在条带右缘（轴 = 条带宽 / 2）；右侧条带的接缝在条带左缘，画面坐标里轴 = 画面宽 / 2
+                val pivotX = if (fromStart) size.width / 2f else contentWidth / 2f
+                withTransform({
+                    scale(-1f, 1f, pivot = androidx.compose.ui.geometry.Offset(pivotX, 0f))
+                }) {
+                    drawLayer(layer)
+                }
+                drawRect(veil)
+            },
+    )
 }
 
 @Composable
@@ -225,7 +301,9 @@ private fun RfwHomeContentInner(
     options: RfwHostOptions,
 ) {
     val context = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
+    // 主题自己铺满整屏、画自己的底色，壁纸在它下面看不到：给主题的系统配色（data.home.theme、占位色、默认文字色）
+    // 一律用原主题配色。壁纸模式下页面配色的 surface 系是透明的，直接传进去筛选面板、卡片底色就全透明了
+    val scheme = com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme.current ?: MaterialTheme.colorScheme
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val currentState by rememberUpdatedState(state)

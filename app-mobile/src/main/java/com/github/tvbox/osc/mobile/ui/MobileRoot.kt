@@ -1189,10 +1189,21 @@ fun MobileRoot() {
                                 NavQuickAction.PUSH -> showPush = true
                             }
                         },
-                        modifier = if (shellLandscape) Modifier
+                        // 贴底：不让出系统导航条，底色铺到屏幕最底下，按钮在栏内自己让开（以前整条栏被抬起来，下面露一道缝）
+                        dockedInset = if (!shellLandscape && navigationConfig.layout == NavLayout.DOCKED) systemBottom else 0.dp,
+                        // 贴底外形的宽屏侧栏：从屏幕顶到底贴边一整条，底色铺进状态栏、导航条和挖孔那一侧
+                        dockedRail = if (shellLandscape && navigationConfig.layout == NavLayout.DOCKED) androidx.compose.foundation.layout.PaddingValues(
+                            start = if (!endRail) safeStartInset() else 0.dp,
+                            end = if (endRail) safeEndInset() else 0.dp,
+                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
+                            bottom = systemBottom,
+                        ) else androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        modifier = if (shellLandscape && navigationConfig.layout == NavLayout.DOCKED) Modifier.fillMaxHeight()
+                        else if (shellLandscape) Modifier
                             .statusBarsPadding().navigationBarsPadding()
                             .padding(start = if (!endRail) safeStartInset() else 0.dp, end = if (endRail) safeEndInset() else 0.dp)
                             .padding(vertical = 8.dp)
+                        else if (navigationConfig.layout == NavLayout.DOCKED) Modifier
                         else Modifier.navigationBarsPadding().padding(bottom = navigationBottomGap),
                     )
                     }

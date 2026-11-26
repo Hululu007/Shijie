@@ -160,6 +160,16 @@ fun SharedNavigationBar(
     onQuickAction: (NavQuickAction) -> Unit = {},
     onEdit: () -> Unit = {},
     preview: Boolean = false,
+    /**
+     * 贴底外形时系统导航条的高度：底色一直铺到屏幕最底下（盖住手势条那一截），
+     * 按钮仍然在上面那 [navigationBarHeight] 里，不会落进手势区。其它外形忽略。
+     */
+    dockedInset: Dp = 0.dp,
+    /**
+     * 贴底外形在宽屏变成侧栏时，底色要额外铺进的系统区域（状态栏、导航条、挖孔那一侧）：
+     * 侧栏贴着屏幕边缘从顶到底一整条，和底部通栏同一个意思。其它外形忽略。
+     */
+    dockedRail: PaddingValues = PaddingValues(0.dp),
 ) {
     val height = navigationBarHeight(config)
     val palette = navigationPalette(config)
@@ -223,10 +233,27 @@ fun SharedNavigationBar(
         val lensY by androidx.compose.animation.core.animateDpAsState(
             5.dp + (railHeight + config.itemGapDp.dp) * selectedIndex.coerceAtLeast(0),
             if (animate) tween(duration) else snap(), label = "railLensY")
-        Box(modifier.width(config.railWidthDp.dp).then(swipeModifier)) {
+        val docked = config.layout == NavLayout.DOCKED
+        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val extraWidth = if (docked) dockedRail.calculateStartPadding(layoutDirection) + dockedRail.calculateEndPadding(layoutDirection) else 0.dp
+        val outer = if (docked) modifier.fillMaxHeight().width(config.railWidthDp.dp + extraWidth) else modifier.width(config.railWidthDp.dp)
+        Box(outer.then(swipeModifier)) {
+            // 贴底 = 贴边：一整条直角侧栏，不再是悬在半空、上下都露底的一截
             NavGlassSurface(config, palette.glass, hazeState, palette.background, palette.gradientEnd,
-                palette.border, palette.light, shape, Modifier.matchParentSize())
+                palette.border, palette.light, if (docked) RoundedCornerShape(0.dp) else shape, Modifier.matchParentSize())
+            if (docked) {
+                // 和内容之间一道发丝线，对应底部通栏的顶边
+                Box(Modifier.align(if (config.railOnRight) Alignment.CenterStart else Alignment.CenterEnd)
+                    .fillMaxHeight().width(0.5.dp)
+                    .background(if (palette.light) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.08f)))
+            }
+            BoxWithConstraints(Modifier.fillMaxSize().then(if (docked) Modifier.padding(dockedRail) else Modifier)) {
+            val railViewport = maxHeight
             Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            // 贴边侧栏比按钮高得多：按钮整组竖直居中；放不下时照常滚动
+            Box(Modifier.fillMaxWidth().then(if (docked && railViewport != Dp.Infinity) Modifier.heightIn(min = railViewport) else Modifier),
+                contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth()) {
             if (config.indicator == NavIndicator.LENS && selectedIndex >= 0) {
                 val lensShape = RoundedCornerShape(config.cornerDp.dp.coerceAtLeast(8.dp))
                 Box(Modifier.fillMaxWidth().offset(y = lensY).height(railHeight).padding(horizontal = railPadding)
@@ -251,6 +278,9 @@ fun SharedNavigationBar(
                 if (config.layout == NavLayout.SPLIT) NavButton(quickItem(config.quickAction), false, config.copy(labels = NavLabels.NEVER),
                     palette, animate, duration, Modifier.fillMaxWidth().height(railHeight),
                     onClick = { quick(config.quickAction) }, onLongClick = onEdit)
+            }
+            }
+            }
             }
             }
         }
@@ -294,7 +324,8 @@ fun SharedNavigationBar(
         val expansionScale = if (animatedExpansion > 0f) minOf(1f, expansion / animatedExpansion) else 0f
         val weights = animatedWeights.map { 1f + (it - 1f) * expansionScale }
         val alignment = when (config.alignment) { NavAlignment.START -> Alignment.CenterStart; NavAlignment.END -> Alignment.CenterEnd; NavAlignment.CENTER -> Alignment.Center }
-        Row(Modifier.align(alignment).padding(horizontal = margin).width(rowWidth).height(height).then(swipeModifier),
+        val extend = if (config.layout == NavLayout.DOCKED) dockedInset else 0.dp
+        Row(Modifier.align(alignment).padding(horizontal = margin).width(rowWidth).height(height + extend).then(swipeModifier),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 val segmentation = if (config.layout == NavLayout.ISLANDS) Modifier.clip(IslandsShape(weights, config.itemGapDp.dp, config.cornerDp.dp)) else Modifier
@@ -302,10 +333,10 @@ fun SharedNavigationBar(
                     palette.border, palette.light, shape, Modifier.matchParentSize().then(segmentation), segmented = config.layout == NavLayout.ISLANDS)
                 val selectedIndex = entries.indexOfFirst { it.key == selectedKey }.let { if (it < 0 && menu.any { e -> e.key == selectedKey }) entries.lastIndex else it }
                 if (config.indicator == NavIndicator.LENS && selectedIndex >= 0 && config.layout != NavLayout.ISLANDS) {
-                    SlidingLens(selectedIndex, weights, config, palette, animate, duration, Modifier.matchParentSize())
+                    SlidingLens(selectedIndex, weights, config, palette, animate, duration, Modifier.matchParentSize().padding(bottom = extend))
                 }
                 val innerVerticalPadding = ((height - 48.dp) / 2).coerceIn(0.dp, 4.dp)
-                Row(Modifier.fillMaxSize().padding(horizontal = if (config.layout == NavLayout.ISLANDS) 0.dp else 4.dp,
+                Row(Modifier.fillMaxSize().padding(bottom = extend).padding(horizontal = if (config.layout == NavLayout.ISLANDS) 0.dp else 4.dp,
                     vertical = if (config.layout == NavLayout.ISLANDS) 0.dp else innerVerticalPadding),
                     horizontalArrangement = Arrangement.spacedBy(config.itemGapDp.dp)) {
                     entries.forEachIndexed { index, item ->
@@ -341,7 +372,9 @@ private data class NavPalette(val background: Color, val gradientEnd: Color, val
 
 @Composable
 private fun navigationPalette(config: NavigationConfig): NavPalette {
-    val scheme = MaterialTheme.colorScheme
+    // 壁纸模式下页面配色的 surface / background 是透明的（好透出壁纸）。导航栏盖在内容上面，
+    // 拿透明色当底色，「纯色」也会变成全透明，下面滚过去的海报全透上来，所以这里用原主题配色
+    val scheme = com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme.current ?: MaterialTheme.colorScheme
     val theme = LocalThemeConfig.current
     val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
     val dark = theme.isDark()
