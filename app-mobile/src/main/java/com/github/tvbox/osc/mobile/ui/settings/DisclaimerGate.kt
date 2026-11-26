@@ -1,5 +1,11 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +52,8 @@ fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
         Modifier
             .fillMaxSize()
             .background(scheme.background)
+            // 顶部一层淡淡的强调色光晕，和设置里的弹窗同一套气质
+            .background(Brush.verticalGradient(listOf(scheme.primary.copy(alpha = 0.08f), Color.Transparent), endY = 900f))
             .statusBarsPadding()
             .navigationBarsPadding()
             .horizontalSafePadding(),
@@ -53,25 +61,19 @@ fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
         if (layout.landscape) {
             Row(
                 Modifier
-                    .readableWidth(960.dp)
+                    .readableWidth(1040.dp)
                     .fillMaxHeight()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(36.dp),
             ) {
-                Column(Modifier.weight(0.38f).fillMaxHeight()) {
-                    DisclaimerHeader()
-                    Spacer(Modifier.weight(1f))
+                Column(Modifier.weight(0.38f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    DisclaimerBadgeHeader()
+                    Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
                     // 横屏左栏按钮上下叠放，主操作在上
-                    Button(onClick = onAccept, modifier = Modifier.fillMaxWidth()) {
-                        Text("同意并继续")
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = onDecline, modifier = Modifier.fillMaxWidth()) {
-                        Text("不同意")
-                    }
+                    GateButtons(onAccept, onDecline, stacked = true)
                 }
                 Column(Modifier.weight(0.62f).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                    DisclaimerClauses()
+                    DisclaimerClauseList()
                 }
             }
         } else {
@@ -79,72 +81,51 @@ fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
                 Modifier
                     .readableWidth()
                     .fillMaxHeight()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
             ) {
-                DisclaimerHeader()
-                Spacer(Modifier.height(16.dp))
                 Column(
                     Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    DisclaimerClauses()
+                    Spacer(Modifier.height(12.dp))
+                    DisclaimerBadgeHeader()
+                    Spacer(Modifier.height(22.dp))
+                    DisclaimerClauseList()
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = onDecline, modifier = Modifier.weight(1f)) {
-                        Text("不同意")
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Button(onClick = onAccept, modifier = Modifier.weight(1f)) {
-                        Text("同意并继续")
-                    }
-                }
+                Spacer(Modifier.height(14.dp))
+                GateButtons(onAccept, onDecline, stacked = false)
             }
         }
     }
 }
 
 @Composable
-private fun DisclaimerHeader() {
+private fun GateButtons(onAccept: () -> Unit, onDecline: () -> Unit, stacked: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    Text(
-        text = Disclaimer.TITLE,
-        fontSize = 20.sp,
-        fontWeight = FontWeight.Bold,
-        color = scheme.onBackground,
-    )
-    Spacer(Modifier.height(6.dp))
-    Text(
-        text = Disclaimer.LEAD,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        color = scheme.primary,
-    )
-}
-
-@Composable
-private fun ColumnScope.DisclaimerClauses() {
-    val scheme = MaterialTheme.colorScheme
-    Disclaimer.clauses.forEachIndexed { index, (head, body) ->
-        Text(
-            text = "${index + 1}. $head",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = scheme.onBackground,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = body,
-            fontSize = 12.5.sp,
-            lineHeight = 19.sp,
-            color = scheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(14.dp))
+    val accept: @Composable (Modifier) -> Unit = { m ->
+        Button(onClick = onAccept, shape = RoundedCornerShape(16.dp), modifier = m.height(52.dp)) {
+            Text("同意并继续", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
-    Text(
-        text = Disclaimer.FOOTER,
-        fontSize = 12.sp,
-        color = scheme.onSurfaceVariant,
-    )
+    val decline: @Composable (Modifier) -> Unit = { m ->
+        OutlinedButton(
+            onClick = onDecline,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
+            modifier = m.height(52.dp),
+        ) { Text("不同意并退出", fontSize = 15.sp, fontWeight = FontWeight.Medium) }
+    }
+    if (stacked) {
+        accept(Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        decline(Modifier.fillMaxWidth())
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            decline(Modifier.weight(1f))
+            accept(Modifier.weight(1.4f))
+        }
+    }
 }

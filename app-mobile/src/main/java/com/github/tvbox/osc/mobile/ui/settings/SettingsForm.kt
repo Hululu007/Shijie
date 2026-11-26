@@ -95,7 +95,10 @@ fun SettingsFormDialog(
     confirmEnabled: Boolean = true,
     loading: Boolean = false,
     loadingText: String? = null,
-    dismissText: String = "取消",
+    /** null = 只有一颗确认按钮（信息类弹窗：关于、免责声明） */
+    dismissText: String? = "取消",
+    /** 换掉默认的「图标 + 标题 + 说明」头部（关于页的应用图标头图）；右上角关闭按钮照常保留 */
+    header: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -123,16 +126,20 @@ fun SettingsFormDialog(
                 ) {
                     // 头部
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 22.dp, bottom = 6.dp),
+                        Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = if (header != null) 10.dp else 22.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        SettingsIconTile(icon, iconColor, 44.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f).padding(top = 1.dp)) {
-                            Text(title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface, maxLines = 1)
-                            if (subtitle != null) {
-                                Spacer(Modifier.height(3.dp))
-                                Text(subtitle, fontSize = 12.5.sp, lineHeight = 17.sp, color = scheme.onSurfaceVariant)
+                        if (header != null) {
+                            Box(Modifier.weight(1f).padding(top = 12.dp)) { header() }
+                        } else {
+                            SettingsIconTile(icon, iconColor, 44.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f).padding(top = 1.dp)) {
+                                Text(title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface, maxLines = 1)
+                                if (subtitle != null) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(subtitle, fontSize = 12.5.sp, lineHeight = 17.sp, color = scheme.onSurfaceVariant)
+                                }
                             }
                         }
                         Box(
@@ -174,7 +181,7 @@ fun SettingsFormDialog(
                         Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 22.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        OutlinedButton(
+                        if (dismissText != null) OutlinedButton(
                             onClick = onDismiss,
                             enabled = !loading,
                             shape = RoundedCornerShape(16.dp),
