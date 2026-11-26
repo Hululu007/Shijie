@@ -37,3 +37,7 @@
 20. debug 包不拆插件：`BuildConfig.DEBUG_EXTENSIONS` 由构建脚本按 `ext/` 下的目录生成，源码里的扩展全部加载。
 21. 新增扩展的首个版本从 1.0.0 开始，发布脚本不要求迁移；删除或新增内置插件仍需显式迁移。
 22. 目前扩展仍须用官方发行证书签名并用发行密钥加密，第三方开发者写的插件需要经官方打包签发后才能安装。
+
+播放器增量发布：media3/ijk 按源码及真实依赖输入判断是否需要比较新包。输入不变且已发布包与新本体、最终插件组合兼容时，保留原版本、原包和原指纹，不能把整包 R8 漂移当作插件功能更新。native/资源或解密 guard 变化属于真实依赖变化，正常重新封包；新接口要求也正常使用新构建。完整规则、历史证据和回归方法见 docs/player-plugin-release.md。
+
+发布基线必须来自最近含 mobile-release-state.json 的产品 Release，并按每个插件的精确版本跨历史 Release 恢复原包；工具链或不含状态的新 Release 不得清空版本历史。发布计划的 pluginDecisions 和 ignoredBuildDrift 记录更新或复用依据，CI 将计划保存为 component-release-decisions 构建产物。

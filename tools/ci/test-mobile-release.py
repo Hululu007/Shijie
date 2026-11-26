@@ -206,6 +206,36 @@ class MobileReleaseVersionTests(unittest.TestCase):
             self.assertEqual(entry["version"], manifest["pluginVersion"])
             self.assertEqual(entry["fingerprint"], mobile_release.digest({"content": "c" * 64, "compatibility": manifest["compatibility"]}))
 
+    def test_reused_package_keeps_released_fingerprint_and_is_not_copied(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dist, stage = root / "dist", root / "stage"
+            stage.mkdir()
+            (stage / "host.apk").write_bytes(b"candidate apk")
+            fixture_module = mobile_release.load_tool("test-protection")
+            fixture_module.ProtectionTests.setUpClass()
+            fixture = fixture_module.ProtectionTests()
+            relative = "plugins/python/arm64-v8a/python.koreplugin"
+            plugin_file = stage / relative
+            plugin_file.parent.mkdir(parents=True)
+            plugin_file.write_bytes(fixture.plugin_fixture().getvalue())
+            key = "python/arm64-v8a"
+            candidates = {key: {"fingerprint": "unpublished-compiler-drift", "path": relative}}
+            previous = {"hostFingerprint": "host-a", "plugins": {
+                key: {"fingerprint": "actual-published-content", "version": "1.0.0", "sourceFingerprint": "source-a"}}}
+            mobile_release.write_json(dist / "baseline/state.json", previous)
+            mobile_release.write_json(root / "build/mobile-release-plan.json", {
+                "apk": "host.apk", "hostFingerprint": "host-a", "hostChanged": False,
+                "plugins": candidates, "changedPlugins": [], "reusedPlugins": [key], "versions": self.current})
+            protection = {"releaseVersion": "1.0.0", "signerSha256": fixture.pin}
+            args = type("Args", (), {"root": root, "dist": dist, "stage": stage})()
+            with patch.object(mobile_release, "fingerprints", return_value=("host.apk", protection, "host-a", candidates)):
+                mobile_release.publish(args)
+            self.assertEqual(mobile_release.read_json(dist / "baseline/state.json")["plugins"][key], previous["plugins"][key])
+            emitted = next((dist / "releases").iterdir())
+            self.assertFalse(list(emitted.rglob("*.koreplugin")))
+            self.assertEqual(mobile_release.read_json(emitted / "release.json")["files"], [])
+
 
 class ReleaseVersionSkipTests(unittest.TestCase):
     def test_bump_skips_versions_containing_four(self):

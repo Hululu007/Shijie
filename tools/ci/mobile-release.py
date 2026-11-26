@@ -4,11 +4,20 @@ import argparse
 import hashlib
 import json
 import shutil
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
 
 ABIS = ("arm64-v8a", "armeabi-v7a")
+
+
+def load_tool(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def host_filename(version):
@@ -126,7 +135,7 @@ def with_new_extensions(current, plugins):
     return versions
 
 
-def calculate_plan(current, baseline, host_fp, plugins, apk_name):
+def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins=(), required_plugins=()):
     current = with_new_extensions(current, plugins)
     versions = json.loads(json.dumps(current))
     changed_plugins = []
@@ -135,7 +144,7 @@ def calculate_plan(current, baseline, host_fp, plugins, apk_name):
         versions["hostVersion"] = bump(current["hostVersion"])
     for key, candidate in plugins.items():
         old = baseline["plugins"].get(key) if baseline else None
-        if old is None or old["fingerprint"] != candidate["fingerprint"]:
+        if key not in reused_plugins and (key in required_plugins or old is None or old["fingerprint"] != candidate["fingerprint"]):
             identity, abi = key.split("/")
             if old is not None:
                 component_versions(versions, identity)[abi] = bump(component_versions(current, identity)[abi])
@@ -150,10 +159,64 @@ def calculate_plan(current, baseline, host_fp, plugins, apk_name):
         "hostChanged": host_changed,
         "plugins": plugins,
         "changedPlugins": changed_plugins,
+        "reusedPlugins": sorted(reused_plugins),
         "versions": versions,
         "requiresRebuild": versions != current,
         "initialized": baseline is None,
     }
+
+
+def reuse_context(root, stage, published, baseline, current, protection, plugins):
+    inputs = load_tool("plugin-inputs")
+    source_inputs = inputs.fingerprint_plugins(root)
+    prior_inputs = {}
+    if baseline:
+        if baseline.get("sourceFingerprintScheme") == inputs.INPUT_SCHEME:
+            prior_inputs = {key: value.get("sourceFingerprint") for key, value in baseline["plugins"].items()}
+        elif baseline.get("sourceCommit"):
+            # Bootstrap from the source of the actual published release, never
+            # from today's checkout: migration itself must not bump versions.
+            prior_inputs = inputs.fingerprint_plugins(root, baseline["sourceCommit"])
+        else:
+            raise ValueError("Published baseline has no source commit; restore it from its release tag")
+    eligible = {key for key in plugins if key in source_inputs and source_inputs[key] == prior_inputs.get(key)}
+    if baseline:
+        # Check the real packages users will keep for every unchanged component,
+        # including their guard binding and dependencies on reused players.
+        eligible.update(key for key, item in plugins.items()
+                        if baseline["plugins"].get(key, {}).get("fingerprint") == item["fingerprint"])
+    verifier = load_tool("verify-protection")
+    candidates = {key: verifier.verify_plugin_package(stage / item["path"], protection["signerSha256"])
+                  for key, item in plugins.items()}
+    old = {}
+    for key in sorted(eligible):
+        identity, abi = key.split("/")
+        version = component_versions(current, identity)[abi]
+        path = published / plugin_filename(identity, abi, version)
+        manifest = verifier.verify_plugin_package(path, protection["signerSha256"])
+        if (manifest["pluginId"], manifest["abis"], manifest["pluginVersion"]) != (identity, [abi], version):
+            raise ValueError(f"Published package does not match baseline: {key}/{version}")
+        # The state describes the package we keep, not an unpublished rebuild.
+        content = manifest.get("contentSha256")
+        if not content:
+            # Old signed packages cannot be rewritten to add a field. Use the
+            # content report computed from their decrypted payload in migration.
+            report = read_json(published / "content-digests.json")
+            if report.get("signerSha256") != protection["signerSha256"]:
+                raise ValueError("Published content digest report has a different signer")
+            content = report["plugins"][key]
+        fingerprint = digest({"content": content, "compatibility": manifest["compatibility"]})
+        if fingerprint != baseline["plugins"][key]["fingerprint"]:
+            raise ValueError(f"Published package fingerprint disagrees with baseline: {key}")
+        old[key] = manifest
+    reused, decisions = load_tool("plugin-reuse").select_plugins(protection, candidates, old, eligible, verifier)
+    for key in source_inputs.keys() & plugins.keys():
+        decisions.setdefault(key, "initial-release" if not baseline else "plugin-inputs-changed")
+    source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    return {"sourceFingerprintScheme": inputs.INPUT_SCHEME, "sourceInputs": source_inputs,
+            "sourceCommit": source_commit, "reusedPlugins": reused, "pluginDecisions": decisions,
+            "requiredPluginUpdates": sorted(eligible - set(reused)),
+            "ignoredBuildDrift": [key for key in reused if plugins[key]["fingerprint"] != baseline["plugins"][key]["fingerprint"]]}
 
 
 def plan(args):
@@ -166,10 +229,15 @@ def plan(args):
     baseline_path = dist / "baseline/state.json"
     baseline = read_json(baseline_path) if baseline_path.exists() else None
     apk_name, protection, host_fp, plugins = fingerprints(stage)
-    plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name)
+    context = reuse_context(root, stage, args.published.resolve(), baseline, current, protection, plugins) if args.published else {}
+    plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name,
+                               context.get("reusedPlugins", ()), context.get("requiredPluginUpdates", ()))
+    plan_data.update(context)
     write_json(root / "build/mobile-release-plan.json", plan_data)
     write_json(root / "build/mobile-release-versions.json", plan_data["versions"])
-    print(json.dumps({key: plan_data[key] for key in ("hostChanged", "changedPlugins", "requiresRebuild", "initialized", "versions")}, ensure_ascii=False))
+    print(json.dumps({key: plan_data[key] for key in ("hostChanged", "changedPlugins", "reusedPlugins", "requiresRebuild", "initialized", "versions")}, ensure_ascii=False))
+    for key, decision in plan_data.get("pluginDecisions", {}).items():
+        print(f"PLUGIN_DECISION {key}: {decision}")
 
 
 def restore_state(args):
@@ -204,6 +272,15 @@ def publish(args):
     apk_name, protection, host_fp, plugins = fingerprints(stage)
     if apk_name != plan_data["apk"] or host_fp != plan_data["hostFingerprint"] or plugins != plan_data["plugins"]:
         raise ValueError("Staged artifacts changed after version planning; rebuild and plan again")
+    baseline_path = dist / "baseline/state.json"
+    previous = read_json(baseline_path) if baseline_path.exists() else None
+    if "sourceInputs" in plan_data:
+        if not args.published:
+            raise ValueError("Publishing this plan requires its verified published plugin inventory")
+        current = read_json(dist / "versions.json")
+        context = reuse_context(root, stage, args.published.resolve(), previous, current, protection, plugins)
+        if any(context[key] != plan_data[key] for key in context):
+            raise ValueError("Plugin inputs or reuse selection changed after planning")
     versions = plan_data["versions"]
     if protection.get("releaseVersion") != versions["hostVersion"]:
         raise ValueError("APK host version does not match release plan")
@@ -256,6 +333,15 @@ def publish(args):
         "hostVersion": versions["hostVersion"],
         "plugins": {key: {"fingerprint": item["fingerprint"], "version": component_versions(versions, key.split("/")[0])[key.split("/")[1]]} for key, item in plugins.items()},
     }
+    for key in plan_data.get("reusedPlugins", []):
+        # Never replace a released fingerprint with bytes we did not publish.
+        state["plugins"][key] = dict(previous["plugins"][key])
+    if "sourceInputs" in plan_data:
+        state["sourceCommit"] = plan_data["sourceCommit"]
+        state["sourceFingerprintScheme"] = plan_data["sourceFingerprintScheme"]
+        for key, fingerprint in plan_data["sourceInputs"].items():
+            if key in state["plugins"]:
+                state["plugins"][key]["sourceFingerprint"] = fingerprint
     write_json(baseline_dir / "state.json", state)
     state_asset = release / "mobile-release-state.json"
     write_json(state_asset, {"versions": versions, "baseline": state})
@@ -265,6 +351,9 @@ def publish(args):
         "changedPlugins": [{"id": key.split("/")[0], "abi": key.split("/")[1],
                              "version": component_versions(versions, key.split("/")[0])[key.split("/")[1]]} for key in plan_data["changedPlugins"]],
         "files": copied,
+        "reusedPlugins": plan_data.get("reusedPlugins", []),
+        "pluginDecisions": plan_data.get("pluginDecisions", {}),
+        "ignoredBuildDrift": plan_data.get("ignoredBuildDrift", []),
     }
     write_json(release / "release.json", release_meta)
     checksums = []

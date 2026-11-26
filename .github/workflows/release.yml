@@ -105,23 +105,11 @@ jobs:
       - name: Install release verifier dependency
         run: python3 -m pip install 'cryptography==48.0.0'
       - name: Restore latest component baseline
+        id: baseline
         run: |
-          mkdir -p build/mobile-release-state
-          latest_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')"
-          if [[ -n "$latest_tag" ]]; then
-            has_state="$(gh release view "$latest_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq 'any(.assets[]; .name == "mobile-release-state.json")')"
-            if [[ "$has_state" == true ]]; then
-              gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" \
-                --pattern mobile-release-state.json --dir build/mobile-release-state
-              python3 tools/ci/mobile-release.py restore-state --root "$GITHUB_WORKSPACE" \
-                --dist "$GITHUB_WORKSPACE/dist" --state-file "$GITHUB_WORKSPACE/build/mobile-release-state/mobile-release-state.json"
-            else
-              echo "Latest release has no component state; initializing a fresh 1.0.0 baseline."
-              python3 tools/ci/mobile-release.py initialize-state --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist"
-            fi
-          else
-            python3 tools/ci/mobile-release.py initialize-state --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist"
-          fi
+          python3 tools/ci/test-release-baseline.py
+          python3 tools/ci/restore-release-baseline.py --root "$GITHUB_WORKSPACE" \
+            --dist "$GITHUB_WORKSPACE/dist" --published "$RUNNER_TEMP/published-plugins"
       - name: Restore release signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -130,18 +118,16 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: python3 tools/ci/prepare-signing.py
       - name: Migrate baseline to content fingerprints
+        if: steps.baseline.outputs.requires_content_digests == 'true'
         run: |
           state=dist/baseline/state.json
-          if [[ -f "$state" ]] && ! python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("fingerprintScheme") != "content-v1")' "$state"; then
-            latest_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          if [[ -f "$state" ]]; then
             published="$RUNNER_TEMP/published-plugins"
-            mkdir -p "$published"
-            gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" --pattern '*.koreplugin' --dir "$published"
             chmod +x gradlew
             ./gradlew ':app-mobile:pluginContentDigests' --no-daemon --stacktrace \
-              "-PpluginDir=$published" "-PdigestOutput=$RUNNER_TEMP/published-digests.json"
+              "-PpluginDir=$published" "-PdigestOutput=$published/content-digests.json"
             python3 tools/ci/mobile-release.py migrate-fingerprints --root "$GITHUB_WORKSPACE" --dist "$GITHUB_WORKSPACE/dist" \
-              --digests "$RUNNER_TEMP/published-digests.json" --published "$published"
+              --digests "$published/content-digests.json" --published "$published"
           fi
       - name: Migrate baseline to host content fingerprints
         run: |
@@ -230,6 +216,8 @@ jobs:
           chmod +x gradlew
           python3 tools/ci/test-protection.py
           python3 tools/ci/test-mobile-release.py
+          python3 tools/ci/test-plugin-inputs.py
+          python3 tools/ci/test-plugin-reuse.py
           python3 tools/ci/test-release-metadata.py
           # 更新日志按完整 git log 重新生成（本 job 的 checkout 已是 fetch-depth: 0），产物里永远是最新记录
           pwsh -NoProfile -File tools/gen-changelog.ps1
@@ -239,7 +227,7 @@ jobs:
             "-PpyWheelDir=$GITHUB_WORKSPACE/build/pywheels"
           python3 tools/ci/package-apk.py
           python3 tools/ci/mobile-release.py plan --root "$GITHUB_WORKSPACE" \
-            --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR"
+            --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR" --published "$RUNNER_TEMP/published-plugins"
           requires_rebuild="$(python3 -c 'import json; print(str(json.load(open("build/mobile-release-plan.json"))["requiresRebuild"]).lower())')"
           if [[ "$requires_rebuild" == true ]]; then
             rm -rf -- "$RELEASE_OUTPUT_DIR"
@@ -251,7 +239,7 @@ jobs:
             python3 tools/ci/package-apk.py
             # 重建后的产物指纹变了，重新规划一次
             python3 tools/ci/mobile-release.py plan --root "$GITHUB_WORKSPACE" \
-              --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR"
+              --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR" --published "$RUNNER_TEMP/published-plugins"
           fi
           python3 - <<'PY'
           import json, os
@@ -261,7 +249,7 @@ jobs:
               raise SystemExit(f"Host version must remain {expected}, but the release plan produced {actual}; stopping before publication")
           PY
           python3 tools/ci/mobile-release.py publish --root "$GITHUB_WORKSPACE" \
-            --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR"
+            --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR" --published "$RUNNER_TEMP/published-plugins"
           release_dir="$(find dist/releases -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
           python3 tools/ci/mobile-release.py write-notes --release "$release_dir" --tag "$RELEASE_TAG"
           echo "release_dir=$release_dir" >> "$GITHUB_OUTPUT"
@@ -296,6 +284,16 @@ jobs:
             --title "Koreplay $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
             "${flags[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload component release decisions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: component-release-decisions-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/mobile-release-plan.json
+            build/mobile-release-versions.json
+            dist/baseline/state.json
+          if-no-files-found: ignore
       - name: Remove signing material
         if: always()
         run: rm -f -- keystore.properties "$RUNNER_TEMP/koreplay-release.jks"

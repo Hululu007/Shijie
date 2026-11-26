@@ -124,3 +124,4 @@ app-mobile/src/androidTest/java/com/github/tvbox/osc/mobile/js/
 # 混淆版 guard 由 tools/ci/build-guard-ollvm.sh 现场生成，不入库
 app-mobile/src/main/jniLibs/*/libmobile_guard.so
 !/docs/混淆与构建说明.md
+!/docs/player-plugin-release.md

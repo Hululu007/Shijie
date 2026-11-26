@@ -46,6 +46,7 @@ if (-not $buildTools) { throw "Android SDK build tools are required." }
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $dist = Join-Path $root "dist"
 $stage = Join-Path $root "build\mobile-release-stage-$timestamp"
+$published = Join-Path $root "build\mobile-release-published-$timestamp"
 $versionFile = Join-Path $dist "versions.json"
 if (-not (Test-Path -LiteralPath $versionFile)) { $versionFile = Join-Path $root "tools\plugin-api\versions.json" }
 $environment = @{
@@ -78,72 +79,140 @@ try {
         }
         Remove-Item -LiteralPath $resolvedStage -Recurse -Force
     }
+    function Copy-LocalBaselinePlugins($baseline, [string]$baselineDirectory, [string]$destination) {
+        # Offline mode uses only the exact versions named by the local state.
+        # Never substitute a freshly rebuilt package for an unavailable old one.
+        foreach ($entry in $baseline.plugins.PSObject.Properties) {
+            if ($entry.Name -notmatch '^([a-z][a-z0-9]{0,39})/(arm64-v8a|armeabi-v7a)$' -or
+                $entry.Value.version -notmatch '^\d+\.\d+\.\d+$') {
+                throw "Invalid component identity or version in the local baseline: $($entry.Name)"
+            }
+            $identity, $abi = $entry.Name.Split('/')
+            $filename = "$identity-$abi-v$($entry.Value.version).koreplugin"
+            $source = Join-Path $baselineDirectory "plugins\$identity\$abi\$filename"
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+                throw "-LocalBaseline cannot safely reuse the missing published package: $source. Run once without -LocalBaseline to restore the official inventory, or restore this exact local package. No download was attempted."
+            }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $destination $filename)
+        }
+    }
     & $VerifierPython (Join-Path $PSScriptRoot "ci\update-plugin-resource-ids.py")
     if ($LASTEXITCODE -ne 0) { throw "Plugin resource compatibility check failed: $LASTEXITCODE" }
     $previous["GITHUB_SHA"] = $env:GITHUB_SHA
     $env:GITHUB_SHA = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Cannot read source revision." }
 
-    if (-not $LocalBaseline) {
-        $gh = Get-Command gh -ErrorAction SilentlyContinue
-        if (-not $gh) { throw "GitHub CLI is required to sync the official release baseline. Use -LocalBaseline only for offline diagnostics." }
-        $latestTag = (& gh release list --repo ingriddaleusag-dotcom/Koreplay --limit 1 --json tagName --jq '.[0].tagName // empty').Trim()
-        if ($LASTEXITCODE -ne 0) { throw "Cannot read the latest official release. Use -LocalBaseline only for offline diagnostics." }
-        if ($latestTag) {
-            Write-Host "Restoring component baseline from official release $latestTag"
-            $hasState = (& gh release view $latestTag --repo ingriddaleusag-dotcom/Koreplay --json assets --jq 'any(.assets[]; .name == "mobile-release-state.json")').Trim()
-            if ($LASTEXITCODE -ne 0) { throw "Cannot inspect release assets for $latestTag." }
-            if ($hasState -eq "true") {
-                $remoteState = Join-Path $root "build\mobile-release-state-remote"
-                New-Item -ItemType Directory -Path $remoteState -Force | Out-Null
-                & gh release download $latestTag --repo ingriddaleusag-dotcom/Koreplay --pattern mobile-release-state.json --dir $remoteState --clobber
-                if ($LASTEXITCODE -ne 0) { throw "Cannot download the official release baseline for $latestTag." }
-                & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") restore-state --root $root --dist $dist --state-file (Join-Path $remoteState "mobile-release-state.json")
-                if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official release baseline." }
-                $restored = Get-Content -LiteralPath (Join-Path $dist "baseline\state.json") -Raw | ConvertFrom-Json
-                if ($restored.fingerprintScheme -ne "content-v1") {
-                    # Older baselines compared raw DEX files; recompute them from the published plugins.
-                    $published = Join-Path $root "build\mobile-release-published"
-                    if (Test-Path -LiteralPath $published) { Remove-Item -LiteralPath $published -Recurse -Force }
-                    New-Item -ItemType Directory -Path $published -Force | Out-Null
-                    & gh release download $latestTag --repo ingriddaleusag-dotcom/Koreplay --pattern '*.koreplugin' --dir $published
-                    if ($LASTEXITCODE -ne 0) { throw "Cannot download published plugins for $latestTag." }
-                    $digests = Join-Path $root "build\mobile-release-published-digests.json"
-                    & (Join-Path $root "gradlew.bat") ':app-mobile:pluginContentDigests' '--console=plain' "-PpluginDir=$published" "-PdigestOutput=$digests"
-                    if ($LASTEXITCODE -ne 0) { throw "Cannot compute published plugin digests." }
-                    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-fingerprints --root $root --dist $dist --digests $digests --published $published
-                    if ($LASTEXITCODE -ne 0) { throw "Cannot migrate the release baseline." }
+    New-Item -ItemType Directory -Path $published -ErrorAction Stop | Out-Null
+    $baselineDirectory = Join-Path $dist "baseline"
+    $baselineState = Join-Path $baselineDirectory "state.json"
+    if ($LocalBaseline) {
+        $previous["GIT_NO_LAZY_FETCH"] = $env:GIT_NO_LAZY_FETCH
+        $env:GIT_NO_LAZY_FETCH = "1"
+        if (Test-Path -LiteralPath $baselineState) {
+            $restored = Get-Content -LiteralPath $baselineState -Raw | ConvertFrom-Json
+            Copy-LocalBaselinePlugins $restored $baselineDirectory $published
+            $inputScheme = (& $VerifierPython -c "import runpy; print(runpy.run_path('tools/ci/plugin-inputs.py')['INPUT_SCHEME'])").Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Cannot inspect the plugin input comparison scheme." }
+            if ($restored.sourceFingerprintScheme -ne $inputScheme) {
+                if (-not $restored.sourceCommit) {
+                    throw "-LocalBaseline needs the published source revision or recorded player input fingerprints. Restore the official baseline once without -LocalBaseline; no download was attempted."
                 }
-                $restored = Get-Content -LiteralPath (Join-Path $dist "baseline\state.json") -Raw | ConvertFrom-Json
-                if ($restored.hostFingerprintScheme -ne "host-content-v1") {
-                    $hostDir = Join-Path $root "build\mobile-release-published-host"
-                    New-Item -ItemType Directory -Path $hostDir -Force | Out-Null
-                    $hostTag = ""
-                    $hostAsset = ""
-                    $releaseTags = & gh release list --repo ingriddaleusag-dotcom/Koreplay --limit 100 --json tagName --jq '.[].tagName'
-                    if ($LASTEXITCODE -ne 0) { throw "Cannot inspect published APKs for the host fingerprint migration." }
-                    foreach ($candidateTag in $releaseTags) {
-                        $candidateAsset = (& gh release view $candidateTag --repo ingriddaleusag-dotcom/Koreplay --json assets --jq '.assets[] | select(.name | endswith(".apk")) | .name' | Select-Object -First 1)
-                        if ($LASTEXITCODE -ne 0) { throw "Cannot inspect release assets for $candidateTag." }
-                        if ($candidateAsset) { $hostTag = $candidateTag; $hostAsset = $candidateAsset.Trim(); break }
-                    }
-                    if (-not $hostAsset) { throw "No published host APK is available for the host fingerprint migration." }
-                    & gh release download $hostTag --repo ingriddaleusag-dotcom/Koreplay --pattern $hostAsset --dir $hostDir --clobber
-                    if ($LASTEXITCODE -ne 0) { throw "Cannot download the released host APK for $hostTag." }
-                    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-host-fingerprint --root $root --dist $dist --apk (Join-Path $hostDir $hostAsset)
-                    if ($LASTEXITCODE -ne 0) { throw "Cannot migrate the host fingerprint baseline." }
-                }
-            } else {
-                Write-Host "Latest release has no component state; initializing fresh component versions."
-                & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") initialize-state --root $root --dist $dist
+                & $VerifierPython (Join-Path $PSScriptRoot "ci\plugin-inputs.py") --root $root --ref $restored.sourceCommit --output (Join-Path $published "source-inputs.json")
+                if ($LASTEXITCODE -ne 0) { throw "-LocalBaseline cannot read the published source from the local Git object store. Fetch that revision before using offline mode; no automatic download was attempted." }
             }
-            if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official release baseline." }
         } else {
-            Write-Host "No official release found; initializing fresh 1.0.0 component versions."
+            Write-Host "No local component baseline exists; initializing the first local release."
             & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") initialize-state --root $root --dist $dist
-            if ($LASTEXITCODE -ne 0) { throw "Cannot restore the initial release baseline." }
+            if ($LASTEXITCODE -ne 0) { throw "Cannot initialize the local release baseline." }
+        }
+    } else {
+        $previous["GH_TOKEN"] = $env:GH_TOKEN
+        if (-not $env:GH_TOKEN) {
+            if ($env:GITHUB_TOKEN) { $env:GH_TOKEN = $env:GITHUB_TOKEN }
+            else {
+                if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+                    throw "Set GH_TOKEN or install and authenticate GitHub CLI to restore the official baseline. Use -LocalBaseline for an existing offline inventory."
+                }
+                $releaseToken = @(& gh auth token --hostname github.com)
+                if ($LASTEXITCODE -ne 0 -or -not $releaseToken) { throw "Cannot obtain GitHub authentication for the release baseline." }
+                $env:GH_TOKEN = ($releaseToken -join "").Trim()
+                $releaseToken = $null
+            }
+        }
+        $restoreOutput = @(& $VerifierPython (Join-Path $PSScriptRoot "ci\restore-release-baseline.py") --root $root --dist $dist --published $published --repo ingriddaleusag-dotcom/Koreplay)
+        if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official component baseline and its exact published packages." }
+        $restoreOutput | ForEach-Object { Write-Host $_ }
+        $restoreResult = $restoreOutput[-1] | ConvertFrom-Json
+        if ($restoreResult.baseline_source_commit) {
+            & git cat-file -e "$($restoreResult.baseline_source_commit)^{commit}" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                & git fetch --no-tags origin $restoreResult.baseline_source_commit
+                if ($LASTEXITCODE -ne 0) { throw "Cannot fetch the source revision of the published baseline." }
+            }
         }
     }
+
+    if (Test-Path -LiteralPath $baselineState) {
+        $restored = Get-Content -LiteralPath $baselineState -Raw | ConvertFrom-Json
+        # A content-v1 baseline may still refer to an older signed manifest
+        # without contentSha256. Its digest report is needed for safe reuse too.
+        $needsContentDigests = $restored.fingerprintScheme -ne "content-v1"
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        foreach ($package in Get-ChildItem -LiteralPath $published -Filter '*.koreplugin' -File) {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
+            try {
+                $manifestEntry = $archive.GetEntry("plugin.json")
+                if (-not $manifestEntry) { throw "Published package has no plugin manifest: $($package.Name)" }
+                $reader = [System.IO.StreamReader]::new($manifestEntry.Open())
+                try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+                if (-not $manifest.contentSha256) { $needsContentDigests = $true }
+            } finally { $archive.Dispose() }
+        }
+        if ($needsContentDigests) {
+            $digests = Join-Path $published "content-digests.json"
+            $digestArgs = @(':app-mobile:pluginContentDigests', '--console=plain', "-PpluginDir=$published", "-PdigestOutput=$digests")
+            & (Join-Path $root "gradlew.bat") @digestArgs
+            if ($LASTEXITCODE -ne 0) { throw "Cannot compute the exact published plugin content digests." }
+            & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-fingerprints --root $root --dist $dist --digests $digests --published $published
+            if ($LASTEXITCODE -ne 0) { throw "Cannot migrate the release baseline." }
+        }
+        $restored = Get-Content -LiteralPath $baselineState -Raw | ConvertFrom-Json
+        if ($restored.hostFingerprintScheme -ne "host-content-v1") {
+            $hostAsset = "Koreplay-mobile-universal-v$($restored.hostVersion).apk"
+            $hostPath = Join-Path $baselineDirectory $hostAsset
+            if (-not (Test-Path -LiteralPath $hostPath)) {
+                if ($LocalBaseline) { throw "-LocalBaseline requires the exact cached host APK for migration: $hostPath. No download was attempted." }
+                if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "GitHub CLI is required for this legacy host fingerprint migration." }
+                $releaseTags = & gh release list --repo ingriddaleusag-dotcom/Koreplay --limit 100 --json tagName --jq '.[].tagName'
+                if ($LASTEXITCODE -ne 0) { throw "Cannot locate the published host APK for migration." }
+                $hostTag = ""
+                foreach ($candidateTag in $releaseTags) {
+                    $names = @(& gh release view $candidateTag --repo ingriddaleusag-dotcom/Koreplay --json assets --jq '.assets[].name')
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot inspect release assets for $candidateTag." }
+                    if ($names -contains $hostAsset) { $hostTag = $candidateTag; break }
+                }
+                if (-not $hostTag) { throw "Cannot find the exact released host APK: $hostAsset" }
+                & gh release download $hostTag --repo ingriddaleusag-dotcom/Koreplay --pattern $hostAsset --dir $baselineDirectory --clobber
+                if ($LASTEXITCODE -ne 0) { throw "Cannot download the released host APK for $hostTag." }
+            }
+            & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-host-fingerprint --root $root --dist $dist --apk $hostPath
+            if ($LASTEXITCODE -ne 0) { throw "Cannot migrate the host fingerprint baseline." }
+        }
+        if (-not $LocalBaseline) {
+            # Preserve the complete restored inventory for a future offline run,
+            # even when this release only changes one component.
+            foreach ($entry in $restored.plugins.PSObject.Properties) {
+                $identity, $abi = $entry.Name.Split('/')
+                $filename = "$identity-$abi-v$($entry.Value.version).koreplugin"
+                $cacheDirectory = Join-Path $baselineDirectory "plugins\$identity\$abi"
+                New-Item -ItemType Directory -Path $cacheDirectory -Force | Out-Null
+                Copy-Item -LiteralPath (Join-Path $published $filename) -Destination (Join-Path $cacheDirectory $filename) -Force
+            }
+        }
+    }
+    # Restoration may have created versions.json for the first time.
+    $versionFile = Join-Path $dist "versions.json"
+    if (-not (Test-Path -LiteralPath $versionFile)) { $versionFile = Join-Path $root "tools\plugin-api\versions.json" }
     if (-not $NoBuild) {
         & (Get-Command pwsh -ErrorAction Stop).Source -NoProfile -File (Join-Path $PSScriptRoot "gen-changelog.ps1")
         if ($LASTEXITCODE -ne 0) { throw "Changelog generation failed: $LASTEXITCODE" }
@@ -171,18 +240,18 @@ try {
         & $VerifierPython (Join-Path $PSScriptRoot "ci\package-apk.py")
         if ($LASTEXITCODE -ne 0) { throw "Package verification failed: $LASTEXITCODE" }
     }
-    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") plan --root $root --dist $dist --stage $stage
+    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") plan --root $root --dist $dist --stage $stage --published $published
     if ($LASTEXITCODE -ne 0) { throw "Release comparison failed: $LASTEXITCODE" }
     $plan = Get-Content -LiteralPath (Join-Path $root "build\mobile-release-plan.json") -Raw | ConvertFrom-Json
     $plannedVersions = Join-Path $root "build\mobile-release-versions.json"
     if ($plan.requiresRebuild -and -not $NoBuild) {
         Invoke-MobileReleaseBuild $plannedVersions
         # 版本号写进了清单，重建后指纹会变，按新产物重新规划一次
-        & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") plan --root $root --dist $dist --stage $stage
+        & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") plan --root $root --dist $dist --stage $stage --published $published
         if ($LASTEXITCODE -ne 0) { throw "Release comparison failed: $LASTEXITCODE" }
     } elseif ($NoBuild -and $plan.requiresRebuild) { throw "-NoBuild cannot publish a release whose component versions need incrementing." }
 
-    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") publish --root $root --dist $dist --stage $stage
+    & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") publish --root $root --dist $dist --stage $stage --published $published
     if ($LASTEXITCODE -ne 0) { throw "Release publishing failed: $LASTEXITCODE" }
 } finally {
     Pop-Location
