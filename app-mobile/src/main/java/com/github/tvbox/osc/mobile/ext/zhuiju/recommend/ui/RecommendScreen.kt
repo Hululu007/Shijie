@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -161,6 +162,8 @@ fun RecommendScreen(
                             if (tmdbId != null && tmdbId > 0) onOpenTmdbDetail(tmdbId, item.isMovie)
                             else if (item.title.isNotEmpty()) onOpenSearch(item.title)
                         },
+                        textColor = textColor,
+                        subTextColor = subTextColor,
                     )
                 }
                 if (hotError.isNotEmpty()) {
@@ -261,6 +264,8 @@ private fun HeroBanner(
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onTap: (RecommendItem) -> Unit,
+    textColor: Color = Color.White,
+    subTextColor: Color = Color.White.copy(alpha = 0.7f),
 ) {
     // 8s 自动轮换：切页由 VM 读最新 index，无闭包捕获问题
     LaunchedEffect(items.size) {
@@ -268,6 +273,13 @@ private fun HeroBanner(
             delay(8000)
             onNext()
         }
+    }
+    // 横屏 / 平板：横图按原比例放在右边、左边放文字。以前整屏宽 × 62% 屏高铺满，
+    // 16:9 的图被裁成 2.4:1，只剩画面正中一截（脸只剩嘴、手只剩手铐），也没有片名
+    val layout = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
+    if (layout.landscape && layout.widthDp >= 720) {
+        WideHeroBanner(items, loading, index, onNext, onPrev, onTap, textColor, subTextColor)
+        return
     }
     val bannerHeight = run {
         val config = LocalConfiguration.current
@@ -375,6 +387,173 @@ private fun HeroBanner(
                             .clip(RoundedCornerShape(3.dp))
                             .background(if (active) Color.White else Color.White.copy(alpha = 0.4f)),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 宽屏轮播：横图保持 16:9 原比例贴在右侧，左缘和底边渐隐进页面背景（沉浸模式是模糊海报，简约模式是主题底色）；
+ * 左侧是字标（没有就用片名）、评分 / 年份 / 类型、两三行简介和「查看详情」，指示点在文字下面。
+ */
+@Composable
+private fun WideHeroBanner(
+    items: List<RecommendItem>,
+    loading: Boolean,
+    index: Int,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onTap: (RecommendItem) -> Unit,
+    textColor: Color,
+    subTextColor: Color,
+) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val config = LocalConfiguration.current
+        val width = maxWidth
+        val height = minOf(config.screenHeightDp.dp * 0.62f, width * 0.68f * 0.5625f).coerceAtLeast(240.dp)
+        val imageWidth = (height / 0.5625f).coerceAtMost(width)
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
+                if (loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = subTextColor)
+                else Text("暂无推荐内容", color = subTextColor, fontSize = 13.sp)
+            }
+            return@BoxWithConstraints
+        }
+        val safeIndex = index.coerceIn(0, items.size - 1)
+        val current = items[safeIndex]
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(height)
+                .pointerInput(items.size, onNext, onPrev) {
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onHorizontalDrag = { change, dragAmount -> change.consume(); totalDrag += dragAmount },
+                        onDragEnd = {
+                            if (totalDrag < -80) onNext() else if (totalDrag > 80) onPrev()
+                        },
+                    )
+                }
+                .clickable { onTap(current) },
+        ) {
+            // 横图：右对齐、原比例，左 40% 和底部 28% 渐隐成透明
+            Crossfade(
+                targetState = safeIndex,
+                animationSpec = tween(600),
+                label = "wideHero",
+                modifier = Modifier.align(Alignment.TopEnd).width(imageWidth).fillMaxHeight(),
+            ) { i ->
+                val item = items.getOrElse(i) { items.first() }
+                val image = item.fullBackdropPath.ifEmpty { item.fullPosterPath }
+                if (image.isNotEmpty()) {
+                    AsyncImage(
+                        model = rememberPicModel(image),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    Brush.horizontalGradient(
+                                        0f to Color.Transparent,
+                                        0.18f to Color.Black.copy(alpha = 0.35f),
+                                        0.42f to Color.Black,
+                                        1f to Color.Black,
+                                    ),
+                                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                                )
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black,
+                                        0.72f to Color.Black,
+                                        1f to Color.Transparent,
+                                    ),
+                                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                                )
+                            },
+                    )
+                }
+            }
+            // 左侧文字
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 28.dp, bottom = 26.dp, end = 24.dp)
+                    .width((width * 0.40f).coerceIn(280.dp, 460.dp)),
+            ) {
+                if (current.fullLogoPath.isNotEmpty()) {
+                    AsyncImage(
+                        model = rememberPicModel(current.fullLogoPath),
+                        contentDescription = current.title,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.BottomStart,
+                        modifier = Modifier.fillMaxWidth(0.82f).height(84.dp),
+                    )
+                } else {
+                    Text(
+                        current.title,
+                        color = textColor,
+                        fontSize = 30.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                // 豆瓣的 genreTitle 往往已经是「2026 / 韩国 / 剧情 / 演员」，年份不再重复拼一遍
+                val genre = current.genreTitle?.takeIf { it.isNotBlank() }
+                val year = current.year?.takeIf { it.isNotBlank() && (genre == null || !genre.contains(it)) }
+                val meta = listOfNotNull(year, genre, current.episodesInfo?.takeIf { it.isNotBlank() })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    current.rating?.takeIf { it > 0 }?.let { r ->
+                        Icon(Icons.Rounded.Star, null, tint = Color(0xFFFFC107), modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(String.format(java.util.Locale.US, "%.1f", r), color = textColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        if (meta.isNotEmpty()) Text("  ·  ", color = subTextColor, fontSize = 13.sp)
+                    }
+                    Text(meta.joinToString(" · "), color = subTextColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // 副标题经常就是上面那行类型信息，重复的不显示
+                val desc = current.description?.takeIf { it.isNotBlank() }
+                    ?: current.subTitle?.takeIf { sub -> sub.isNotBlank() && meta.none { m -> m.contains(sub) || sub.contains(m) } }
+                if (desc != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(desc, color = subTextColor, fontSize = 13.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(textColor.copy(alpha = 0.92f))
+                            .clickable { onTap(current) }
+                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Info, null, tint = if (textColor.red > 0.5f) Color.Black else Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("查看详情", color = if (textColor.red > 0.5f) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (items.size > 1) {
+                        Spacer(Modifier.width(20.dp))
+                        val dotCount = items.size.coerceAtMost(8)
+                        repeat(dotCount) { dot ->
+                            val active = dot == safeIndex % dotCount
+                            Box(
+                                Modifier
+                                    .padding(end = 5.dp)
+                                    .size(width = if (active) 18.dp else 6.dp, height = 5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (active) textColor else textColor.copy(alpha = 0.35f)),
+                            )
+                        }
+                    }
                 }
             }
         }
