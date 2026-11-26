@@ -45,6 +45,12 @@ def select_plugins(catalog, candidates, published, eligible, verifier):
                     continue
                 provider_key = f"{provider_id}/{abi}"
                 if provider_key not in selected:
+                    if consumer_key in reused:
+                        # The rebuilt consumer may no longer need a removed
+                        # provider. Check that package before rejecting the mix.
+                        refresh.add(consumer_key)
+                        decisions[consumer_key] = f"plugin-contract-changed: {consumer_key} -> {provider_key}"
+                        continue
                     raise ValueError(f"Plugin {consumer_key} requires missing provider {provider_key}")
                 try:
                     verifier.check_plugin_pair(consumer, selected[provider_key])

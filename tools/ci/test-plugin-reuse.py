@@ -105,6 +105,20 @@ class PluginReuseTests(unittest.TestCase):
         self.assertNotIn("ijk/arm64-v8a", reused)
         self.assertIn("ijk/armeabi-v7a", reused)
 
+    def test_removed_provider_refreshes_old_consumer_only_for_affected_abi(self):
+        key = "ijk/arm64-v8a"
+        self.old[key]["compatibility"]["imports"]["removed"] = symbols("old-call")
+        reused, decisions = self.choose()
+        self.assertEqual(reused, sorted(self.eligible - {key}))
+        self.assertEqual(decisions[key], "plugin-contract-changed: ijk/arm64-v8a -> removed/arm64-v8a")
+
+    def test_rebuilt_consumer_with_missing_provider_still_fails(self):
+        key = "ijk/arm64-v8a"
+        self.old[key]["compatibility"]["imports"]["removed"] = symbols("old-call")
+        self.candidates[key]["compatibility"]["imports"]["removed"] = symbols("old-call")
+        with self.assertRaisesRegex(ValueError, "Plugin ijk/arm64-v8a requires missing provider removed/arm64-v8a"):
+            self.choose()
+
     def test_new_resources_and_key_use_new_build_normally(self):
         for mutation in ("resources", "keyId"):
             with self.subTest(mutation=mutation):
