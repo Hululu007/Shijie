@@ -150,6 +150,20 @@ fun interface PlaybackListener {
 /** TMDB 影片没有关联站源时，优先在这个站源里搜索播放 */
 class PlaySourcePreference(val sourceKey: String, val sourceName: String)
 
+/**
+ * 外部回调链接：`koreplay://<host>/...`（debug 包为 `koreplay-debug://`）。
+ * 外部浏览器授权、网页唤起 App 等场景用；本体收到后按 [host] 分给登记它的扩展。
+ * [handle] 在主线程调用，返回 true 表示已处理；耗时工作自己切线程。
+ */
+class DeepLinkHandler(
+    val host: String,
+    val handle: (android.net.Uri) -> Boolean,
+)
+
+/** 本体接收回调链接用的 scheme：正式包 koreplay，debug 包 koreplay-debug（两者可同时安装） */
+fun deepLinkScheme(context: android.content.Context): String =
+    if (context.packageName.endsWith(".debug")) "koreplay-debug" else "koreplay"
+
 /** 扩展登记的全部内容；界面插件按需读取 */
 class ExtensionRegistry {
     private val settings = ArrayList<SettingsEntry>()
@@ -159,6 +173,7 @@ class ExtensionRegistry {
     private val tmdb = ArrayList<TmdbAction>()
     private val playback = ArrayList<PlaybackListener>()
     private val playSources = ArrayList<() -> PlaySourcePreference?>()
+    private val deepLinks = ArrayList<DeepLinkHandler>()
     private val starts = ArrayList<(android.content.Context) -> Unit>()
 
     fun settingsEntry(entry: SettingsEntry) { settings += entry }
@@ -168,6 +183,8 @@ class ExtensionRegistry {
     fun tmdbAction(action: TmdbAction) { tmdb += action }
     fun playbackListener(listener: PlaybackListener) { playback += listener }
     fun playSource(provider: () -> PlaySourcePreference?) { playSources += provider }
+    /** 登记外部回调链接的处理（见 [DeepLinkHandler]） */
+    fun deepLink(handler: DeepLinkHandler) { deepLinks += handler }
 
     /** 应用启动后回调一次，插件可在这里做开机自启之类的准备 */
     fun onAppStart(hook: (android.content.Context) -> Unit) { starts += hook }
@@ -187,6 +204,16 @@ class ExtensionRegistry {
     fun preferredPlaySource(): PlaySourcePreference? =
         playSources.firstNotNullOfOrNull { runCatching { it() }.getOrNull() }
 
+    /** 把回调链接交给登记了同名 host 的扩展；没人处理返回 false */
+    fun dispatchDeepLink(uri: android.net.Uri): Boolean {
+        val host = uri.host?.lowercase() ?: return false
+        return deepLinks.filter { it.host.equals(host, ignoreCase = true) }.any { handler ->
+            runCatching { handler.handle(uri) }
+                .onFailure { android.util.Log.e("ExtensionRegistry", "deep link $host failed", it) }
+                .getOrDefault(false)
+        }
+    }
+
     internal fun addAll(other: ExtensionRegistry) {
         settings += other.settings
         pages += other.pages
@@ -195,6 +222,7 @@ class ExtensionRegistry {
         tmdb += other.tmdb
         playback += other.playback
         playSources += other.playSources
+        deepLinks += other.deepLinks
         starts += other.starts
     }
 }

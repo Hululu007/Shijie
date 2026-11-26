@@ -180,6 +180,8 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         } else if (uiPlugin == null) {
             showFileBrowser()
         }
+        // 冷启动时被回调链接拉起（授权期间 App 被系统回收），扩展加载完再分发
+        if (savedInstanceState == null) dispatchDeepLink(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -190,8 +192,20 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (dispatchDeepLink(intent)) return
         val importsScript = publishExternalScriptIntent(intent)
         if (!importsScript) publishExternalPushIntent(intent)
+    }
+
+    /** koreplay://<host>/... 交给登记了该 host 的扩展（见 OAuthCallbackActivity） */
+    private fun dispatchDeepLink(intent: Intent?): Boolean {
+        val uri = intent?.data ?: return false
+        if (intent.action != Intent.ACTION_VIEW) return false
+        if (!uri.scheme.equals(com.github.tvbox.osc.mobile.extension.deepLinkScheme(this), ignoreCase = true)) return false
+        val handled = runCatching { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.dispatchDeepLink(uri) }
+            .getOrDefault(false)
+        if (!handled) android.util.Log.w("MainActivity", "no handler for deep link host=${uri.host}")
+        return true
     }
 
     private fun publishExternalPushIntent(intent: Intent) {
