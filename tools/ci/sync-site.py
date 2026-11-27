@@ -29,10 +29,10 @@ def stamp_build(site_dir, tag):
 
     index = site_dir / "index.html"
     html = index.read_text(encoding="utf-8")
-    for asset in ("./styles.css", "./app.js", "./themes/kit.js", "./themes/gallery.css"):
+    for asset in ("./styles.css", "./app.js", "./themes/kit.js", "./themes/gallery.css", "./themes/trakt.css"):
         html = html.replace(f'"{asset}"', f'"{asset}?v={version}"')
     # Theme modules import shared files by relative paths; the import map points them at the same versioned URLs.
-    shared = ("./themes/kit.js", "./themes/gallery.js")
+    shared = ("./themes/kit.js", "./themes/gallery.js", "./themes/trakt.js")
     imports = ", ".join(f'"{name}": "{name}?v={version}"' for name in shared)
     import_map = f'<script type="importmap">{{"imports": {{{imports}}}}}</script>\n  '
     html = html.replace('<link rel="modulepreload"', import_map + '<link rel="modulepreload"', 1)

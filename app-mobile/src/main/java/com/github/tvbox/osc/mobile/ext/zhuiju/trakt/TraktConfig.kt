@@ -8,6 +8,11 @@ import com.orhanobut.hawk.Hawk
  * Koreplay 在 developer.trakt.tv 注册的是 PKCE 应用：只有 Client ID（本身就是公开的，会出现在授权链接里），
  * 没有 Client Secret，包里不放任何密钥。用户可以在「Trakt 账号 → 高级」换成自己注册的应用，
  * 那个应用的 Redirect URI 也要填 [REDIRECT_URI]。
+ *
+ * Fork / 二次分发须知：[DEFAULT_CLIENT_ID] 与 [REDIRECT_URI] 属于 Koreplay 官方应用，只供官方发行版使用。
+ * 自行编译并分发给他人的版本，必须到 https://trakt.tv/oauth/applications 注册自己的应用并替换这两项，
+ * 同时修改 OAuthCallbackLinks、AndroidManifest 的 App Link、网站回调页与 assetlinks.json。
+ * 完整清单见 README「替换为自己的 Trakt 应用」。
  */
 object TraktConfig {
 
