@@ -29,6 +29,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -103,6 +104,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.FavoriteItem
 import com.github.tvbox.osc.mobile.data.HistoryItem
@@ -145,7 +149,14 @@ import kotlin.math.sign
 @Composable
 internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory: (VodItem, String?, Int) -> Unit) {
     val state by vm.state.collectAsState()
-    LaunchedEffect(Unit) { vm.loadHistory() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.loadHistory()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val haptic = LocalHapticFeedback.current
     val gridState = rememberLazyGridState()
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
@@ -210,7 +221,16 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
         totalCount = visible.size,
         onSelectAll = { selected = if (selected.size >= visible.size) emptySet() else visible.mapTo(HashSet()) { it.key } },
         onDeleteSelected = { pendingDelete = all.filter { it.key in selected } },
-        empty = { CinemaEmpty(Icons.Rounded.History, "还没有播放记录", "播放过的影片会出现在这里，\n下次一点就能从上次停下的地方接着看") },
+        empty = {
+            Column(
+                modifier = Modifier.horizontalSafePadding().padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                StatStrip(listOf("累计观看" to formatWatched(state.totalWatchedMs)))
+                Spacer(Modifier.height(24.dp))
+                CinemaEmpty(Icons.Rounded.History, "还没有播放记录", "播放过的影片会出现在这里，\n下次一点就能从上次停下的地方接着看")
+            }
+        },
     ) { m ->
         LazyVerticalGrid(
             state = gridState,
@@ -256,18 +276,16 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                 }
             }
             item(key = "toolbar", span = FullSpan, contentType = "toolbar") {
-                val stats = remember(all) {
+                val stats = remember(all, state.totalWatchedMs) {
                     val weekStart = System.currentTimeMillis() - 7 * 86_400_000L
-                    val watchedMs = all.sumOf { it.vodInfo.playPosition.coerceAtLeast(0L) }
                     val sourceCount = all.mapNotNull { it.sourceName?.takeIf { s -> s.isNotBlank() } }.distinct().size
                     listOfNotNull(
                         "本周看过" to "${all.count { it.updateTime >= weekStart }} 部",
-                        // 不到一分钟、站源还没加载出来时不显示「0」
-                        if (watchedMs >= 60_000L) "累计观看" to formatWatched(watchedMs) else null,
+                        "累计观看" to formatWatched(state.totalWatchedMs),
                         if (sourceCount > 0) "站源" to "$sourceCount 个" else null,
                     )
                 }
-                LibraryToolbar(m, top = if (heroVisible) 8.dp else 4.dp, stats = stats) {
+                LibraryToolbar(m, top = if (heroVisible) 8.dp else 4.dp, stats = stats, showCompactStats = true) {
                     SegmentRow(HistoryFilter.entries.map { it to "${it.label}  ${all.count(it.accept)}" }, filter, { filter = it })
                 }
             }
@@ -1815,8 +1833,14 @@ private fun AccentBadge(text: String, modifier: Modifier) {
  * 海报墙上方的工具条：横屏是「筛选 …… 统计」一行；竖屏筛选单独一行（放不下时可横向滑动），统计挪到下一行
  */
 @Composable
-private fun LibraryToolbar(m: CinemaMetrics, top: Dp, stats: List<Pair<String, String>>, controls: @Composable RowScope.() -> Unit) {
-    if (m.portrait) {
+private fun LibraryToolbar(
+    m: CinemaMetrics,
+    top: Dp,
+    stats: List<Pair<String, String>>,
+    showCompactStats: Boolean = false,
+    controls: @Composable RowScope.() -> Unit,
+) {
+    if (m.portrait || (m.compact && showCompactStats)) {
         Column(Modifier.fillMaxWidth().padding(top = top)) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1825,7 +1849,7 @@ private fun LibraryToolbar(m: CinemaMetrics, top: Dp, stats: List<Pair<String, S
             )
             if (stats.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
-                StatStrip(stats)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { StatStrip(stats) }
             }
         }
     } else {
@@ -1905,11 +1929,12 @@ private fun remainText(item: HistoryItem): String {
 }
 
 private fun formatWatched(ms: Long): String {
-    val minutes = ms / 60_000L
+    val minutes = ms.coerceAtLeast(0L) / 60_000L
     return when {
+        ms <= 0L -> "0 分钟"
+        minutes == 0L -> "不足1分钟"
         minutes < 60 -> "$minutes 分钟"
-        minutes < 600 -> String.format(Locale.CHINA, "%.1f 小时", minutes / 60f)
-        else -> "${minutes / 60} 小时"
+        else -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
     }
 }
 

@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.os.Handler
 import android.widget.Toast
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.PixelCopy
 import android.view.View
@@ -26,6 +27,7 @@ import com.github.tvbox.osc.api.DanmakuApi
 import com.github.tvbox.osc.bean.DanmuSearchResult
 import com.github.tvbox.osc.cache.CacheManager
 import com.github.tvbox.osc.mobile.data.PlayRequest
+import com.github.tvbox.osc.mobile.data.WatchTimeStore
 import com.github.tvbox.osc.mobile.data.push.MobilePlayResolver
 import com.github.tvbox.osc.player.ExoPlayer
 import com.github.tvbox.osc.player.IjkMediaPlayer
@@ -107,8 +109,11 @@ class PlayerSession(context: Context) {
     private var pauseOnPrepared = false
 
     private val main = Handler(Looper.getMainLooper())
+    private val watchTimer = PlaybackWatchTimer()
+    private var watchTimeActive = false
     private val ticker = object : Runnable {
         override fun run() {
+            updateWatchTime()
             syncProgress()
             // 会话还在（未结束/未出错）就持续轮询，不依赖 playing，防止状态卡死
             val alive = playState != VideoView.STATE_IDLE &&
@@ -307,6 +312,7 @@ class PlayerSession(context: Context) {
     private var meteredHinted = false
 
     init {
+        WatchTimeStore.initialize(appContext)
         EventBus.getDefault().register(this)
         host.setBackgroundColor(android.graphics.Color.BLACK)
         host.addView(videoView, FrameLayout.LayoutParams(-1, -1))
@@ -347,6 +353,8 @@ class PlayerSession(context: Context) {
             override fun onPlayerStateChanged(playerState: Int) = Unit
 
             override fun onPlayStateChanged(state: Int) {
+                // Settle the previous state before completion can start the next episode.
+                updateWatchTime(playing = shouldCountWatchTime(state))
                 playState = state
                 // 本地代理冷启动时首包可能失败一次，播放器随后自己就播起来了；别把错误留在画面上
                 if (state != VideoView.STATE_ERROR && message == PLAYBACK_ERROR_HINT) message = ""
@@ -361,7 +369,7 @@ class PlayerSession(context: Context) {
                         bindSubtitle()
                         danmuController?.startIfReady()
                         if (resumePosition > 0) {
-                            videoView.seekTo(resumePosition)
+                            seekPlayerTo(resumePosition)
                             resumePosition = 0
                         }
                     }
@@ -419,6 +427,7 @@ class PlayerSession(context: Context) {
             Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
             return
         }
+        updateWatchTime(playing = false, flush = true)
         clearSubtitleOutput()
         discChapters = emptyList()
         discEditions = emptyList()
@@ -485,7 +494,7 @@ class PlayerSession(context: Context) {
         // doikki 的 start() 在已播放状态只会继续旧流，setUrl 不会触发重新 prepare；
         // 切集/换线路必须先释放回 IDLE，start() 才会走 startPlay() 用新地址起播
         if (videoView.currentPlayState != VideoView.STATE_IDLE) {
-            videoView.release()
+            releasePlayer()
         }
         videoView.setScreenScaleType(scale)
         videoView.setSpeed(speed)
@@ -603,7 +612,7 @@ class PlayerSession(context: Context) {
         videoView.pause()
         if (videoView.isPlaying) return
         pauseOnPrepared = false
-        videoView.seekTo(videoView.currentPosition.coerceAtLeast(1L))
+        seekPlayerTo(videoView.currentPosition.coerceAtLeast(1L))
     }
 
     /** 预置画面：反复试到真的暂停住（缓冲期 pause 会被 doikki 忽略） */
@@ -656,6 +665,8 @@ class PlayerSession(context: Context) {
     private var pausedByBackground = false
 
     fun onBackground() {
+        // Background audio and picture-in-picture keep counting while actually playing.
+        updateWatchTime(flush = true)
         if (backgroundPlayback || !videoView.isPlaying) return
         pausedByBackground = true
         pause()
@@ -680,7 +691,7 @@ class PlayerSession(context: Context) {
     fun seekTo(ms: Long) {
         // 时长还没拿到时不要钳位，否则会被压回 0
         val target = if (duration > 0) ms.coerceIn(0L, duration) else ms
-        videoView.seekTo(target)
+        seekPlayerTo(target)
         position = target
     }
 
@@ -710,7 +721,7 @@ class PlayerSession(context: Context) {
         Hawk.put(HawkConfig.PLAY_TYPE, type)
         val current = request ?: return
         resumePosition = videoView.currentPosition
-        videoView.release()
+        releasePlayer()
         play(current)
     }
 
@@ -738,6 +749,7 @@ class PlayerSession(context: Context) {
         val player = videoView.mediaPlayer ?: return
         val at = videoView.currentPosition
         val key = MD5.string2MD5(request?.url.orEmpty())
+        updateWatchTime(playing = false)
         player.pause()
         when {
             ijkAvailable && player is IjkMediaPlayer -> player.setTrack(bean.trackId, key)
@@ -745,6 +757,7 @@ class PlayerSession(context: Context) {
         }
         if (kind == TrackKind.Subtitle) showSubtitle(true)
         main.postDelayed({
+            updateWatchTime(playing = false)
             player.seekTo(at)
             player.start()
         }, 200)
@@ -1179,7 +1192,7 @@ class PlayerSession(context: Context) {
         clearSubtitleOutput()
         discChapters = emptyList()
         discEditions = emptyList()
-        videoView.release()
+        releasePlayer()
         wsDanmaku?.close()
         danmuController?.reset()
         hasDanmaku = false
@@ -1202,7 +1215,7 @@ class PlayerSession(context: Context) {
         danmuController?.destroy()
         danmuController = null
         runCatching { subtitleView.destroy() }
-        videoView.release()
+        releasePlayer()
     }
 
     private fun beanSelected(list: List<TrackInfoBean>) = list.any { it.selected }
@@ -1287,12 +1300,16 @@ class PlayerSession(context: Context) {
     }
 
     fun selectDiscChapter(chapter: MediaChapter) {
-        videoView.mediaPlayer.installedExo()?.selectDiscChapter(chapter)
+        val player = videoView.mediaPlayer.installedExo() ?: return
+        updateWatchTime(playing = false)
+        player.selectDiscChapter(chapter)
     }
 
     fun selectDiscEdition(edition: MediaEdition) {
+        val player = videoView.mediaPlayer.installedExo() ?: return
+        updateWatchTime(playing = false)
         exoSubtitleView.clear()
-        videoView.mediaPlayer.installedExo()?.selectDiscEdition(edition)
+        player.selectDiscEdition(edition)
     }
 
     private fun syncVideoSize() {
@@ -1440,7 +1457,7 @@ class PlayerSession(context: Context) {
     /** 重载当前视频，进度归零 */
     fun reload() {
         val current = request ?: return
-        videoView.release()
+        releasePlayer()
         play(current)
     }
 
@@ -1634,6 +1651,30 @@ class PlayerSession(context: Context) {
         return builder.toString()
     }
 
+    private fun shouldCountWatchTime(state: Int = videoView.currentPlayState): Boolean =
+        request != null && !pauseOnPrepared &&
+            (state == VideoView.STATE_PLAYING || state == VideoView.STATE_BUFFERED) &&
+            videoView.isPlaying && videoView.duration > 0
+
+    private fun updateWatchTime(playing: Boolean = shouldCountWatchTime(), flush: Boolean = false) {
+        val deltaMs = watchTimer.update(SystemClock.elapsedRealtime(), playing)
+        if (deltaMs > 0) WatchTimeStore.addWatchedTime(deltaMs)
+        val stopped = watchTimeActive && !playing
+        watchTimeActive = playing
+        if (flush || stopped) WatchTimeStore.flush()
+    }
+
+    private fun seekPlayerTo(positionMs: Long) {
+        // A seek changes media position, never the amount of time actually watched.
+        updateWatchTime(playing = false)
+        videoView.seekTo(positionMs)
+    }
+
+    private fun releasePlayer() {
+        updateWatchTime(playing = false, flush = true)
+        videoView.release()
+    }
+
     private fun syncProgress() {
         val exo = videoView.mediaPlayer.installedExo()
         discChapters = exo?.discChapters.orEmpty()
@@ -1649,7 +1690,7 @@ class PlayerSession(context: Context) {
                 introApplied = true
             } else if (position > 300) {
                 introApplied = true
-                videoView.seekTo(skipIntro * 1000L)
+                seekPlayerTo(skipIntro * 1000L)
             }
         }
         // 片尾：进区间停住，有下一集交给页面续播（跳过片尾）

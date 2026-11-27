@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.data
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.cache.VodCollect
@@ -13,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -80,6 +82,7 @@ data class LibraryUiState(
     val history: List<HistoryItem> = emptyList(),
     val favoritesLoading: Boolean = true,
     val historyLoading: Boolean = true,
+    val totalWatchedMs: Long = 0L,
 )
 
 /** 收藏页/历史页的 Room 存储（RoomDataManger + 两个 DAO） */
@@ -91,6 +94,12 @@ class LibraryViewModel : ViewModel() {
     private val gson = Gson()
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            WatchTimeStore.initialize(App.getInstance())
+            WatchTimeStore.totalWatchedMs.collect { total ->
+                _state.update { it.copy(totalWatchedMs = total) }
+            }
+        }
         loadFavorites()
         loadHistory()
     }
