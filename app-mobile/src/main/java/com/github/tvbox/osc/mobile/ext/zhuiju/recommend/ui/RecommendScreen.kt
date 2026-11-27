@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -754,23 +755,51 @@ private fun HotItemCard(
         }
         if (chips.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(20.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            // 标签行只放得下的那几个：放不下的整个不显示，不会被切掉半个字；高度随字号走
+            FitRow(spacing = 6.dp, modifier = Modifier.fillMaxWidth()) {
                 chips.forEachIndexed { index, chip ->
                     Box(
                         Modifier
+                            .heightIn(min = 20.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (index == 0) Color(0xFF1F7A4D).copy(alpha = 0.85f) else textColor.copy(alpha = 0.08f))
-                            .padding(horizontal = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(chip, color = if (index == 0) Color.White else subTextColor, fontSize = 11.sp, maxLines = 1)
+                        Text(chip, color = if (index == 0) Color.White else subTextColor, fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 单行排列：从左往右放，下一个放不下就停，剩下的不显示（不换行、不裁半个） */
+@Composable
+private fun FitRow(
+    spacing: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    androidx.compose.ui.layout.Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val gap = spacing.roundToPx()
+        // 按标签的完整宽度测量，避免超长标签先被压窄后误判为放得下。
+        val loose = constraints.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity, minHeight = 0)
+        val placeables = measurables.map { it.measure(loose) }
+        val shown = ArrayList<androidx.compose.ui.layout.Placeable>()
+        var used = 0
+        for (p in placeables) {
+            val need = if (shown.isEmpty()) p.width else used + gap + p.width
+            if (need > constraints.maxWidth) break
+            shown += p
+            used = need
+        }
+        val height = shown.maxOfOrNull { it.height } ?: 0
+        layout(constraints.maxWidth, height) {
+            var x = 0
+            for (p in shown) {
+                p.placeRelative(x, (height - p.height) / 2)
+                x += p.width + gap
             }
         }
     }
@@ -856,22 +885,24 @@ private fun HotSectionGrid(
         val cardWidth = (maxWidth - spacing * (columns - 1)) / columns
         val skeletonCount = if (columns <= 3) 6 else columns * 2
         val count = if (showSkeleton) skeletonCount else visible.size
-        val rows = (count + columns - 1) / columns
-        val gridHeight = (cardWidth * 9f / 16f + 78.dp) * rows + 20.dp * (rows - 1)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            horizontalArrangement = Arrangement.spacedBy(spacing),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            userScrollEnabled = false,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(gridHeight),
-        ) {
-            if (showSkeleton) {
-                items((0 until skeletonCount).toList()) { _ -> SectionSkeletonCard(cardWidth) }
-            } else {
-                items(visible) { item ->
-                    HotItemCard(item, compact = true, textColor = textColor, subTextColor = subTextColor, onTap = { onTapItem(item) })
+        // 不按「图高 + 78dp」估算整块高度：系统字体或显示大小调大后，文字区会比估算的高，
+        // 固定高度的网格把超出部分全压到最后一行，横屏平板上第二行的信息和标签就被裁掉了。
+        // 每个分区最多 12 张卡，直接逐行排，高度由内容撑开。
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            for (start in 0 until count step columns) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    for (index in start until start + columns) {
+                        Box(Modifier.weight(1f)) {
+                            when {
+                                index >= count -> Unit
+                                showSkeleton -> SectionSkeletonCard(cardWidth)
+                                else -> {
+                                    val item = visible[index]
+                                    HotItemCard(item, compact = true, textColor = textColor, subTextColor = subTextColor, onTap = { onTapItem(item) })
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
