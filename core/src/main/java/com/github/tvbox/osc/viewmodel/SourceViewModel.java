@@ -196,6 +196,7 @@ public class SourceViewModel extends ViewModel {
     };
 
     private static void cacheSort(String sourceKey, AbsSortXml sortXml) {
+        if (sortXml == null || sortXml.requestFailed || sortXml.recommendFailed) return;
         attachSortSource(sourceKey, sortXml);
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1 && !hasHomeRecVideos(sortXml)) {
@@ -225,6 +226,9 @@ public class SourceViewModel extends ViewModel {
     private void postSortResult(String sourceKey, AbsSortXml sortXml) {
         if (sortXml == null) {
             sortXml = new AbsSortXml();
+            // Keep the source-bearing result expected by observers, without
+            // disguising a failed request as a successful empty home response.
+            sortXml.requestFailed = true;
         }
         sortResult.postValue(attachSortSource(sourceKey, sortXml));
     }
@@ -277,7 +281,7 @@ public class SourceViewModel extends ViewModel {
         LOG.trace("sort", sourceKey, null, "开始", "method=homeContent sourceKey=" + sourceKey);
         if (sourceKey == null) {
             LOG.trace("sort", null, null, "结束", "reason=sourceKey-null elapsedMs=" + (System.currentTimeMillis() - startedAt));
-            sortResult.postValue(new AbsSortXml());
+            postSortResult(null, null);
             return;
         }
 
@@ -356,6 +360,7 @@ public class SourceViewModel extends ViewModel {
                                     getHomeRecList(sourceBean, null, new HomeRecCallback() {
                                         @Override
                                         public void done(List<Movie.Video> videos) {
+                                            sortXml.recommendFailed = videos == null;
                                             sortXml.videoList = videos;
                                             postSortResult(sourceKey, sortXml);
                                             cacheSort(sourceKey, sortXml);
@@ -416,6 +421,7 @@ public class SourceViewModel extends ViewModel {
                                 getHomeRecList(sourceBean, ids, new HomeRecCallback() {
                                     @Override
                                     public void done(List<Movie.Video> videos) {
+                                        finalSortXml.recommendFailed = videos == null;
                                         finalSortXml.videoList = videos;
                                         postSortResult(sourceKey, finalSortXml);
                                         cacheSort(sourceKey, finalSortXml);
@@ -467,22 +473,12 @@ public class SourceViewModel extends ViewModel {
                                         AbsXml absXml = json(null, sortJson, sourceBean.getKey());
                                         if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
                                             sortXml.videoList = absXml.movie.videoList;
-                                            postSortResult(sourceKey, sortXml);
-                                            cacheSort(sourceKey, sortXml);
-                                        } else {
-                                            getHomeRecList(sourceBean, null, new HomeRecCallback() {
-                                                @Override
-                                                public void done(List<Movie.Video> videos) {
-                                                    sortXml.videoList = videos;
-                                                    postSortResult(sourceKey, sortXml);
-                                                    cacheSort(sourceKey, sortXml);
-                                                }
-                                            });
                                         }
-                                    } else {
-                                        postSortResult(sourceKey, sortXml);
-                                        cacheSort(sourceKey, sortXml);
                                     }
+                                    // Type 4 has no separate homeVideoContent endpoint here.
+                                    // An empty recommendation list in its home response is valid.
+                                    postSortResult(sourceKey, sortXml);
+                                    cacheSort(sourceKey, sortXml);
                                 } else {
                                     postSortResult(sourceKey, null);
                                 }
@@ -518,13 +514,10 @@ public class SourceViewModel extends ViewModel {
                                 AbsXml absXml = json(null, sortJson, sourceBean.getKey());
                                 if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
                                     sortXml.videoList = absXml.movie.videoList;
-                                    postSortResult(sourceKey, sortXml);
-                                    cacheSort(sourceKey, sortXml);
                                 }
-                            } else {
-                                postSortResult(sourceKey, sortXml);
-                                cacheSort(sourceKey, sortXml);
                             }
+                            postSortResult(sourceKey, sortXml);
+                            cacheSort(sourceKey, sortXml);
                         }
                     });
                 } catch (Exception ignored) {

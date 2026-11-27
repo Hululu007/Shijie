@@ -151,9 +151,13 @@ class HomeViewModel : ViewModel() {
                 // 冷启动：接口和爬虫还在初始化，先把上次的首页铺出来
                 if (!force) showLatestSnapshot()
                 if (!initConfig(activity, useCache = !force)) {
-                    shownSnapshot = null
-                    _state.update {
-                        it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络", fromSnapshot = false)
+                    // 强制重载失败也可以退回当前接口的快照；配置失败不应遮住已恢复的首页。
+                    if (force) showLatestSnapshot()
+                    if (!keepSnapshot(Hawk.get(HawkConfig.API_URL, ""))) {
+                        shownSnapshot = null
+                        _state.update {
+                            it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络", fromSnapshot = false)
+                        }
                     }
                     _configurationReady.value = true
                     return@load
@@ -410,6 +414,8 @@ class HomeViewModel : ViewModel() {
         homeRequestSourceKey = bean.key
         val sites = sitesOf()
         if (bean.key.isBlank()) {
+            sourcesReady = false
+            if (keepSnapshot(requestApiUrl)) return
             shownSnapshot = null
             _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites) }
             return
@@ -439,28 +445,30 @@ class HomeViewModel : ViewModel() {
             if (!fromSnapshot) resetForSource(bean.key, bean.name, bean.style, sites)
         }
 
-        requestSource.getSort(bean.key)
-        val xml = requestSource.sortResult.awaitNext()
+        val xml = requestSource.sortResult.request { requestSource.getSort(bean.key) }
         if (requestId != homeRequestId || requestApiUrl != Hawk.get(HawkConfig.API_URL, "")) return
 
-        if (xml == null) {
+        if (xml == null || xml.requestFailed) {
             if (fromSnapshot) {
                 // 没网或源挂了：上次的首页留着，能看能点
-                _state.update { it.copy(fromSnapshot = false) }
-                showStaleNotice()
-                markLive()
+                keepSnapshot(requestApiUrl)
                 return
             }
             _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据") }
             return
         }
 
-        sortDataList = DefaultConfig.adjustSort(bean.key, xml.classes?.sortList.orEmpty(), false)
-        declaredStyle = parseSourceStyle(bean.style)
-        recommend = homeVideosOf(xml)
-        val classes = classesOf()
+        val nextSorts = DefaultConfig.adjustSort(bean.key, xml.classes?.sortList.orEmpty(), false)
+        val responseRecommend = homeVideosOf(xml)
+        // 先校验原始响应，不能让下面兜底的旧推荐掩盖整份响应为空。
+        if (fromSnapshot && nextSorts.isEmpty() && responseRecommend.isEmpty() && keepSnapshot(requestApiUrl)) return
+        // 分类可能来自源内的固定配置，而推荐请求仍然失败。只更新成功的部分。
+        val nextRecommend = if (xml.recommendFailed && fromSnapshot) recommend else responseRecommend
+        val classes = classesOf(nextSorts, nextRecommend)
 
         if (classes.isEmpty()) {
+            // 有些爬虫会吞掉网络异常返回 {}，校验完成前不能覆盖快照及其分类缓存。
+            if (fromSnapshot && keepSnapshot(requestApiUrl)) return
             shownSnapshot = null
             _state.update {
                 it.copy(
@@ -471,6 +479,10 @@ class HomeViewModel : ViewModel() {
             return
         }
 
+        sortDataList = nextSorts
+        declaredStyle = parseSourceStyle(bean.style)
+        recommend = nextRecommend
+        if (xml.recommendFailed && fromSnapshot) showStaleNotice()
         categoryCache.clear()
         val recommendItems = recommend.map(::toVodItem)
         val snapshotTypeId = _state.value.selectedTypeId
@@ -518,6 +530,7 @@ class HomeViewModel : ViewModel() {
         shownSnapshot = null
         markLive()
         scheduleSnapshotSave()
+        resumeSections()
     }
 
     /**
@@ -554,12 +567,15 @@ class HomeViewModel : ViewModel() {
     }
 
     /** 有推荐数据但源没给推荐分类时补一个「精选」 */
-    private fun classesOf(): List<CategoryItem> {
-        val classes = ArrayList<CategoryItem>(sortDataList.size + 1)
-        if (recommend.isNotEmpty() && sortDataList.none { it.name == "推荐" || it.name == "精选" }) {
+    private fun classesOf(
+        sorts: List<MovieSort.SortData> = sortDataList,
+        videos: List<Movie.Video> = recommend,
+    ): List<CategoryItem> {
+        val classes = ArrayList<CategoryItem>(sorts.size + 1)
+        if (videos.isNotEmpty() && sorts.none { it.name == "推荐" || it.name == "精选" }) {
             classes.add(CategoryItem(RECOMMEND_TYPE_ID, "精选"))
         }
-        sortDataList.forEach { classes.add(CategoryItem(it.id, it.name)) }
+        sorts.forEach { classes.add(CategoryItem(it.id, it.name)) }
         return classes
     }
 
@@ -613,7 +629,7 @@ class HomeViewModel : ViewModel() {
         val apiUrl = Hawk.get(HawkConfig.API_URL, "")
         if (apiUrl.isBlank()) return
         // ViewModel 创建时已经铺上预读的快照了，不用再读
-        if (shownSnapshot != null && _state.value.phase == LoadPhase.Ready) return
+        if (shownSnapshot == snapshotIdOf(apiUrl, _state.value.sourceKey) && _state.value.phase == LoadPhase.Ready) return
         // 界面挂载时已经开始预读，这里只是等它读完（没有预读才现读）
         val snapshot = withContext(Dispatchers.IO) { runCatching { HomeSnapshotStore.takePrefetched(apiUrl) }.getOrNull() } ?: return
         if (apiUrl != Hawk.get(HawkConfig.API_URL, "")) return
@@ -687,6 +703,16 @@ class HomeViewModel : ViewModel() {
 
     private fun snapshotIdOf(apiUrl: String, sourceKey: String) = "$apiUrl|$sourceKey"
 
+    /** 联网失败只结束启动等待，已经恢复的当前接口快照继续可见。 */
+    private fun keepSnapshot(apiUrl: String): Boolean {
+        val current = _state.value
+        if (current.phase != LoadPhase.Ready || shownSnapshot != snapshotIdOf(apiUrl, current.sourceKey)) return false
+        _state.update { it.copy(fromSnapshot = false, refreshing = false, loadingMore = false) }
+        showStaleNotice()
+        resumeSections()
+        return true
+    }
+
     private fun showStaleNotice() {
         if (staleNoticeShown) return
         staleNoticeShown = true
@@ -753,7 +779,8 @@ class HomeViewModel : ViewModel() {
         if (sectionsSourceKey == snapshot.sourceKey && sectionsJob?.isActive == true) return
         val pending = sortDataList.filter { sort ->
             !sort.name.orEmpty().startsWith("http") &&
-                snapshot.sections[sort.id]?.phase.let { it == null || it == LoadPhase.Loading || it == LoadPhase.Error }
+                (snapshot.sections[sort.id]?.phase.let { it == null || it == LoadPhase.Loading || it == LoadPhase.Error } ||
+                    (sourcesReady && staleFeeds.containsKey(cacheKeyOf(sort.id, emptyMap()))))
         }
         if (pending.isEmpty()) return
         sectionsSourceKey = snapshot.sourceKey
@@ -762,24 +789,24 @@ class HomeViewModel : ViewModel() {
         _state.update { s ->
             s.copy(sections = s.sections + pending.associate { sort ->
                 val old = s.sections[sort.id]
-                sort.id to if (old != null && old.items.isNotEmpty()) old else (old?.copy(phase = LoadPhase.Loading) ?: HomeSection(sort.id))
+                val stale = staleFeeds[cacheKeyOf(sort.id, emptyMap())]
+                val section = when {
+                    old != null && old.items.isNotEmpty() -> old
+                    stale != null -> {
+                        val items = stale.videos.map(::toVodItem)
+                        HomeSection(sort.id, items, if (items.isEmpty()) LoadPhase.Empty else LoadPhase.Ready)
+                    }
+                    else -> old?.copy(phase = LoadPhase.Loading) ?: HomeSection(sort.id)
+                }
+                sort.id to section
             })
         }
         sectionsJob = viewModelScope.launch {
             for (sort in pending) {
                 if (_state.value.sourceKey != sourceKey) return@launch
                 val cacheKey = cacheKeyOf(sort.id, emptyMap())
-                if (!sourcesReady) {
-                    // 接口还没就绪：快照里有就先铺上，没有的等就绪后再拉
-                    val stale = staleFeeds[cacheKey] ?: continue
-                    val staleItems = stale.videos.map(::toVodItem)
-                    _state.update { s ->
-                        s.copy(sections = s.sections + (sort.id to HomeSection(
-                            sort.id, staleItems, if (staleItems.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
-                        )))
-                    }
-                    continue
-                }
+                // 所有分区的快照已一起铺好，不依赖配置初始化与主题挂载的先后顺序。
+                if (!sourcesReady) continue
                 val feed = categoryCache[cacheKey] ?: run {
                     val movie = try {
                         fetchList(sort, 1)
@@ -1064,11 +1091,11 @@ class HomeViewModel : ViewModel() {
             val requestSource = SourceViewModel()
             // 首页内容按站源缓存，不清掉就一直拿到上次那份
             SourceViewModel.clearSortCache(bean.key)
-            requestSource.getSort(bean.key)
-            val xml = withTimeoutOrNull(RequestTimeoutMs) { requestSource.sortResult.awaitNext() }
+            val xml = requestSource.sortResult.request { requestSource.getSort(bean.key) }
             if (requestId != listRequestId) return
-            if (xml == null) {
-                _actionMessage.value = "精选刷新失败"
+            if (xml == null || xml.requestFailed || xml.recommendFailed ||
+                (xml.classes?.sortList.isNullOrEmpty() && homeVideosOf(xml).isEmpty() && recommend.isNotEmpty())) {
+                _actionMessage.value = "精选刷新失败，已保留上次的内容"
                 return
             }
             recommend = homeVideosOf(xml)
@@ -1297,6 +1324,7 @@ class HomeViewModel : ViewModel() {
 
     /** 先 loadConfig，再 loadJar，都完成才能拉首页 */
     private suspend fun initConfig(activity: Activity, useCache: Boolean): Boolean {
+        initError = null
         // NodeJS 接口（index.js.md5）：站点由 node 服务 /config 提供，不走 TVBox 配置解析
         val apiUrl = Hawk.get(HawkConfig.API_URL, "")
         if (com.github.tvbox.osc.mobile.node.NodeJsApiStore.isNodeUrl(apiUrl)) {

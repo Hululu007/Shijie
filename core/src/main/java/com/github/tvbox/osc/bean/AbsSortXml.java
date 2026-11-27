@@ -14,6 +14,12 @@ import java.util.List;
 public class AbsSortXml implements Serializable {
     public String sourceKey;
 
+    /** Request/parse failure, distinct from a successful response with no categories. */
+    public transient boolean requestFailed;
+
+    /** Categories loaded, but the separate home recommendation request failed. */
+    public transient boolean recommendFailed;
+
     @XStreamAlias("class")
     public MovieSort classes;
 
