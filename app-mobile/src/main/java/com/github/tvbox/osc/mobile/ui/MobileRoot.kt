@@ -143,6 +143,7 @@ import com.github.tvbox.osc.mobile.ui.tmdb.TmdbEditMatchSheet
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbMatchFailedSheet
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPersonScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPersonSheet
+import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPlaybackBinding
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSeasonScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSourceMatchScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbVodRef
@@ -208,7 +209,7 @@ private class Tab private constructor(
 private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
-private sealed interface TmdbRoute {
+internal sealed interface TmdbRoute {
     data class Detail(
         val tmdbId: Int,
         val isMovie: Boolean,
@@ -1547,7 +1548,7 @@ fun MobileRoot() {
                         .background(Color.Black),
                 ) {
                     TmdbStackHost(
-                        stack = tmdbStack,
+                        top = top,
                         hazeState = hazeState,
                         onBack = popTmdb,
                         onOpenPerson = { personId -> tmdbStack = tmdbStack + TmdbRoute.Person(personId) },
@@ -1857,7 +1858,7 @@ fun MobileRoot() {
 /** TMDB 栈渲染：栈顶页面 + 内联播放覆盖层 */
 @Composable
 private fun TmdbStackHost(
-    stack: List<TmdbRoute>,
+    top: TmdbRoute,
     hazeState: HazeState,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
@@ -1869,7 +1870,6 @@ private fun TmdbStackHost(
     onPlayWithoutSource: (TmdbPlayMeta) -> Unit,
     onSkipTmdb: (TmdbVodRef) -> Unit,
 ) {
-    val top = stack.lastOrNull() ?: return
     when (top) {
         is TmdbRoute.Person -> TmdbPersonScreen(
             personId = top.personId,
@@ -1899,15 +1899,23 @@ private fun TmdbStackHost(
     }
 }
 
-private class TmdbInlinePlaybackRequest {
+private class TmdbInlinePlaybackRequest(val binding: TmdbPlaybackBinding) {
     var job: kotlinx.coroutines.Job? = null
     var requestId = 0
     var target: Triple<Int, Int, String>? = null
+    var active = true
+
+    fun invalidate() {
+        ++requestId
+        job?.cancel()
+        job = null
+        target = null
+    }
 }
 
 /** TMDB 详情页 + 内联播放（内联开关开启且有站源影片时） */
 @Composable
-private fun TmdbDetailWithPlay(
+internal fun TmdbDetailWithPlay(
     route: TmdbRoute.Detail,
     hazeState: HazeState,
     onBack: () -> Unit,
@@ -1920,17 +1928,20 @@ private fun TmdbDetailWithPlay(
     onPlayWithoutSource: (TmdbPlayMeta) -> Unit,
     onSkipTmdb: (TmdbVodRef) -> Unit,
 ) {
-    val vm: TmdbDetailViewModel = viewModel(key = "tmdb_${route.tmdbId}")
-    val state by vm.state.collectAsStateWithLifecycle()
-    val inline by vm.inline.collectAsStateWithLifecycle()
+    val binding = TmdbPlaybackBinding.from(route.tmdbId, route.isMovie, route.vodRef)
+    val vm: TmdbDetailViewModel = viewModel(key = binding.viewModelKey)
+    // Read both states during composition even before the inline binding is ready.
+    // Conditional delegated reads otherwise miss the asynchronous source-list update.
+    val state = vm.state.collectAsStateWithLifecycle().value
+    val inline = vm.inline.collectAsStateWithLifecycle().value
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val inlineMode = TmdbStore.inlinePlaybackActive && route.vodRef != null
-    var episodeSheetOpen by remember { mutableStateOf(false) }
+    var episodeSheetOpen by remember(binding, inlineMode) { mutableStateOf(false) }
     // 选集面板两段式关闭：先收动画（统一 320ms）再卸载
-    var episodeSheetMounted by remember { mutableStateOf(false) }
-    var episodeSheetVisible by remember { mutableStateOf(false) }
+    var episodeSheetMounted by remember(binding, inlineMode) { mutableStateOf(false) }
+    var episodeSheetVisible by remember(binding, inlineMode) { mutableStateOf(false) }
     LaunchedEffect(episodeSheetOpen) {
         if (episodeSheetOpen) {
             episodeSheetMounted = true
@@ -1943,33 +1954,42 @@ private fun TmdbDetailWithPlay(
     }
     // 内联播放器：默认半屏停靠页面顶部，
     // 全屏由播放器控制条切换；返回键先退全屏、再退详情
-    var inlineFullscreen by remember { mutableStateOf(false) }
+    var inlineFullscreen by remember(binding, inlineMode) { mutableStateOf(false) }
     // 0 跟随画面，1 强制横屏，2 强制竖屏
-    var inlineForceOrientation by remember { mutableIntStateOf(0) }
-    var inlinePlayerSheet by remember {
+    var inlineForceOrientation by remember(binding, inlineMode) { mutableIntStateOf(0) }
+    var inlinePlayerSheet by remember(binding, inlineMode) {
         mutableStateOf(com.github.tvbox.osc.mobile.ui.player.PlayerSheet.None)
     }
     BackHandler(enabled = inlineFullscreen) { inlineFullscreen = false }
 
     // 内联模式：进入即预加载 VOD 详情
-    LaunchedEffect(route.tmdbId, inlineMode) {
-        // 内联拉源已挪进 vm.start()（vodRef 就位后才有效）；这里仅处理运行中开启内联的补拉
-        if (inlineMode) vm.loadInlineVod()
+    LaunchedEffect(vm, binding, inlineMode) {
+        if (inlineMode) {
+            // Bind before loading, including when inline mode is enabled on an existing page.
+            vm.start(route.tmdbId, route.isMovie, route.vodRef)
+            vm.loadInlineVod()
+        }
     }
 
-    val session = remember(context, route.tmdbId) {
+    val session = remember(context, binding, inlineMode) {
         if (inlineMode) com.github.tvbox.osc.mobile.ui.player.PlayerSession(context) else null
     }
-    val inlinePlayback = remember(session) { TmdbInlinePlaybackRequest() }
-    DisposableEffect(session) {
+    val inlinePlayback = remember(session, binding, inlineMode) { TmdbInlinePlaybackRequest(binding) }
+    DisposableEffect(session, inlinePlayback) {
         onDispose {
-            inlinePlayback.job?.cancel()
+            inlinePlayback.active = false
+            inlinePlayback.invalidate()
             session?.release()
         }
     }
 
+    fun hasCurrentInlineBinding(): Boolean = inlineMode && inlinePlayback.active &&
+        inlinePlayback.binding == binding &&
+        vm.isInlineBoundTo(route.tmdbId, route.isMovie, route.vodRef)
+
     fun playInlineEpisode(index: Int) {
         val player = session ?: return
+        if (!hasCurrentInlineBinding()) return
         // 通知与自动续播在后台仍运行，集数必须从 ViewModel 读取，不能使用页面快照。
         val current = vm.inline.value
         val source = current.sources.getOrNull(current.sourceIndex) ?: return
@@ -1982,10 +2002,14 @@ private fun TmdbDetailWithPlay(
         vm.selectInlineEpisode(index)
         vm.setInlineQualities(emptyList())
         inlinePlayback.job = scope.launch {
-            val resolved = vm.resolvePlay(route.vodRef?.sourceKey, source.flag, episode.url)
-            if (requestId != inlinePlayback.requestId) return@launch
+            val resolved = vm.resolvePlay(binding.sourceKey, source.flag, episode.url)
+            if (requestId != inlinePlayback.requestId || !hasCurrentInlineBinding()) return@launch
             val latest = vm.inline.value
-            if (latest.sourceIndex != current.sourceIndex || latest.episodeIndex != index) return@launch
+            val latestSource = latest.sources.getOrNull(latest.sourceIndex)
+            if (latest.sourceIndex != current.sourceIndex || latest.episodeIndex != index ||
+                latestSource == null || latestSource.flag != source.flag ||
+                latestSource.episodes.getOrNull(index)?.url != episode.url
+            ) return@launch
             val (request, qualities) = resolved ?: run {
                 Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
                 return@launch
@@ -2002,12 +2026,13 @@ private fun TmdbDetailWithPlay(
     }
 
     fun selectInlineSource(index: Int) {
-        ++inlinePlayback.requestId
-        inlinePlayback.job?.cancel()
+        if (!hasCurrentInlineBinding() || index !in vm.inline.value.sources.indices) return
+        inlinePlayback.invalidate()
         vm.selectInlineSource(index)
     }
 
     fun selectInlineQuality(index: Int) {
+        if (!hasCurrentInlineBinding()) return
         val quality = vm.inline.value.qualities.getOrNull(index) ?: return
         val base = vm.lastInlineRequest ?: return
         vm.selectInlineQuality(index)
@@ -2017,7 +2042,7 @@ private fun TmdbDetailWithPlay(
         session?.play(request)
     }
 
-    DisposableEffect(session, vm, route.vodRef) {
+    DisposableEffect(session, vm, binding, inlinePlayback) {
         session?.onCompleted = {
             // 手动切集尚在解析时，旧流结束不能再跳过一集。
             if (inlinePlayback.job?.isActive != true) playAdjacentInlineEpisode(1)
@@ -2084,6 +2109,10 @@ private fun TmdbDetailWithPlay(
             return
         }
         // 内联播放：解析当前集并直接在页面内起播
+        if (!hasCurrentInlineBinding()) {
+            Toast.makeText(context, "站源影片还没有加载好", Toast.LENGTH_SHORT).show()
+            return
+        }
         val current = vm.inline.value
         val episode = current.sources.getOrNull(current.sourceIndex)?.episodes?.getOrNull(current.episodeIndex)
         if (episode == null) {
@@ -2107,7 +2136,7 @@ private fun TmdbDetailWithPlay(
                 onOpenItem = onOpenItem,
                 onOpenEditMatch = { onOpenEditMatch(route) },
                 onSkipTmdb = route.vodRef?.let { ref -> { onSkipTmdb(ref) } },
-                inlineCanShowEpisodes = inlineMode && inline.sources.isNotEmpty(),
+                inlineCanShowEpisodes = hasCurrentInlineBinding() && inline.sources.isNotEmpty(),
                 onInlineEpisodeClick = { episodeSheetOpen = true },
                 hazeState = hazeState,
             )
@@ -2190,7 +2219,7 @@ private fun TmdbDetailWithPlay(
         }
 
         // 内联选集面板
-        if (episodeSheetMounted && inlineMode) {
+        if (episodeSheetMounted && hasCurrentInlineBinding()) {
             InlineEpisodeSheet(
                 inline = inline,
                 hazeState = hazeState,

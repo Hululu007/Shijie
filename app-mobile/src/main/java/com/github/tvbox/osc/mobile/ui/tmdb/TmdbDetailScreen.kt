@@ -110,10 +110,11 @@ fun TmdbDetailScreen(
     onInlineEpisodeClick: () -> Unit = {},
     hazeState: dev.chrisbanes.haze.HazeState? = null,
 ) {
-    val vm: TmdbDetailViewModel = viewModel(key = "tmdb_$tmdbId")
+    val binding = TmdbPlaybackBinding.from(tmdbId, isMovie, vodRef)
+    val vm: TmdbDetailViewModel = viewModel(key = binding.viewModelKey)
     // 沉浸海报整页深色底（样式一/二同语言），系统栏图标固定浅色
     SystemBarIconClaim(lightIcons = true)
-    LaunchedEffect(tmdbId, isMovie, vodRef) { vm.start(tmdbId, isMovie, vodRef) }
+    LaunchedEffect(vm, binding, vodRef) { vm.start(tmdbId, isMovie, vodRef) }
 
     val state by vm.state.collectAsStateWithLifecycle()
     val tints by vm.tints.collectAsStateWithLifecycle()

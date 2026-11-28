@@ -28,6 +28,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbListResponse
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -105,12 +106,22 @@ class TmdbDetailViewModel : ViewModel() {
         private set
     private var tmdbId: Int = 0
     var vodRef: TmdbVodRef? = null
+        private set
 
     private val _state = MutableStateFlow(TmdbDetailUiState())
     val state: StateFlow<TmdbDetailUiState> = _state.asStateFlow()
 
     private val _inline = MutableStateFlow(InlineVodState())
     val inline: StateFlow<InlineVodState> = _inline.asStateFlow()
+    private data class InlineVodOwner(
+        val tmdbId: Int,
+        val isMovie: Boolean,
+        val sourceKey: String?,
+        val vodId: String,
+    )
+    private var inlineOwner: InlineVodOwner? = null
+    private var inlineGeneration = 0L
+    private var inlineDetailJob: Job? = null
 
     // 海报取色（页面底色渐变），url -> 色板
     private val _tints = MutableStateFlow<Map<String, List<Color>>>(emptyMap())
@@ -135,11 +146,23 @@ class TmdbDetailViewModel : ViewModel() {
         private set
 
     fun start(tmdbId: Int, isMovie: Boolean, vodRef: TmdbVodRef?) {
-        if (this.tmdbId == tmdbId && this.isMovie == isMovie && this.vodRef == vodRef) return
+        val metadataChanged = this.tmdbId != tmdbId || this.isMovie != isMovie
+        if (!metadataChanged && this.vodRef == vodRef) return
         this.tmdbId = tmdbId
         this.isMovie = isMovie
         this.vodRef = vodRef
-        load()
+        val owner = vodRef?.let { InlineVodOwner(tmdbId, isMovie, it.sourceKey, it.vodId) }
+        if (metadataChanged || inlineOwner != owner) {
+            // Invalidate before cancelling: an old response or cancellation must
+            // never update the newly bound source's loading state or episodes.
+            inlineGeneration++
+            inlineDetailJob?.cancel()
+            inlineDetailJob = null
+            inlineOwner = owner
+            _inline.value = InlineVodState()
+            lastInlineRequest = null
+        }
+        if (metadataChanged) load()
         // 内联拉源必须挂在 start 的生命周期上：vodRef 就位后再调，
         // 原先由页面层 LaunchedEffect 触发，先于 start 跑、读到 null 静默空回
         if (vodRef != null && TmdbStore.inlinePlaybackActive) loadInlineVod()
@@ -444,15 +467,20 @@ class TmdbDetailViewModel : ViewModel() {
 
     fun loadInlineVod() {
         val ref = vodRef ?: return
+        val owner = inlineOwner ?: return
+        if (owner != InlineVodOwner(tmdbId, isMovie, ref.sourceKey, ref.vodId)) return
         if (_inline.value.loading || _inline.value.sources.isNotEmpty()) return
+        val generation = ++inlineGeneration
+        inlineDetailJob?.cancel()
         android.util.Log.i("TmdbInline", "loadInlineVod start source=${ref.sourceKey} id=${ref.vodId}")
         _inline.update { it.copy(loading = true) }
-        viewModelScope.launch {
+        inlineDetailJob = viewModelScope.launch {
             try {
                 val source = SourceViewModel()
                 val xml = source.detailResult.request {
                     withContext(Dispatchers.IO) { source.getDetail(ref.sourceKey, ref.vodId) }
                 }
+                if (!isCurrentInlineRequest(owner, generation)) return@launch
                 val video = xml?.movie?.videoList?.firstOrNull()
                 if (video == null) {
                     android.util.Log.i(
@@ -491,11 +519,28 @@ class TmdbDetailViewModel : ViewModel() {
                         episodeIndex = 0,
                     )
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (e: Exception) {
-                android.util.Log.w("TmdbInline", "inline detail failed source=${vodRef?.sourceKey} id=${vodRef?.vodId}", e)
+                if (!isCurrentInlineRequest(owner, generation)) return@launch
+                android.util.Log.w("TmdbInline", "inline detail failed source=${ref.sourceKey} id=${ref.vodId}", e)
                 _inline.update { it.copy(loading = false) }
+            } finally {
+                if (isCurrentInlineRequest(owner, generation)) inlineDetailJob = null
             }
         }
+    }
+
+    private fun isCurrentInlineRequest(owner: InlineVodOwner, generation: Long): Boolean =
+        owner == inlineOwner && generation == inlineGeneration
+
+    /** Whether inline state still belongs to the route that is reading or resolving it. */
+    fun isInlineBoundTo(tmdbId: Int, isMovie: Boolean, ref: TmdbVodRef?): Boolean {
+        val requested = ref ?: return false
+        val current = vodRef ?: return false
+        return this.tmdbId == tmdbId && this.isMovie == isMovie &&
+            current.sourceKey == requested.sourceKey && current.vodId == requested.vodId &&
+            inlineOwner == InlineVodOwner(tmdbId, isMovie, requested.sourceKey, requested.vodId)
     }
 
     fun selectInlineEpisode(index: Int) {
