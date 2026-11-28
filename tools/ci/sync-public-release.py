@@ -70,17 +70,35 @@ def collect_packages(repo, tag, directory):
             "id": identity, "abi": abi, "version": version, "kind": kind,
             "file": name, "size": path.stat().st_size, "sha256": digest, "path": path,
         })
-    return state["versions"], packages
+    return packages
 
 
-def release_body(tag, versions, packages):
+def size_label(size):
+    return f"{size / 1048576:.1f} MB" if size >= 1048576 else f"{max(1, round(size / 1024))} KB"
+
+
+def parse_asset(name):
+    if name.startswith("Koreplay-mobile-universal-v"):
+        return "host", "all", name.removeprefix("Koreplay-mobile-universal-v").removesuffix(".apk")
+    stem = name.removesuffix(".koreplugin")
+    for abi in prepare_site.ABIS:
+        marker = f"-{abi}-v"
+        if marker in stem:
+            identity, version = stem.split(marker)
+            return identity, abi, version
+    raise ValueError(f"Unexpected asset name: {name}")
+
+
+def release_body(tag, packages):
+    packages = sorted(packages, key=lambda item: (item["id"] != "host", item["id"], item["abi"]))
+    host = next(item["version"] for item in packages if item["id"] == "host")
     rows = "\n".join(
         f"| `{item['file']}` | {item['id']} | {item['abi']} | {item['version']} | "
-        f"{item['size'] / 1048576:.1f} MB | `{item['sha256'][:16]}…` |"
+        f"{size_label(item['size'])} | `{item['sha256'][:16]}…` |"
         for item in packages
     )
     return (
-        f"本体 v{versions['hostVersion']}，构建 `{tag}`。这里放当前版本的全部安装文件：一个通用 APK，"
+        f"本体 v{host}，构建 `{tag}`。这里放当前版本的全部安装文件：一个通用 APK，"
         "加上按架构拆分的插件。旧版本的安装文件不在本仓库保留。\n\n"
         "| 文件 | 组件 | 架构 | 版本 | 大小 | SHA-256 |\n"
         "| --- | --- | --- | --- | --- | --- |\n"
@@ -93,6 +111,21 @@ def release_body(tag, versions, packages):
         "4. 在“设置 → 接口配置”添加自己的接口地址。\n\n"
         "使用问题请到 Issues 反馈，本发布页只提供安装文件。\n"
     )
+
+
+def refresh_notes(repo, tag):
+    assets = json.loads(run_gh("release", "view", tag, "--repo", repo, "--json", "assets"))["assets"]
+    packages = []
+    for asset in assets:
+        if asset["name"] == "SHA256SUMS":
+            continue
+        identity, abi, version = parse_asset(asset["name"])
+        packages.append({
+            "id": identity, "abi": abi, "version": version, "file": asset["name"],
+            "size": asset["size"], "sha256": (asset.get("digest") or "").removeprefix("sha256:"),
+        })
+    run_gh("release", "edit", tag, "--repo", repo, "--notes", release_body(tag, packages))
+    print(f"Refreshed notes for {tag} on {repo}")
 
 
 def release_exists(repo, tag):
@@ -136,12 +169,12 @@ def verify(repo, tag, packages, checksums):
 
 
 def sync(source_repo, source_tag, public_repo, public_tag, directory):
-    versions, packages = collect_packages(source_repo, source_tag, directory)
+    packages = collect_packages(source_repo, source_tag, directory)
     checksums = directory / "SHA256SUMS"
     checksums.write_text(
         "".join(f"{item['sha256']}  {item['file']}\n" for item in packages), encoding="utf-8"
     )
-    publish_release(public_repo, public_tag, release_body(public_tag, versions, packages), directory)
+    publish_release(public_repo, public_tag, release_body(public_tag, packages), directory)
     upload(public_repo, public_tag, [item["path"] for item in packages] + [checksums])
     print(f"Published {verify(public_repo, public_tag, packages, checksums)} files for {public_tag} to {public_repo}")
 
@@ -152,7 +185,11 @@ def main():
     parser.add_argument("--source-tag", help="Defaults to the newest stable source release")
     parser.add_argument("--public-repo", default="ingriddaleusag-dotcom/Koreplay-site")
     parser.add_argument("--public-tag", help="Defaults to the source tag")
+    parser.add_argument("--notes-only", action="store_true", help="Rebuild the release notes from the published assets")
     args = parser.parse_args()
+    if args.notes_only:
+        refresh_notes(args.public_repo, args.public_tag or latest_stable_tag(args.public_repo))
+        return
     source_tag = args.source_tag or latest_stable_tag(args.source_repo)
     with tempfile.TemporaryDirectory(prefix="koreplay-public-release-") as temporary:
         sync(args.source_repo, source_tag, args.public_repo, args.public_tag or source_tag, Path(temporary))
