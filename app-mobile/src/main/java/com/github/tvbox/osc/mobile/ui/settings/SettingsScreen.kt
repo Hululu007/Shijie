@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
+
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Movie
@@ -82,6 +84,7 @@ fun SettingsScreen(
     onChangelog: () -> Unit = {},
     onCacheCleared: () -> Unit = {},
     onCacheManage: () -> Unit = {},
+    onLogSettings: () -> Unit = {},
     onPluginManager: () -> Unit = {},
     onLocalBackup: () -> Unit = {},
     onLocalRestore: () -> Unit = {},
@@ -221,6 +224,10 @@ fun SettingsScreen(
                 SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Teal, title = "存储与缓存",
                     value = cacheSize ?: "计算中…",
                     onClick = onCacheManage,
+                )
+                SettingsRow(icon = Icons.Rounded.BugReport, iconColor = SettingsTint.Red, title = "日志与诊断",
+                    value = "崩溃日志 · 问题排查",
+                    onClick = onLogSettings,
                     divider = hasTrailing("服务与存储"),
                 )
                 ExtensionRows("服务与存储", before = false)

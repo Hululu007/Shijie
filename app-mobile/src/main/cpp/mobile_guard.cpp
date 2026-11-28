@@ -613,7 +613,10 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
             result = derivePluginKey(env, context, pluginId, abi, plainSha256, manifest, signature);
         }
     } while (false);
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    env->PopLocalFrame(nullptr);
-    return result;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        result = nullptr;
+    }
+    // Keep the returned object alive in the caller's frame while releasing temporary references.
+    return env->PopLocalFrame(result);
 }

@@ -8,6 +8,7 @@ import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.data.AppDataManager;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.util.AppManager;
+import com.github.tvbox.osc.util.DiagnosticLogger;
 import com.github.tvbox.osc.util.EpgUtil;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
@@ -35,6 +36,8 @@ public class App extends MultiDexApplication {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        // 尽早安装崩溃日志兜底，确保初始化流程里出的问题也能被记录下来
+        DiagnosticLogger.init(this);
         initParams();
         onPreferencesReady();
         // OKGo
@@ -67,6 +70,8 @@ public class App extends MultiDexApplication {
         } else if (Hawk.get(HawkConfig.PLAY_TYPE, 2) == 0) {
             Hawk.put(HawkConfig.PLAY_TYPE, 2);
         }
+        // 详细运行日志默认关闭：排查爬虫源 / 接口问题时用户自己去「设置 → 日志与诊断」打开
+        if (!Hawk.contains(HawkConfig.DIAGNOSTIC_LOG_VERBOSE)) Hawk.put(HawkConfig.DIAGNOSTIC_LOG_VERBOSE, false);
     }
 
     public static App getInstance() {

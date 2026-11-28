@@ -89,5 +89,9 @@ public class HawkConfig {
     public static final String DANMU_API = "danmu_api";
     /** 弹幕渲染引擎：0 = 逐帧引擎（默认），1 = 旧引擎 DFM */
     public static final String DANMU_ENGINE = "danmu_engine";
+    /** 问题排查：是否把调试链路（接口/爬虫源解析过程）同时写入本机日志文件；崩溃日志始终记录，不受此项控制 */
+    public static final String DIAGNOSTIC_LOG_VERBOSE = "diagnostic_log_verbose";
+    /** 悬浮实时日志球：开启后常驻在 App 最上层，可拖动，点开看滚动日志，不用跳回设置页 */
+    public static final String DIAGNOSTIC_LOG_FLOATING_OVERLAY = "diagnostic_log_floating_overlay";
     public static boolean hotVodDelete;
 }

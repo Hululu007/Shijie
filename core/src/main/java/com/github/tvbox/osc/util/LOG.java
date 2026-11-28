@@ -13,10 +13,12 @@ public class LOG {
 
     public static void e(String msg) {
         Log.e(TAG, "" + msg);
+        DiagnosticLogger.appendRuntime("E", String.valueOf(msg));
     }
 
     public static void i(String msg) {
         Log.i(TAG, "" + msg);
+        DiagnosticLogger.appendRuntime("I", String.valueOf(msg));
     }
 
     public static void longI(String prefix, String msg) {
@@ -39,7 +41,10 @@ public class LOG {
         if (sourceKey != null) prefix.append(sourceKey);
         prefix.append("] ");
         if (phase != null) prefix.append(phase).append(" ");
-        longI(prefix.toString(), detail == null ? "null" : detail);
+        String body = detail == null ? "null" : detail;
+        longI(prefix.toString(), body);
+        // 开启「记录详细运行日志」时，同一条调试链路也落一份到本机文件，方便普通用户排查爬虫源问题
+        DiagnosticLogger.appendRuntime(flow, prefix + body);
     }
 
     private static void longLog(int priority, String prefix, String msg) {

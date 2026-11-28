@@ -206,7 +206,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 internal sealed interface TmdbRoute {
@@ -871,7 +871,7 @@ fun MobileRoot() {
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
                 page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
-                page == Page.Changelog || page == Page.CacheManage ||
+                page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
                 page = Page.Tabs
@@ -1133,6 +1133,10 @@ fun MobileRoot() {
                                 onCacheManage = {
                                     navForward = true
                                     page = Page.CacheManage
+                                },
+                                onLogSettings = {
+                                    navForward = true
+                                    page = Page.LogSettings
                                 },
                             )
 
@@ -1418,6 +1422,13 @@ fun MobileRoot() {
                 )
             }
 
+            Page.LogSettings -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.LogSettingScreen(onBack = {
+                    navForward = false
+                    page = Page.Tabs
+                })
+            }
+
             Page.Changelog -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.settings.ChangelogScreen(onBack = {
                     navForward = false
@@ -1646,6 +1657,15 @@ fun MobileRoot() {
                 }
             }
         }
+
+        // 悬浮实时日志球：挂在这个根 Box 的最后一个子项，保证盖在任意页面和 TMDB 全屏层之上；
+        // 开关关着时函数内部直接 return，不占用任何测量/绘制开销。
+        com.github.tvbox.osc.mobile.ui.settings.FloatingLogOverlayHost(
+            onOpenFullLog = {
+                navForward = true
+                page = Page.LogSettings
+            },
+        )
     }
 
     // WebView 独立覆盖在页面层，不参与转场
