@@ -28,6 +28,8 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.exoplayer.analytics.DefaultAnalyticsCollector;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.MergingMediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.trackselection.MappingTrackSelector;
 import androidx.media3.exoplayer.trackselection.TrackSelector;
@@ -252,7 +254,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
         mIsPreparing = true;
         resetRenderingState();
-        mInternalPlayer.setMediaSource(mMediaSource, getStartPosition());
+        mInternalPlayer.setMediaSource(mMediaSource, isLive() ? C.TIME_UNSET : getStartPosition());
         markStartPositionApplied();
         mInternalPlayer.prepare();
     }
@@ -290,8 +292,17 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     }
 
     @Override
+    public boolean isSeekable() {
+        if (isLive()) return false;
+        // Preserve initial VOD resume/preload before the source reports its timeline.
+        return mInternalPlayer == null || mIsPreparing
+                || mInternalPlayer.getCurrentTimeline().isEmpty()
+                || mInternalPlayer.isCurrentMediaItemSeekable();
+    }
+
+    @Override
     public void seekTo(long time) {
-        if (mInternalPlayer == null)
+        if (mInternalPlayer == null || !isSeekable())
             return;
         mInternalPlayer.seekTo(time);
     }
@@ -478,13 +489,15 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void onPlayerError(PlaybackException error) {
         Log.e("Tvbox-runtime", "echo-Exo player error: " + currentPlayPath, error);
-        PlaybackEventLog.log("进入错误处理："
-                + (retryVideoSoftware(error) ? "转软解重试"
-                : retryAsHls(error) ? "转 HLS 重试" : "无可用恢复，报错给用户"));
-        if (retryVideoSoftware(error)) return;
-        if (retryAsHls(error)) {
+        if (retryVideoSoftware(error)) {
+            PlaybackEventLog.log("进入错误处理：转软解重试");
             return;
         }
+        if (retryAsHls(error)) {
+            PlaybackEventLog.log("进入错误处理：转 HLS 重试");
+            return;
+        }
+        PlaybackEventLog.log("进入错误处理：无可用恢复，报错给用户");
         if (mPlayerEventListener != null) {
             mPlayerEventListener.onError();
         }
@@ -501,11 +514,12 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (format == null || format.cryptoType != C.CRYPTO_TYPE_NONE
                 || !FfmpegLibrary.supportsVideoOutput(format)) return false;
         mRetriedVideoSoftware = true;
-        long position = Math.max(0, mInternalPlayer.getCurrentPosition());
         ((MobileDecodeTrackSelector) mTrackSelector).setDecodeModes(mAudioDecodeMode, MobileDecodeTrackSelector.SOFTWARE);
         resetRenderingState();
         mDiagnostics.onSoftwareRecovery();
-        mInternalPlayer.seekTo(position);
+        if (!isLive()) {
+            mInternalPlayer.seekTo(Math.max(0, mInternalPlayer.getCurrentPosition()));
+        }
         mInternalPlayer.prepare();
         return true;
     }
@@ -515,7 +529,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (uri == null || uri.equals(mExternalPgsUri) || mInternalPlayer == null || mMediaSource == null) return;
         mExternalPgsUri = uri;
         mSelectExternalPgs = true;
-        long position = Math.max(0, mInternalPlayer.getCurrentPosition());
+        long position = isLive() ? C.TIME_UNSET : Math.max(0, mInternalPlayer.getCurrentPosition());
         mMediaSource = mMediaSourceHelper.withPgsSubtitle(mMediaSource, uri, copyHeaders(currentHeaders));
         mInternalPlayer.setMediaSource(mMediaSource, position);
         mInternalPlayer.prepare();
@@ -525,10 +539,15 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mRetriedAsHls || mInternalPlayer == null || currentPlayPath == null) {
             return false;
         }
-        if (!isParsingError(error)) {
+        if (!isContainerParsingError(error)) {
             return false;
         }
-        if (mIsIsoSource) return false;
+        MediaSource primarySource = mMediaSource;
+        while (primarySource instanceof MergingMediaSource) {
+            primarySource = ((MergingMediaSource) primarySource).getPrimarySource();
+        }
+        if (!(primarySource instanceof ProgressiveMediaSource)
+                || !mMediaSourceHelper.canRetryAsHls(currentPlayPath, currentHeaders)) return false;
         mRetriedAsHls = true;
         Log.i("Tvbox-runtime", "echo-Exo retry as HLS: " + currentPlayPath);
         mDiagnostics.onHlsRetry();
@@ -537,20 +556,17 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 mMediaSource, mExternalPgsUri, copyHeaders(currentHeaders));
         mIsPreparing = true;
         resetRenderingState();
-        mInternalPlayer.setMediaSource(mMediaSource, getStartPosition());
+        mInternalPlayer.setMediaSource(mMediaSource, isLive() ? C.TIME_UNSET : getStartPosition());
         markStartPositionApplied();
         mInternalPlayer.prepare();
         // Preserve an explicitly paused preload when retrying a misidentified HLS source.
         return true;
     }
 
-    private boolean isParsingError(PlaybackException error) {
+    private boolean isContainerParsingError(PlaybackException error) {
         int errorCode = error.errorCode;
-        return errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
-                || errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-                || errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
-                || errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
-                || errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED;
+        return errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+                || errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED;
     }
 
     private Map<String, String> copyHeaders(Map<String, String> headers) {

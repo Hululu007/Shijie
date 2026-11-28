@@ -710,6 +710,36 @@ class DetailViewModel : ViewModel() {
 
     /** 解析当前集；推送重定向和网页嗅探都完成后才交给播放器。 */
     fun play(episodeIndex: Int, autoplay: Boolean = true) {
+        resolveEpisode(episodeIndex, autoplay)
+    }
+
+    /** Refresh signed live URLs while retaining the selected quality in the new response. */
+    fun refreshLivePlayback(active: PlayRequest): Boolean {
+        if (!active.isLive) return false
+        val current = _state.value
+        // A user may switch engines again while this or another episode is resolving.
+        // Its result will use the latest engine; do not reopen the previous signed URL.
+        if (current.resolving) return true
+        val playing = current.inlinePlay ?: return false
+        if (playing.requestId != active.requestId || playing.url != active.url ||
+            current.sourceIndex != current.playingSourceIndex || current.info == null ||
+            current.currentSource?.episodes?.getOrNull(current.playingEpisodeIndex) == null
+        ) return false
+        resolveEpisode(
+            current.playingEpisodeIndex,
+            active.autoplay,
+            current.qualities.getOrNull(current.qualityIndex)?.name,
+            current.qualityIndex,
+        )
+        return true
+    }
+
+    private fun resolveEpisode(
+        episodeIndex: Int,
+        autoplay: Boolean,
+        preferredQualityName: String? = null,
+        preferredQualityIndex: Int = 0,
+    ) {
         val current = _state.value
         val sourceInfo = current.info ?: return
         val playSource = current.currentSource ?: return
@@ -742,6 +772,10 @@ class DetailViewModel : ViewModel() {
                 // 多画质：
                 // url 是 ["画质名","url",...] 成对数组时拆成画质列表，默认播第一个
                 var (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
+                val qualityIndex = refreshedQualityIndex(
+                    qualities.map { it.name }, preferredQualityName, preferredQualityIndex,
+                )
+                playUrl = qualities.getOrNull(qualityIndex)?.url ?: playUrl
                 if (playUrl.startsWith("push://")) {
                     val target = playUrl.removePrefix("push://").trim()
                     if (target.isEmpty() || target == sourceInfo.id || pushRedirects.size >= 8 || !pushRedirects.add(playUrl)) {
@@ -787,7 +821,7 @@ class DetailViewModel : ViewModel() {
                 _state.update {
                     it.copy(
                         qualities = qualities,
-                        qualityIndex = 0,
+                        qualityIndex = if (qualities.isEmpty()) 0 else qualityIndex,
                         playingSourceIndex = current.sourceIndex,
                         playingEpisodeIndex = episodeIndex,
                         episodeIndex = episodeIndex,
@@ -808,6 +842,8 @@ class DetailViewModel : ViewModel() {
                                 extra?.optString("singer").orEmpty()
                             },
                             audioOnly = isAudioPlayback(result, playUrl) || responseLrc.isNotBlank(),
+                            isLive = result.optBoolean("isLive") || result.optBoolean("live") ||
+                                LivePlaybackPolicy.isLiveUrl(playUrl),
                             autoplay = autoplay,
                             startPositionMs = resumeAt,
                             requestId = requestId,

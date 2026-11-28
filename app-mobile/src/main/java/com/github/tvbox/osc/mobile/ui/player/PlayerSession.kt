@@ -155,8 +155,17 @@ class PlayerSession(context: Context) {
 
     /** 出错后过一会儿还在错才提示：本地代理冷启动那次失败通常会被播放器自己重试掉 */
     private val errorWatchdog = Runnable {
-        if (videoView.currentPlayState == VideoView.STATE_ERROR && !videoView.isPlaying) message = PLAYBACK_ERROR_HINT
+        if (videoView.currentPlayState == VideoView.STATE_ERROR) {
+            // A failed signed live URL must be resolved again, not opened in a loop.
+            if (request?.isLive == true && !liveRecoveryAttempted) {
+                liveRecoveryAttempted = true
+                if (refreshLivePlayback()) return@Runnable
+            }
+            message = PLAYBACK_ERROR_HINT
+        }
     }
+    private var liveRecoveryAttempted = false
+    private var pendingLiveRefresh: PlayRequest? = null
     var hasDanmaku by mutableStateOf(false)
         private set
     var danmakuOn by mutableStateOf(DanmuHelper.isOpen())
@@ -252,6 +261,9 @@ class PlayerSession(context: Context) {
     /** 播完一集，交给页面决定下一集 */
     var onCompleted: (() -> Unit)? = null
 
+    /** The detail owner can renew the current episode through playerContent. */
+    var onRefreshLive: ((PlayRequest) -> Boolean)? = null
+
     /**
      * spider 的弹幕匹配是异步的：匹配完成后通过
      * /action?do=refresh&type=danmaku 发事件通知壳子用新地址重新加载。
@@ -279,13 +291,15 @@ class PlayerSession(context: Context) {
 
     private val progress = object : ProgressManager() {
         override fun saveProgress(url: String, progress: Long) {
+            // Live playback has no ProgressManager. The previous VOD can still
+            // save here while play() switches this.request to the next stream.
             CacheManager.save(MD5.string2MD5(url), progress)
             if (duration > 0) onHistoryProgress?.invoke(progress.coerceAtLeast(0L), duration)
         }
 
         override fun getSavedProgress(url: String): Long {
             // 设置里关掉「记忆播放进度」：每次从头播，进度照常保存
-            if (!PlaybackPrefs.resumeProgress) return 0L
+            if (request?.isLive == true || !PlaybackPrefs.resumeProgress) return 0L
             val cache = CacheManager.getCache(MD5.string2MD5(url))
             return when (cache) {
                 is Long -> cache
@@ -368,10 +382,10 @@ class PlayerSession(context: Context) {
                         syncVideoSize()
                         bindSubtitle()
                         danmuController?.startIfReady()
-                        if (resumePosition > 0) {
+                        if (resumePosition > 0 && request?.isLive != true && videoView.isSeekable) {
                             seekPlayerTo(resumePosition)
-                            resumePosition = 0
                         }
+                        resumePosition = 0
                     }
                     VideoView.STATE_ERROR -> {
                         // 本地代理/分片首包偶尔失败一次，播放器自己会重试成功；
@@ -381,6 +395,13 @@ class PlayerSession(context: Context) {
                         main.postDelayed(errorWatchdog, 1500L)
                     }
                     VideoView.STATE_PLAYBACK_COMPLETED -> when {
+                        request?.isLive == true -> {
+                            // A live connection ending is not the end of an episode/quality.
+                            if (!liveRecoveryAttempted) {
+                                liveRecoveryAttempted = true
+                                if (!refreshLivePlayback()) message = PLAYBACK_ERROR_HINT
+                            } else message = PLAYBACK_ERROR_HINT
+                        }
                         repeat == RepeatMode.One -> videoView.replay(true)
                         PlaybackPrefs.autoNext -> onCompleted?.invoke()
                         else -> message = "播放完毕"
@@ -432,6 +453,9 @@ class PlayerSession(context: Context) {
         discChapters = emptyList()
         discEditions = emptyList()
         val previous = this.request
+        val continuingLiveRecovery = pendingLiveRefresh?.title == request.title
+        pendingLiveRefresh = null
+        if (!continuingLiveRecovery) liveRecoveryAttempted = false
         this.request = request
         parseFrom = request.parseFrom.trim()
         canReparse = request.origin != null
@@ -451,7 +475,7 @@ class PlayerSession(context: Context) {
         // 续播定位（历史/收藏点进来）：Room 记录的 playPosition 作为起播位置。
         // 尊重「记忆播放进度」开关；与 doikki 的 URL 缓存 getSavedProgress 互相兜底，
         // PREPARED 时统一 seek（缓存丢了这个仍生效）。切画质分支会再覆盖成当前进度。
-        resumePosition = if (PlaybackPrefs.resumeProgress) {
+        resumePosition = if (!request.isLive && PlaybackPrefs.resumeProgress) {
             request.startPositionMs.coerceAtLeast(0L)
         } else {
             0L
@@ -459,7 +483,7 @@ class PlayerSession(context: Context) {
         // 切画质：同集只换地址，起播前记住进度，
         // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段。
         // 带续播定位（startPositionMs）时以续播为准，不被"当前进度"覆盖。
-        if (request.startPositionMs <= 0 && previous != null && previous.title == request.title &&
+        if (!request.isLive && request.startPositionMs <= 0 && previous != null && previous.title == request.title &&
             previous.url != request.url && videoView.currentPlayState != VideoView.STATE_IDLE
         ) {
             resumePosition = videoView.currentPosition
@@ -496,6 +520,8 @@ class PlayerSession(context: Context) {
         if (videoView.currentPlayState != VideoView.STATE_IDLE) {
             releasePlayer()
         }
+        videoView.setLive(request.isLive)
+        videoView.setProgressManager(if (request.isLive) null else progress)
         videoView.setScreenScaleType(scale)
         videoView.setSpeed(speed)
         videoView.setProgressKey(MD5.string2MD5(request.url))
@@ -689,6 +715,7 @@ class PlayerSession(context: Context) {
     }
 
     fun seekTo(ms: Long) {
+        if (request?.isLive == true || !videoView.isSeekable) return
         // 时长还没拿到时不要钳位，否则会被压回 0
         val target = if (duration > 0) ms.coerceIn(0L, duration) else ms
         seekPlayerTo(target)
@@ -720,9 +747,11 @@ class PlayerSession(context: Context) {
         engine = type
         Hawk.put(HawkConfig.PLAY_TYPE, type)
         val current = request ?: return
-        resumePosition = videoView.currentPosition
+        val position = videoView.currentPosition.coerceAtLeast(0L)
+        liveRecoveryAttempted = false
+        if (refreshLivePlayback()) return
         releasePlayer()
-        play(current)
+        play(current.copy(startPositionMs = if (current.isLive) 0L else position))
     }
 
     fun toggleMute() {
@@ -1189,6 +1218,9 @@ class PlayerSession(context: Context) {
      * 不停的话旧剧会一直播到新剧解析完成起播，用户会看到旧剧画面残留。
      */
     fun stopForSwitch() {
+        main.removeCallbacks(errorWatchdog)
+        liveRecoveryAttempted = false
+        pendingLiveRefresh = null
         clearSubtitleOutput()
         discChapters = emptyList()
         discEditions = emptyList()
@@ -1203,6 +1235,7 @@ class PlayerSession(context: Context) {
     }
 
     fun release() {
+        onRefreshLive = null
         clearSubtitleOutput()
         backgroundPlayback = false
         BackgroundPlaybackService.disable(appContext, this)
@@ -1457,8 +1490,38 @@ class PlayerSession(context: Context) {
     /** 重载当前视频，进度归零 */
     fun reload() {
         val current = request ?: return
+        liveRecoveryAttempted = false
+        if (refreshLivePlayback()) return
         releasePlayer()
-        play(current)
+        if (!current.isLive) progress.saveProgress(MD5.string2MD5(current.url), 0L)
+        play(current.copy(startPositionMs = 0L))
+    }
+
+    private fun refreshLivePlayback(): Boolean {
+        val current = request?.takeIf { it.isLive } ?: return false
+        val refresh = onRefreshLive ?: return false
+        pendingLiveRefresh = current
+        if (!refresh(current)) {
+            pendingLiveRefresh = null
+            return false
+        }
+        // The owner may resolve, fail or switch playback synchronously.
+        // Do not release a newly started player or overwrite its final state.
+        if (pendingLiveRefresh !== current || request !== current) return true
+        main.removeCallbacks(errorWatchdog)
+        releasePlayer()
+        resumePosition = 0L
+        message = "正在重新获取直播地址…"
+        return true
+    }
+
+    /** A failed source request produces no new PlayRequest; finish the waiting state too. */
+    fun onLiveResolutionState(resolving: Boolean, resolved: PlayRequest?) {
+        val pending = pendingLiveRefresh ?: return
+        if (!resolving && resolved?.requestId == pending.requestId && resolved.url == pending.url) {
+            pendingLiveRefresh = null
+            message = PLAYBACK_ERROR_HINT
+        }
     }
 
     /** 系统 toast：解析相关的提示不盖在播放器画面里 */
@@ -1665,6 +1728,7 @@ class PlayerSession(context: Context) {
     }
 
     private fun seekPlayerTo(positionMs: Long) {
+        if (request?.isLive == true || !videoView.isSeekable) return
         // A seek changes media position, never the amount of time actually watched.
         updateWatchTime(playing = false)
         videoView.seekTo(positionMs)
@@ -1685,7 +1749,7 @@ class PlayerSession(context: Context) {
         position = videoView.currentPosition.coerceAtLeast(0L)
         updateCurrentLyric(position)
         // 片头：起播后跳过去；已经播过片头位置就不再回跳（中途才设置片头时不拉回）
-        if (!introApplied && skipIntro > 0 && duration > 0) {
+        if (request?.isLive != true && !introApplied && skipIntro > 0 && duration > 0) {
             if (position >= skipIntro * 1000L + 500) {
                 introApplied = true
             } else if (position > 300) {
@@ -1694,7 +1758,7 @@ class PlayerSession(context: Context) {
             }
         }
         // 片尾：进区间停住，有下一集交给页面续播（跳过片尾）
-        if (skipOutro > 0 && !outroStopped && duration > 0 &&
+        if (request?.isLive != true && skipOutro > 0 && !outroStopped && duration > 0 &&
             position >= duration - skipOutro * 1000L
         ) {
             outroStopped = true

@@ -5,6 +5,7 @@ import android.net.Uri;
 import android.text.TextUtils;
 
 import androidx.media3.common.C;
+import androidx.media3.common.FileTypes;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Format;
@@ -28,12 +29,14 @@ import androidx.media3.datasource.cache.SimpleCache;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import okhttp3.OkHttpClient;
 
 public final class ExoMediaSourceHelper {
     public static final String HEADER_FORMAT = "TVBox-Format";
+    private static final int TYPE_UNKNOWN = -1;
     private static final int TYPE_ISO = 100;
 
     private static volatile ExoMediaSourceHelper sInstance;
@@ -113,12 +116,15 @@ public final class ExoMediaSourceHelper {
 
     private int inferContentType(String fileName, Map<String, String> headers) {
         int formatType = inferFormatContentType(headers);
-        if (formatType != C.TYPE_OTHER) {
+        if (formatType != TYPE_UNKNOWN) {
             return formatType;
         }
-        fileName = fileName.toLowerCase();
+        fileName = fileName.toLowerCase(Locale.ROOT);
         String path = Uri.parse(fileName).getPath();
         if (path != null && path.endsWith(".iso")) return TYPE_ISO;
+        // A live directory is not a protocol. In particular, Douyu serves FLV under /live/.
+        // Known container extensions take precedence over incidental query-string text.
+        if (isProgressiveUri(fileName)) return C.TYPE_OTHER;
         // 有的爬虫把整份清单塞进 data: URL，只能按 mime 判
         if (fileName.startsWith("data:")) {
             return inferDataUriType(fileName);
@@ -148,9 +154,9 @@ public final class ExoMediaSourceHelper {
             if (HEADER_FORMAT.equalsIgnoreCase(entry.getKey())) format = entry.getValue();
         }
         if (format == null) {
-            return C.TYPE_OTHER;
+            return TYPE_UNKNOWN;
         }
-        format = format.trim().toLowerCase();
+        format = format.trim().toLowerCase(Locale.ROOT);
         if (format.equals("iso") || format.equals(MimeTypes.VIDEO_ISO)) return TYPE_ISO;
         if (format.equals("hls") || format.contains("mpegurl") || format.contains("m3u8")) {
             return C.TYPE_HLS;
@@ -158,40 +164,33 @@ public final class ExoMediaSourceHelper {
         if (format.equals("dash") || format.equals("mpd") || format.contains("dash+xml")) {
             return C.TYPE_DASH;
         }
-        return C.TYPE_OTHER;
+        String mime = format.split(";", 2)[0].trim();
+        if (FileTypes.inferFileTypeFromMimeType(mime) != FileTypes.UNKNOWN
+                || isProgressiveUri("format." + format)
+                || format.equals("matroska") || format.equals("mpegts")
+                || format.equals("mpeg-ts") || format.equals("video/flv")) {
+            return C.TYPE_OTHER;
+        }
+        return TYPE_UNKNOWN;
     }
 
     private boolean isHlsUri(String uri) {
-        if (isAudioUri(uri)) {
-            return false;
-        }
-        if (uri.contains("m3u8") || uri.contains("type=hls") || uri.contains("format=hls")) {
-            return true;
-        }
-        Uri parsedUri = Uri.parse(uri);
-        String path = parsedUri.getPath();
-        if (path == null) {
-            return false;
-        }
-        path = path.toLowerCase();
-        return path.endsWith("/live.php") || path.contains("/live/");
+        return uri.contains("m3u8") || uri.contains("type=hls") || uri.contains("format=hls");
     }
 
-    private boolean isAudioUri(String uri) {
+    private boolean isProgressiveUri(String uri) {
         Uri parsedUri = Uri.parse(uri);
+        if (FileTypes.inferFileTypeFromUri(parsedUri) != FileTypes.UNKNOWN) return true;
         String path = parsedUri.getPath();
-        if (path == null) {
-            path = uri;
-        }
-        path = path.toLowerCase();
-        return path.endsWith(".mp3")
-                || path.endsWith(".m4a")
-                || path.endsWith(".aac")
-                || path.endsWith(".flac")
-                || path.endsWith(".wav")
-                || path.endsWith(".ogg")
-                || path.endsWith(".opus")
-                || path.endsWith(".amr");
+        return path != null && path.toLowerCase(Locale.ROOT).endsWith(".mov");
+    }
+
+    /** Only an unidentified HTTP endpoint may hide an HLS manifest behind a progressive URL. */
+    boolean canRetryAsHls(String uri, Map<String, String> headers) {
+        if (inferFormatContentType(headers) != TYPE_UNKNOWN || isProgressiveUri(uri)) return false;
+        String scheme = Uri.parse(uri).getScheme();
+        return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                && inferContentType(uri, headers) == C.TYPE_OTHER;
     }
 
     private synchronized DataSource.Factory getCacheDataSourceFactory(Map<String, String> headers) {

@@ -139,12 +139,24 @@ public class IjkPlayer extends AbstractPlayer implements IMediaPlayer.OnErrorLis
     }
 
     @Override
+    public boolean isSeekable() {
+        // IJK does not expose AVIO seekability. Unknown-duration streams must not
+        // receive a VOD resume seek, which can reopen a live HTTP-FLV connection.
+        return super.isSeekable() && mMediaPlayer != null && getDuration() > 0;
+    }
+
+    @Override
     public void seekTo(long time) {
+        if (!isSeekable()) return;
         try {
-            mMediaPlayer.seekTo(PlayerUtils.safeTimeMs(time));
+            seekToInternal(time);
         } catch (IllegalStateException e) {
             mPlayerEventListener.onError();
         }
+    }
+
+    protected void seekToInternal(long time) {
+        mMediaPlayer.seekTo(PlayerUtils.safeTimeMs(time));
     }
 
     @Override
@@ -243,14 +255,15 @@ public class IjkPlayer extends AbstractPlayer implements IMediaPlayer.OnErrorLis
     @Override
     public void onPrepared(IMediaPlayer mp) {
         long startPosition = getStartPosition();
-        if (startPosition > 0) {
+        if (startPosition > 0 && isSeekable()) {
             try {
-                mMediaPlayer.seekTo(PlayerUtils.safeTimeMs(startPosition));
+                seekToInternal(startPosition);
             } catch (IllegalStateException e) {
                 mPlayerEventListener.onError();
                 return;
             }
         }
+        // A skipped resume is also handled: VideoView must not retry it.
         markStartPositionApplied();
         PlaybackEventLog.log("IJK 起播就绪，音轨 " + countTracks(ITrackInfo.MEDIA_TRACK_TYPE_AUDIO)
                 + " 条，视轨 " + countTracks(ITrackInfo.MEDIA_TRACK_TYPE_VIDEO) + " 条");

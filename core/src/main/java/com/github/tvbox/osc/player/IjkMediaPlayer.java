@@ -54,6 +54,12 @@ public class IjkMediaPlayer extends IjkPlayer {
                 String[] opt = key.split("\\|");
                 int category = Integer.parseInt(opt[0].trim());
                 String name = opt[1].trim();
+                // Older bundled/source profiles put this HTTP option in PLAYER,
+                // where FFmpeg never receives it.
+                if ("reconnect".equals(name)
+                        && category == tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER) {
+                    category = tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT;
+                }
                 try {
                     assert value != null;
                     long valLong = Long.parseLong(value);
@@ -74,8 +80,14 @@ public class IjkMediaPlayer extends IjkPlayer {
         mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_timeout", -1);
         mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT,"safe",0);
 
-        if(Hawk.get(HawkConfig.PLAYER_IS_LIVE, false)){
+        boolean live = isLive() || Hawk.get(HawkConfig.PLAYER_IS_LIVE, false);
+        mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect_streamed", 0);
+        mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect_at_eof", 0);
+        if(live){
             LOG.i("echo-type-直播");
+            // Short reads can reset FFmpeg's retry delay indefinitely. Let the
+            // session refresh a signed live URL with its bounded recovery budget.
+            mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 0);
             mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", 300);
             mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_FORMAT, "flush_packets", 1);
             mMediaPlayer.setOption(tv.danmaku.ijk.media.player.IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 1);
@@ -123,7 +135,7 @@ public class IjkMediaPlayer extends IjkPlayer {
 
                 case M3U8:
                     // 直播且是ijk的时候自动自动走代理解决DNS
-                    if (Hawk.get(HawkConfig.PLAYER_IS_LIVE, false) ) {
+                    if (isLive() || Hawk.get(HawkConfig.PLAYER_IS_LIVE, false)) {
                         URI uri = new URI(path);
                         String host = uri.getHost();
                         if(ITV_TARGET_DOMAIN.equalsIgnoreCase(host))path = ControlManager.get().getAddress(true) + "proxy?go=live&type=m3u8&url="+ URLEncoder.encode(path,"UTF-8");

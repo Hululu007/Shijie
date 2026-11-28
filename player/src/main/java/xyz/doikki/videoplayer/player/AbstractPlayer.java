@@ -39,6 +39,7 @@ public abstract class AbstractPlayer {
 
     private volatile long mStartPosition;
     private volatile boolean mStartPositionApplied;
+    private boolean mIsLive;
 
     /**
      * 初始化播放器实例
@@ -115,6 +116,23 @@ public abstract class AbstractPlayer {
      * 是否正在播放
      */
     public abstract boolean isPlaying();
+
+    /**
+     * 当前数据源是否允许调整进度。非直播默认保留其他内核的起播/预加载行为。
+     * 具有能力检测的内核应在准备完成后提供实际结果。
+     */
+    public boolean isSeekable() {
+        return !mIsLive;
+    }
+
+    /** 当前请求的直播标志，在初始化播放器前设置。 */
+    public void setLive(boolean live) {
+        mIsLive = live;
+    }
+
+    public boolean isLive() {
+        return mIsLive;
+    }
 
     /**
      * 调整进度

@@ -157,6 +157,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.DetailInfo
 import com.github.tvbox.osc.mobile.data.DetailUiState
+import com.github.tvbox.osc.mobile.data.PlayRequest
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.EpisodeNumber
 import com.github.tvbox.osc.mobile.data.LoadPhase
@@ -222,6 +223,7 @@ fun DetailScreen(
     onSelectQuality: (Int) -> Unit = {},
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
+    onRefreshLive: (PlayRequest) -> Boolean = { false },
     /** 只预置画面不自动播（图文正文视频首帧） */
     onPrimeEpisode: (Int) -> Unit = {},
     onToggleReversed: () -> Unit,
@@ -314,6 +316,7 @@ fun DetailScreen(
     val session = remember(context) { PlayerSession(context) }
     val currentState by rememberUpdatedState(state)
     val currentOnPlay by rememberUpdatedState(onPlay)
+    val currentOnRefreshLive by rememberUpdatedState(onRefreshLive)
     val currentOnHistoryProgress by rememberUpdatedState(onHistoryProgress)
     fun latestPlaybackState() = playbackState?.value ?: currentState
     fun playAdjacentEpisode(offset: Int) {
@@ -376,12 +379,14 @@ fun DetailScreen(
                     com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
                 }
             }
+            session.onLiveResolutionState(latest.resolving, request)
         }
     }
     DisposableEffect(session) {
         onDispose { session.release() }
     }
     SideEffect {
+        session.onRefreshLive = { active -> currentOnRefreshLive(active) }
         session.onCompleted = {
             // 手动切集正在解析时，旧流刚好播完不能再多跳一集。
             if (!latestPlaybackState().resolving) playAdjacentEpisode(1)

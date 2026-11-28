@@ -155,6 +155,8 @@ data class PlayRequest(
     val parseFrom: String = "",
     /** 换解析要回原始页面重跑；只有接口按解析列表（jx / VIP flag）要解析时才有，空 = 不给换 */
     val origin: PlayOrigin? = null,
+    /** 直播不恢复点播进度；重开时由站源重新获取有效拉流地址。 */
+    val isLive: Boolean = LivePlaybackPolicy.isLiveUrl(url),
 )
 
 /** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */

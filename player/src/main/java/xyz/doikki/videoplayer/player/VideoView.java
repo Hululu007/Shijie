@@ -76,6 +76,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
     protected String mProgressKey = null;
     protected Map<String, String> mHeaders;//当前视频地址的请求头
     protected AssetFileDescriptor mAssetFileDescriptor;//assets文件
+    protected boolean mIsLive;
 
     protected long mCurrentPosition;//当前正在播放视频的位置
 
@@ -248,6 +249,7 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
     protected void initPlayer() {
         mMediaPlayer = mPlayerFactory.createPlayer(getContext());
         mMediaPlayer.setPlayerEventListener(this);
+        mMediaPlayer.setLive(mIsLive);
         setInitOptions();
         mMediaPlayer.initPlayer();
         setOptions();
@@ -537,9 +539,14 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
      */
     @Override
     public void seekTo(long pos) {
-        if (isInPlaybackState()) {
+        if (isSeekable()) {
             mMediaPlayer.seekTo(pos);
         }
+    }
+
+    /** 当前内核已就绪且允许调整进度。 */
+    public boolean isSeekable() {
+        return isInPlaybackState() && mMediaPlayer.isSeekable();
     }
 
     /**
@@ -584,7 +591,8 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
     @Override
     public void onPrepared() {
         // Custom players may not implement the common start-position contract.
-        if (mCurrentPosition > 0 && !mMediaPlayer.isStartPositionApplied()) {
+        if (mCurrentPosition > 0 && mMediaPlayer.isSeekable()
+                && !mMediaPlayer.isStartPositionApplied()) {
             mMediaPlayer.seekTo(mCurrentPosition);
         }
         setPlayState(STATE_PREPARED);
@@ -709,6 +717,14 @@ public class VideoView<P extends AbstractPlayer> extends FrameLayout
 
     public void setProgressKey(String key) {
         mProgressKey = key;
+    }
+
+    /** 设置当前请求的直播属性，需在 start 前调用。 */
+    public void setLive(boolean live) {
+        mIsLive = live;
+        if (mMediaPlayer != null) {
+            mMediaPlayer.setLive(live);
+        }
     }
 
     /**
