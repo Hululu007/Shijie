@@ -47,6 +47,7 @@ public final class CapabilityBootstrap {
     private static final Set<String> installedCapabilities = new HashSet<>();
     private static final Set<String> extensionIds = new HashSet<>();
     private static final Map<String, String> pluginFailures = new LinkedHashMap<>();
+    private static final Map<String, String> nativeLoadWarnings = new LinkedHashMap<>();
 
     private CapabilityBootstrap() {}
 
@@ -64,6 +65,8 @@ public final class CapabilityBootstrap {
     /** Loaded extension plugins. The host catalog never names them; they are found by scanning installed files. */
     public static synchronized Set<String> extensionIds() { return new HashSet<>(extensionIds); }
     public static synchronized Map<String, String> pluginFailures() { return new LinkedHashMap<>(pluginFailures); }
+    /** Optional native preload failures do not mean the containing plugin was rejected. */
+    public static synchronized Map<String, String> nativeLoadWarnings() { return new LinkedHashMap<>(nativeLoadWarnings); }
     public static String libraryPath(String name) {
         File file = libraries == null ? null : new File(libraries, System.mapLibraryName(name));
         return file != null && file.isFile() ? file.getAbsolutePath() : null;
@@ -371,14 +374,18 @@ public final class CapabilityBootstrap {
             }
         }
         libraries = nativeDir;
-        // Preload shared FFmpeg dependencies by absolute path. Their callers can remain lazy.
+        // Preload shared dependencies by absolute path. Their callers can remain lazy.
         // The app's linker namespace already exists because the identity guard was loaded first.
         for (String name : new String[]{"crypto_python", "ssl_python", "sqlite3_python",
-                "crypto_chaquopy", "ssl_chaquopy", "sqlite3_chaquopy",
-                "avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter", "avdevice"}) {
+                "crypto_chaquopy", "ssl_chaquopy", "sqlite3_chaquopy"}) {
             String path = libraryPath(name);
             if (path != null) System.load(path);
         }
+        nativeLoadWarnings.clear();
+        OptionalFfmpegPreloader.load(CapabilityBootstrap::libraryPath, System::load, (name, error) -> {
+            nativeLoadWarnings.put(name, error.toString());
+            android.util.Log.w("CapabilityBootstrap", "Optional FFmpeg dependency preload failed: " + name, error);
+        });
         pendingAssetPacks = new ArrayList<>(assetPacks);
         android.util.Log.i("CapabilityBootstrap", "attached code+assets in "
                 + (android.os.SystemClock.elapsedRealtime() - attachStarted) + " ms");

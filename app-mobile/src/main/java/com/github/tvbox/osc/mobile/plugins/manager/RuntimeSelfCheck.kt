@@ -48,6 +48,14 @@ internal object RuntimeSelfCheck {
             }
         }
 
+        val nativeWarnings = CapabilityBootstrap.nativeLoadWarnings()
+        if (nativeWarnings.isNotEmpty()) {
+            lines += ""
+            lines += "[本地库兼容性]"
+            lines += "FFmpeg 依赖预加载异常，Media3 系统解码仍保留；强制软解可能不可用"
+            nativeWarnings.forEach { (name, reason) -> lines += "  $name: $reason" }
+        }
+
         lines += ""
         lines += "[WebView]"
         lines += "包 ${runCatching { android.webkit.WebSettings.getDefaultUserAgent(app) }.fold(
