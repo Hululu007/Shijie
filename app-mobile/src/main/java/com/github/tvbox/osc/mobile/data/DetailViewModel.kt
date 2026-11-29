@@ -346,13 +346,10 @@ class DetailViewModel : ViewModel() {
                     .filter { it.episodes.isNotEmpty() }
 
                 // 收藏/历史记录用的完整 VodInfo，通过 setVideo 建立剧集表
-                lastVodInfo = VodInfo().apply {
-                    setVideo(video)
-                    this.sourceKey = resolvedSourceKey
-                    // 有些源（如 nodejs_wanou）详情不回 vod_id，setVideo 后 id 为 null，
-                    // 历史记录落库就没有 vodId，再从历史点进来就是空 id 详情请求
-                    if (id.isNullOrEmpty()) id = vodId
-                }
+                lastVodInfo = playbackHistoryInfo(
+                    video, resolvedSourceKey, vodId,
+                    openingItem?.name.orEmpty(), openingItem?.pic.orEmpty(),
+                )
                 // 续播定位：优先用调用方传入的
                 // flag/index（历史页），否则读 Room 里的播放记录兜底（收藏页/其它入口进来，
                 // 与 TV 收藏/历史都靠 RoomDataManger.getVodInfo 恢复线路+集完全一致）。

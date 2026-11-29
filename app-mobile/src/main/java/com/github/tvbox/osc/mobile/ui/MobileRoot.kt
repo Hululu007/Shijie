@@ -2057,6 +2057,7 @@ internal fun TmdbDetailWithPlay(
             val full = request.copy(title = "${vm.state.value.title} · ${episode.name}", requestId = requestId)
             vm.lastInlineRequest = full
             player.play(full)
+            vm.recordInlinePlayback(current.sourceIndex, index)
         }
     }
 
@@ -2082,6 +2083,7 @@ internal fun TmdbDetailWithPlay(
     }
 
     DisposableEffect(session, vm, binding, inlinePlayback) {
+        session?.onHistoryProgress = vm::updateInlineHistoryProgress
         session?.onCompleted = {
             // 手动切集尚在解析时，旧流结束不能再跳过一集。
             if (inlinePlayback.job?.isActive != true) playAdjacentInlineEpisode(1)

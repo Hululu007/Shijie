@@ -9,9 +9,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.Movie
+import com.github.tvbox.osc.bean.VodInfo
+import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.awaitNext
+import com.github.tvbox.osc.mobile.data.playbackHistoryInfo
+import com.github.tvbox.osc.mobile.data.recordEpisode
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.tmdb.TmdbAggregateCredits
@@ -39,6 +43,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.lifecycle.LiveData
 import kotlinx.coroutines.CoroutineStart
 import okhttp3.Request
@@ -122,6 +128,8 @@ class TmdbDetailViewModel : ViewModel() {
     private var inlineOwner: InlineVodOwner? = null
     private var inlineGeneration = 0L
     private var inlineDetailJob: Job? = null
+    private var playingHistory: VodInfo? = null
+    private val historyMutex = Mutex()
 
     // 海报取色（页面底色渐变），url -> 色板
     private val _tints = MutableStateFlow<Map<String, List<Color>>>(emptyMap())
@@ -161,6 +169,7 @@ class TmdbDetailViewModel : ViewModel() {
             inlineOwner = owner
             _inline.value = InlineVodState()
             lastInlineRequest = null
+            playingHistory = null
         }
         if (metadataChanged) load()
         // 内联拉源必须挂在 start 的生命周期上：vodRef 就位后再调，
@@ -563,6 +572,48 @@ class TmdbDetailViewModel : ViewModel() {
 
     /** 最近一次内联解析成功并起播的完整请求（切画质时复用其标题/弹幕/字幕/请求头） */
     var lastInlineRequest: com.github.tvbox.osc.mobile.data.PlayRequest? = null
+
+    /** Called after the player has flushed the previous episode's progress. */
+    fun recordInlinePlayback(sourceIndex: Int, episodeIndex: Int) {
+        val ref = vodRef ?: return
+        val key = ref.sourceKey?.takeIf { it.isNotBlank() } ?: return
+        val current = _inline.value
+        val video = current.info ?: return
+        val source = current.sources.getOrNull(sourceIndex) ?: return
+        if (episodeIndex !in source.episodes.indices) return
+        val history = playbackHistoryInfo(
+            video, key, ref.vodId,
+            ref.vodName.orEmpty().ifBlank { _state.value.title }, ref.pic.orEmpty(),
+        ).apply { recordEpisode(source, episodeIndex) }
+        if (history.id.isNullOrBlank() || history.name.isNullOrBlank()) return
+        playingHistory = history
+        viewModelScope.launch {
+            historyMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    val previous = RoomDataManger.getVodInfo(key, history.id)
+                    if (previous != null && previous.playFlag == history.playFlag && previous.playIndex == history.playIndex) {
+                        history.playPosition = previous.playPosition.coerceAtLeast(0)
+                        history.totalDuration = previous.totalDuration.coerceAtLeast(0)
+                    }
+                    RoomDataManger.insertVodRecord(key, history)
+                }
+            }
+        }
+    }
+
+    fun updateInlineHistoryProgress(position: Long, duration: Long) {
+        // Selection can change before the next stream starts; update the playing entry only.
+        val history = playingHistory ?: return
+        viewModelScope.launch {
+            historyMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    history.playPosition = position.coerceAtLeast(0)
+                    if (duration > 0) history.totalDuration = duration
+                    RoomDataManger.insertVodRecord(history.sourceKey, history)
+                }
+            }
+        }
+    }
 
     /**
      * 解析某一集的播放地址（同 DetailViewModel.play，不带消息状态）。
