@@ -647,8 +647,12 @@ internal fun DanmakuSearchSheet(
     }
 
     val results = if (selectedSource.isBlank()) allResults else allResults.filter { it.source == selectedSource }
+    val selectingEpisode = !apiTab && if (shellTab) shellSelected != null else selectedItem != null
 
     Column(Modifier.fillMaxSize()) {
+        // Once a show is selected, give its episode list the panel height. The detail's
+        // existing Search back button restores these controls without losing their state.
+        if (!selectingEpisode) {
         // 搜索输入行：密集样式（32dp 高、圆角 6、字号 14）；接口源搜在网页里
         if (!apiTab) Row(
             Modifier
@@ -869,6 +873,8 @@ internal fun DanmakuSearchSheet(
                     }
                 }
             }
+        }
+
         }
 
         // 主内容
