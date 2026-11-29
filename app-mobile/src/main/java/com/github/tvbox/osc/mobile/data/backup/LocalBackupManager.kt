@@ -8,6 +8,8 @@ import androidx.annotation.WorkerThread
 import androidx.room.RoomDatabase
 import com.github.tvbox.osc.data.AppDataManager
 import com.github.tvbox.osc.mobile.BuildConfig
+import com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter
+import com.github.tvbox.osc.util.LocalConfigSources
 import com.orhanobut.hawk.Hawk
 import java.io.File
 import java.io.IOException
@@ -23,8 +25,11 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+
+private const val LOCAL_CONFIG_GROUP = "local_configs"
 
 data class BackupSummary(
     val createdAt: Long,
@@ -46,6 +51,8 @@ object LocalBackupManager {
     private const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
     private const val MAX_ARCHIVE_BYTES = 192L * 1024 * 1024
     private const val MAX_ENTRIES = 4096
+    // The importer allows 32 nested directories below each package's UUID directory.
+    private const val MAX_LOCAL_CONFIG_DEPTH = 32
 
     @WorkerThread
     fun export(context: Context, uri: Uri): BackupSummary = guarded("备份失败") {
@@ -82,6 +89,9 @@ object LocalBackupManager {
 
     internal fun exportToFile(store: BackupStore, archive: File): BackupSummary = guarded("备份失败") {
         withWorkspace(store.context) { workspace ->
+            // SAF reads can block. Complete linked-source snapshots outside the publication lock;
+            // COPY packages keep their current cached bytes until explicitly refreshed by the user.
+            val linkedSnapshots = snapshotLinkedPackages(store, workspace)
             val schema = readBackupSchema(store.database.openHelper.writableDatabase)
             var databaseJson: JSONObject? = null
             store.database.runInTransaction {
@@ -93,21 +103,26 @@ object LocalBackupManager {
             val snapshotBytes = snapshot.toString().toByteArray(Charsets.UTF_8)
             if (snapshotBytes.size > MAX_JSON_BYTES) throw IOException("历史和设置数据超过 32 MB 备份上限")
             snapshotFile.writeBytes(snapshotBytes)
-            val assets = collectAssets(store)
-            if (assets.size + 2 > MAX_ENTRIES) throw IOException("配套文件数量超过备份上限")
+            val stagedAssets = synchronized(LocalConfigSources.IO_LOCK) {
+                val assets = collectAssets(store, linkedSnapshots = linkedSnapshots)
+                if (assets.size + 2 > MAX_ENTRIES) throw IOException("配套文件数量超过备份上限")
+                var total = snapshotFile.length()
+                assets.entries.mapIndexed { index, (path, source) ->
+                    val staged = File(workspace, "asset-$index")
+                    source.inputStream().use { input -> staged.outputStream().use { copyLimited(input, it, MAX_FILE_BYTES) } }
+                    total += staged.length()
+                    if (total > MAX_TOTAL_BYTES) throw IOException("备份内容超过 256 MB 上限")
+                    path to staged
+                }
+            }
             val manifestFiles = JSONArray()
-            var total = snapshotFile.length()
-            val stagedAssets = assets.map { (path, source) ->
-                val staged = File(workspace, "asset-${manifestFiles.length()}")
-                source.inputStream().use { input -> staged.outputStream().use { copyLimited(input, it, MAX_FILE_BYTES) } }
-                total += staged.length()
-                if (total > MAX_TOTAL_BYTES) throw IOException("备份内容超过 256 MB 上限")
+            stagedAssets.forEach { (path, staged) ->
                 manifestFiles.put(JSONObject().put("path", path).put("size", staged.length()).put("sha256", sha256(staged)))
-                path to staged
             }
             val manifest = JSONObject().put("format", FORMAT).put("version", VERSION)
                 .put("createdAt", System.currentTimeMillis()).put("appVersion", BuildConfig.VERSION_NAME)
                 .put("roots", JSONObject(store.assetRoots().mapValues { it.value.absolutePath }))
+                .put("rootUris", JSONObject(store.assetUris()))
                 .put("snapshotSha256", sha256(snapshotFile)).put("files", manifestFiles)
             ZipOutputStream(archive.outputStream().buffered()).use { zip ->
                 zip.putNextEntry(ZipEntry("manifest.json"))
@@ -131,7 +146,7 @@ object LocalBackupManager {
             val backup = validate(store, archive, workspace)
             val beforePreferences = snapshotPreferences(store)
             val preferenceNames = (beforePreferences.keys + backup.preferences.keys).sorted()
-            val files = prepareFiles(store, backup.assets)
+            val files = prepareFiles(store, backup.assets, backup.assetGroups)
             var completed = false
             try {
                 store.database.runInTransaction {
@@ -174,6 +189,7 @@ object LocalBackupManager {
         val database: ValidatedDatabase,
         val preferences: PreferenceValues,
         val assets: Map<String, File>,
+        val assetGroups: Set<String>,
     )
 
     private fun validate(store: BackupStore, archive: File, workspace: File): ValidatedBackup {
@@ -220,13 +236,34 @@ object LocalBackupManager {
             assets[path] = asset
         }
         val oldRoots = manifest.getJSONObject("roots")
-        val relocation = store.assetRoots().map { (key, directory) ->
+        val currentRoots = store.assetRoots()
+        if (oldRoots.has(LOCAL_CONFIG_GROUP) && !currentRoots.containsKey(LOCAL_CONFIG_GROUP)) {
+            throw IOException("本地配置包存储不可用，请稍后重新恢复")
+        }
+        // Version 1 backups created before local package support have no such root. They must
+        // neither require it nor delete packages that were imported after that backup was made.
+        val assetGroups = currentRoots.keys.filter { it != LOCAL_CONFIG_GROUP || oldRoots.has(it) }.toSet()
+        if (assets.keys.any { it.substringBefore('/') !in assetGroups }) throw IOException("备份配套文件缺少原始目录")
+        val relocation = currentRoots.filterKeys { it in assetGroups }.map { (key, directory) ->
             val original = oldRoots.getString(key)
             if (!original.startsWith('/') || original.length > 4096 || original.contains('\u0000')) throw IOException("备份中的原始目录无效")
             original to directory.absolutePath
         }.toMap()
-        val relocated = relocatePreferences(store.context, preferences, relocation)
-        return ValidatedBackup(summary(manifest, databaseJson, preferences), database, relocated, assets)
+        val configRelocation = linkedMapOf<String, String>()
+        if (LOCAL_CONFIG_GROUP in assetGroups) {
+            configRelocation[oldRoots.getString(LOCAL_CONFIG_GROUP)] = currentRoots.getValue(LOCAL_CONFIG_GROUP).absolutePath
+            val oldUri = manifest.optJSONObject("rootUris")?.optString(LOCAL_CONFIG_GROUP).orEmpty()
+            if (oldUri.isNotEmpty()) {
+                if (!oldUri.startsWith("clan://localhost/") || !oldUri.endsWith("/local_configs") ||
+                    oldUri.length > 4096 || oldUri.any { it.isISOControl() }
+                ) throw IOException("备份中的本地配置地址无效")
+                val newUri = store.assetUris()[LOCAL_CONFIG_GROUP]
+                    ?: throw IOException("当前设备无法定位恢复后的本地配置地址")
+                configRelocation[oldUri] = newUri
+            }
+        }
+        val relocated = relocatePreferences(store.context, preferences, relocation, configRelocation)
+        return ValidatedBackup(summary(manifest, databaseJson, preferences), database, relocated, assets, assetGroups)
     }
 
     private fun summary(manifest: JSONObject, database: JSONObject, preferences: PreferenceValues): BackupSummary {
@@ -245,9 +282,31 @@ object LocalBackupManager {
             }.toMap()
         }
 
-    private fun collectAssets(store: BackupStore): Map<String, File> {
+    private data class LinkedSnapshots(val root: File, val packages: Set<String>)
+
+    private fun snapshotLinkedPackages(store: BackupStore, workspace: File): LinkedSnapshots? {
+        val snapshot = store.snapshotLinkedPackages ?: return null
+        val root = File(workspace, "linked-config-snapshots")
+        if (!root.mkdirs()) throw IOException("无法创建本地源备份快照目录")
+        val packages = snapshot(root).toSet()
+        val children = root.listFiles() ?: throw IOException("无法读取本地源备份快照")
+        if (packages.any { id -> runCatching { UUID.fromString(id).toString() != id }.getOrDefault(true) } ||
+            children.map { it.name }.toSet() != packages || children.any { !it.isDirectory } ||
+            (packages.isNotEmpty() && store.localConfigsDir == null)
+        ) throw IOException("本地源备份快照不完整或目录无效")
+        return LinkedSnapshots(root, packages)
+    }
+
+    private fun collectAssets(store: BackupStore, groups: Set<String> = store.assetRoots().keys,
+        linkedSnapshots: LinkedSnapshots? = null): Map<String, File> {
         val result = sortedMapOf<String, File>()
-        store.assetRoots().forEach { (group, directory) ->
+        store.assetRoots().filterKeys { it in groups }.forEach { (group, directory) ->
+            if (group == LOCAL_CONFIG_GROUP) {
+                // Exclude the complete old package, so source-side deletions cannot survive in the archive.
+                if (directory.exists()) collectLocalConfigs(directory, result, linkedSnapshots?.packages.orEmpty())
+                linkedSnapshots?.let { collectLocalConfigs(it.root, result) }
+                return@forEach
+            }
             if (directory.exists()) {
                 val children = directory.listFiles() ?: throw IOException("无法读取配套文件目录：$group")
                 children.filter { it.isFile && validAssetName("$group/${it.name}") }.forEach { file ->
@@ -259,11 +318,41 @@ object LocalBackupManager {
         return result
     }
 
+    private fun collectLocalConfigs(directory: File, result: MutableMap<String, File>, excludedPackages: Set<String> = emptySet()) {
+        val canonicalRoot = directory.canonicalFile
+        if (canonicalRoot != File(directory.parentFile!!.canonicalFile, directory.name)) throw IOException("本地配置目录不能是符号链接")
+        fun collect(folder: File, prefix: String, depth: Int) {
+            if (depth > MAX_LOCAL_CONFIG_DEPTH + 1) throw IOException("本地配置目录层级过深")
+            val children = folder.listFiles() ?: throw IOException("无法读取本地配置目录")
+            children.forEach { child ->
+                if (depth == 0 && child.name in excludedPackages) return@forEach
+                val relative = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
+                val path = "$LOCAL_CONFIG_GROUP/$relative"
+                if (!validAssetName(path) || child.canonicalFile != File(canonicalRoot, relative)) {
+                    throw IOException("本地配置包含无效或越界的文件路径")
+                }
+                when {
+                    child.isDirectory -> collect(child, relative, depth + 1)
+                    child.isFile -> {
+                        result[path] = child
+                        if (result.size + 2 > MAX_ENTRIES) throw IOException("配套文件数量超过备份上限")
+                    }
+                    else -> throw IOException("本地配置包含不可读取的文件")
+                }
+            }
+        }
+        collect(directory, "", 0)
+    }
+
     private fun validAssetName(path: String): Boolean {
         val pieces = path.split('/')
+        if (pieces.firstOrNull() == LOCAL_CONFIG_GROUP) {
+            // group / UUID / up to 32 directories / file
+            return path.length <= 4096 && pieces.size in 2..(MAX_LOCAL_CONFIG_DEPTH + 3) && pieces.drop(1).all(::validAssetSegment)
+        }
         if (pieces.size != 2) return false
         val (group, name) = pieces
-        if (name.isBlank() || name.length > 240 || name == "." || name == ".." || name.any { it == '\\' || it == ':' || it.isISOControl() }) return false
+        if (!validAssetSegment(name)) return false
         return when (group) {
             "fonts" -> name.substringAfterLast('.', "").lowercase() in setOf("ttf", "otf", "ttc")
             "wallpapers" -> name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif")
@@ -272,12 +361,16 @@ object LocalBackupManager {
         }
     }
 
-    private fun prepareFiles(store: BackupStore, incoming: Map<String, File>): List<FileReplacement> {
-        val existing = collectAssets(store)
+    private fun validAssetSegment(name: String): Boolean =
+        name.isNotBlank() && name.length <= 240 && name != "." && name != ".." &&
+            name.none { it == '\\' || it == ':' || it.isISOControl() }
+
+    private fun prepareFiles(store: BackupStore, incoming: Map<String, File>, groups: Set<String>): List<FileReplacement> {
+        val existing = collectAssets(store, groups)
         val roots = store.assetRoots()
         val plans = mutableListOf<FileReplacement>()
         try {
-            (existing.keys + incoming.keys).sorted().forEach { path ->
+            (existing.keys + incoming.keys).filter { it.substringBefore('/') != LOCAL_CONFIG_GROUP }.sorted().forEach { path ->
                 val root = roots.getValue(path.substringBefore('/'))
                 if (!root.exists() && !root.mkdirs()) throw IOException("无法创建配套文件目录")
                 val destination = File(root, path.substringAfter('/'))
@@ -289,6 +382,24 @@ object LocalBackupManager {
                 plans += plan
                 incoming[path]?.inputStream()?.use { input -> temporary.outputStream().use { output -> copyLimited(input, output, MAX_FILE_BYTES) } }
             }
+            if (LOCAL_CONFIG_GROUP in groups) {
+                val root = roots.getValue(LOCAL_CONFIG_GROUP)
+                val parent = root.parentFile ?: throw IOException("本地配置目录无效")
+                if (!parent.isDirectory && !parent.mkdirs()) throw IOException("无法创建本地配置目录")
+                val token = UUID.randomUUID().toString()
+                val temporary = File(parent, ".backup-stage-$token")
+                val rollback = File(parent, ".backup-rollback-$token")
+                val plan = FileReplacement(root, temporary, rollback, hasIncoming = true, directory = true)
+                plans += plan
+                if (!temporary.mkdirs()) throw IOException("无法创建本地配置恢复目录")
+                incoming.filterKeys { it.startsWith("$LOCAL_CONFIG_GROUP/") }.forEach { (path, source) ->
+                    val destination = File(temporary, path.substringAfter('/'))
+                    if (!destination.canonicalPath.startsWith(temporary.canonicalPath + File.separator)) throw IOException("本地配置路径越界")
+                    val destinationParent = requireNotNull(destination.parentFile)
+                    if (!destinationParent.isDirectory && !destinationParent.mkdirs()) throw IOException("无法创建本地配置子目录")
+                    source.inputStream().use { input -> destination.outputStream().use { output -> copyLimited(input, output, MAX_FILE_BYTES) } }
+                }
+            }
             return plans
         } catch (failure: Throwable) {
             plans.forEach { it.cleanup(false) }
@@ -296,12 +407,12 @@ object LocalBackupManager {
         }
     }
 
-    private class FileReplacement(val target: File, val temporary: File, val previous: File, val hasIncoming: Boolean) {
+    private class FileReplacement(val target: File, val temporary: File, val previous: File, val hasIncoming: Boolean, val directory: Boolean = false) {
         private var movedOriginal = false
         private var installed = false
         fun install() {
             if (target.exists()) {
-                if (!target.isFile || !target.renameTo(previous)) throw IOException("无法保存配套文件的恢复副本")
+                if ((if (directory) !target.isDirectory else !target.isFile) || !target.renameTo(previous)) throw IOException("无法保存配套文件的恢复副本")
                 movedOriginal = true
             }
             if (hasIncoming) {
@@ -310,14 +421,16 @@ object LocalBackupManager {
             }
         }
         fun rollback() {
-            if (installed && target.exists() && !target.delete()) throw IOException("无法撤销配套文件更新")
+            if (installed && target.exists() && !(if (directory) target.deleteRecursively() else target.delete())) throw IOException("无法撤销配套文件更新")
             if (movedOriginal && !previous.renameTo(target)) throw IOException("无法还原配套文件")
             installed = false
             movedOriginal = false
         }
         fun cleanup(success: Boolean) {
-            temporary.delete()
-            if (success) previous.delete()
+            if (directory) temporary.deleteRecursively() else temporary.delete()
+            if (success) {
+                if (directory) previous.deleteRecursively() else previous.delete()
+            }
         }
     }
 
@@ -386,8 +499,21 @@ internal class BackupStore(
     val filesDir: File,
     val scriptsDir: File,
     val rebindPreferences: () -> Unit = {},
+    val localConfigsDir: File? = null,
+    val externalStorageRoot: File = Environment.getExternalStorageDirectory(),
+    val snapshotLinkedPackages: ((File) -> Set<String>)? = null,
 ) {
-    fun assetRoots() = linkedMapOf("fonts" to File(filesDir, "danmaku_fonts"), "wallpapers" to File(filesDir, "wallpaper_cache"), "sources" to scriptsDir)
+    fun assetRoots() = linkedMapOf("fonts" to File(filesDir, "danmaku_fonts"), "wallpapers" to File(filesDir, "wallpaper_cache"), "sources" to scriptsDir).apply {
+        localConfigsDir?.let { put(LOCAL_CONFIG_GROUP, it) }
+    }
+
+    fun assetUris(): Map<String, String> {
+        val directory = localConfigsDir?.canonicalFile ?: return emptyMap()
+        val storage = externalStorageRoot.canonicalFile
+        if (directory == storage || !directory.toPath().startsWith(storage.toPath())) return emptyMap()
+        val relative = storage.toPath().relativize(directory.toPath()).toString().replace(File.separatorChar, '/')
+        return mapOf(LOCAL_CONFIG_GROUP to "clan://localhost/" + Uri.encode(relative, "/"))
+    }
 
     companion object {
         fun create(context: Context): BackupStore {
@@ -402,7 +528,9 @@ internal class BackupStore(
                     }
                 }.toSet() + setOf("Hawk2", "crypto.KEY_256", "audio_track_prefs", "local-file-browser", "rand_thunder_id")
             }, { name -> app.getSharedPreferences(name, Context.MODE_PRIVATE) }, app.filesDir,
-                File(Environment.getExternalStorageDirectory(), "Koreplay/peekpro_sources"), { Hawk.init(app).build() })
+                File(Environment.getExternalStorageDirectory(), "Koreplay/peekpro_sources"), { Hawk.init(app).build() },
+                localConfigsDir = app.getExternalFilesDir(null)?.let { File(it, LOCAL_CONFIG_GROUP) },
+                snapshotLinkedPackages = { target -> runBlocking { LocalConfigImporter(app).snapshotLinkedPackages(target) } })
         }
     }
 }

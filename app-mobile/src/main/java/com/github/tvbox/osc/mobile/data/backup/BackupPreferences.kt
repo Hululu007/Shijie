@@ -8,7 +8,11 @@ import com.facebook.android.crypto.keychain.AndroidConceal
 import com.facebook.android.crypto.keychain.SharedPrefsBackedKeyChain
 import com.facebook.crypto.CryptoConfig
 import com.facebook.crypto.Entity
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,8 +94,9 @@ internal fun replacePreferences(preferences: SharedPreferences, entries: Map<Str
 }
 
 /** 只在内存副本中解密和更新迁移后的路径，不切换正在运行的 Hawk 实例。 */
-internal fun relocatePreferences(context: Context, values: PreferenceValues, paths: Map<String, String>): PreferenceValues {
+internal fun relocatePreferences(context: Context, values: PreferenceValues, paths: Map<String, String>, configPaths: Map<String, String> = emptyMap()): PreferenceValues {
     val replacements = paths.filter { (old, new) -> old != new }.toList()
+    val configReplacements = configPaths.filter { (old, new) -> old != new }.toList()
     if (values["Hawk2"].isNullOrEmpty()) return values
     val memory = values.mapValues { MemoryPreferences(it.value) }.toMutableMap()
     val isolatedContext = object : ContextWrapper(context) {
@@ -103,6 +108,7 @@ internal fun relocatePreferences(context: Context, values: PreferenceValues, pat
     val canEncrypt = crypto.isAvailable
     if (wasEncrypted && !canEncrypt) throw IOException("当前设备无法读取此备份的加密设置")
     val pathKeys = listOf("wallpaperLocalPath", "wallpaperCachedNetworkPath", "wallpaperHistory", "danmu_font", "koreplay_local_script_sources")
+    val configKeys = setOf("api_url", "api_history", "api_line_list", "api_line_source", "live_api_url", "live_api_history", "mobile_live_configs", "mobile_live_current")
     for ((key, value) in values.getValue("Hawk2")) {
         val raw = value as? String ?: throw IOException("备份中的加密设置格式无效")
         val delimiter = raw.indexOf('@')
@@ -112,10 +118,16 @@ internal fun relocatePreferences(context: Context, values: PreferenceValues, pat
         val payload = Base64.decode(raw.substring(delimiter + 1), Base64.DEFAULT)
         val original = String(if (wasEncrypted) crypto.decrypt(payload, Entity.create(key)) else payload, Charsets.UTF_8)
         // 只解析 JSON 语法，不根据备份中的类名加载或实例化类型。
-        JsonParser.parseString(original)
+        val parsed = JsonParser.parseString(original)
         var adjusted = original
         if (key in pathKeys) replacements.forEach { (old, new) ->
             adjusted = adjusted.replace("$old/", "$new/").replace(old.replace("/", "\\/") + "\\/", new.replace("/", "\\/") + "\\/")
+        }
+        // Only addresses under the managed package root move. User-managed clan paths and
+        // remote subscriptions remain unchanged, including inside encrypted line/live lists.
+        if (key in configKeys && configReplacements.isNotEmpty()) {
+            val relocated = relocateConfigJson(parsed, configReplacements, key)
+            if (relocated != parsed) adjusted = relocated.toString()
         }
         if (adjusted != original || wasEncrypted != canEncrypt) {
             val bytes = adjusted.toByteArray(Charsets.UTF_8)
@@ -124,6 +136,49 @@ internal fun relocatePreferences(context: Context, values: PreferenceValues, pat
         }
     }
     return memory.mapValues { (_, prefs) -> prefs.snapshot() }
+}
+
+/** Lists can be Hawk collections or a JSON document stored as a Hawk string. */
+private fun relocateConfigJson(value: JsonElement, replacements: List<Pair<String, String>>, field: String, depth: Int = 0): JsonElement = when {
+    depth > 64 -> throw IOException("备份中的配置设置层级过深")
+    value.isJsonObject && field == "mobile_live_configs" -> JsonObject().apply {
+        value.asJsonObject.entrySet().forEach { (key, child) ->
+            val childField = when (key) {
+                "url", "epg", "logo" -> "address"
+                "id" -> "mobile_live_current"
+                else -> null
+            }
+            add(key, if (childField == null) child else relocateConfigJson(child, replacements, childField, depth + 1))
+        }
+    }
+    value.isJsonArray -> JsonArray().apply { value.asJsonArray.forEach { add(relocateConfigJson(it, replacements, field, depth + 1)) } }
+    value.isJsonPrimitive && value.asJsonPrimitive.isString -> {
+        val text = value.asString
+        if (field == "mobile_live_configs") {
+            val nested = runCatching { JsonParser.parseString(text) }.getOrNull()
+            if (nested != null && (nested.isJsonObject || nested.isJsonArray)) {
+                val relocated = relocateConfigJson(nested, replacements, field, depth + 1)
+                if (relocated == nested) value else JsonPrimitive(relocated.toString())
+            } else value
+        } else {
+            val relocated = when (field) {
+                "api_line_list" -> {
+                    val split = text.indexOf('\t')
+                    if (split < 0) relocateConfigAddress(text, replacements)
+                    else text.substring(0, split + 1) + relocateConfigAddress(text.substring(split + 1), replacements)
+                }
+                "mobile_live_current" -> if (text.startsWith("api:")) "api:" + relocateConfigAddress(text.removePrefix("api:"), replacements) else text
+                else -> relocateConfigAddress(text, replacements)
+            }
+            if (relocated == text) value else JsonPrimitive(relocated)
+        }
+    }
+    else -> value
+}
+
+private fun relocateConfigAddress(value: String, replacements: List<Pair<String, String>>): String {
+    val replacement = replacements.firstOrNull { (old, _) -> value.startsWith("$old/") } ?: return value
+    return replacement.second + value.removePrefix(replacement.first)
 }
 
 private class MemoryPreferences(initial: Map<String, Any>) : SharedPreferences {
