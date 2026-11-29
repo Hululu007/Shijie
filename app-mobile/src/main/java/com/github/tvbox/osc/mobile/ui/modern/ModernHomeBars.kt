@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +70,7 @@ internal fun ModernHomeHeader(
 ) {
     val palette = modernPalette()
     val haptic = LocalHapticFeedback.current
+    val floatingPush by com.github.tvbox.osc.mobile.ui.home.HomePushPreferences.floating.collectAsStateWithLifecycle()
     // 单行：logo · 站源名 ⌄ ……… 推送 搜索 历史 收藏。右侧按钮无底色，34 点按区里 20 的图标，
     // 外层右边距 9 → 最后一个图标右缘落在 16 的页面边距上，和下面分类栏工具钮同一条竖线
     Row(
@@ -130,7 +132,7 @@ internal fun ModernHomeHeader(
                 Icon(ModernIcons.ChevronDown, contentDescription = "切换站源", tint = palette.secondary, modifier = Modifier.size(16.dp))
             }
         }
-        ModernIconButton(ModernIcons.Push, "推送", onClick = onPush, size = 34.dp, iconSize = 20.dp, filled = false)
+        if (!floatingPush) ModernIconButton(ModernIcons.Push, "推送", onClick = onPush, size = 34.dp, iconSize = 20.dp, filled = false)
         ModernIconButton(ModernIcons.Search, "搜索", onClick = onSearch, size = 34.dp, iconSize = 20.dp, filled = false)
         ModernIconButton(ModernIcons.History, "播放历史", onClick = onHistory, size = 34.dp, iconSize = 20.dp, filled = false)
         ModernIconButton(ModernIcons.Heart, "我的收藏", onClick = onFavorite, size = 34.dp, iconSize = 20.dp, filled = false)

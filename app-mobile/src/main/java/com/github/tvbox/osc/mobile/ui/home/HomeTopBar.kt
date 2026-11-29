@@ -30,6 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +62,7 @@ fun HomeTopBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val floatingPush by HomePushPreferences.floating.collectAsStateWithLifecycle()
     Row(
         Modifier
             .fillMaxWidth()
@@ -128,6 +131,7 @@ fun HomeTopBar(
                 modifier = Modifier.basicMarquee(velocity = 30.dp),
             )
         }
+        if (!floatingPush) {
         Icon(
             ModernIcons.Push,
             contentDescription = "推送",
@@ -137,6 +141,7 @@ fun HomeTopBar(
                 .clickable(onClick = onPush),
         )
         Spacer(Modifier.width(16.dp))
+        }
         Icon(
             Icons.Rounded.Search,
             contentDescription = "搜索",

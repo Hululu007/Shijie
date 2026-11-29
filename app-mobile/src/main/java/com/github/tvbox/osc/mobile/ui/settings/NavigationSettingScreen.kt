@@ -354,6 +354,8 @@ private fun NavigationRoot(
 
     NavigationPresetSection(c)
 
+    HomePushSettings()
+
     SettingsGroup("外观") {
         val sections = listOf(NavSection.ITEMS, NavSection.LAYOUT, NavSection.ICONS, NavSection.GLASS, NavSection.COLORS)
         sections.forEachIndexed { index, entry ->

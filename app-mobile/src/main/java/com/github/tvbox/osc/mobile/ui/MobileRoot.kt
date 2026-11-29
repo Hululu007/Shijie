@@ -1224,6 +1224,18 @@ fun MobileRoot() {
                     onSelect = { startupNavigationResolved = true; tab = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+                if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
+                    !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
+                    com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
+                        onPush = { showPush = true },
+                        modifier = Modifier.padding(
+                            start = maxOf(railInset, safeStartInset()) + 6.dp,
+                            end = maxOf(railEndInset, safeEndInset()) + 6.dp,
+                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp,
+                            bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
+                        ),
+                    )
+                }
                 if (openingItem != null || tmdbMatchLoading != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
                 }
