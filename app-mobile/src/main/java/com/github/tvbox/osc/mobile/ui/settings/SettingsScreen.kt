@@ -12,7 +12,6 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.foundation.layout.Spacer
@@ -86,8 +85,7 @@ fun SettingsScreen(
     onCacheManage: () -> Unit = {},
     onLogSettings: () -> Unit = {},
     onPluginManager: () -> Unit = {},
-    onLocalBackup: () -> Unit = {},
-    onLocalRestore: () -> Unit = {},
+    onBackupSync: () -> Unit = {},
 ) {
     // 首页DIY 的主题文件读取与解析提前在后台做掉，第一次点进去不用现场解析十几套主题
     val rfwPrewarmContext = androidx.compose.ui.platform.LocalContext.current
@@ -217,10 +215,8 @@ fun SettingsScreen(
 
             SettingsGroup("服务与存储") {
                 ExtensionRows("服务与存储", before = true)
-                SettingsRow(icon = Icons.Rounded.Backup, iconColor = SettingsTint.Blue, title = "本地备份",
-                    value = "接口、收藏、历史与设置", onClick = onLocalBackup)
-                SettingsRow(icon = Icons.Rounded.Restore, iconColor = SettingsTint.Green, title = "本地恢复",
-                    value = "从备份文件恢复", onClick = onLocalRestore)
+                SettingsRow(icon = Icons.Rounded.Backup, iconColor = SettingsTint.Blue, title = "备份与同步",
+                    value = "本地备份 · WebDAV", onClick = onBackupSync)
                 SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Teal, title = "存储与缓存",
                     value = cacheSize ?: "计算中…",
                     onClick = onCacheManage,

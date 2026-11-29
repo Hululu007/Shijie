@@ -233,6 +233,7 @@ fun SettingsFormField(
     enabled: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -262,6 +263,7 @@ fun SettingsFormField(
             textStyle = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, color = scheme.onSurface),
             cursorBrush = SolidColor(scheme.primary),
             keyboardOptions = keyboardOptions,
+            visualTransformation = visualTransformation,
             keyboardActions = keyboardActions,
             interactionSource = interaction,
             decorationBox = { inner ->
