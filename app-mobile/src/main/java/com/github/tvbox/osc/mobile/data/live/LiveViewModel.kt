@@ -24,6 +24,8 @@ data class LiveUiState(
     val pendingConfigId: String = "",
     val groups: List<LiveGroup> = emptyList(),
     val unlocked: Set<Int> = emptySet(),
+    val favoriteKeys: Set<String> = emptySet(),
+    val favoriteStoreKey: String = "",
     /** 正在浏览的分组（列表左栏），可以和正在播的分组不同 */
     val browseGroup: Int = 0,
     val playGroup: Int = -1,
@@ -58,6 +60,20 @@ data class LiveUiState(
 
     fun isLocked(index: Int): Boolean = groups.getOrNull(index)?.locked == true && index !in unlocked
 
+    fun favoriteKey(group: Int, channel: Int): String? {
+        val g = groups.getOrNull(group) ?: return null
+        val name = g.channels.getOrNull(channel)?.name ?: return null
+        return "${g.name.length}:${g.name}$name"
+    }
+
+    fun favoriteChannels(): List<Pair<Int, Int>> = buildList {
+        groups.forEachIndexed { group, item ->
+            if (!isLocked(group)) item.channels.indices.forEach { channel ->
+                if (favoriteKey(group, channel) in favoriteKeys) add(group to channel)
+            }
+        }
+    }
+
     fun currentProgram(): LiveEpgProgram? = programs.firstOrNull { it.isCurrent() }
     fun nextProgram(): LiveEpgProgram? {
         val current = currentProgram()
@@ -75,6 +91,7 @@ data class LiveUiState(
         else nextProgram()?.let { "下一档 ${it.timeRange()} ${it.title}" } ?: "暂无下一档信息"
 }
 
+internal const val FAVORITES_GROUP = -1
 private const val KEY_DARK_LOGO = "mobile_live_dark_logo"
 private const val KEY_LINE_PREFIX = "mobile_live_line_"
 /** 线路全轮一遍算一轮，最多扛几轮才报「都无法播放」 */
@@ -199,6 +216,7 @@ class LiveViewModel : ViewModel() {
             LiveConfigStore.updateMeta(entry.id, "JSON", result.variants)
         }
         if (result.variants.isNotEmpty()) LiveConfigStore.syncVariantIndex(entry.url, result.variantIndex)
+        val favoritesKey = "mobile_live_favorites_${result.variantIndex}_${entry.url}"
         val groups = result.groups
         val saved = Hawk.get(HawkConfig.LIVE_CHANNEL, "").orEmpty()
         var g = -1
@@ -219,6 +237,8 @@ class LiveViewModel : ViewModel() {
                 pendingConfigId = "",
                 configName = entry.name,
                 groups = groups,
+                favoriteStoreKey = favoritesKey,
+                favoriteKeys = Hawk.get(favoritesKey, arrayListOf<String>()).toSet(),
                 unlocked = emptySet(),
                 browseGroup = g,
                 variants = result.variants,
@@ -231,8 +251,16 @@ class LiveViewModel : ViewModel() {
 
     /** 浏览分组，不打断当前播放 */
     fun browseGroup(index: Int) {
-        if (index !in _state.value.groups.indices) return
+        if (index != FAVORITES_GROUP && index !in _state.value.groups.indices) return
         _state.update { it.copy(browseGroup = index) }
+    }
+
+    fun toggleFavorite(group: Int, channel: Int) {
+        val state = _state.value
+        if (state.loading || state.favoriteStoreKey.isEmpty() || state.isLocked(group)) return
+        val key = state.favoriteKey(group, channel) ?: return
+        val next = if (key in state.favoriteKeys) state.favoriteKeys - key else state.favoriteKeys + key
+        if (Hawk.put(state.favoriteStoreKey, ArrayList(next))) _state.update { it.copy(favoriteKeys = next) }
     }
 
     fun unlock(index: Int, password: String): Boolean {
@@ -247,7 +275,9 @@ class LiveViewModel : ViewModel() {
         if (_state.value.isLocked(groupIndex)) return
         val channel = group.channels.getOrNull(channelIndex) ?: return
         if (groupIndex == _state.value.playGroup && channelIndex == _state.value.playChannel && _state.value.replay == null) return
+        val inFavorites = _state.value.browseGroup == FAVORITES_GROUP
         playChannel(groupIndex, channelIndex, rememberedLine(channel))
+        if (inFavorites) browseGroup(FAVORITES_GROUP)
     }
 
     fun selectLine(index: Int) {

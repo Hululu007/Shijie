@@ -116,6 +116,7 @@ class LiveActions(
     val toggleFullscreen: () -> Unit,
     val browseGroup: (Int) -> Unit,
     val selectChannel: (Int, Int) -> Unit,
+    val toggleFavorite: (Int, Int) -> Unit,
     val selectLine: (Int) -> Unit,
     val previous: () -> Unit,
     val next: () -> Unit,
@@ -650,6 +651,7 @@ private fun FullscreenDrawers(
                             state = state,
                             palette = DarkPalette,
                             onBrowseGroup = actions.browseGroup,
+                            onToggleFavorite = actions.toggleFavorite,
                             onSelectChannel = { g, c ->
                                 actions.selectChannel(g, c)
                                 onPanel(FullPanel.None)

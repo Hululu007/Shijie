@@ -27,6 +27,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material3.IconButton
+import com.github.tvbox.osc.mobile.data.live.FAVORITES_GROUP
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -137,6 +141,7 @@ fun ChannelBrowser(
     palette: LivePalette,
     onBrowseGroup: (Int) -> Unit,
     onSelectChannel: (Int, Int) -> Unit,
+    onToggleFavorite: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
     railWidth: Dp = 92.dp,
     bottomPadding: Dp = 12.dp,
@@ -148,7 +153,7 @@ fun ChannelBrowser(
             if (state.browseLocked) {
                 LockedHint(palette, onUnlock = { onBrowseGroup(state.browseGroup) })
             } else {
-                ChannelList(state, palette, onSelectChannel, bottomPadding, dense)
+                ChannelList(state, palette, onSelectChannel, onToggleFavorite, bottomPadding, dense)
             }
         }
     }
@@ -172,6 +177,11 @@ private fun GroupRail(
         state = listState,
         contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
     ) {
+        item(key = "favorite-channels") {
+            Box(Modifier.fillMaxWidth().height(46.dp).clickable { onBrowseGroup(FAVORITES_GROUP) }, contentAlignment = Alignment.Center) {
+                Text("我的收藏", color = if (state.browseGroup == FAVORITES_GROUP) palette.accent else palette.textSub, fontSize = 13.sp)
+            }
+        }
         itemsIndexed(state.groups, key = { i, g -> "$i:${g.name}" }) { index, group ->
             val selected = index == state.browseGroup
             val playing = index == state.playGroup
@@ -225,13 +235,18 @@ private fun ChannelList(
     state: LiveUiState,
     palette: LivePalette,
     onSelectChannel: (Int, Int) -> Unit,
+    onToggleFavorite: (Int, Int) -> Unit,
     bottomPadding: Dp,
     dense: Boolean,
 ) {
-    val channels = state.browsing?.channels.orEmpty()
-    if (channels.isEmpty()) {
+    val browsingFavorites = state.browseGroup == FAVORITES_GROUP
+    val favorites = remember(browsingFavorites, state.groups, state.unlocked, state.favoriteKeys) {
+        if (browsingFavorites) state.favoriteChannels() else emptyList()
+    }
+    val channelCount = if (browsingFavorites) favorites.size else state.browsing?.channels?.size ?: 0
+    if (channelCount == 0) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("当前分组暂无频道", color = palette.textHint, fontSize = 13.sp)
+            Text(if (browsingFavorites) "点击频道右侧的爱心即可收藏" else "当前分组暂无频道", color = palette.textHint, fontSize = 13.sp)
         }
         return
     }
@@ -248,15 +263,20 @@ private fun ChannelList(
         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        itemsIndexed(channels, key = { i, c -> "${state.browseGroup}:$i:${c.name}" }) { index, channel ->
-            val current = playingHere && index == state.playChannel
+        items(channelCount, key = { i ->
+            if (browsingFavorites) "fav:${favorites[i].first}:${favorites[i].second}" else "${state.browseGroup}:$i"
+        }) { row ->
+            val group = if (browsingFavorites) favorites[row].first else state.browseGroup
+            val index = if (browsingFavorites) favorites[row].second else row
+            val channel = state.groups[group].channels[index]
+            val current = group == state.playGroup && index == state.playChannel
             val bg by animateColorAsState(if (current) palette.selected else Color.Transparent, label = "ch")
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(bg)
-                    .clickable { onSelectChannel(state.browseGroup, index) }
+                    .clickable { onSelectChannel(group, index) }
                     .padding(horizontal = 8.dp, vertical = if (dense) 6.dp else 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -311,6 +331,12 @@ private fun ChannelList(
                 if (current) {
                     Spacer(Modifier.width(6.dp))
                     PlayingBars(palette.accent)
+                }
+                val favorite = state.favoriteKey(group, index) in state.favoriteKeys
+                IconButton(onClick = { onToggleFavorite(group, index) }) {
+                    Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        if (favorite) "取消收藏${channel.name}" else "收藏${channel.name}",
+                        tint = if (favorite) palette.accent else palette.textHint, modifier = Modifier.size(20.dp))
                 }
             }
         }

@@ -88,6 +88,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -1080,17 +1082,24 @@ private fun <T> PortraitHero(
                 onOpenFront = onOpenFront,
             )
             Spacer(Modifier.height(10.dp))
-            AnimatedContent(
-                targetState = pool[index],
-                contentKey = { keyOf(it) },
-                contentAlignment = Alignment.TopCenter,
-                transitionSpec = {
-                    (fadeIn(tween(480, delayMillis = 120)) + slideInVertically(tween(520, delayMillis = 120, easing = FastOutSlowInEasing)) { it / 10 }) togetherWith
-                        fadeOut(tween(200))
-                },
+            // Adjacent slides may have different title lengths, metadata and progress rows.
+            // Reserve the tallest slide and place only the current one so the grid never moves.
+            Layout(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = m.gutter),
-                label = "heroInfoPortrait",
-            ) { item -> info(item) }
+                content = {
+                    pool.forEachIndexed { slide, item -> key(keyOf(item)) {
+                        val semantics = if (slide == index) Modifier else Modifier.clearAndSetSemantics { }
+                        Box(semantics) { info(item) }
+                    } }
+                },
+            ) { measurables, constraints ->
+                val slides = measurables.map { it.measure(constraints) }
+                val height = slides.maxOf { it.height }
+                val active = slides[index]
+                layout(constraints.maxWidth, height) {
+                    active.placeRelative((constraints.maxWidth - active.width) / 2, height - active.height)
+                }
+            }
             if (n > 1) {
                 Spacer(Modifier.height(6.dp))
                 HeroDots(n, index, progress, onIndex)

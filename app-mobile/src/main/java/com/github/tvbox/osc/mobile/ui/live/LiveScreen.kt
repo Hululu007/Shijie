@@ -277,6 +277,7 @@ fun LiveScreen(
         toggleFullscreen = { fullscreen = !fullscreen },
         browseGroup = askUnlockOrBrowse,
         selectChannel = vm::selectChannel,
+        toggleFavorite = vm::toggleFavorite,
         selectLine = vm::selectLine,
         previous = vm::previousChannel,
         next = vm::nextChannel,
@@ -652,6 +653,7 @@ private fun BrowserPanel(
                     palette = palette,
                     onBrowseGroup = actions.browseGroup,
                     onSelectChannel = actions.selectChannel,
+                    onToggleFavorite = actions.toggleFavorite,
                     modifier = Modifier.fillMaxSize(),
                     bottomPadding = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(NAV_CLEARANCE),
                 )

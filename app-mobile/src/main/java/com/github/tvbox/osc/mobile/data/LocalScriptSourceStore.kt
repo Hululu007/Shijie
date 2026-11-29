@@ -11,8 +11,12 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.github.tvbox.osc.mobile.ui.local.LocalConfig
 import com.github.tvbox.osc.util.LocalConfigSources
+import com.github.tvbox.osc.util.MD5
 import com.orhanobut.hawk.Hawk
 import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /** 自定义站源的本地脚本聚合存储。 */
@@ -31,6 +35,7 @@ object LocalScriptSourceStore {
         val siteType: Int? = null,
         val ext: String? = null,
         val header: String? = null,
+        val sourceId: String? = null,
     )
 
     fun aggregateApi(): String = LocalConfigSources.SCRIPT_CATALOG_URL
@@ -44,61 +49,53 @@ object LocalScriptSourceStore {
         }.getOrDefault(emptyList())
     }
 
-    fun importUris(context: Context, uris: List<Uri>): Int {
-        val directory = managedDirectory().apply { mkdirs() }
-        val imported = ArrayList<Record>()
-        uris.forEach { uri ->
-            val name = displayName(context, uri) ?: uri.lastPathSegment ?: return@forEach
-            val extension = extension(name) ?: return@forEach
-            val existingPath = records().firstOrNull {
-                File(it.path).name.equals(name, ignoreCase = true)
-            }?.path
-            val target = File(directory, existingPath?.let { File(it).name } ?: uniqueFileName(directory, name))
-            val copied = runCatching {
-                val input = context.contentResolver.openInputStream(uri) ?: return@runCatching false
-                input.use {
-                    target.outputStream().use { output ->
-                        it.copyTo(output)
-                    }
-                }
-                true
-            }.getOrDefault(false)
-            if (copied) imported += upsertRecord(target, extension)
-        }
-        if (imported.isEmpty()) return 0
-        val merged = records().toMutableList()
-        imported.forEach { record ->
-            val index = merged.indexOfFirst { it.path == record.path }
-            if (index >= 0) merged[index] = record else merged += record
-        }
-        saveRecords(merged)
-        rebuildAggregate(merged)
-        return imported.size
+    fun importUris(context: Context, uris: List<Uri>): Int = importSources(uris) { uri ->
+        val name = displayName(context, uri) ?: return@importSources null
+        val identity = if (uri.scheme == "file") uri.path?.let { File(it).canonicalPath } else uri.toString()
+        ScriptInput(name, identity ?: return@importSources null) { context.contentResolver.openInputStream(uri) }
     }
 
-    fun importFiles(files: List<File>): Int {
+    fun importFiles(files: List<File>): Int = importSources(files) { file ->
+        if (file.isFile) ScriptInput(file.name, file.canonicalPath) { file.inputStream() } else null
+    }
+
+    private data class ScriptInput(val name: String, val identity: String, val open: () -> InputStream?)
+
+    @Synchronized
+    private fun <T> importSources(sources: List<T>, describe: (T) -> ScriptInput?): Int {
         val directory = managedDirectory().apply { mkdirs() }
-        val imported = ArrayList<Record>()
-        files.forEach { source ->
-            val extension = extension(source.name) ?: return@forEach
-            if (!source.exists() || !source.isFile) return@forEach
-            val existingPath = records().firstOrNull {
-                File(it.path).name.equals(source.name, ignoreCase = true)
-            }?.path
-            val target = File(directory, existingPath?.let { File(it).name } ?: uniqueFileName(directory, source.name))
-            val copied = runCatching { source.inputStream().use { input -> target.outputStream().use { input.copyTo(it) } } }
-                .isSuccess
-            if (copied) imported += upsertRecord(target, extension)
-        }
-        if (imported.isEmpty()) return 0
         val merged = records().toMutableList()
-        imported.forEach { record ->
-            val index = merged.indexOfFirst { it.path == record.path }
-            if (index >= 0) merged[index] = record else merged += record
+        var imported = 0
+        for (source in sources) {
+            val input = runCatching { describe(source) }.getOrNull() ?: continue
+            val ext = extension(input.name) ?: continue
+            val sourceId = digest(input.identity)
+            val known = merged.firstOrNull { it.sourceId == sourceId }
+            val record = runCatching {
+                val temp = File.createTempFile(".import-", ".tmp", directory)
+                try {
+                    val stream = input.open() ?: return@runCatching null
+                    stream.use { temp.outputStream().use(it::copyTo) }
+                    // Legacy records have no source ID. Never overwrite a different script just because its name matches.
+                    val old = known ?: merged.firstOrNull {
+                        val file = File(it.path)
+                        it.sourceId == null && file.name.equals(input.name, ignoreCase = true) && file.isFile &&
+                            file.length() == temp.length() && MD5.getFileMd5(file).let { it.isNotEmpty() && it == MD5.getFileMd5(temp) }
+                    }
+                    val target = File(directory, old?.let { File(it.path).name } ?: uniqueFileName(directory, input.name))
+                    Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    old?.copy(sourceId = sourceId) ?: newRecord(target, ext, sourceId)
+                } finally { temp.delete() }
+            }.getOrNull() ?: continue
+            val index = merged.indexOfFirst { it.id == record.id }
+            if (index >= 0) merged[index] = record else merged.add(record)
+            imported++
         }
-        saveRecords(merged)
-        rebuildAggregate(merged)
-        return imported.size
+        if (imported > 0) {
+            saveRecords(merged)
+            rebuildAggregate(merged)
+        }
+        return imported
     }
 
     fun addHttpSource(
@@ -173,20 +170,18 @@ object LocalScriptSourceStore {
 
     fun isAggregate(url: String): Boolean = url.trim() == aggregateApi()
 
-    private fun upsertRecord(file: File, extension: String): Record {
+    private fun newRecord(file: File, extension: String, sourceId: String): Record {
         val path = file.absolutePath
-        val old = records().firstOrNull { it.path == path }
-        val id = old?.id ?: digest(path).take(16)
+        val id = digest(path).take(16)
         val type = extension.lowercase()
         val prefix = if (type == "py") "py_" else "js_"
         return Record(
             id = id,
-            name = old?.name ?: file.nameWithoutExtension,
-            key = old?.key ?: prefix + digest(path).take(12),
+            name = file.nameWithoutExtension,
+            key = prefix + digest(path).take(12),
             path = path,
             type = type,
-            ext = old?.ext,
-            header = old?.header,
+            sourceId = sourceId,
         )
     }
 
