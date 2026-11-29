@@ -180,8 +180,13 @@ public class SourceViewModel extends ViewModel {
     }
 
     public void cancelHomeRequests(String sourceKey) {
-        if (TextUtils.isEmpty(sourceKey)) return;
         cancelSort(sourceKey);
+        cancelList(sourceKey);
+    }
+
+    /** Category changes must not cancel the homepage that is refreshing behind its snapshot. */
+    public void cancelList(String sourceKey) {
+        if (TextUtils.isEmpty(sourceKey)) return;
         OkGo.getInstance().cancelTag(sourceKey + "_list");
         Future<?> task = listTasks.remove(sourceKey);
         if (task != null) task.cancel(true);
@@ -538,7 +543,7 @@ public class SourceViewModel extends ViewModel {
         }
         SourceBean homeSourceBean = ApiConfig.get().getHomeSourceBean();
         if (homeSourceBean != null) {
-            cancelHomeRequests(homeSourceBean.getKey());
+            cancelList(homeSourceBean.getKey());
         }
         trace("list", homeSourceBean, "开始", "method=categoryContent id=" + safe(sortData.id) + " page=" + page + " filters=" + sortData.filterSelect);
         int type = homeSourceBean.getType();

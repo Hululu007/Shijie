@@ -797,15 +797,6 @@ fun MobileRoot() {
 
     val openItem: (VodItem) -> Unit = { openVodItem(it) }
 
-    // spider 扩展动作的提示
-    val actionMessage by homeVm.actionMessage.collectAsStateWithLifecycle()
-    LaunchedEffect(actionMessage) {
-        actionMessage?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-            homeVm.clearActionMessage()
-        }
-    }
-
     /** 关配置中心时重新拉 /config：页面里改了站点开关/排序要立刻反映到源列表 */
     val closeNodeWebview: () -> Unit = {
         navForward = false

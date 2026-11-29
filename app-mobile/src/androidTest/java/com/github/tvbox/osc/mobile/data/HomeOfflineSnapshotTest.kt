@@ -16,6 +16,8 @@ import fi.iki.elonen.NanoHTTPD
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -152,7 +155,7 @@ class HomeOfflineSnapshotTest {
 
         assertTrue(server.requests.any { it.path == "/source" })
         assertCachedHomeVisible()
-        assertNotNull("The user should receive a nonblocking offline notice", vm.actionMessage.value)
+        assertEquals("首页暂未更新，已保留上次的内容", vm.actionMessage.value)
         assertArrayEquals(before, snapshotFile.readBytes())
     }
 
@@ -165,7 +168,7 @@ class HomeOfflineSnapshotTest {
 
         assertTrue(server.requests.any { it.path == "/source" })
         assertCachedHomeVisible()
-        assertNotNull("An unusable success response must fall back to the snapshot", vm.actionMessage.value)
+        assertEquals("首页暂未更新，已保留上次的内容", vm.actionMessage.value)
         assertArrayEquals(before, snapshotFile.readBytes())
     }
 
@@ -198,6 +201,7 @@ class HomeOfflineSnapshotTest {
         assertTrue("The category request must succeed before detail loading", server.requests.any { it.params["ac"] == null })
         assertTrue("Exercise the separate home recommendation detail failure", server.requests.any { it.params["ac"] == "detail" })
         assertCachedHomeVisible()
+        assertNull("Optional recommendation failure must not raise a homepage warning", vm.actionMessage.value)
         assertEquals(listOf("saved-recommend"), HomeSnapshotStore.read(apiUrl, sourceKey)?.recommend?.map { it.id })
 
         val beforeRefresh = snapshotFile.readBytes()
@@ -211,8 +215,69 @@ class HomeOfflineSnapshotTest {
 
         assertTrue(server.requests.count { it.params["ac"] == "detail" } > failedDetailsBefore)
         assertCachedHomeVisible()
-        assertNotNull(vm.actionMessage.value)
+        assertEquals("精选刷新失败，已保留上次的内容", vm.actionMessage.value)
         assertArrayEquals("Failed recommendation details must not replace the saved recommendation", beforeRefresh, snapshotFile.readBytes())
+    }
+
+    @Test fun openingCachedCategoryWhileHomeIsLoadingDoesNotCancelHome() = runBlocking {
+        val homeStarted = CountDownLatch(1)
+        val releaseHome = CountDownLatch(1)
+        server.reply = { request ->
+            if (request.params["t"] == "drama") {
+                NanoHTTPD.Response.Status.OK to """{"list":[{"vod_id":"fresh-episode","vod_name":"新剧集"}],"page":1,"pagecount":1}"""
+            } else {
+                homeStarted.countDown()
+                check(releaseHome.await(10, TimeUnit.SECONDS))
+                NanoHTTPD.Response.Status.OK to """{"class":[{"type_id":"drama","type_name":"电视剧"},{"type_id":"new","type_name":"新分类"}],"list":[]}"""
+            }
+        }
+        try {
+            main { vm.load(Activity()) }
+            assertTrue(homeStarted.await(8, TimeUnit.SECONDS))
+            main { vm.selectCategory("drama") }
+            withTimeout(8_000) { vm.state.first { it.items.any { item -> item.id == "fresh-episode" } } }
+        } finally {
+            releaseHome.countDown()
+        }
+        withTimeout(8_000) { withContext(Dispatchers.Main) { requireNotNull(job("homeLoadJob")) }.join() }
+        assertEquals(listOf("drama", "new"), vm.state.value.classes.map { it.id })
+        assertEquals("drama", vm.state.value.selectedTypeId)
+        assertNull(vm.actionMessage.value)
+    }
+
+    @Test fun usableCategoriesWithoutRecommendationsLoadNormallyWithInstantStart() = runBlocking {
+        server.reply = { request ->
+            NanoHTTPD.Response.Status.OK to if (request.params["t"] == "drama") {
+                """{"list":[{"vod_id":"fresh","vod_name":"剧集"}],"page":1,"pagecount":1}"""
+            } else {
+                """{"class":[{"type_id":"drama","type_name":"电视剧"}],"list":[]}"""
+            }
+        }
+        loadHome()
+        assertEquals(listOf("drama"), vm.state.value.classes.map { it.id })
+        assertEquals(listOf("fresh"), vm.state.value.items.map { it.id })
+        assertTrue(vm.state.value.recommend.isEmpty())
+        assertNull(vm.actionMessage.value)
+    }
+
+    @Test fun backgroundCategoryFailureKeepsCachedItemsWithoutWarningUntilUserRefreshes() = runBlocking {
+        val saved = requireNotNull(HomeSnapshotStore.read(apiUrl, sourceKey))
+        HomeSnapshotStore.write(HomeSnapshotStore.Snapshot(
+            apiUrl, sourceKey, saved.sourceName, saved.sourceStyle, saved.apiLogo,
+            System.currentTimeMillis() - TimeUnit.DAYS.toMillis(2), saved.sorts, emptyList(), saved.feeds,
+        ))
+        server.reply = { request ->
+            if (request.params["t"] == "drama") NanoHTTPD.Response.Status.SERVICE_UNAVAILABLE to "category unavailable"
+            else NanoHTTPD.Response.Status.OK to """{"class":[{"type_id":"drama","type_name":"电视剧"}],"list":[]}"""
+        }
+        loadHome()
+        assertTrue(server.requests.any { it.params["t"] == "drama" })
+        assertEquals(listOf("saved-drama"), vm.state.value.items.map { it.id })
+        assertNull(vm.actionMessage.value)
+        main { vm.refresh() }
+        awaitRefresh()
+        assertEquals("分类刷新失败，已保留上次的内容", vm.actionMessage.value)
+        assertEquals(listOf("saved-drama"), vm.state.value.items.map { it.id })
     }
 
     @Test fun failedRecommendationRefreshDoesNotReplaceGoodDiskSnapshot() = runBlocking {

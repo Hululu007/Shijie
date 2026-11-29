@@ -100,8 +100,6 @@ class HomeViewModel : ViewModel() {
     private var sourcesReady = false
     /** 当前屏幕上铺的是哪个快照（接口|站源），loadHome 据此决定接着用还是重置 */
     private var shownSnapshot: String? = null
-    /** 快照之后的那次联网重拉：列表保持原样，新的到了再整体替换 */
-    private var revalidating = false
     private var snapshotSaveJob: Job? = null
     private var staleNoticeShown = false
 
@@ -377,14 +375,14 @@ class HomeViewModel : ViewModel() {
         ++listRequestId
         ++listGeneration
         loadingMore = false
-        _state.value.sourceKey.takeIf { it.isNotEmpty() }?.let { source.cancelHomeRequests(it) }
+        _state.value.sourceKey.takeIf { it.isNotEmpty() }?.let { source.cancelList(it) }
         // 独立请求源也要中断；否则旧分类可能一直占着 listMutex 到超时，
         // 新分类看起来就像“切过去不能翻页”。
         val keys = LinkedHashSet<String>()
         _state.value.sourceKey.takeIf { it.isNotEmpty() }?.let(keys::add)
         folderSourceKey.takeIf { it.isNotEmpty() }?.let(keys::add)
         activeListSources.toList().forEach { requestSource ->
-            keys.forEach(requestSource::cancelHomeRequests)
+            keys.forEach(requestSource::cancelList)
         }
         _state.update { if (it.loadingMore) it.copy(loadingMore = false) else it }
     }
@@ -487,7 +485,6 @@ class HomeViewModel : ViewModel() {
         sortDataList = nextSorts
         declaredStyle = parseSourceStyle(bean.style)
         recommend = nextRecommend
-        if (xml.recommendFailed && fromSnapshot) showStaleNotice()
         categoryCache.clear()
         val recommendItems = recommend.map(::toVodItem)
         val snapshotTypeId = _state.value.selectedTypeId
@@ -520,12 +517,7 @@ class HomeViewModel : ViewModel() {
                 )
             }
             applyFilters(keep)
-            revalidating = true
-            try {
-                loadList(refresh = true)
-            } finally {
-                revalidating = false
-            }
+            loadList(refresh = true, revalidatingSnapshot = true)
         } else {
             val first = classes.first().id
             _state.update { it.copy(phase = LoadPhase.Ready, classes = classes, selectedTypeId = first, recommend = recommendItems) }
@@ -713,15 +705,12 @@ class HomeViewModel : ViewModel() {
         val current = _state.value
         if (current.phase != LoadPhase.Ready || shownSnapshot != snapshotIdOf(apiUrl, current.sourceKey)) return false
         _state.update { it.copy(fromSnapshot = false, refreshing = false, loadingMore = false) }
-        showStaleNotice()
+        if (!staleNoticeShown && localConfigRefreshMessage == null) {
+            staleNoticeShown = true
+            _actionMessage.value = "首页暂未更新，已保留上次的内容"
+        }
         resumeSections()
         return true
-    }
-
-    private fun showStaleNotice() {
-        if (staleNoticeShown) return
-        staleNoticeShown = true
-        _actionMessage.value = "网络不佳，先显示上次的内容"
     }
 
     /**
@@ -849,10 +838,10 @@ class HomeViewModel : ViewModel() {
     }
 
     /** 拉当前层第一页或下一页；分类走 sortData，文件夹走条目自己的源 + id */
-    private suspend fun loadList(refresh: Boolean, requestedPage: Int? = null) {
+    private suspend fun loadList(refresh: Boolean, requestedPage: Int? = null, revalidatingSnapshot: Boolean = false) {
         val requestId = ++listRequestId
         try {
-            loadListRequest(refresh, requestId, requestedPage)
+            loadListRequest(refresh, requestId, requestedPage, revalidatingSnapshot)
         } finally {
             // 被后面的一次请求顶掉时交给那次收尾，别提前关掉新一代的转圈
             if (requestId == listRequestId) {
@@ -872,7 +861,7 @@ class HomeViewModel : ViewModel() {
         if (_state.value.sections.isNotEmpty()) ensureSections()
     }
 
-    private suspend fun loadListRequest(refresh: Boolean, requestId: Int, requestedPage: Int?) {
+    private suspend fun loadListRequest(refresh: Boolean, requestId: Int, requestedPage: Int?, revalidatingSnapshot: Boolean) {
         // 旧请求不能在新分类已经开始加载后清空新分类的 state。
         if (requestId != listRequestId) return
         val currentFolder = folderId
@@ -903,7 +892,7 @@ class HomeViewModel : ViewModel() {
         }
 
         // 下拉刷新 / 快照换新：旧内容留在屏幕上，新的一页到了再整体替换，不闪成空白
-        val keepWhileRefreshing = refresh && (_state.value.refreshing || revalidating || showedStale) &&
+        val keepWhileRefreshing = refresh && (_state.value.refreshing || revalidatingSnapshot || showedStale) &&
             _state.value.items.isNotEmpty() && _state.value.listPhase == LoadPhase.Ready
         if (refresh && !keepWhileRefreshing) {
             _state.update {
@@ -997,10 +986,9 @@ class HomeViewModel : ViewModel() {
         if (requestId != listRequestId) return
 
         if (movie == null) {
-            if (refresh && keepWhileRefreshing && (revalidating || showedStale)) {
-                showStaleNotice()
-            } else if (refresh && keepWhileRefreshing) {
-                _actionMessage.value = "刷新失败，已保留原来的内容"
+            if (refresh && keepWhileRefreshing) {
+                // Failed background revalidation of one category does not invalidate the homepage.
+                if (!revalidatingSnapshot) _actionMessage.value = "分类刷新失败，已保留上次的内容"
             } else if (refresh) {
                 _state.update { it.copy(listPhase = LoadPhase.Error, listMessage = "分类内容加载失败") }
             } else {
