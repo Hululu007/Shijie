@@ -26,9 +26,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBars
@@ -39,8 +41,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -122,6 +129,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,6 +177,7 @@ internal data class GestureHud(val icon: ImageVector, val label: String, val pro
  * 全屏 = 双行头部（时钟/网速/电量 + 标题/操作条）、玻璃侧栏、进度行 + 影片快照卡 + dock 图标组，锁定时只留左下「已锁定」胶囊（几秒后自动收起，点屏幕唤出）。
  */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun PlayerHost(
     session: PlayerSession,
     fullscreen: Boolean,
@@ -352,7 +363,11 @@ fun PlayerHost(
         }
     }
 
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // Immersive mode hides statusBars, but the rounded corners and camera cutout remain.
+    val overlayInsets = if (fullscreen) WindowInsets.safeDrawing.union(WindowInsets.statusBarsIgnoringVisibility)
+        else WindowInsets(0, 0, 0, 0)
+    val statusTop = if (fullscreen) overlayInsets.asPaddingValues().calculateTopPadding()
+        else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 纯音频画面层只保留歌词；播放器操作栏仍显示原有标题。
     val playerTitle = title
@@ -553,7 +568,20 @@ fun PlayerHost(
             }
 
             if (!controls && !locked && !pip) {
-                OsdCorners(session = session)
+                OsdCorners(session = session, safeInsets = overlayInsets)
+            }
+            if (showPlayerMiniProgress(session.bottomProgress, fullscreen, controls && !locked, pip, session.duration)) {
+                val fraction = (session.position.toFloat() / session.duration).coerceIn(0f, 1f)
+                Canvas(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .windowInsetsPadding(overlayInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .height(2.dp)
+                        .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) },
+                ) {
+                    drawRect(Color.White.copy(alpha = 0.22f))
+                    drawRect(Color.White.copy(alpha = 0.5f), size = size.copy(width = size.width * (session.buffered / 100f).coerceIn(0f, 1f)))
+                    drawRect(Color.White, size = size.copy(width = size.width * fraction))
+                }
             }
 
             // 控件收起后的 logo 水印，没有 logo 就整块不出现
@@ -1076,7 +1104,8 @@ private fun FullscreenChrome(
                         1f to Color.Transparent,
                     ),
                 )
-                .padding(start = 8.dp, end = 10.dp, top = statusTop + 2.dp, bottom = 12.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(start = 8.dp, end = 10.dp, top = statusTop + 8.dp, bottom = 12.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1184,7 +1213,7 @@ private fun FullscreenChrome(
                     bottom = if (navBottom > 0.dp) navBottom + 6.dp else 14.dp,
                 ),
         ) {
-            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (session.bottomProgress == 0) Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 TimeLabel(formatTime(shown), compact = true)
                 Spacer(Modifier.width(10.dp))
                 ProSlider(
@@ -2574,12 +2603,12 @@ private fun GestureHudView(hud: GestureHud) {
 // ---------------------------------------------------------------- 屏显
 
 @Composable
-private fun OsdCorners(session: PlayerSession) {
+private fun OsdCorners(session: PlayerSession, safeInsets: WindowInsets) {
     val size = session.osdFontSize.sp
     // 上下两行各自分配宽度，右侧状态优先占位，长标题不能盖住时钟。
     val clock = rememberClock(withSeconds = true)
     val pad = 12.dp
-    Box(Modifier.fillMaxSize().clipToBounds().padding(pad)) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(safeInsets).clipToBounds().padding(pad)) {
         Row(
             Modifier.fillMaxWidth().align(Alignment.TopCenter),
             verticalAlignment = Alignment.Top,

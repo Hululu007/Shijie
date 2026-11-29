@@ -6,8 +6,11 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,9 +25,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -37,18 +45,18 @@ import kotlin.math.roundToInt
 internal object PeekTooltipState {
     var visible by mutableStateOf(false)
     var text by mutableStateOf("")
-    var anchor by mutableStateOf(IntOffset.Zero)
+    var anchor by mutableStateOf(IntRect.Zero)
     private val handler = Handler(Looper.getMainLooper())
     private val hideTask = Runnable { visible = false }
 
-    fun show(text: String, anchor: IntOffset) {
+    fun show(text: String, anchor: IntRect) {
+        PeekTooltipState.anchor = anchor
         if (PeekTooltipState.text == text && visible) {
             handler.removeCallbacks(hideTask)
             handler.postDelayed(hideTask, 1500)
             return
         }
         PeekTooltipState.text = text
-        PeekTooltipState.anchor = anchor
         visible = true
         handler.removeCallbacks(hideTask)
         handler.postDelayed(hideTask, 1500)
@@ -69,11 +77,11 @@ internal object PeekTooltipState {
  * 抬起不再引发点击（和 Flutter Tooltip 长按行为一致）。
  */
 internal fun Modifier.peekTooltip(label: String): Modifier = composed {
-    val density = LocalDensity.current
-    var anchorInRoot by remember { mutableStateOf(Offset.Zero) }
+    var anchorInRoot by remember { mutableStateOf(IntRect.Zero) }
     this
         .onGloballyPositioned { coords ->
-            anchorInRoot = coords.localToRoot(Offset(coords.size.width / 2f, coords.size.height.toFloat()))
+            val bounds = coords.boundsInRoot()
+            anchorInRoot = IntRect(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.right.roundToInt(), bounds.bottom.roundToInt())
         }
         .pointerInput(label) {
             awaitEachGesture {
@@ -95,9 +103,7 @@ internal fun Modifier.peekTooltip(label: String): Modifier = composed {
                             shown = true
                             PeekTooltipState.show(
                                 label,
-                                with(density) {
-                                    IntOffset(anchorInRoot.x.roundToInt(), anchorInRoot.y.roundToInt())
-                                },
+                                anchorInRoot,
                             )
                         }
                         continue
@@ -125,9 +131,7 @@ internal fun Modifier.peekTooltip(label: String): Modifier = composed {
                             shown = true
                             PeekTooltipState.show(
                                 label,
-                                with(density) {
-                                    IntOffset(anchorInRoot.x.roundToInt(), anchorInRoot.y.roundToInt())
-                                },
+                                anchorInRoot,
                             )
                         }
                     }
@@ -136,22 +140,41 @@ internal fun Modifier.peekTooltip(label: String): Modifier = composed {
         }
 }
 
-/** 气泡本体：挂在播放器最上层，锚点在按钮下方居中 */
+/** 按真实文字尺寸放置气泡，底部空间不足时翻到按钮上方，并留在播放器安全区内。 */
 @Composable
 internal fun PeekTooltipOverlay() {
     val visible = PeekTooltipState.visible
     val text = PeekTooltipState.text
     val anchor = PeekTooltipState.anchor
-    if (!visible) return
-    Text(
-        text = text,
-        color = Color.White,
-        fontSize = 12.sp,
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    Layout(
         modifier = Modifier
+            .fillMaxSize()
             .zIndex(5f)
-            .offset { IntOffset(anchor.x - 40.dp.roundToPx(), anchor.y + 6.dp.roundToPx()) }
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xE614171B))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    )
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(8.dp)
+            .onGloballyPositioned { origin = it.positionInRoot() },
+        content = {
+            if (visible) Text(
+                text = text,
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xE614171B))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        },
+    ) { measurables, constraints ->
+        val bubble = measurables.firstOrNull()?.measure(
+            Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight),
+        )
+        val localAnchor = anchor.translate(IntOffset(-origin.x.roundToInt(), -origin.y.roundToInt()))
+        val position = bubble?.let {
+            playerTooltipPosition(localAnchor, IntSize(constraints.maxWidth, constraints.maxHeight), IntSize(it.width, it.height), 6.dp.roundToPx())
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            if (bubble != null && position != null) bubble.place(position)
+        }
+    }
 }
