@@ -1,12 +1,11 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,8 +36,7 @@ fun ApiEditDialog(
     var url by remember(original) { mutableStateOf(original?.url.orEmpty()) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var urlError by remember { mutableStateOf<String?>(null) }
-    // 本地配置包：存储权限 + 文件浏览，原地引用 clan://localhost/
-    val pickLocal = com.github.tvbox.osc.mobile.ui.local.rememberLocalConfigPicker("选择点播配置文件") { api, fileName ->
+    val localConfig = com.github.tvbox.osc.mobile.ui.local.rememberLocalConfigActions("选择点播配置文件") { api, fileName ->
         url = api
         urlError = null
         if (name.isBlank()) name = fileName
@@ -47,7 +45,10 @@ fun ApiEditDialog(
     fun submit() {
         nameError = if (name.isBlank()) "给这条线路起个名字，方便在列表里认出来" else null
         urlError = if (url.isBlank()) "填写接口链接，或者选择一个本地配置文件" else null
-        if (nameError == null && urlError == null) onConfirm(name.trim(), url.trim())
+        if (nameError == null && urlError == null) {
+            onConfirm(name.trim(), url.trim())
+            localConfig.onSaved(url.trim())
+        }
     }
 
     SettingsFormDialog(
@@ -56,6 +57,7 @@ fun ApiEditDialog(
         title = if (original == null) "新增接口" else "编辑接口",
         subtitle = "支持 TVBox 配置链接、Node.js 接口和本地配置包",
         confirmText = if (original == null) "添加" else "保存",
+        confirmEnabled = !localConfig.busy,
         onConfirm = ::submit,
         onDismiss = onDismiss,
     ) {
@@ -85,8 +87,16 @@ fun ApiEditDialog(
                     }
                 }),
             )
-            SettingsFormChips {
-                SettingsFormChip(Icons.Rounded.ContentPaste, "粘贴链接", onClick = {
+            LocalConfigReadMode(
+                mode = localConfig.mode,
+                onModeChange = localConfig.onModeChange,
+                enabled = !localConfig.busy,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+            ConfigSourceActions(
+                modifier = Modifier.padding(top = 10.dp),
+                localEnabled = !localConfig.busy,
+                onPaste = {
                     val text = clipboard.getText()?.text
                     if (text.isNullOrBlank()) {
                         Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
@@ -94,12 +104,13 @@ fun ApiEditDialog(
                         url = text.trim()
                         urlError = null
                     }
-                })
-                SettingsFormChip(Icons.Rounded.FolderOpen, "本地文件", onClick = pickLocal)
-            }
+                },
+                onLocal = localConfig.choose,
+            )
         }
         SettingsFormHint(
-            "本地配置包放在同一个文件夹里（推荐 /Koreplay），spider.jar、.py 会按同目录读取。",
+            "“本地配置”按上方方式读取所选文件。导入副本时如需 jar、py 等配套资源，会提示选择完整文件夹。" +
+                "两种读取方式都支持长按首页左上角强制刷新。",
             tags = listOf("JSON", "Node.js", "clan://", "本地"),
         )
     }

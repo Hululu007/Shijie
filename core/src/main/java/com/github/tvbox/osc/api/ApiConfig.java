@@ -215,8 +215,9 @@ public class ApiConfig {
             callback.error("-1");
             return;
         }
+        final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), apiUrl);
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
-        if (useCache && cache.exists()) {
+        if (useCache && !managedLocal && cache.exists()) {
             try {
                 String json = readConfigFile(cache);
                 if (switchApiCollectionIfNeeded(apiUrl, json)) {
@@ -265,7 +266,7 @@ public class ApiConfig {
                     callback.error("接口已切换");
                     return;
                 }
-                if (cache.exists()) {
+                if (!managedLocal && cache.exists()) {
                     try {
                         String json = readConfigFile(cache);
                         if (switchApiCollectionIfNeeded(apiUrl, json)) {
@@ -295,11 +296,12 @@ public class ApiConfig {
             return;
         }
         final String liveApiUrl = apiUrl;
+        final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), liveApiUrl);
         String liveApiConfigUrl = configUrl(liveApiUrl);
         final String liveConfigKey = TempKey;
         File live_cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(liveApiUrl));
         LOG.i("echo-load live config "+liveApiUrl);
-        if (useCache && live_cache.exists()) {
+        if (useCache && !managedLocal && live_cache.exists()) {
             try {
                 parseLiveConfigContent(liveApiUrl, live_cache);
                 if (hasLiveConfigResult()) {
@@ -331,7 +333,7 @@ public class ApiConfig {
 
             @Override
             public void error(String error) {
-                if (live_cache.exists()) {
+                if (!managedLocal && live_cache.exists()) {
                     try {
                         parseLiveConfigContent(liveApiUrl, live_cache);
                         if (hasLiveConfigResult()) {
@@ -343,7 +345,7 @@ public class ApiConfig {
                         th.printStackTrace();
                     }
                 }
-                callback.error("直播配置拉取失败");
+                callback.error("直播配置拉取失败\n" + error);
             }
         });
     }
@@ -410,6 +412,9 @@ public class ApiConfig {
                     response = client.newCall(request).execute();
                     if (!response.isSuccessful()) {
                         error = "HTTP " + response.code();
+                        if (com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), apiUrl)) {
+                            error = "本地配置读取失败，请检查原文件和读取授权（" + error + "）";
+                        }
                     } else if (response.body() == null) {
                         error = "empty body";
                     } else {
@@ -555,10 +560,11 @@ public class ApiConfig {
     private void loadJar(boolean useCache, String spider, LoadConfigCallback callback, int retryCount) {
         String[] urls = spider.split(";md5;");
         String jarUrl = urls[0];
+        final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), jarUrl);
         String md5 = urls.length > 1 ? urls[1].trim() : "";
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp/"+MD5.string2MD5(jarUrl)+".jar");
 
-        if (!md5.isEmpty() || useCache) {
+        if (!managedLocal && (!md5.isEmpty() || useCache)) {
             if (cache.exists() && (useCache || MD5.getFileMd5(cache).equalsIgnoreCase(md5))) {
                 if (cache.exists()) {
                     loadJarAsync(cache, new JarLoadCallback() {
@@ -621,7 +627,7 @@ public class ApiConfig {
                 if (!TextUtils.isEmpty(error)) {
                     LOG.i("echo---jar Request failed: " + error);
                 }
-                if (cache.exists()) {
+                if (!managedLocal && cache.exists()) {
                     loadJarAsync(cache, new JarLoadCallback() {
                         @Override
                         public void complete(boolean success) {

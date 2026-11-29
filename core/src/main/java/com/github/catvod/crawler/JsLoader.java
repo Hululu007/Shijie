@@ -102,7 +102,8 @@ public class JsLoader {
         }
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp/" + key + ".jar");
         File jarFile;
-        if (!md5.isEmpty() && cache.exists() && MD5.getFileMd5(cache).equalsIgnoreCase(md5)) {
+        if (!com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), jar) &&
+                !md5.isEmpty() && cache.exists() && MD5.getFileMd5(cache).equalsIgnoreCase(md5)) {
             jarFile = FileUtils.contentNamed(cache, cache.getParentFile());
         } else {
             jarFile = FileUtils.contentNamed(FileUtils.refreshSpiderFile(cache, jar), cache.getParentFile());

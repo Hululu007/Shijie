@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.util;
 
+import android.net.Uri;
 import android.os.Environment;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -176,6 +177,7 @@ public class FileUtils {
 
     /** 下载爬虫包：内容变了才替换，下载失败沿用旧文件 */
     public static File refreshSpiderFile(File file, String url) {
+        boolean managedLocal = LocalConfigSources.isManaged(App.getInstance(), url);
         File temp = new File(file.getAbsolutePath() + ".new");
         okhttp3.Response response = null;
         InputStream is = null;
@@ -185,7 +187,11 @@ public class FileUtils {
             if (parent != null && !parent.exists()) parent.mkdirs();
             if (temp.exists()) temp.delete();
             response = OkGo.<File>get(url).execute();
-            if (response.body() == null) return file;
+            if (managedLocal && !response.isSuccessful()) throw new IOException("本地资源读取失败：HTTP " + response.code());
+            if (response.body() == null) {
+                if (managedLocal) throw new IOException("本地配置资源没有返回内容");
+                return file;
+            }
             is = response.body().byteStream();
             os = new FileOutputStream(temp);
             byte[] buffer = new byte[16384];
@@ -195,6 +201,10 @@ public class FileUtils {
             }
             os.flush();
         } catch (Throwable e) {
+            if (managedLocal) {
+                temp.delete();
+                throw new IllegalStateException("无法读取本地配置资源，请检查原文件和授权", e);
+            }
             e.printStackTrace();
         } finally {
             closeQuietly(is);
@@ -203,10 +213,19 @@ public class FileUtils {
         }
         if (!temp.exists() || temp.length() <= 0) {
             temp.delete();
+            if (managedLocal) throw new IllegalStateException("本地配置资源为空，未使用旧缓存");
             return file;
         }
         if (file.exists() && MD5.getFileMd5(temp).equalsIgnoreCase(MD5.getFileMd5(file))) {
             temp.delete();
+            return file;
+        }
+        if (managedLocal) {
+            // Same-directory rename publishes the complete resource without first deleting the old cache.
+            if (!temp.renameTo(file)) {
+                temp.delete();
+                throw new IllegalStateException("本地配置资源更新失败，已保留旧文件");
+            }
             return file;
         }
         file.setWritable(true);
@@ -354,6 +373,8 @@ public class FileUtils {
     //JS  工具方法
     private static final Pattern URL_JOIN = Pattern.compile("^http.*\\.(js|txt|json)", Pattern.MULTILINE | Pattern.CASE_INSENSITIVE);
     public static String loadModule(String name) {
+        // Keep managed failures outside the legacy catch: an HTTP error page is never script source.
+        if (LocalConfigSources.isManaged(App.getInstance(), name)) return loadManagedModule(name);
         String rel = null;
         try {
             if (name.contains("gbk.js")) {
@@ -399,6 +420,39 @@ public class FileUtils {
             e.printStackTrace();
         }
         return rel;
+    }
+
+    private static String loadManagedModule(String name) {
+        try {
+            Uri uri = Uri.parse(name);
+            String scheme = uri.getScheme();
+            String url = name;
+            if ("clan".equals(scheme) && "localhost".equals(uri.getHost())) {
+                String path = uri.getEncodedPath();
+                if (path == null) throw new IOException("本地配置资源路径无效");
+                url = ControlManager.get().getAddress(true) + "file/" + path.replaceFirst("^/+", "");
+                if (uri.getEncodedQuery() != null) url += "?" + uri.getEncodedQuery();
+            } else if ("file".equals(scheme)) {
+                String path = uri.getPath();
+                if (path == null) throw new IOException("本地配置资源路径无效");
+                File storage = Environment.getExternalStorageDirectory().getCanonicalFile();
+                File resource = new File(path).getCanonicalFile();
+                if (!resource.toPath().startsWith(storage.toPath())) throw new IOException("本地配置资源不在主存储卷内");
+                String relative = storage.toPath().relativize(resource.toPath()).toString().replace(File.separatorChar, '/');
+                url = ControlManager.get().getAddress(true) + "file/" + Uri.encode(relative, "/");
+            } else if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                throw new IOException("本地配置资源地址无效");
+            }
+            try (okhttp3.Response response = OkHttp.newCall(url).execute()) {
+                if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
+                if (response.body() == null) throw new IOException("本地配置资源没有返回内容");
+                String content = response.body().string();
+                if (content.isEmpty()) throw new IOException("本地配置资源为空");
+                return content;
+            }
+        } catch (Exception error) {
+            throw new IllegalStateException("本地配置资源读取失败，请检查原文件和授权", error);
+        }
     }
 
 

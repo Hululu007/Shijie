@@ -34,8 +34,7 @@ object NodeRuntimeFiles {
         NodeProfileStore.restoreDatabaseIfMissing(context, url, dir)
         if (NodeJsApiStore.isLocal(url)) {
             onProgress("正在准备 Node.js 本地源文件...")
-            prepareLocal(context, url, dir)
-            return@withContext Prepared("")
+            return@withContext prepareLocal(context, url, dir)
         }
         val auth = NodeJsApiStore.basicAuthHeader(url)
         val clean = NodeJsApiStore.stripBasicAuth(url)
@@ -88,25 +87,34 @@ object NodeRuntimeFiles {
         File(dir, CONFIG_CACHE).delete()
     }
 
-    private fun prepareLocal(context: Context, url: String, dir: File) {
-        val raw = url.removePrefix("file://")
-        val md5File = File(raw)
-        if (!md5File.exists()) throw NodeServiceException("本地 index.js.md5 不存在：$raw")
-        val sourceDir = md5File.parentFile ?: throw NodeServiceException("无效的本地路径：$url")
-        val sourceIndex = File(sourceDir, "index.js")
-        if (!sourceIndex.exists()) throw NodeServiceException("本地 index.js 不存在：${sourceIndex.path}")
+    private fun prepareLocal(context: Context, url: String, dir: File): Prepared {
+        val entry = NodeJsApiStore.localEntryFile(url, context)
+            ?: throw NodeServiceException("无法读取 Node 配置原路径，请重新选择本地配置；系统未提供真实路径时请使用导入副本")
+        val source = NodeJsApiStore.validateLocalPackage(entry)
+        val sourceDir = source.entry.parentFile ?: throw NodeServiceException("无效的本地路径：$url")
+        val sourceIndex = source.index
         val target = File(dir, "index.js")
-        if (!target.exists() || target.length() != sourceIndex.length() ||
-            target.lastModified() != sourceIndex.lastModified()
-        ) {
-            sourceIndex.copyTo(target, overwrite = true)
-            target.setLastModified(sourceIndex.lastModified())
+        if (!target.isFile || target.length() != sourceIndex.length() || md5File(target) != source.expectedMd5) {
+            val temp = File(dir, "index.js.tmp")
+            try {
+                sourceIndex.copyTo(temp, overwrite = true)
+                if (md5File(temp) != source.expectedMd5) {
+                    throw NodeServiceException("本地 Node 配置在读取时发生变化，请待文件保存完成后重试")
+                }
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                }
+                target.setLastModified(sourceIndex.lastModified())
+            } finally {
+                temp.delete()
+            }
         }
-        File(sourceDir, "index.config.js").takeIf { it.exists() && !File(dir, "index.config.js").exists() }
+        File(sourceDir, "index.config.js").takeIf { it.isFile && !File(dir, "index.config.js").exists() }
             ?.copyTo(File(dir, "index.config.js"), overwrite = true)
-        md5File.copyTo(File(dir, "index.js.md5"), overwrite = true)
+        atomicWrite(File(dir, "index.js.md5"), source.expectedMd5)
         copyRuntimeScript(context, dir)
         NodeProfileStore.restoreDatabaseIfMissing(context, url, dir)
+        return Prepared(source.expectedMd5)
     }
 
     private fun ensureConfigFile(base: String, auth: String?, dir: File) {

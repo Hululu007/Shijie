@@ -32,11 +32,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MoreVert
@@ -71,6 +69,7 @@ import com.github.tvbox.osc.mobile.data.live.LiveConfigEntry
 import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.settings.SettingsBadge
+import com.github.tvbox.osc.mobile.ui.settings.ConfigSourceActions
 import com.github.tvbox.osc.mobile.ui.settings.SettingsDivider
 import com.github.tvbox.osc.mobile.ui.settings.SettingsEmpty
 import com.github.tvbox.osc.mobile.ui.settings.SettingsIntro
@@ -378,7 +377,7 @@ private fun LiveConfigEditor(
     var saving by remember { mutableStateOf(false) }
     var urlError by remember { mutableStateOf<String?>(null) }
 
-    val pickLocal = com.github.tvbox.osc.mobile.ui.local.rememberLocalConfigPicker("选择直播配置文件") { api, fileName ->
+    val localConfig = com.github.tvbox.osc.mobile.ui.local.rememberLocalConfigActions("选择直播配置文件") { api, fileName ->
         url = api
         urlError = null
         if (name.isBlank()) name = fileName
@@ -413,6 +412,7 @@ private fun LiveConfigEditor(
                 ),
                 original == null,
             )
+            localConfig.onSaved(cleanUrl)
         }
     }
 
@@ -429,6 +429,7 @@ private fun LiveConfigEditor(
         subtitle = "直播 JSON、m3u / txt 订阅，或含 lives 的 TVBox 配置",
         confirmText = if (original == null) "添加" else "保存",
         loading = saving,
+        confirmEnabled = !localConfig.busy,
         loadingText = "正在校验",
         onConfirm = ::submit,
         onDismiss = onDismiss,
@@ -455,14 +456,23 @@ private fun LiveConfigEditor(
                 enabled = !saving,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
             )
-            com.github.tvbox.osc.mobile.ui.settings.SettingsFormChips {
-                com.github.tvbox.osc.mobile.ui.settings.SettingsFormChip(Icons.Rounded.ContentPaste, "粘贴链接", enabled = !saving, onClick = {
+            com.github.tvbox.osc.mobile.ui.settings.LocalConfigReadMode(
+                mode = localConfig.mode,
+                onModeChange = localConfig.onModeChange,
+                enabled = !saving && !localConfig.busy,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+            ConfigSourceActions(
+                modifier = Modifier.padding(top = 10.dp),
+                pasteEnabled = !saving,
+                localEnabled = !saving && !localConfig.busy,
+                onPaste = {
                     val text = (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                         ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
                     if (text.isNullOrBlank()) Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show() else { url = text; urlError = null }
-                })
-                com.github.tvbox.osc.mobile.ui.settings.SettingsFormChip(Icons.Rounded.FolderOpen, "本地文件", enabled = !saving, onClick = pickLocal)
-            }
+                },
+                onLocal = localConfig.choose,
+            )
         }
         com.github.tvbox.osc.mobile.ui.settings.SettingsFormExpandable(
             title = "高级选项",
@@ -484,7 +494,8 @@ private fun LiveConfigEditor(
             )
         }
         com.github.tvbox.osc.mobile.ui.settings.SettingsFormHint(
-            "保存前会先拉取一次，识别格式和子线路；本地文件不校验，频道页加载时再读取。",
+            "保存前会先拉取一次，识别格式和子线路；本地文件在频道页加载时读取。" +
+                "“本地配置”按上方方式读取；导入副本需要配套资源时会提示选择完整文件夹。原文件修改后可长按首页左上角刷新。",
             tags = listOf("JSON", "M3U", "TXT", "本地"),
         )
     }

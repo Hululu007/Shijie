@@ -19,6 +19,7 @@ import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LOG;
+import com.github.tvbox.osc.util.LocalConfigSources;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.Proxy;
 import com.google.gson.JsonArray;
@@ -146,10 +147,8 @@ public class RemoteServer extends NanoHTTPD {
     public Response serve(IHTTPSession session) {
         EventBus.getDefault().post(new ServerEvent(ServerEvent.SERVER_CONNECTION));
         if (!session.getUri().isEmpty()) {
-            String fileName = session.getUri().trim();
-            if (fileName.indexOf('?') >= 0) {
-                fileName = fileName.substring(0, fileName.indexOf('?'));
-            }
+            String fileName = session.getUri();
+            // NanoHTTPD already split the query before decoding the path. A decoded '?' can be a filename.
             if (session.getMethod() == Method.GET) {
                 if (isProxyRequest(fileName, session.getParms())) {
                     return handleProxy(session);
@@ -174,14 +173,22 @@ public class RemoteServer extends NanoHTTPD {
                         String root = Environment.getExternalStorageDirectory().getAbsolutePath();
                         String file = root + "/" + f;
                         File localFile = new File(file);
-                        if (localFile.exists()) {
-                            if (localFile.isFile()) {
-                                return NanoHTTPD.newChunkedResponse(NanoHTTPD.Response.Status.OK, "application/octet-stream", new FileInputStream(localFile));
+                        InputStream linked = LocalConfigSources.open(mContext, localFile);
+                        if (linked != null) {
+                            Response response = NanoHTTPD.newChunkedResponse(Response.Status.OK, "application/octet-stream", linked);
+                            response.addHeader("Cache-Control", "no-store");
+                            return response;
+                        }
+                        synchronized (LocalConfigSources.IO_LOCK) {
+                            if (localFile.exists()) {
+                                if (localFile.isFile()) {
+                                    return NanoHTTPD.newChunkedResponse(NanoHTTPD.Response.Status.OK, "application/octet-stream", new FileInputStream(localFile));
+                                } else {
+                                    return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, fileList(root, f));
+                                }
                             } else {
-                                return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, fileList(root, f));
+                                return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "File " + file + " not found!");
                             }
-                        } else {
-                            return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, "File " + file + " not found!");
                         }
                     } catch (Throwable th) {
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, NanoHTTPD.MIME_PLAINTEXT, th.getMessage());

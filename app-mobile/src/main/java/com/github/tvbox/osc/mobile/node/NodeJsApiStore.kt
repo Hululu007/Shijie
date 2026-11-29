@@ -1,9 +1,14 @@
 package com.github.tvbox.osc.mobile.node
 
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import com.github.tvbox.osc.mobile.ui.local.LocalConfig
 import com.github.tvbox.osc.util.HawkConfig
 import com.github.tvbox.osc.util.HistoryHelper
 import com.orhanobut.hawk.Hawk
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
 
@@ -31,9 +36,15 @@ object NodeJsApiStore {
 
     fun isNodeUrl(url: String?): Boolean {
         val clean = url?.trim().orEmpty()
-        if (clean.isEmpty() || clean.startsWith("assets://")) return false
-        val lower = clean.substringBefore('?').substringBefore('#').lowercase()
-        return lower.endsWith("index.js.md5")
+        if (clean.isEmpty()) return false
+        val name = if (clean.startsWith('/')) {
+            // Literal # and ? are valid filesystem characters, not URL delimiters.
+            clean.substringAfterLast('/')
+        } else runCatching {
+            val uri = Uri.parse(clean)
+            if (uri.scheme.equals("assets", ignoreCase = true)) null else uri.lastPathSegment
+        }.getOrNull()
+        return name.equals("index.js.md5", ignoreCase = true)
     }
 
     fun activeUrl(): String {
@@ -80,10 +91,59 @@ object NodeJsApiStore {
 
     fun isLocal(url: String): Boolean = !url.startsWith("http", ignoreCase = true)
 
+    /** Resolves picker URLs before the Node runtime accesses the original or imported package. */
+    fun localEntryFile(url: String, context: Context? = null): File? = runCatching {
+        val raw = url.trim()
+        if (raw.isEmpty()) return@runCatching null
+        // A plain filesystem path may contain literal #, ? and % characters.
+        if (raw.startsWith('/')) return@runCatching File(raw)
+        val uri = Uri.parse(raw)
+        when (uri.scheme?.lowercase(java.util.Locale.ROOT)) {
+            null -> File(raw)
+            "file" -> uri.path?.takeIf { uri.authority.isNullOrEmpty() || uri.authority == "localhost" }?.let(::File)
+            "clan" -> if (uri.authority == "localhost") {
+                uri.path?.let { File(Environment.getExternalStorageDirectory(), it.removePrefix("/")) }
+            } else null
+            "content" -> context?.let { LocalConfig.fromContentUri(it, uri) }?.let(::File)
+            else -> null
+        }
+    }.getOrNull()
+
     fun localIndexFile(url: String): File? {
-        val raw = url.trim().removePrefix("file://")
-        val file = File(raw)
+        val file = localEntryFile(url) ?: return null
         return if (file.exists()) file else file.parentFile?.let { File(it, "index.js") }?.takeIf { f -> f.exists() }
+    }
+
+    data class LocalPackage(val entry: File, val index: File, val expectedMd5: String)
+
+    /** Shared by the picker and runtime; inspecting a package never changes the source files. */
+    fun validateLocalPackage(entry: File): LocalPackage {
+        if (!entry.name.equals("index.js.md5", ignoreCase = true)) {
+            throw IOException("Node 接口请选择 index.js.md5，并保留同目录的 index.js")
+        }
+        if (!entry.isFile || !entry.canRead()) throw IOException("本地 index.js.md5 不存在或无法读取：${entry.path}")
+        if (entry.length() !in 1..4096) throw IOException("本地 index.js.md5 格式无效")
+        val expected = Regex("(?i)\\b[0-9a-f]{32}\\b").find(entry.readText(Charsets.UTF_8))?.value?.lowercase()
+            ?: throw IOException("本地 index.js.md5 格式无效")
+        val index = File(entry.parentFile ?: throw IOException("无效的 Node 配置目录：${entry.path}"), "index.js")
+        if (!index.isFile || !index.canRead()) throw IOException("本地 index.js 不存在或无法读取：${index.path}")
+        if (fileMd5(index) != expected) {
+            throw IOException("本地 index.js 校验失败，请重新选择完整配置包，确保 index.js 与 index.js.md5 配套")
+        }
+        return LocalPackage(entry, index, expected)
+    }
+
+    internal fun fileMd5(file: File): String {
+        val digest = MessageDigest.getInstance("MD5")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > 0) digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun cacheDirFor(context: android.content.Context, url: String): File =

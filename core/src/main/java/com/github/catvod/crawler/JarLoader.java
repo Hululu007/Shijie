@@ -175,7 +175,8 @@ public class JarLoader {
                 md5 = value == null ? "" : value.trim();
             }
             File file = fileForJar(source);
-            if (!TextUtils.isEmpty(md5) && exists(file) && MD5.getFileMd5(file).equalsIgnoreCase(md5)) {
+            if (!com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), source) &&
+                    !TextUtils.isEmpty(md5) && exists(file) && MD5.getFileMd5(file).equalsIgnoreCase(md5)) {
                 load(key, FileUtils.contentNamed(file, jarDir()));
             } else if (source.startsWith("http")) {
                 load(key, FileUtils.contentNamed(FileUtils.refreshSpiderFile(file, source), jarDir()));
