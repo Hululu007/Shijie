@@ -242,35 +242,7 @@ public final class CapabilityBootstrap {
             }
             for (String id : incompatible) candidates.remove(id);
             // An extension calls into the plugins it was built against (usually the UI); without them it cannot run.
-            boolean dropped = true;
-            while (dropped) {
-                dropped = false;
-                for (String id : new ArrayList<>(extensions)) {
-                    if (!candidates.containsKey(id)) continue;
-                    JSONArray required = candidates.get(id).optJSONArray("requires");
-                    if (required != null) {
-                        for (int dependency = 0; dependency < required.length(); dependency++) {
-                            String provider = required.getString(dependency);
-                            if (provider.equals("host") || candidates.containsKey(provider)) continue;
-                            candidates.remove(id);
-                            pluginFailures.put(id, "需要先安装 " + provider + " 插件");
-                            dropped = true;
-                            break;
-                        }
-                        if (!candidates.containsKey(id)) continue;
-                    }
-                    JSONObject imports = candidates.get(id).getJSONObject("compatibility").getJSONObject("imports");
-                    Iterator<String> providers = imports.keys();
-                    while (providers.hasNext()) {
-                        String provider = providers.next();
-                        if (provider.equals("host") || imports.optString(provider).isEmpty() || candidates.containsKey(provider)) continue;
-                        candidates.remove(id);
-                        pluginFailures.put(id, "需要先安装" + ("ui".equals(provider) ? "界面插件" : " " + provider + " 插件"));
-                        dropped = true;
-                        break;
-                    }
-                }
-            }
+            dropMissingExtensions(candidates, extensions);
             android.util.Log.i("CapabilityBootstrap", "Validated " + candidates.size() + " plugins in "
                     + (validated - started) + " ms, pair checks " + (android.os.SystemClock.elapsedRealtime() - validated) + " ms");
             // A cache hit costs a stamp check; a miss (first launch, plugin or host update) decrypts and
@@ -316,14 +288,22 @@ public final class CapabilityBootstrap {
                     stagedPlugins.put(task.getKey(), task.getValue().get());
                 } catch (java.util.concurrent.ExecutionException error) {
                     Throwable cause = error.getCause();
-                    if (stagingFailure == null) stagingFailure = cause instanceof Exception ? (Exception) cause
-                            : new SecurityException(String.valueOf(cause));
+                    String id = task.getKey();
+                    if (rejectOptionalPlayer(id, cause)) {
+                        candidates.remove(id);
+                        activeCaches.remove(id + "-" + stagedAbi);
+                        continue;
+                    }
+                    if (cause instanceof Error) throw (Error) cause;
+                    if (stagingFailure == null) stagingFailure = new IOException("准备插件 " + id + " (" + stagedAbi + ") 失败", cause);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw interrupted;
                 }
             }
             if (stagingFailure != null) throw stagingFailure;
+            dropMissingExtensions(candidates, extensions);
+            stagedPlugins.keySet().retainAll(candidates.keySet());
             // Assemble in catalog order so the dex path is the same on every launch.
             Set<String> nativeNames = new HashSet<>();
             for (Map.Entry<String, Staged> entry : stagedPlugins.entrySet()) {
@@ -405,6 +385,46 @@ public final class CapabilityBootstrap {
                 + (android.os.SystemClock.elapsedRealtime() - started) + " ms (cache hits " + cacheHits
                 + ", rebuilt " + cacheBuilds + "; integrity: hashed "
                 + (hashedBytes >> 20) + " MB, deferred " + deferred.size() + ", " + checkMillis + " ms)");
+    }
+
+    static boolean rejectOptionalPlayer(String id, Throwable cause) {
+        if (!"ijk".equals(id) || !(cause instanceof IOException || cause instanceof SecurityException || cause instanceof LinkageError)) return false;
+        String detail = cause.getMessage();
+        pluginFailures.put(id, "IJK 准备失败：" + cause.getClass().getSimpleName() + (detail == null ? "" : "：" + detail));
+        android.util.Log.e("CapabilityBootstrap", "Rejected IJK during startup", cause);
+        return true;
+    }
+
+    private static void dropMissingExtensions(Map<String, JSONObject> candidates, Set<String> extensions) throws Exception {
+        boolean dropped = true;
+        while (dropped) {
+            dropped = false;
+            for (String id : new ArrayList<>(extensions)) {
+                if (!candidates.containsKey(id)) continue;
+                JSONArray required = candidates.get(id).optJSONArray("requires");
+                if (required != null) {
+                    for (int dependency = 0; dependency < required.length(); dependency++) {
+                        String provider = required.getString(dependency);
+                        if (provider.equals("host") || candidates.containsKey(provider)) continue;
+                        candidates.remove(id);
+                        pluginFailures.put(id, "需要先安装 " + provider + " 插件");
+                        dropped = true;
+                        break;
+                    }
+                    if (!candidates.containsKey(id)) continue;
+                }
+                JSONObject imports = candidates.get(id).getJSONObject("compatibility").getJSONObject("imports");
+                Iterator<String> providers = imports.keys();
+                while (providers.hasNext()) {
+                    String provider = providers.next();
+                    if (provider.equals("host") || imports.optString(provider).isEmpty() || candidates.containsKey(provider)) continue;
+                    candidates.remove(id);
+                    pluginFailures.put(id, "需要先安装" + ("ui".equals(provider) ? "界面插件" : " " + provider + " 插件"));
+                    dropped = true;
+                    break;
+                }
+            }
+        }
     }
 
     /**
@@ -552,7 +572,7 @@ public final class CapabilityBootstrap {
         return staged;
     }
 
-    private static void installNative(File nativeDir, Set<String> nativeNames, Map<String, String> signedDigests, String path, byte[] content) throws Exception {
+    private static void installNative(File nativeDir, Set<String> nativeNames, Map<String, String> signedDigests, String path, InputStream content) throws Exception {
         String name = path.substring(path.lastIndexOf('/') + 1);
         if (!name.matches("lib[A-Za-z0-9_+.-]+\\.so") || !nativeNames.add(name)) throw new SecurityException("Invalid native dependency");
         String expected = signedDigests.get(path);
@@ -562,7 +582,7 @@ public final class CapabilityBootstrap {
         // An unreadable library is treated like a modified one and rewritten from the plugin.
         try { intact = target.isFile() && hash(target).equals(expected); } catch (IOException unreadable) { intact = false; }
         if (!intact) {
-            atomicWrite(target, new ByteArrayInputStream(content));
+            atomicWrite(target, content);
             if (!hash(target).equals(expected)) throw new SecurityException("Invalid native dependency");
         }
     }
@@ -807,11 +827,15 @@ public final class CapabilityBootstrap {
             });
             for (ZipEntry entry : entries) {
                 String name = entry.getName();
+                if (name.startsWith("lib/" + abi + "/")) {
+                    try (InputStream stream = bundle.getInputStream(entry)) {
+                        installNative(nativeDir, natives, signedDigests, name, stream);
+                    }
+                    continue;
+                }
                 byte[] content = readAll(bundle.getInputStream(entry));
                 try {
-                    if (name.startsWith("lib/" + abi + "/")) {
-                        installNative(nativeDir, natives, signedDigests, name, content);
-                    } else if (dexEntry(name)) {
+                    if (dexEntry(name)) {
                         code.stored(name, content);
                     } else if (!name.startsWith("classes")) {
                         // 资源单独打一个只含 assets 的包：带 classes.dex 的伪 APK 挂到系统 AssetManager 上，

@@ -86,6 +86,12 @@ object PluginPackageInstaller {
 
             val validated = validate(context, temporary)
             val manifest = validated.manifest
+            ZipFile(temporary).use { zip ->
+                val payload = manifest.getJSONObject("payload")
+                zip.getInputStream(zip.getEntry("payload.kpg")).use { input ->
+                    verifyIncomingPayload(input, payload.getLong("size"), payload.getString("sha256"))
+                }
+            }
             // Updating one plugin must not silently break another installed plugin.
             root.listFiles { candidate -> candidate.isFile && candidate.name.endsWith(".koreplugin") && candidate != temporary }
                 ?.forEach { candidate ->
@@ -109,6 +115,20 @@ object PluginPackageInstaller {
         } finally {
             if (temporary.exists()) temporary.delete()
         }
+    }
+
+    internal fun verifyIncomingPayload(input: java.io.InputStream, size: Long, expected: String) {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(65536)
+        var total = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            require(total <= size) { "插件载荷长度异常，请重新下载" }
+            md.update(buffer, 0, n)
+        }
+        require(total == size && hex(md.digest()) == expected) { "插件文件校验失败，请重新下载后再安装" }
     }
 
     @JvmStatic
@@ -170,6 +190,11 @@ object PluginPackageInstaller {
                     runCatching { tokenFile.writeText(hex(expectedToken)) }
                 }
             }
+            val supportedAbis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
+            val pluginAbis = manifest.getJSONArray("abis").let { array -> (0 until array.length()).map { array.getString(it) } }
+            require(pluginAbis.size == 1 && pluginAbis.single() in supportedAbis) { "请选择与设备匹配的插件版本" }
+            val catalog = hostCatalog(context)
+            PluginCompatibility.checkGuard(manifest, catalog, sealedAbi)
             // 发行公钥只存在于 native：这段 Kotlin 被删掉也拿不到插件密钥
             val payloadKey = NativeIdentity.pluginKey(
                 context, id, sealedAbi, manifest.getJSONObject("payload").getString("plainSha256"),
@@ -183,9 +208,6 @@ object PluginPackageInstaller {
             // so hashing tens of megabytes again on every launch only costs startup time.
             require(zip.getEntry("payload.kpg").size == payloadInfo.getLong("size")) { "插件文件已损坏或被修改" }
             require(Base64.decode(payloadInfo.getString("iv"), Base64.DEFAULT).size == 12) { "插件加密信息无效" }
-            val supportedAbis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
-            val pluginAbis = manifest.getJSONArray("abis").let { array -> (0 until array.length()).map { array.getString(it) } }
-            require(pluginAbis.size == 1 && pluginAbis.single() in supportedAbis) { "请选择与设备匹配的插件版本" }
             val files = manifest.getJSONArray("files")
             require(files.length() > 0) { "插件没有可安装内容" }
             val paths = HashSet<String>()
@@ -195,7 +217,7 @@ object PluginPackageInstaller {
                 require(!path.startsWith('/') && path.split('/').none { it == ".." } && paths.add(path)) { "插件文件清单无效" }
                 require(file.getLong("size") >= 0 && file.getString("sha256").matches(Regex("[0-9a-f]{64}"))) { "插件文件摘要无效" }
             }
-            hostCatalog(context).let { catalog -> PluginCompatibility.check(manifest, catalog) }
+            PluginCompatibility.check(manifest, catalog)
             return Validated(manifest, payloadKey, manifestBytes, signature)
         }
     }

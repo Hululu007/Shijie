@@ -8,6 +8,19 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
+import com.github.tvbox.osc.mobile.bootstrap.StartupFailure
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -65,6 +78,65 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     }
     private val pluginPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) confirmPluginInstall(uris)
+    }
+
+    private val saveReport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val failure = ReleaseIntegrity.startupFailure
+        if (uri != null && failure != null) exportStartupReport(failure, uri)
+    }
+
+    private fun exportStartupReport(failure: StartupFailure, destination: Uri?) {
+        lifecycleScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val report = failure.report(this@MainActivity)
+                    if (destination != null) {
+                        val out = contentResolver.openOutputStream(destination, "wt") ?: error("无法打开目标文件")
+                        out.bufferedWriter(Charsets.UTF_8).use { it.write(report) }
+                        null
+                    } else {
+                        val dir = File(cacheDir, "diagnostics_share")
+                        check(dir.isDirectory || dir.mkdirs()) { "无法创建报告目录" }
+                        File(dir, failure.filename).apply { writeText(report) }
+                    }
+                }
+                if (file == null) Toast.makeText(this@MainActivity, "诊断报告已保存", Toast.LENGTH_SHORT).show()
+                else {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri("诊断报告", uri) }
+                    startActivity(Intent.createChooser(send, "发送启动诊断报告"))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: Exception) { Toast.makeText(this@MainActivity, "导出失败：${e.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun showStartupFailure(failure: StartupFailure) {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        fun label(value: String, size: Float) = TextView(this).apply { text = value; textSize = size; setTextIsSelectable(true); column.addView(this) }
+        fun action(title: String, click: () -> Unit) = Button(this).apply { text = title; setOnClickListener { click() }; column.addView(this) }
+        label(failure.message, 21f)
+        label("失败阶段：${failure.stage}\n${failure.error.javaClass.simpleName}：${failure.reason.take(600)}", 16f)
+        label("请把诊断报告发给开发者，里面包含设备、插件版本和完整异常堆栈。", 14f)
+        action("分享诊断报告") { exportStartupReport(failure, null) }
+        action("保存报告到文件") { saveReport.launch(failure.filename) }
+        action("清除旧插件并重启") {
+            android.app.AlertDialog.Builder(this).setMessage("将清除所有已安装的插件，建议先保存诊断报告。")
+                .setNegativeButton("取消", null).setPositiveButton("清除并重启") { _, _ ->
+                    File(noBackupFilesDir, "capabilities/plugin-v2").listFiles()?.forEach { it.deleteRecursively() }
+                    File(noBackupFilesDir, "plugins").listFiles()?.filter { it.name.endsWith(".koreplugin") || it.name.endsWith(".token") }?.forEach { it.delete() }
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }.show()
+        }
+        val scroll = ScrollView(this).apply { addView(column) }
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        setContentView(scroll)
     }
 
     companion object {
@@ -129,30 +201,8 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        ReleaseIntegrity.failure?.let { message ->
-            val column = android.widget.LinearLayout(this).apply {
-                orientation = android.widget.LinearLayout.VERTICAL
-                gravity = android.view.Gravity.CENTER
-                setPadding(48, 48, 48, 48)
-            }
-            column.addView(android.widget.TextView(this).apply {
-                text = message
-                textSize = 18f
-                gravity = android.view.Gravity.CENTER
-            })
-            // 旧插件与本体的校验信息对不上时，清掉它们重启即可回到装机入口
-            column.addView(android.widget.Button(this).apply {
-                text = "清除旧插件并重启"
-                setOnClickListener {
-                    val root = java.io.File(noBackupFilesDir, "capabilities/plugin-v2")
-                    root.listFiles()?.forEach { if (it.isDirectory) it.deleteRecursively() else it.delete() }
-                    java.io.File(noBackupFilesDir, "plugins").listFiles()
-                        ?.filter { it.name.endsWith(".koreplugin") || it.name.endsWith(".token") }
-                        ?.forEach { it.delete() }
-                    android.os.Process.killProcess(android.os.Process.myPid())
-                }
-            })
-            setContentView(column)
+        ReleaseIntegrity.startupFailure?.let {
+            showStartupFailure(it)
             return
         }
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
@@ -407,6 +457,10 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     /** 配置类 spider 会先关闭详情宿主，再在首页显示弹窗。 */
     override fun finish() {
+        if (ReleaseIntegrity.startupFailure != null) {
+            super.finish()
+            return
+        }
         runOnUiThread {
             if (onSpiderFinish?.invoke() == true) {
                 android.util.Log.i("MobileVodClick", "finish=consumed-by-virtual-detail")

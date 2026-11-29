@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import com.github.tvbox.osc.mobile.bootstrap.StartupFailure
 import com.github.tvbox.osc.mobile.BuildConfig
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -18,8 +19,9 @@ object ReleaseIntegrity {
     private lateinit var context: Context
     private var manifest: JSONObject? = null
     private val verified = ConcurrentHashMap.newKeySet<String>()
-    @Volatile var failure: String? = null
+    @Volatile internal var startupFailure: StartupFailure? = null
         private set
+    val failure: String? get() = startupFailure?.message
 
     @Synchronized
     fun initialize(application: Context): Boolean {
@@ -57,12 +59,10 @@ object ReleaseIntegrity {
             }
             true
         } catch (error: Exception) {
-            android.util.Log.e("ReleaseIntegrity", "Release authentication failed", error)
-            failure = "软件完整性校验失败，请安装官方原版。"
+            recordFailure("校验本体完整性", "软件完整性校验失败，请安装官方原版。", error)
             false
         } catch (error: LinkageError) {
-            android.util.Log.e("ReleaseIntegrity", "Native identity check unavailable", error)
-            failure = "软件组件无法加载，请重新安装适合此设备的官方版本。"
+            recordFailure("加载本体原生组件", "软件组件无法加载，请重新安装适合此设备的官方版本。", error)
             false
         }
     }
@@ -113,9 +113,11 @@ object ReleaseIntegrity {
     fun releaseVersion(): String = if (BuildConfig.DEBUG) BuildConfig.VERSION_NAME
         else manifest?.optString("releaseVersion")?.takeIf { it.isNotBlank() } ?: "unknown"
 
-    fun rejectUi(error: Throwable) {
-        android.util.Log.e("ReleaseIntegrity", "UI capability failed to load", error)
-        failure = "界面组件加载失败，请重新安装官方版本。"
+    fun rejectUi(error: Throwable) = recordFailure("加载界面插件", "界面组件加载失败", error)
+
+    internal fun recordFailure(stage: String, message: String, error: Throwable) {
+        android.util.Log.e("ReleaseIntegrity", stage, error)
+        startupFailure = StartupFailure(stage, message, error)
     }
 
     internal fun currentCertificate(context: Context): X509Certificate {

@@ -36,6 +36,15 @@ object PluginCompatibility {
         checkSymbols(compatibility.optString("resources"), system.optString("resources"), "插件需要的界面资源不可用，请更新此插件或本体")
     }
 
+    internal fun checkGuard(plugin: JSONObject, catalog: JSONObject, abi: String) {
+        val path = "lib/$abi/libmobile_guard.so"
+        val entries = catalog.getJSONArray("files")
+        val guard = (0 until entries.length()).asSequence().map(entries::getJSONObject).firstOrNull { it.getString("path") == path }
+        require(guard != null && guard.getString("sha256") == plugin.getString("guardSha256")) {
+            "${plugin.getString("pluginId")} 插件与当前本体的原生库不匹配，请从同一发布页选择对应架构的插件"
+        }
+    }
+
     @JvmStatic
     fun checkPair(consumer: JSONObject, provider: JSONObject) {
         val required = consumer.getJSONObject("compatibility").getJSONObject("imports").optString(provider.getString("pluginId"))

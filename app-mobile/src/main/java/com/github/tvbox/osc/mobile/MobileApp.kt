@@ -43,9 +43,9 @@ class MobileApp : App() {
         try {
             com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.install(this)
         } catch (error: Exception) {
-            ReleaseIntegrity.rejectUi(error)
+            ReleaseIntegrity.recordFailure("准备启动组件和插件", "启动组件加载失败", error)
         } catch (error: LinkageError) {
-            ReleaseIntegrity.rejectUi(error)
+            ReleaseIntegrity.recordFailure("准备启动组件和插件", "启动组件加载失败", error)
         }
     }
 
