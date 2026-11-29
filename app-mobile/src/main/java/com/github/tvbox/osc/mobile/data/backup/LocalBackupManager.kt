@@ -528,7 +528,7 @@ internal class BackupStore(
                     }
                 }.toSet() + setOf("Hawk2", "crypto.KEY_256", "audio_track_prefs", "local-file-browser", "rand_thunder_id")
             }, { name -> app.getSharedPreferences(name, Context.MODE_PRIVATE) }, app.filesDir,
-                File(Environment.getExternalStorageDirectory(), "Koreplay/peekpro_sources"), { Hawk.init(app).build() },
+                File(Environment.getExternalStorageDirectory(), LocalConfigSources.SCRIPT_DIRECTORY), { Hawk.init(app).build() },
                 localConfigsDir = app.getExternalFilesDir(null)?.let { File(it, LOCAL_CONFIG_GROUP) },
                 snapshotLinkedPackages = { target -> runBlocking { LocalConfigImporter(app).snapshotLinkedPackages(target) } })
         }

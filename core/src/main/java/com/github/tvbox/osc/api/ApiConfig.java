@@ -32,6 +32,7 @@ import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.HistoryHelper;
 import com.github.tvbox.osc.util.LOG;
+import com.github.tvbox.osc.util.LocalConfigSources;
 import com.github.tvbox.osc.util.M3u8;
 import com.github.tvbox.osc.util.MD5;
 import com.github.tvbox.osc.util.OkGoHelper;
@@ -215,9 +216,11 @@ public class ApiConfig {
             callback.error("-1");
             return;
         }
-        final boolean managedLocal = com.github.tvbox.osc.util.LocalConfigSources.isManaged(App.getInstance(), apiUrl);
+        // The script catalog is regenerated at the same URL whenever custom sources change.
+        final boolean allowCachedConfig = !LocalConfigSources.SCRIPT_CATALOG_URL.equals(apiUrl)
+                && !LocalConfigSources.isManaged(App.getInstance(), apiUrl);
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
-        if (useCache && !managedLocal && cache.exists()) {
+        if (useCache && allowCachedConfig && cache.exists()) {
             try {
                 String json = readConfigFile(cache);
                 if (switchApiCollectionIfNeeded(apiUrl, json)) {
@@ -266,7 +269,7 @@ public class ApiConfig {
                     callback.error("接口已切换");
                     return;
                 }
-                if (!managedLocal && cache.exists()) {
+                if (allowCachedConfig && cache.exists()) {
                     try {
                         String json = readConfigFile(cache);
                         if (switchApiCollectionIfNeeded(apiUrl, json)) {

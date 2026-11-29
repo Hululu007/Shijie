@@ -126,6 +126,7 @@ fun ApiConfigScreen(
 
     val pickLocalScripts = rememberLocalScriptMultiPicker { uris ->
         vm.importLocalScripts(activity, uris) { count ->
+            if (count > 0) onApplied()
             Toast.makeText(
                 context,
                 if (count > 0) "已批量导入 $count 个自定义站源" else "未找到可导入的 .py/.js 文件",
@@ -289,6 +290,7 @@ fun ApiConfigScreen(
             onConfirm = { name, key, url, type, ext, header ->
                 showCustomSourceDialog = false
                 vm.addCustomHttpSource(activity, name, key, url, type, ext, header) { ok ->
+                    if (ok) onApplied()
                     Toast.makeText(
                         context,
                         if (ok) "已添加自定义站源" else "自定义站源参数无效或已存在",
@@ -303,10 +305,16 @@ fun ApiConfigScreen(
         CustomSourcesManagerDialog(
             onDismiss = { showCustomSourcesDialog = false },
             onUpdate = { record, done ->
-                vm.updateCustomSource(activity, record) { ok -> done(ok) }
+                vm.updateCustomSource(activity, record) { ok ->
+                    if (ok) onApplied()
+                    done(ok)
+                }
             },
             onDelete = { record, done ->
-                vm.deleteCustomSource(activity, record.id) { ok -> done(ok) }
+                vm.deleteCustomSource(activity, record.id) { ok ->
+                    if (ok) onApplied()
+                    done(ok)
+                }
             },
         )
     }

@@ -377,6 +377,7 @@ fun MobileRoot() {
         MainActivity.externalScriptUris.collect { uris ->
             page = Page.ApiList
             apiVm.importLocalScripts(host, uris) { count ->
+                if (count > 0) homeVm.load(host)
                 Toast.makeText(
                     context,
                     if (count > 0) "已快速添加 $count 个自定义站源" else "未找到可导入的 .py/.js 文件",

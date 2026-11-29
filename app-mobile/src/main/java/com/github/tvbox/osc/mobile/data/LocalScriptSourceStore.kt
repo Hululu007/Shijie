@@ -10,6 +10,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.github.tvbox.osc.mobile.ui.local.LocalConfig
+import com.github.tvbox.osc.util.LocalConfigSources
 import com.orhanobut.hawk.Hawk
 import java.io.File
 import java.security.MessageDigest
@@ -17,8 +18,6 @@ import java.security.MessageDigest
 /** 自定义站源的本地脚本聚合存储。 */
 object LocalScriptSourceStore {
     private const val STORAGE_KEY = "koreplay_local_script_sources"
-    private const val DIRECTORY = "Koreplay/peekpro_sources"
-    private const val AGGREGATE_NAME = "sources.json"
     private const val CUSTOM_CONFIG_NAME = "自定义站源"
     private val gson = Gson()
 
@@ -34,7 +33,7 @@ object LocalScriptSourceStore {
         val header: String? = null,
     )
 
-    fun aggregateApi(): String = "clan://localhost/$DIRECTORY/$AGGREGATE_NAME"
+    fun aggregateApi(): String = LocalConfigSources.SCRIPT_CATALOG_URL
 
     fun configName(): String = CUSTOM_CONFIG_NAME
 
@@ -210,7 +209,7 @@ object LocalScriptSourceStore {
             sites.add(site)
         }
         val root = JsonObject().apply { add("sites", sites) }
-        val output = File(managedDirectory(), AGGREGATE_NAME)
+        val output = File(managedDirectory(), LocalConfigSources.SCRIPT_CATALOG_NAME)
         output.parentFile?.mkdirs()
         output.writeText(gson.toJson(root), Charsets.UTF_8)
     }
@@ -226,7 +225,7 @@ object LocalScriptSourceStore {
         Hawk.put(STORAGE_KEY, gson.toJson(items))
     }
 
-    private fun managedDirectory(): File = File(Environment.getExternalStorageDirectory(), DIRECTORY)
+    private fun managedDirectory(): File = File(Environment.getExternalStorageDirectory(), LocalConfigSources.SCRIPT_DIRECTORY)
 
     private fun extension(name: String): String? = when {
         name.endsWith(".py", ignoreCase = true) -> "py"
