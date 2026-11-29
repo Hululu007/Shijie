@@ -235,18 +235,22 @@ fun RfwHomeContent(
             RfwHomeContentInner(compiled, effectiveState, callbacks, hosted, options)
         }
     }
-    if (!hasRail) {
-        content()
-        return
-    }
     val fallback = (com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme.current ?: MaterialTheme.colorScheme).surface
-    androidx.compose.foundation.layout.Box(modifier) {
+    // content() 只在这一处调用：hasRail 翻转（典型场景是横屏打开/关闭二级分类页时侧边栏跟着收起/展开）
+    // 不能再靠 if/else 走两条分支各调一次 content()——Compose 会把两个分支里的调用当成不同的组合位置，
+    // 分支切换时整棵 RfwHomeContentInner 子树被销毁重建，刚设置的 categoryOpen 之类的状态全部丢失，
+    // 二级分类页刚打开就被这个状态丢失自己关掉。hasRail 现在只决定要不要叠加侧边延伸装饰，不影响 content() 的身份。
+    // modifier 只套在最外层一次：hasRail 时同原逻辑套在 Box 上；不需要边栏时让 Box 用空 Modifier，
+    // 真正的 modifier 经 hosted 直接落在 RfwHomeContentInner 上——和原来两条分支里各自的落点完全一致，不会被套两层。
+    androidx.compose.foundation.layout.Box(if (hasRail) modifier else Modifier) {
         content()
-        // 画在内容之后：用的是这一帧刚录下的画面
-        if (rail > 0.dp) RailExtension(extensionLayer, fromStart = true, fallback = fallback,
-            modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight().width(rail))
-        if (endRail > 0.dp) RailExtension(extensionLayer, fromStart = false, fallback = fallback,
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(endRail))
+        if (hasRail) {
+            // 画在内容之后：用的是这一帧刚录下的画面
+            if (rail > 0.dp) RailExtension(extensionLayer, fromStart = true, fallback = fallback,
+                modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight().width(rail))
+            if (endRail > 0.dp) RailExtension(extensionLayer, fromStart = false, fallback = fallback,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(endRail))
+        }
     }
 }
 
