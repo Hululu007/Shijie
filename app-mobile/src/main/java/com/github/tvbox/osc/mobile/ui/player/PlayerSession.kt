@@ -186,6 +186,12 @@ class PlayerSession(context: Context) {
         private set
     var subtitlePosition by mutableIntStateOf(Hawk.get<Int>("mobile_sub_pos", 0))
         private set
+    var subtitleOffsetPercent by mutableIntStateOf(
+        Hawk.get<Int>("mobile_sub_offset_percent", (subtitleLift(subtitlePosition) * 100).toInt()).coerceIn(0, 60),
+    )
+        private set
+    var subtitleSize by mutableIntStateOf(Hawk.get<Int>("mobile_sub_text_size", 24).coerceIn(12, 72))
+        private set
     var subtitleColor by mutableIntStateOf(Hawk.get<Int>("mobile_sub_color", 0))
         private set
     var subtitleStroke by mutableStateOf(Hawk.get<Boolean>("mobile_sub_stroke", false))
@@ -335,7 +341,7 @@ class PlayerSession(context: Context) {
         host.addView(danmakuView, FrameLayout.LayoutParams(-1, -1))
         subtitleView.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         subtitleView.setPadding(48, 0, 48, 72)
-        subtitleView.setTextSize(24f)
+        subtitleView.setTextSize(subtitleSize.toFloat())
         subtitleView.visibility = View.GONE
         subtitleView.isClickable = false
         host.addView(
@@ -348,7 +354,8 @@ class PlayerSession(context: Context) {
         host.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top != oldBottom - oldTop) layoutExternalSubtitle()
         }
-        applySubtitlePosition(subtitlePosition)
+        exoSubtitleView.setSubtitleSize(subtitleSize)
+        applySubtitleOffset(subtitleOffsetPercent, persist = false)
         applySubtitleColor(subtitleColor)
         exoSubtitleView.setSubtitleStyle(subtitleColorValue, subtitleStroke)
         val danmuListener = DanmuStateListener { has -> hasDanmaku = has }
@@ -804,9 +811,13 @@ class PlayerSession(context: Context) {
         }
     }
 
-    fun setSubtitleTextSize(size: Int) {
-        subtitleView.setTextSize(size.toFloat())
-        exoSubtitleView.setSubtitleSize(size)
+    fun setSubtitleTextSize(size: Int) = setSubtitleTextSize(size, persist = true)
+
+    fun setSubtitleTextSize(size: Int, persist: Boolean) {
+        subtitleSize = size.coerceIn(12, 72)
+        subtitleView.setTextSize(subtitleSize.toFloat())
+        exoSubtitleView.setSubtitleSize(subtitleSize)
+        if (persist) Hawk.put("mobile_sub_text_size", subtitleSize)
     }
 
     /**
@@ -817,13 +828,20 @@ class PlayerSession(context: Context) {
     fun applySubtitlePosition(level: Int) {
         subtitlePosition = level.coerceIn(0, 2)
         Hawk.put("mobile_sub_pos", subtitlePosition)
+        applySubtitleOffset((subtitleLift(subtitlePosition) * 100).toInt())
+    }
+
+    /** Relative to the original cue position; legacy low/middle/high map to 0/10/20%. */
+    fun applySubtitleOffset(percent: Int, persist: Boolean = true) {
+        subtitleOffsetPercent = percent.coerceIn(0, 60)
+        if (persist) Hawk.put("mobile_sub_offset_percent", subtitleOffsetPercent)
         layoutExternalSubtitle()
-        exoSubtitleView.setSubtitlePosition(subtitlePosition)
+        exoSubtitleView.setSubtitleOffset(subtitleOffsetPercent)
     }
 
     private fun layoutExternalSubtitle() {
         val height = host.height.takeIf { it > 0 } ?: return subtitleView.setPadding(48, 0, 48, 72)
-        val bottom = (height * (SubtitleBaseGap + subtitleLift(subtitlePosition))).toInt()
+        val bottom = (height * (SubtitleBaseGap + subtitleOffsetPercent / 100f)).toInt()
         if (subtitleView.paddingBottom != bottom) subtitleView.setPadding(48, 0, 48, bottom)
     }
 

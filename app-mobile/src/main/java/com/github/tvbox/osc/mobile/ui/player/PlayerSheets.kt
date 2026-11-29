@@ -436,25 +436,25 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
             if (index != tracks.lastIndex) PanelDivider()
         }
     }
-    PanelSection("字号")
-    FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(18 to "小", 24 to "中", 30 to "大").forEach { (size, label) ->
-            PanelChip(label, selected = false) { session.setSubtitleTextSize(size) }
-        }
-    }
-    PanelSection("位置")
-    FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        listOf(0 to "低", 1 to "中", 2 to "高").forEach { (level, label) ->
-            PanelChip(label, session.subtitlePosition == level) { session.applySubtitlePosition(level) }
-        }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        ProSettingSlider(
+            label = "字幕字号",
+            value = session.subtitleSize.toFloat(),
+            range = 12f..72f,
+            valueLabel = "${session.subtitleSize}",
+            onReset = { session.setSubtitleTextSize(24) },
+            onChange = { session.setSubtitleTextSize(it.toInt(), persist = false) },
+            onCommit = { session.setSubtitleTextSize(it.toInt()) },
+        )
+        ProSettingSlider(
+            label = "字幕上移",
+            value = session.subtitleOffsetPercent.toFloat(),
+            range = 0f..60f,
+            valueLabel = "${session.subtitleOffsetPercent}%",
+            onReset = { session.applySubtitleOffset(0) },
+            onChange = { session.applySubtitleOffset(it.toInt(), persist = false) },
+            onCommit = { session.applySubtitleOffset(it.toInt()) },
+        )
     }
     PanelSection("样式")
     FlowRow(

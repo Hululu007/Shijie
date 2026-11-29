@@ -49,6 +49,10 @@ internal class MobileSubtitleView(context: Context) : FrameLayout(context) {
         output.setBottomPosition(subtitleLift(level))
     }
 
+    fun setSubtitleOffset(percent: Int) {
+        output.setBottomPosition(percent.coerceIn(0, 60) / 100f)
+    }
+
     fun setSubtitleStyle(color: Int, stroke: Boolean) {
         output.setStyle(CaptionStyleCompat(color, Color.TRANSPARENT, Color.TRANSPARENT,
             if (stroke) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE,

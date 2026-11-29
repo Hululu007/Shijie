@@ -259,6 +259,8 @@ public class SubtitleLoader {
         detector.handleData(bytes, 0, bytes.length);
         detector.dataEnd();
         String encoding = detector.getDetectedCharset();
+        // ASCII-only and short UTF-8 subtitle files may not produce a detected charset.
+        if (TextUtils.isEmpty(encoding)) encoding = "UTF-8";
         String content = new String(bytes, encoding);
         InputStream is = new ByteArrayInputStream(content.getBytes());
         String filePath = file.getPath();
