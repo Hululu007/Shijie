@@ -2,6 +2,8 @@ package com.github.tvbox.osc.util;
 
 import com.orhanobut.hawk.Hawk;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 public class HistoryHelper {
     private static final Integer[] hisNumArray = {30,50,100};
@@ -81,6 +83,18 @@ public class HistoryHelper {
         int splitIndex = value.indexOf(API_LINE_SPLIT);
         String url = splitIndex >= 0 ? value.substring(splitIndex + API_LINE_SPLIT.length()) : value;
         return url.trim();
+    }
+
+    /** Importing a collection must not erase manually saved or previously imported interfaces. */
+    public static ArrayList<String> mergeApiLines(List<String> saved, List<String> imported) {
+        LinkedHashMap<String, String> lines = new LinkedHashMap<>();
+        for (List<String> group : java.util.Arrays.asList(saved, imported)) {
+            for (String line : group) {
+                String url = getApiLineUrl(line);
+                if (!url.isEmpty() && !lines.containsKey(url)) lines.put(url, line);
+            }
+        }
+        return new ArrayList<>(lines.values());
     }
 
     public static boolean isApiLineUrl(String url) {

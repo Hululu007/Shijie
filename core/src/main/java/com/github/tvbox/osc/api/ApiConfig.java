@@ -672,7 +672,8 @@ public class ApiConfig {
         if (TextUtils.isEmpty(firstApi) || firstApi.equals(apiUrl)) {
             return false;
         }
-        Hawk.put(HawkConfig.API_LINE_LIST, apiLines);
+        ArrayList<String> savedLines = Hawk.get(HawkConfig.API_LINE_LIST, new ArrayList<String>());
+        Hawk.put(HawkConfig.API_LINE_LIST, HistoryHelper.mergeApiLines(savedLines, apiLines));
         Hawk.put(HawkConfig.API_LINE_SOURCE, apiUrl);
         Hawk.put(HawkConfig.API_URL, firstApi);
         HistoryHelper.setApiHistory(apiUrl);
