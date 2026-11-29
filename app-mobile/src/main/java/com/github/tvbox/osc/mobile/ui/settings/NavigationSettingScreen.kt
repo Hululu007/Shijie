@@ -106,6 +106,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.navigation.NavigationItem
+import com.github.tvbox.osc.mobile.ui.navigation.isVisibleIn
 import com.github.tvbox.osc.mobile.ui.navigation.SharedNavigationBar
 import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
@@ -131,7 +132,7 @@ private enum class NavSection(
     val tint: Color,
     val preview: Boolean,
 ) {
-    ITEMS("导航项目", "排序、位置、名称与图标", Icons.Rounded.SwapVert, SettingsTint.Blue, true),
+    ITEMS("导航项目", "添加历史、收藏，排序与隐藏", Icons.Rounded.SwapVert, SettingsTint.Blue, true),
     LAYOUT("外形与尺寸", "外形、栏高与留白", Icons.Rounded.CropFree, SettingsTint.Teal, true),
     ICONS("图标与选中", "文字、图标与选中标识", Icons.Rounded.TextFields, SettingsTint.Orange, true),
     GLASS("材质与玻璃", "磨砂、折射与光影", Icons.Rounded.BlurOn, SettingsTint.Indigo, true),
@@ -143,7 +144,7 @@ private enum class NavSection(
 /** 分区入口右侧的当前状态，跟着配置实时变 */
 private fun navSectionValue(section: NavSection, c: NavigationConfig, items: List<NavigationItem>, presetCount: Int): String =
     when (section) {
-        NavSection.ITEMS -> "${items.count { it.available }} 项"
+        NavSection.ITEMS -> "${items.count { it.available && it.isVisibleIn(c) }} 项"
         NavSection.LAYOUT -> c.layout.label
         NavSection.ICONS -> c.labels.label
         NavSection.GLASS -> c.material.label
@@ -408,8 +409,8 @@ private fun NavigationPreviewDrawer(
     var selected by rememberSaveable { mutableStateOf(items.firstOrNull { it.available }?.key ?: "home") }
     val raw = if (before) original else current
     val config = if (raw.enabled) raw else legacyNavigationConfig(theme.uiStyle, theme.navLabels)
-    LaunchedEffect(items, config.hidden) {
-        val eligible = items.filter { it.available && (it.key !in config.hidden || it.key == "home" || it.key == "settings") }
+    LaunchedEffect(items, config.hidden, config.optionalItems) {
+        val eligible = items.filter { it.available && it.isVisibleIn(config) }
         if (eligible.none { it.key == selected }) {
             selected = eligible.firstOrNull { it.key == "home" }?.key ?: eligible.firstOrNull()?.key.orEmpty()
         }

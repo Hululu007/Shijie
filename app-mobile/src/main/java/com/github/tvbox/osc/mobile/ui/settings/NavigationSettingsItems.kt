@@ -40,6 +40,7 @@ import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.ui.navigation.NavIconHistory
 import com.github.tvbox.osc.mobile.ui.navigation.NavigationIconImages
 import com.github.tvbox.osc.mobile.ui.navigation.NavigationItem
+import com.github.tvbox.osc.mobile.ui.navigation.isVisibleIn
 import com.github.tvbox.osc.mobile.ui.navigation.withOverride
 import com.github.tvbox.osc.mobile.ui.theme.*
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
@@ -47,9 +48,9 @@ import kotlinx.coroutines.launch
 
 private val placements = listOf("主栏", "更多", "隐藏")
 
-private fun placementOf(c: NavigationConfig, key: String): String = when (key) {
-    in c.hidden -> "隐藏"
-    in c.overflow -> "更多"
+private fun placementOf(c: NavigationConfig, item: NavigationItem): String = when {
+    !item.isVisibleIn(c) -> "隐藏"
+    item.key in c.overflow -> "更多"
     else -> "主栏"
 }
 
@@ -76,7 +77,7 @@ internal fun NavigationItemsPanel(c: NavigationConfig, items: List<NavigationIte
         list[second] = key
         changeNav { it.copy(order = list) }
     }
-    NavNotice("长按左侧手柄拖动排序；点任意项目改简称、图标和显示位置。")
+    NavNotice("历史和收藏可同时放入主栏；点项目选择“主栏”“更多”或“隐藏”，长按左侧手柄拖动排序。")
     SettingsGroup(title = "导航项目", action = "恢复排序", onAction = { changeNav { it.copy(order = emptyList()) } }) {
         ordered.forEachIndexed { index, item ->
             key(item.key) {
@@ -90,10 +91,11 @@ internal fun NavigationItemsPanel(c: NavigationConfig, items: List<NavigationIte
                     available = item.available,
                     hint = when {
                         !item.available -> item.unavailableReason ?: "当前不可用"
+                        item.optional && !item.isVisibleIn(c) -> "可添加到底栏"
                         override != null -> "已自定义"
                         else -> null
                     },
-                    placement = placementOf(c, item.key),
+                    placement = placementOf(c, item),
                     highlighted = dragging == item.key,
                     divider = index < ordered.lastIndex,
                     onClick = { editing = item },
@@ -120,25 +122,27 @@ internal fun NavigationItemsPanel(c: NavigationConfig, items: List<NavigationIte
     }
     NavSection("启动页面", subtitle = "指定的页面不可用时回到首页；“跟随原设置”继续使用已有的插件启动偏好。") {
         val choices = listOf("" to "跟随原设置", "last" to "上次主页面") +
-            ordered.filter { it.available && it.key !in c.hidden }.map {
+            ordered.filter { it.available && it.action == null && it.isVisibleIn(c) }.map {
                 it.key to (c.itemOverrides[it.key]?.label?.takeIf(String::isNotBlank) ?: it.label)
             }
         NavChoices("打开应用时进入", choices, c.startupKey, { v -> changeNav { it.copy(startupKey = v) } })
     }
-    val missing = (c.order + c.hidden + c.overflow + c.itemOverrides.keys).distinct().count { saved -> items.none { it.key == saved } }
+    val missing = (c.order + c.hidden + c.overflow + c.optionalItems + c.itemOverrides.keys).distinct().count { saved -> items.none { it.key == saved } }
     if (missing > 0) NavNotice("另外保留了 $missing 个暂未安装入口的配置，重新安装相应插件后可继续使用。")
     editing?.let { item ->
         EditNavigationItem(
             item = item,
             pool = ordered,
             initial = c.itemOverrides[item.key] ?: NavItemOverride(),
-            placement = placementOf(c, item.key),
+            placement = placementOf(c, item),
             onDismiss = { editing = null },
             onSave = { replacement, placement ->
                 changeNav { next ->
                     next.copy(
                         itemOverrides = if (replacement == NavItemOverride()) next.itemOverrides - item.key
                         else next.itemOverrides + (item.key to replacement),
+                        optionalItems = if (item.optional && placement != "隐藏") next.optionalItems + item.key
+                            else if (item.optional) next.optionalItems - item.key else next.optionalItems,
                         hidden = if (placement == "隐藏") next.hidden + item.key else next.hidden - item.key,
                         overflow = if (placement == "更多") next.overflow + item.key else next.overflow - item.key,
                     )

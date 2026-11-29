@@ -348,11 +348,11 @@ fun MobileRoot() {
             runCatching { entry.extension?.visible() ?: true }.getOrDefault(false)
         NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available,
             if (available) null else if (entry == Tab.ShortDrama) "添加短剧站源后可用" else "请先启用对应插件功能")
-    }
+    } + com.github.tvbox.osc.mobile.ui.navigation.libraryNavigationItems()
     LaunchedEffect(configurationReady, navigationItems.map { it.key to it.available }) {
         if (configurationReady && !startupNavigationResolved) {
             startupNavigationResolved = true
-            navigationItems.firstOrNull { it.key == startupNavigationKey && it.available && it.key !in navigationConfig.hidden }
+            navigationItems.firstOrNull { it.action == null && it.key == startupNavigationKey && it.available && it.key !in navigationConfig.hidden }
                 ?.let { item -> Tab.all.firstOrNull { it.key == item.key }?.let { tab = it } }
         }
     }

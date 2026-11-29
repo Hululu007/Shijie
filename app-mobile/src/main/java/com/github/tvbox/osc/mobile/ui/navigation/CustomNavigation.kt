@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.ui.theme.*
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
+import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import coil3.compose.AsyncImage
@@ -85,7 +86,21 @@ data class NavigationItem(
     val unavailableReason: String? = null,
     /** 用户选的图片图标，非空时优先于矢量图标 */
     val imageModel: Any? = null,
+    val optional: Boolean = false,
+    /** Some destinations open an existing secondary page instead of switching a main tab. */
+    val action: NavQuickAction? = null,
 )
+
+fun libraryNavigationItems(): List<NavigationItem> = listOf(
+    NavigationItem("history", "历史", Icons.Outlined.History, Icons.Rounded.History,
+        optional = true, action = NavQuickAction.HISTORY),
+    NavigationItem("favorites", "收藏", Icons.Outlined.StarBorder, Icons.Rounded.Star,
+        optional = true, action = NavQuickAction.FAVORITES),
+)
+
+internal fun NavigationItem.isVisibleIn(config: NavigationConfig): Boolean =
+    key == "home" || key == "settings" ||
+        ((!optional || key in config.optionalItems) && key !in config.hidden)
 
 /** 应用自定义简称与图标：模块图标借条目矢量，图片图标走本地文件，其余按内置名字解析 */
 internal fun NavigationItem.withOverride(override: NavItemOverride?, pool: List<NavigationItem>, context: Context): NavigationItem {
@@ -185,15 +200,16 @@ fun SharedNavigationBar(
         NavMotion.FOLLOW -> (260 * theme.motion.factor).toInt()
     }
     val context = LocalContext.current
-    val available = remember(items, config.order, config.hidden, config.itemOverrides, context) {
+    val available = remember(items, config.order, config.hidden, config.optionalItems, config.itemOverrides, context) {
         val positions = config.order.withIndex().associate { it.value to it.index }
-        items.distinctBy { it.key }.filter { it.key !in config.hidden || it.key == "settings" || it.key == "home" }
+        items.distinctBy { it.key }.filter { it.isVisibleIn(config) }
             .sortedBy { positions[it.key] ?: (config.order.size + items.indexOf(it)) }
             .map { item -> item.withOverride(config.itemOverrides[item.key], items, context) }
     }
     val choose: (String) -> Unit = { key ->
         if (!preview && config.haptics && theme.haptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        onSelect(key)
+        val action = available.firstOrNull { it.key == key }?.action
+        if (!preview && action != null) onQuickAction(action) else onSelect(key)
     }
     val quick: (NavQuickAction) -> Unit = { action ->
         if (!preview && config.haptics && theme.haptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -202,7 +218,7 @@ fun SharedNavigationBar(
     var overflowOpen by remember { mutableStateOf(false) }
     val more = NavigationItem("__more", "更多", Icons.Rounded.MoreHoriz)
     val eligible = available.filter { it.available }
-    val swipeItems = eligible
+    val swipeItems = eligible.filter { it.action == null }
     val swipeThreshold = with(LocalDensity.current) { 40.dp.toPx() }
     val swipe: (Float) -> Unit = { distance ->
         val index = swipeItems.indexOfFirst { it.key == selectedKey }
@@ -545,23 +561,28 @@ private fun SlidingLens(selectedIndex: Int, weights: List<Float>, config: Naviga
 private fun NavigationOverflow(expanded: Boolean, items: List<NavigationItem>, selectedKey: String,
     onDismiss: () -> Unit, onSelect: (String) -> Unit,
     quickAction: NavQuickAction? = null, onQuickAction: (NavQuickAction) -> Unit = {}) {
-    DropdownMenu(expanded, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = 420.dp)) {
-        items.forEach { item ->
-            DropdownMenuItem(text = { Column { Text(item.label, fontWeight = if (item.key == selectedKey) FontWeight.Bold else FontWeight.Normal)
-                if (!item.available) Text(item.unavailableReason ?: "暂不可用", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
-                leadingIcon = {
-                    val model = item.imageModel
-                    if (model != null) {
-                        AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(24.dp))
-                    } else {
-                        Icon(if (item.key == selectedKey) item.activeIcon else item.icon, contentDescription = null)
-                    }
-                },
-                enabled = item.available, onClick = { onSelect(item.key) })
-        }
-        quickAction?.let { action ->
-            DropdownMenuItem(text = { Text(action.label) }, leadingIcon = { Icon(quickItem(action).icon, null) }, onClick = { onQuickAction(action) })
+    // Wallpaper content deliberately has transparent surfaces; popup menus need the base theme.
+    BaseThemeOverlay {
+        DropdownMenu(expanded, onDismissRequest = onDismiss,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.heightIn(max = 420.dp)) {
+            items.forEach { item ->
+                DropdownMenuItem(text = { Column { Text(item.label, fontWeight = if (item.key == selectedKey) FontWeight.Bold else FontWeight.Normal)
+                    if (!item.available) Text(item.unavailableReason ?: "暂不可用", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+                    leadingIcon = {
+                        val model = item.imageModel
+                        if (model != null) {
+                            AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(24.dp))
+                        } else {
+                            Icon(if (item.key == selectedKey) item.activeIcon else item.icon, contentDescription = null)
+                        }
+                    },
+                    enabled = item.available, onClick = { onSelect(item.key) })
+            }
+            quickAction?.let { action ->
+                DropdownMenuItem(text = { Text(action.label) }, leadingIcon = { Icon(quickItem(action).icon, null) }, onClick = { onQuickAction(action) })
+            }
         }
     }
 }

@@ -89,6 +89,8 @@ data class NavigationConfig(
     val hideOnScroll: Boolean = false,
     val reselectScrollTop: Boolean = false,
     val quickAction: NavQuickAction = NavQuickAction.SEARCH,
+    /** Optional built-in destinations are opt-in, so upgrades preserve the existing bar. */
+    val optionalItems: Set<String> = emptySet(),
     val order: List<String> = emptyList(),
     val hidden: Set<String> = emptySet(),
     val overflow: Set<String> = emptySet(),
@@ -185,6 +187,7 @@ fun normalizeNavigation(config: NavigationConfig): NavigationConfig {
         indicatorOpacity = config.indicatorOpacity.unitOr(defaults.indicatorOpacity),
         indicatorInsetDp = config.indicatorInsetDp.coerceIn(0, 16),
         indicatorBorder = config.indicatorBorder.takeIf { it.isFinite() }?.coerceIn(0f, 4f) ?: defaults.indicatorBorder,
+        optionalItems = keys(config.optionalItems).toSet(),
         order = keys(config.order),
         hidden = hidden,
         overflow = overflow,
@@ -239,7 +242,7 @@ enum class NavigationPreset(val label: String, val description: String) {
 
 /** Applying an appearance preset retains the user's destinations and startup preference. */
 fun NavigationConfig.withPreset(preset: NavigationPreset): NavigationConfig {
-    val base = NavigationConfig(enabled = true, order = order, hidden = hidden, overflow = overflow,
+    val base = NavigationConfig(enabled = true, optionalItems = optionalItems, order = order, hidden = hidden, overflow = overflow,
         itemOverrides = itemOverrides, startupKey = startupKey, quickAction = quickAction)
     return when (preset) {
         NavigationPreset.CLASSIC -> base.copy(layout = NavLayout.FLOATING, material = NavMaterial.FROSTED,

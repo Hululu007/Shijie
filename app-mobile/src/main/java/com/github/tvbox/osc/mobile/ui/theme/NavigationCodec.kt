@@ -70,6 +70,7 @@ object NavigationCodec {
             addProperty("hideOnScroll", c.hideOnScroll)
             addProperty("reselectScrollTop", c.reselectScrollTop)
             addProperty("quickAction", c.quickAction.name)
+            add("optionalItems", strings(c.optionalItems))
             add("order", strings(c.order))
             add("hidden", strings(c.hidden))
             add("overflow", strings(c.overflow))
@@ -130,6 +131,7 @@ object NavigationCodec {
             hideOnScroll = o.bool("hideOnScroll", d.hideOnScroll),
             reselectScrollTop = o.bool("reselectScrollTop", d.reselectScrollTop),
             quickAction = o.enumValue("quickAction", d.quickAction),
+            optionalItems = o.list("optionalItems", d.optionalItems.toList()).toSet(),
             order = o.list("order", d.order),
             hidden = o.list("hidden", d.hidden.toList()).toSet(),
             overflow = o.list("overflow", d.overflow.toList()).toSet(),
