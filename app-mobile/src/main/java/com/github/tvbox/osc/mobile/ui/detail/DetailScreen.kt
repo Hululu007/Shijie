@@ -3,10 +3,8 @@ package com.github.tvbox.osc.mobile.ui.detail
 import com.github.tvbox.osc.mobile.ui.theme.detailTitleFontSize
 import com.github.tvbox.osc.mobile.ui.theme.detailTitleLineHeight
 
-import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+import com.github.tvbox.osc.mobile.ui.player.rememberFullscreenRotation
 
-import android.app.Activity
-import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
@@ -15,8 +13,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.github.tvbox.osc.mobile.ui.player.DmOffIcon
 import com.github.tvbox.osc.mobile.ui.player.DmOnIcon
 import com.github.tvbox.osc.mobile.ui.player.PlayerHost
@@ -310,8 +306,6 @@ fun DetailScreen(
     var pip by remember { mutableStateOf(false) }
     // 播放器弹层：提升到这里，详情页 bar 的弹幕搜索按钮也能打开
     var playerSheet by remember { mutableStateOf(PlayerSheet.None) }
-    // 0 跟随画面，1 强制横屏，2 强制竖屏
-    var forceOrientation by remember { mutableIntStateOf(0) }
 
     val session = remember(context) { PlayerSession(context) }
     val currentState by rememberUpdatedState(state)
@@ -394,30 +388,8 @@ fun DetailScreen(
         }
     }
 
-    LaunchedEffect(fullscreen, forceOrientation, session.videoAspect) {
-        val activity = context as? Activity ?: return@LaunchedEffect
-        val window = activity.window
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (!fullscreen) {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            // 非全屏跟随设备方向：竖着拿是上下布局，横着拿（平板/折叠屏）是左右分栏
-            activity.releaseOrientation()
-            forceOrientation = 0
-            return@LaunchedEffect
-        }
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        // 全屏方向跟画面走，也可以手动切
-        val landscape = when (forceOrientation) {
-            1 -> true
-            2 -> false
-            else -> session.videoAspect == 0f || session.videoAspect >= 1f
-        }
-        activity.requestedOrientation =
-            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-    }
+    val rotateFullscreen = rememberFullscreenRotation(fullscreen, session.videoAspect)
+
     // 返回键由详情页自己收口：全屏先退全屏，再按一次才关详情（否则会被外层直接关页）
     BackHandler(enabled = true) {
         if (fullscreen) fullscreen = false else onBack()
@@ -541,11 +513,7 @@ fun DetailScreen(
                 onPrev = {},
                 onNext = {},
                 onToggleFullscreen = { fullscreen = !fullscreen },
-                onToggleOrientation = {
-                    val portrait = context.resources.configuration.orientation ==
-                        android.content.res.Configuration.ORIENTATION_PORTRAIT
-                    forceOrientation = if (portrait) 1 else 2
-                },
+                onToggleOrientation = rotateFullscreen,
                 onSelectSource = onSelectSource,
                 onSelectEpisode = { index -> onPlay(index) },
                 qualities = state.qualities,
@@ -787,11 +755,7 @@ fun DetailScreen(
                                     onSelectQuality = onSelectQuality,
                                     onToggleFullscreen = { fullscreen = !fullscreen },
                                     onToggleLock = {},
-                                    onToggleOrientation = {
-                                        val portraitNow = context.resources.configuration.orientation ==
-                                            android.content.res.Configuration.ORIENTATION_PORTRAIT
-                                        forceOrientation = if (portraitNow) 1 else 2
-                                    },
+                                    onToggleOrientation = rotateFullscreen,
                                     onOpenSheet = { playerSheet = it },
                                     onDismiss = { playerSheet = PlayerSheet.None },
                                     showKey = showKey,
@@ -850,11 +814,7 @@ fun DetailScreen(
             onPrev = { playAdjacentEpisode(-1) },
             onNext = { playAdjacentEpisode(1) },
             onToggleFullscreen = { fullscreen = !fullscreen },
-            onToggleOrientation = {
-                val portrait = context.resources.configuration.orientation ==
-                    android.content.res.Configuration.ORIENTATION_PORTRAIT
-                forceOrientation = if (portrait) 1 else 2
-            },
+            onToggleOrientation = rotateFullscreen,
             onSelectSource = onSelectSource,
             onSelectEpisode = { index -> onPlay(index) },
             qualities = state.qualities,

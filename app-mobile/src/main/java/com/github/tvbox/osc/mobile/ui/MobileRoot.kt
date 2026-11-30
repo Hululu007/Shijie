@@ -1,6 +1,6 @@
 package com.github.tvbox.osc.mobile.ui
 
-import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+import com.github.tvbox.osc.mobile.ui.player.rememberFullscreenRotation
 import com.github.tvbox.osc.mobile.ui.adaptive.*
 import com.github.tvbox.osc.mobile.ui.navigation.NavigationItem
 import com.github.tvbox.osc.mobile.ui.navigation.SharedNavigationBar
@@ -21,10 +21,6 @@ import androidx.compose.ui.unit.Velocity
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.pm.ActivityInfo
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
@@ -1990,8 +1986,6 @@ internal fun TmdbDetailWithPlay(
     // 内联播放器：默认半屏停靠页面顶部，
     // 全屏由播放器控制条切换；返回键先退全屏、再退详情
     var inlineFullscreen by remember(binding, inlineMode) { mutableStateOf(false) }
-    // 0 跟随画面，1 强制横屏，2 强制竖屏
-    var inlineForceOrientation by remember(binding, inlineMode) { mutableIntStateOf(0) }
     var inlinePlayerSheet by remember(binding, inlineMode) {
         mutableStateOf(com.github.tvbox.osc.mobile.ui.player.PlayerSheet.None)
     }
@@ -2087,30 +2081,7 @@ internal fun TmdbDetailWithPlay(
         onDispose { session?.onCompleted = null }
     }
 
-    // 全屏时隐藏系统栏 + 方向跟随画面横竖比
-    LaunchedEffect(inlineFullscreen, inlineForceOrientation, session?.videoAspect) {
-        android.util.Log.i("TmdbInline", "orient effect fullscreen=$inlineForceOrientation-force/${inlineFullscreen} aspect=${session?.videoAspect}")
-        val activity = context as? Activity ?: return@LaunchedEffect
-        val window = activity.window
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (!inlineFullscreen) {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            activity.releaseOrientation()
-            inlineForceOrientation = 0
-            return@LaunchedEffect
-        }
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        val landscape = when (inlineForceOrientation) {
-            1 -> true
-            2 -> false
-            else -> session?.videoAspect == 0f || (session?.videoAspect ?: 0f) >= 1f
-        }
-        activity.requestedOrientation =
-            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-    }
+    val rotateFullscreen = rememberFullscreenRotation(inlineFullscreen, session?.videoAspect ?: 0f)
 
     fun doPlay() {
         val ref = route.vodRef
@@ -2208,11 +2179,7 @@ internal fun TmdbDetailWithPlay(
                         android.util.Log.i("TmdbInline", "onToggleFullscreen -> ${!inlineFullscreen}")
                         inlineFullscreen = !inlineFullscreen
                     },
-                    onToggleOrientation = {
-                        val portrait = context.resources.configuration.orientation ==
-                            android.content.res.Configuration.ORIENTATION_PORTRAIT
-                        inlineForceOrientation = if (portrait) 1 else 2
-                    },
+                    onToggleOrientation = rotateFullscreen,
                     onSelectSource = ::selectInlineSource,
                     onSelectEpisode = ::playInlineEpisode,
                     qualities = inline.qualities,

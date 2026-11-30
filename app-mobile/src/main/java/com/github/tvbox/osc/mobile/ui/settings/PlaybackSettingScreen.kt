@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.tvbox.osc.mobile.ui.player.PipController
+import com.github.tvbox.osc.mobile.ui.player.FullscreenOrientation
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.util.DanmuHelper
 import com.github.tvbox.osc.util.PlayerHelper
@@ -130,6 +131,9 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val resume = remember(resetKey) { Pref(PlaybackPrefs.resumeProgress) { PlaybackPrefs.resumeProgress = it } }
     val rememberSpeed = remember(resetKey) { Pref(PlaybackPrefs.rememberSpeed) { PlaybackPrefs.rememberSpeed = it } }
     val autoFullscreen = remember(resetKey) { Pref(PlaybackPrefs.autoFullscreen) { PlaybackPrefs.autoFullscreen = it } }
+    val fullscreenOrientation = remember(resetKey) {
+        Pref(PlaybackPrefs.fullscreenOrientation) { PlaybackPrefs.fullscreenOrientation = it }
+    }
     val cellularHint = remember(resetKey) { Pref(PlaybackPrefs.cellularHint) { PlaybackPrefs.cellularHint = it } }
     val danmakuToast = remember(resetKey) { Pref(PlaybackPrefs.danmakuToast) { PlaybackPrefs.danmakuToast = it } }
     val frameDanmaku = remember(resetKey) { Pref(DanmuHelper.useFrameEngine()) { DanmuHelper.setFrameEngine(it) } }
@@ -338,6 +342,13 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 checked = autoFullscreen.value,
                 onCheckedChange = autoFullscreen::set,
             )
+            SettingsBlock(title = "默认全屏方向", hint = "自动按视频宽高选择方向") {
+                SettingsChoices(
+                    FullscreenOrientation.entries.map { it to it.label },
+                    fullscreenOrientation.value,
+                    fullscreenOrientation::set,
+                )
+            }
             SettingsSwitchRow(
                 title = "移动网络提醒",
                 subtitle = "用流量起播时提示一次",

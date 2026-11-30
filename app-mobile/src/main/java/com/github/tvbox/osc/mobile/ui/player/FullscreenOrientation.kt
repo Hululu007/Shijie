@@ -1,0 +1,57 @@
+package com.github.tvbox.osc.mobile.ui.player
+
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+
+internal enum class FullscreenOrientation(val label: String) {
+    AUTO("自动"), LANDSCAPE("横屏"), PORTRAIT("竖屏");
+
+    fun requestedOrientation(videoAspect: Float): Int = when (this) {
+        LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        AUTO -> if (videoAspect > 0f && videoAspect < 1f) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+}
+
+/** 进入全屏时读取偏好；旋转按钮只覆盖本次全屏，退出后把方向交还给系统。 */
+@Composable
+internal fun rememberFullscreenRotation(fullscreen: Boolean, videoAspect: Float): () -> Unit {
+    val activity = LocalActivity.current
+    if (!fullscreen || activity == null) return {}
+
+    var orientation by remember { mutableStateOf(PlaybackPrefs.fullscreenOrientation) }
+    val requested = orientation.requestedOrientation(videoAspect)
+    DisposableEffect(activity) {
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            activity.releaseOrientation()
+        }
+    }
+    LaunchedEffect(activity, requested) { activity.requestedOrientation = requested }
+    return {
+        orientation = if (activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            FullscreenOrientation.LANDSCAPE
+        } else {
+            FullscreenOrientation.PORTRAIT
+        }
+    }
+}

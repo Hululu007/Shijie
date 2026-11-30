@@ -22,6 +22,7 @@ object PlaybackPrefs {
     private const val KEY_RESUME_PROGRESS = "mobile_resume_progress"
     private const val KEY_REMEMBER_SPEED = "mobile_remember_speed"
     private const val KEY_AUTO_FULLSCREEN = "mobile_auto_fullscreen"
+    private const val KEY_FULLSCREEN_ORIENTATION = "mobile_fullscreen_orientation"
     private const val KEY_CELLULAR_HINT = "mobile_cellular_hint"
     private const val KEY_DANMAKU_TOAST = "mobile_danmaku_toast"
     private const val KEY_DOUBLE_TAP = "mobile_double_tap"
@@ -150,6 +151,13 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_AUTO_FULLSCREEN, false)
         set(value) { Hawk.put(KEY_AUTO_FULLSCREEN, value) }
 
+    internal var fullscreenOrientation: FullscreenOrientation
+        get() {
+            val saved = Hawk.get<String?>(KEY_FULLSCREEN_ORIENTATION, null)
+            return FullscreenOrientation.entries.firstOrNull { it.name == saved } ?: FullscreenOrientation.AUTO
+        }
+        set(value) { Hawk.put(KEY_FULLSCREEN_ORIENTATION, value.name) }
+
     var cellularHint: Boolean
         get() = Hawk.get(KEY_CELLULAR_HINT, true)
         set(value) { Hawk.put(KEY_CELLULAR_HINT, value) }
@@ -189,7 +197,7 @@ object PlaybackPrefs {
             HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
             KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,
             KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT, KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
-            KEY_AUTO_FULLSCREEN, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
+            KEY_AUTO_FULLSCREEN, KEY_FULLSCREEN_ORIENTATION, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
         ).forEach { Hawk.delete(it) }
         controlStyle = STYLE_CLASSIC
