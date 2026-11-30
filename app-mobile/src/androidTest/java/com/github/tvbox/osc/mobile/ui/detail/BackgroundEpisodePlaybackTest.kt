@@ -70,6 +70,7 @@ class BackgroundEpisodePlaybackTest {
                 "mobile_resume_progress" to false,
                 "mobile_remember_speed" to false,
                 "mobile_play_repeat" to "Order",
+                HawkConfig.PLAY_SPEED to 1f,
                 HawkConfig.PLAY_TYPE to 2,
                 HawkConfig.HISTORY_MERGE to false,
             ).forEach { (key, value) ->
@@ -160,6 +161,32 @@ class BackgroundEpisodePlaybackTest {
         assertEquals(listOf("episode-1", "episode-2", "episode-3", "episode-2", "episode-1"), server.playRequests.toList())
     }
 
+    @Test fun autoAdvanceKeepsSelectedSpeedOnTheNewEpisode() {
+        instrumentation.runOnMainSync {
+            val session = checkNotNull(activePlayer())
+            session.updateSpeed(2f)
+            assertEquals(2f, session.videoView.speed, 0f)
+            session.seekTo(session.duration - 1_000L)
+        }
+        awaitEpisode(1)
+        var startPosition = 0L
+        var startTime = 0L
+        instrumentation.runOnMainSync {
+            val session = checkNotNull(activePlayer())
+            assertEquals(2f, session.speed, 0f)
+            assertEquals("New episode decoder speed", 2f, session.videoView.speed, 0f)
+            startPosition = session.videoView.currentPosition
+            startTime = SystemClock.elapsedRealtime()
+        }
+        SystemClock.sleep(1_500L)
+        instrumentation.runOnMainSync {
+            val positionDelta = checkNotNull(activePlayer()).videoView.currentPosition - startPosition
+            val elapsed = SystemClock.elapsedRealtime() - startTime
+            val rate = positionDelta.toFloat() / elapsed
+            assertEquals("New episode media time / wall time", 2f, rate, 0.35f)
+        }
+    }
+
     @Test fun stoppedActivityAutoAdvancesAndResumingDoesNotRestartTheNewEpisode() {
         val controller = mediaController()
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -207,6 +234,7 @@ class BackgroundEpisodePlaybackTest {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         var ready = false
         while (!ready && SystemClock.elapsedRealtime() < deadline) {
+            compose.mainClock.advanceTimeByFrame()
             instrumentation.runOnMainSync { ready = predicate() }
             if (!ready) SystemClock.sleep(50L)
         }

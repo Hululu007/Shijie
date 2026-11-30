@@ -369,7 +369,6 @@ class PlayerSession(context: Context) {
         }
         videoView.setProgressManager(progress)
         videoView.setScreenScaleType(scale)
-        videoView.setSpeed(speed)
         videoView.addOnStateChangeListener(object : VideoView.OnStateChangeListener {
             override fun onPlayerStateChanged(playerState: Int) = Unit
 
@@ -385,6 +384,7 @@ class PlayerSession(context: Context) {
                     (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
                 when (state) {
                     VideoView.STATE_PREPARED -> {
+                        applyPlaybackSpeed()
                         duration = videoView.duration.coerceAtLeast(0L)
                         syncVideoSize()
                         bindSubtitle()
@@ -530,7 +530,6 @@ class PlayerSession(context: Context) {
         videoView.setLive(request.isLive)
         videoView.setProgressManager(if (request.isLive) null else progress)
         videoView.setScreenScaleType(scale)
-        videoView.setSpeed(speed)
         videoView.setProgressKey(MD5.string2MD5(request.url))
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         videoView.setUrl(request.url, request.headers)
@@ -734,7 +733,11 @@ class PlayerSession(context: Context) {
     fun updateSpeed(value: Float) {
         speed = value
         Hawk.put(HawkConfig.PLAY_SPEED, value)
-        videoView.setSpeed(value)
+        applyPlaybackSpeed()
+    }
+
+    private fun applyPlaybackSpeed() {
+        videoView.setSpeed(if (boostActive) longPressSpeed else speed)
     }
 
     /** 画面比例走 doikki 的 scale 类型 */
@@ -1639,7 +1642,7 @@ class PlayerSession(context: Context) {
     fun applyBoost(active: Boolean) {
         if (active == boostActive) return
         boostActive = active
-        videoView.setSpeed(if (active) longPressSpeed else speed)
+        applyPlaybackSpeed()
         message = if (active) "${longPressSpeed}x 快进中" else ""
     }
 
