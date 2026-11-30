@@ -1,6 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.library
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.mobile.data.LibraryViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
 
@@ -26,8 +29,10 @@ fun HistoryScreen(
     vm: LibraryViewModel,
     onBack: () -> Unit,
     onOpenHistory: (VodItem, String?, Int) -> Unit,
+    historyApi: String = RoomDataManger.currentHistoryApi(),
 ) {
-    CinemaHistoryScreen(vm, onBack, onOpenHistory)
+    val state by vm.state.collectAsState()
+    if (state.historyApi == historyApi) CinemaHistoryScreen(vm, onBack, onOpenHistory)
 }
 
 /** 相对时间：X天前 / X小时前 / X分钟前 / 刚刚 */

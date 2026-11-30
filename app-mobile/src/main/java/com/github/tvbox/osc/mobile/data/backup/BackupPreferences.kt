@@ -97,8 +97,15 @@ internal fun replacePreferences(preferences: SharedPreferences, entries: Map<Str
 internal fun relocatePreferences(context: Context, values: PreferenceValues, paths: Map<String, String>, configPaths: Map<String, String> = emptyMap()): PreferenceValues {
     val replacements = paths.filter { (old, new) -> old != new }.toList()
     val configReplacements = configPaths.filter { (old, new) -> old != new }.toList()
-    if (values["Hawk2"].isNullOrEmpty()) return values
-    val memory = values.mapValues { MemoryPreferences(it.value) }.toMutableMap()
+    val timePrefix = "total_watched_ms:"
+    val watchTimes = values["watch_time"]
+    val restored = if (watchTimes != null && configReplacements.isNotEmpty()) {
+        values + ("watch_time" to watchTimes.mapKeys { (key, _) ->
+            if (key.startsWith(timePrefix)) timePrefix + relocateConfigAddress(key.removePrefix(timePrefix), configReplacements) else key
+        })
+    } else values
+    if (restored["Hawk2"].isNullOrEmpty()) return restored
+    val memory = restored.mapValues { MemoryPreferences(it.value) }.toMutableMap()
     val isolatedContext = object : ContextWrapper(context) {
         override fun getApplicationContext(): Context = this
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = memory.getOrPut(name) { MemoryPreferences(emptyMap()) }
@@ -176,7 +183,7 @@ private fun relocateConfigJson(value: JsonElement, replacements: List<Pair<Strin
     else -> value
 }
 
-private fun relocateConfigAddress(value: String, replacements: List<Pair<String, String>>): String {
+internal fun relocateConfigAddress(value: String, replacements: List<Pair<String, String>>): String {
     val replacement = replacements.firstOrNull { (old, _) -> value.startsWith("$old/") } ?: return value
     return replacement.second + value.removePrefix(replacement.first)
 }

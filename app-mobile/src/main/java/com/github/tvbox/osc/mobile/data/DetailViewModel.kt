@@ -282,6 +282,7 @@ class DetailViewModel : ViewModel() {
         resumeIndex: Int = -1,
         requestedAutoplay: Boolean? = null,
     ) {
+        val historyApi = RoomDataManger.currentHistoryApi()
         val requestId = ++detailRequestId
         detailJob?.cancel()
         ++playRequestId
@@ -354,7 +355,7 @@ class DetailViewModel : ViewModel() {
                 // flag/index（历史页），否则读 Room 里的播放记录兜底（收藏页/其它入口进来，
                 // 与 TV 收藏/历史都靠 RoomDataManger.getVodInfo 恢复线路+集完全一致）。
                 val vId = video.id.orEmpty().ifEmpty { vodId }
-                val record = runCatching { RoomDataManger.getVodInfo(resolvedSourceKey, vId) }.getOrNull()
+                val record = runCatching { RoomDataManger.getVodInfo(historyApi, resolvedSourceKey, vId) }.getOrNull()
                 val targetFlag = resumeFlag ?: record?.playFlag
                 val rawResumeIndex = when {
                     resumeIndex >= 0 -> resumeIndex
@@ -406,6 +407,7 @@ class DetailViewModel : ViewModel() {
                             director = video.director.orEmpty(),
                             content = video.des.orEmpty(),
                             sourceKey = resolvedSourceKey,
+                            historyApi = historyApi,
                             sourceName = resolvedSourceName,
                             article = DetailArticle.parse(video.contentJson),
                         ),
@@ -823,6 +825,7 @@ class DetailViewModel : ViewModel() {
                         playingEpisodeIndex = episodeIndex,
                         episodeIndex = episodeIndex,
                         inlinePlay = PlayRequest(
+                            historyApi = sourceInfo.historyApi,
                             title = "${sourceInfo.name} · ${episode.name}",
                             url = playUrl,
                             headers = headers,
@@ -1031,12 +1034,12 @@ class DetailViewModel : ViewModel() {
         // 详情不带 vod_id 的源，id 在 fetch 时已用请求参数兜底；这里再兜一层防漏
         val infoId = info.id.ifBlank { vodInfo.id.orEmpty() }
         if (infoId.isBlank()) return
+        val newIndex = _state.value.episodeIndex.coerceAtLeast(0)
         viewModelScope.launch(Dispatchers.IO) {
             val newFlag = current.flag
-            val newIndex = _state.value.episodeIndex.coerceAtLeast(0)
             // 同一集的再次起播（含从历史/收藏续播这一集）不能把已存进度冲成 0：
             // 只有切到"另一集/另一线路"才重置进度，否则沿用旧记录，避免"点进去马上退出来进度就丢了"。
-            val existing = runCatching { RoomDataManger.getVodInfo(info.sourceKey, infoId) }.getOrNull()
+            val existing = runCatching { RoomDataManger.getVodInfo(info.historyApi, info.sourceKey, infoId) }.getOrNull()
             if (existing != null && existing.playFlag == newFlag && existing.playIndex == newIndex) {
                 vodInfo.playPosition = existing.playPosition.coerceAtLeast(0L)
                 vodInfo.totalDuration = existing.totalDuration.coerceAtLeast(0L)
@@ -1051,7 +1054,7 @@ class DetailViewModel : ViewModel() {
             vodInfo.watchedEpisodeIndex = vodInfo.playIndex
             vodInfo.watchedEpisodeCount = current.episodes.size
             vodInfo.playNote = vodInfo.watchedEpisodeName
-            RoomDataManger.insertVodRecord(info.sourceKey, vodInfo)
+            RoomDataManger.insertVodRecord(info.historyApi, info.sourceKey, vodInfo)
         }
     }
 
@@ -1059,10 +1062,10 @@ class DetailViewModel : ViewModel() {
     fun updateHistoryProgress(position: Long, duration: Long) {
         val info = _state.value.info ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            val vodInfo = RoomDataManger.getVodInfo(info.sourceKey, info.id) ?: return@launch
+            val vodInfo = RoomDataManger.getVodInfo(info.historyApi, info.sourceKey, info.id) ?: return@launch
             vodInfo.playPosition = position.coerceAtLeast(0L)
             if (duration > 0) vodInfo.totalDuration = duration
-            RoomDataManger.insertVodRecord(info.sourceKey, vodInfo)
+            RoomDataManger.insertVodRecord(info.historyApi, info.sourceKey, vodInfo)
         }
     }
 

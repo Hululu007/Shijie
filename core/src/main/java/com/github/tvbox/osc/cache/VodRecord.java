@@ -2,6 +2,7 @@ package com.github.tvbox.osc.cache;
 
 import androidx.room.ColumnInfo;
 import androidx.room.Entity;
+import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
 import java.io.Serializable;
@@ -11,7 +12,7 @@ import java.io.Serializable;
  * @date :2021/1/7
  * @description:
  */
-@Entity(tableName = "vodRecord")
+@Entity(tableName = "vodRecord", indices = @Index(value = {"apiUrl", "sourceKey", "vodId"}, unique = true))
 public class VodRecord implements Serializable {
     @PrimaryKey(autoGenerate = true)
     private int id;
@@ -22,6 +23,8 @@ public class VodRecord implements Serializable {
     @ColumnInfo(name = "sourceKey")
     public String sourceKey;
     public String dataJson;
+    /** Null for legacy records whose interface is unknown. */
+    public String apiUrl;
 
     public int getId() {
         return id;

@@ -1,20 +1,24 @@
 package com.github.tvbox.osc.mobile.data
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.asFlow
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.cache.VodCollect
-import com.github.tvbox.osc.cache.VodRecord
+import com.github.tvbox.osc.data.AppDataManager
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -44,6 +48,7 @@ data class FavoriteItem(
 
 /** 历史条目：VodInfo 全量在手（删除/续播定位都要用），time 取 VodRecord.updateTime */
 data class HistoryItem(
+    val historyApi: String,
     val vodInfo: VodInfo,
     val updateTime: Long,
     val sourceName: String?,
@@ -82,6 +87,7 @@ data class LibraryUiState(
     val history: List<HistoryItem> = emptyList(),
     val favoritesLoading: Boolean = true,
     val historyLoading: Boolean = true,
+    val historyApi: String? = null,
     val totalWatchedMs: Long = 0L,
 )
 
@@ -93,13 +99,9 @@ class LibraryViewModel : ViewModel() {
 
     private val gson = Gson()
 
+    private var historyObserver: Job? = null
+
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            WatchTimeStore.initialize(App.getInstance())
-            WatchTimeStore.totalWatchedMs.collect { total ->
-                _state.update { it.copy(totalWatchedMs = total) }
-            }
-        }
         loadFavorites()
         loadHistory()
     }
@@ -113,20 +115,28 @@ class LibraryViewModel : ViewModel() {
         }
     }
 
-    fun loadHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val records = AppDataManagerHolder.dao.getAllVodRecords()
-            val list = records.mapNotNull { record ->
-                val info = parseVodInfo(record.dataJson) ?: return@mapNotNull null
-                if (info.name.isNullOrBlank()) return@mapNotNull null
-                info.sourceKey = record.sourceKey
-                HistoryItem(
-                    vodInfo = info,
-                    updateTime = record.updateTime,
-                    sourceName = ApiConfig.get().getSource(record.sourceKey)?.name,
-                )
+    fun loadHistory(apiUrl: String = RoomDataManger.currentHistoryApi()) {
+        historyObserver?.cancel()
+        if (_state.value.historyApi != apiUrl) {
+            _state.update { it.copy(historyApi = apiUrl, history = emptyList(), historyLoading = true, totalWatchedMs = 0) }
+        }
+        historyObserver = viewModelScope.launch {
+            launch {
+                WatchTimeStore.initialize(App.getInstance())
+                WatchTimeStore.totalWatchedMs(apiUrl).collect { total ->
+                    _state.update { it.copy(totalWatchedMs = total) }
+                }
             }
-            _state.update { it.copy(history = list, historyLoading = false) }
+            AppDataManager.get().vodRecordDao.observeHistory(apiUrl).asFlow().map { records ->
+                records.mapNotNull { record ->
+                    val info = parseVodInfo(record.dataJson) ?: return@mapNotNull null
+                    if (info.name.isNullOrBlank()) return@mapNotNull null
+                    info.sourceKey = record.sourceKey
+                    HistoryItem(apiUrl, info, record.updateTime, ApiConfig.get().getSource(record.sourceKey)?.name)
+                }
+            }.flowOn(Dispatchers.IO).collect { list ->
+                _state.update { it.copy(history = list, historyLoading = false) }
+            }
         }
     }
 
@@ -146,16 +156,13 @@ class LibraryViewModel : ViewModel() {
 
     fun deleteHistory(item: HistoryItem) {
         viewModelScope.launch(Dispatchers.IO) {
-            RoomDataManger.deleteVodRecord(item.vodInfo.sourceKey.orEmpty(), item.vodInfo)
-            _state.update { s -> s.copy(history = s.history.filterNot { it.vodInfo.id == item.vodInfo.id }) }
+            AppDataManager.get().vodRecordDao.delete(item.historyApi, item.vodInfo.sourceKey, item.vodInfo.id)
         }
     }
 
     fun clearHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            RoomDataManger.deleteVodRecordAll()
-            _state.update { it.copy(history = emptyList()) }
-        }
+        val apiUrl = _state.value.historyApi ?: return
+        viewModelScope.launch(Dispatchers.IO) { AppDataManager.get().vodRecordDao.deleteAll(apiUrl) }
     }
 
     private fun parseVodInfo(json: String?): VodInfo? = runCatching {
@@ -172,11 +179,3 @@ class LibraryViewModel : ViewModel() {
         sourceName = ApiConfig.get().getSource(sourceKey)?.name,
     )
 }
-
-/** 历史页直接读全部 VodRecord（要 updateTime，RoomDataManger 的返回值不带） */
-private object AppDataManagerHolder {
-    val dao get() = com.github.tvbox.osc.data.AppDataManager.get().getVodRecordDao()
-}
-
-private fun com.github.tvbox.osc.cache.VodRecordDao.getAllVodRecords(): List<VodRecord> =
-    getAll(Int.MAX_VALUE).orEmpty()

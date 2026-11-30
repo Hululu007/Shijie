@@ -2,9 +2,8 @@ package com.github.tvbox.osc.cache;
 
 import android.text.TextUtils;
 
-import com.github.tvbox.osc.api.ApiConfig;
-import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
+import com.github.tvbox.osc.data.AppDataBase;
 import com.github.tvbox.osc.data.AppDataManager;
 import com.google.gson.ExclusionStrategy;
 import com.github.tvbox.osc.util.HawkConfig;
@@ -48,14 +47,27 @@ public class RoomDataManger {
         return new GsonBuilder().addSerializationExclusionStrategy(vodInfoStrategy).create();
     }
 
+    public static String currentHistoryApi() {
+        return Hawk.get(HawkConfig.API_URL, "").trim();
+    }
+
     public static void insertVodRecord(String sourceKey, VodInfo vodInfo) {
-        VodRecordDao dao = AppDataManager.get().getVodRecordDao();
+        insertVodRecord(currentHistoryApi(), sourceKey, vodInfo);
+    }
+
+    public static void insertVodRecord(String apiUrl, String sourceKey, VodInfo vodInfo) {
+        AppDataBase database = AppDataManager.get();
+        database.runInTransaction(() -> saveHistory(database.getVodRecordDao(), apiUrl, sourceKey, vodInfo));
+    }
+
+    private static void saveHistory(VodRecordDao dao, String apiUrl, String sourceKey, VodInfo vodInfo) {
         if (Hawk.get(HawkConfig.HISTORY_MERGE, false)) {
-            removeSameNameVodRecords(dao, sourceKey, vodInfo);
+            removeSameNameVodRecords(dao, apiUrl, sourceKey, vodInfo);
         }
-        VodRecord record = dao.getVodRecord(sourceKey, vodInfo.id);
+        VodRecord record = dao.getVodRecord(apiUrl, sourceKey, vodInfo.id);
         if (record == null) {
             record = new VodRecord();
+            record.apiUrl = apiUrl;
         }
         record.sourceKey = sourceKey;
         record.vodId = vodInfo.id;
@@ -65,7 +77,11 @@ public class RoomDataManger {
     }
 
     public static VodInfo getVodInfo(String sourceKey, String vodId) {
-        VodRecord record = AppDataManager.get().getVodRecordDao().getVodRecord(sourceKey, vodId);
+        return getVodInfo(currentHistoryApi(), sourceKey, vodId);
+    }
+
+    public static VodInfo getVodInfo(String apiUrl, String sourceKey, String vodId) {
+        VodRecord record = AppDataManager.get().getVodRecordDao().getVodRecord(apiUrl, sourceKey, vodId);
         try {
             if (record != null && record.dataJson != null && !TextUtils.isEmpty(record.dataJson)) {
                 VodInfo vodInfo = getVodInfoGson().fromJson(record.dataJson, new TypeToken<VodInfo>() {
@@ -81,17 +97,15 @@ public class RoomDataManger {
     }
 
     public static void deleteVodRecord(String sourceKey, VodInfo vodInfo) {
-        VodRecord record = AppDataManager.get().getVodRecordDao().getVodRecord(sourceKey, vodInfo.id);
-        if (record != null) {
-            AppDataManager.get().getVodRecordDao().delete(record);
-        }
+        AppDataManager.get().getVodRecordDao().delete(currentHistoryApi(), sourceKey, vodInfo.id);
     }
 
     public static List<VodInfo> getAllVodRecord(int limit) {
         VodRecordDao dao = AppDataManager.get().getVodRecordDao();
+        String apiUrl = currentHistoryApi();
         Integer index = Hawk.get(HawkConfig.HISTORY_NUM, 0);
         Integer hisNum = HistoryHelper.getHisNum(index);
-        List<VodRecord> recordList = dao.getAll(Integer.MAX_VALUE);
+        List<VodRecord> recordList = dao.getAll(apiUrl, Integer.MAX_VALUE);
         List<VodInfo> vodInfoList = new ArrayList<>();
         boolean historyMerge = Hawk.get(HawkConfig.HISTORY_MERGE, false);
         Set<String> historyNames = historyMerge ? new HashSet<String>() : null;
@@ -103,7 +117,6 @@ public class RoomDataManger {
                         info = getVodInfoGson().fromJson(record.dataJson, new TypeToken<VodInfo>() {
                         }.getType());
                         info.sourceKey = record.sourceKey;
-//                        SourceBean sourceBean = ApiConfig.get().getSource(info.sourceKey);
                         if (info.name == null)
                             info = null;
                     }
@@ -118,17 +131,17 @@ public class RoomDataManger {
                 }
             }
         }
-        if (dao.getCount() > hisNum) {
-            dao.reserver(hisNum);
+        if (dao.getCount(apiUrl) > hisNum) {
+            dao.reserver(apiUrl, hisNum);
         }
         int size = Math.min(vodInfoList.size(), Math.min(limit, hisNum));
         return new ArrayList<>(vodInfoList.subList(0, size));
     }
 
-    private static void removeSameNameVodRecords(VodRecordDao dao, String sourceKey, VodInfo vodInfo) {
+    private static void removeSameNameVodRecords(VodRecordDao dao, String apiUrl, String sourceKey, VodInfo vodInfo) {
         String name = getVodRecordName(vodInfo);
         if (TextUtils.isEmpty(name)) return;
-        for (VodRecord record : dao.getAll(Integer.MAX_VALUE)) {
+        for (VodRecord record : dao.getAll(apiUrl, Integer.MAX_VALUE)) {
             if (TextUtils.equals(sourceKey, record.sourceKey) && TextUtils.equals(vodInfo.id, record.vodId)) {
                 continue;
             }
@@ -177,7 +190,7 @@ public class RoomDataManger {
     }
 
     public static void deleteVodRecordAll() {
-        AppDataManager.get().getVodRecordDao().deleteAll();
+        AppDataManager.get().getVodRecordDao().deleteAll(currentHistoryApi());
     }
 
     public static boolean isVodCollect(String sourceKey, String vodId) {

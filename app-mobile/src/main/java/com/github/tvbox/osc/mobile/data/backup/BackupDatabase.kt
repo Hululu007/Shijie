@@ -74,7 +74,24 @@ internal fun exportDatabase(database: SupportSQLiteDatabase, schema: BackupSchem
 internal data class ValidatedDatabase(val schema: BackupSchema, val rows: Map<String, List<Array<Any?>>>)
 
 /** 在独立 SQLite 数据库中执行相同的约束，验证失败不触碰用户数据库。 */
-internal fun validateDatabase(json: JSONObject, expected: BackupSchema): ValidatedDatabase {
+internal fun validateDatabase(
+    json: JSONObject, expected: BackupSchema, configReplacements: List<Pair<String, String>> = emptyList(),
+): ValidatedDatabase {
+    // Version 1 stored no interface for history. Validate its original schema before adding the nullable column.
+    if (expected.version == 2 && json.getInt("version") == 1 && json.getString("identity") == "d1c2780b5424f0e960fe2364f63c86b8") {
+        val oldTables = expected.tables.map { table ->
+            if (table.name != "vodRecord") return@map table
+            val columns = JSONArray(table.columns).apply { remove(length() - 1) }
+            table.copy(
+                sql = "CREATE TABLE `vodRecord` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `vodId` TEXT, `updateTime` INTEGER NOT NULL, `sourceKey` TEXT, `dataJson` TEXT)",
+                columns = columns.toString(),
+                indexes = emptyList(),
+            )
+        }
+        val old = validateDatabase(json, BackupSchema(1, json.getString("identity"), oldTables))
+        val history = old.rows.getValue("vodRecord").map { it.copyOf(it.size + 1) }
+        return ValidatedDatabase(expected, old.rows + ("vodRecord" to history))
+    }
     if (json.getInt("version") != expected.version || json.getString("identity") != expected.identity) {
         throw IOException("备份的数据库版本与当前应用不兼容")
     }
@@ -88,7 +105,11 @@ internal fun validateDatabase(json: JSONObject, expected: BackupSchema): Validat
             table.getJSONArray("columns").toString() != expectedTable.columns ||
             table.getJSONArray("indexes").toString() != JSONArray(expectedTable.indexes).toString()
         ) throw IOException("备份的数据表结构与当前应用不兼容")
-        val columnCount = JSONArray(expectedTable.columns).length()
+        val columns = JSONArray(expectedTable.columns)
+        val columnCount = columns.length()
+        val apiColumn = if (expectedTable.name == "vodRecord" && configReplacements.isNotEmpty()) {
+            (0 until columnCount).firstOrNull { columns.getJSONObject(it).getString("name") == "apiUrl" }
+        } else null
         val rows = table.getJSONArray("rows")
         total += rows.length()
         if (total > 200_000) throw IOException("备份记录数量过多")
@@ -101,7 +122,10 @@ internal fun validateDatabase(json: JSONObject, expected: BackupSchema): Validat
                     "null" -> null
                     "integer" -> cell.getString("value").toLongOrNull() ?: throw IOException("备份中的整数记录无效")
                     "real" -> cell.getString("value").toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw IOException("备份中的小数记录无效")
-                    "text" -> cell.get("value") as? String ?: throw IOException("备份中的文本记录无效")
+                    "text" -> {
+                        val text = cell.get("value") as? String ?: throw IOException("备份中的文本记录无效")
+                        if (column == apiColumn) relocateConfigAddress(text, configReplacements) else text
+                    }
                     "blob" -> Base64.decode(cell.getString("value"), Base64.NO_WRAP)
                     else -> throw IOException("备份含有不支持的数据库类型")
                 }

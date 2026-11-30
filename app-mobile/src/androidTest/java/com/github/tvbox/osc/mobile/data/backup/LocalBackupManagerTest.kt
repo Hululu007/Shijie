@@ -95,6 +95,23 @@ class LocalBackupManagerTest {
         assertEquals("https://example.test/source.json", DefaultHawkFacade(HawkBuilder(isolated)).get<String>("api_url"))
     }
 
+    @Test fun historyBackupKeepsInterfaceProgressWhenALocalConfigMoves() {
+        val oldRoot = "clan://localhost/old/local_configs"
+        val newRoot = "clan://localhost/new/local_configs"
+        val remote = "https://example.test/config"
+        val db = database.openHelper.writableDatabase
+        db.execSQL("UPDATE vodRecord SET apiUrl=?", arrayOf("$oldRoot/source.json"))
+        db.execSQL("INSERT INTO vodRecord(vodId,sourceKey,updateTime,apiUrl) VALUES ('original','source',20,?)", arrayOf(remote))
+        val schema = readBackupSchema(db)
+        val validated = validateDatabase(exportDatabase(db, schema), schema, listOf(oldRoot to newRoot))
+        database.runInTransaction { restoreDatabase(db, validated) }
+        assertEquals(1, database.vodRecordDao.getCount("$newRoot/source.json"))
+        assertEquals(0, database.vodRecordDao.getCount("$oldRoot/source.json"))
+        assertEquals(1, database.vodRecordDao.getCount(remote))
+        val times = mapOf("watch_time" to mapOf("total_watched_ms:$oldRoot/source.json" to 123L))
+        assertEquals(123L, relocatePreferences(isolated, times, emptyMap(), mapOf(oldRoot to newRoot))["watch_time"]?.get("total_watched_ms:$newRoot/source.json"))
+    }
+
     @Test fun inspectDoesNotChangeCurrentDatabasePreferencesOrFiles() {
         val archive = archive()
         LocalBackupManager.exportToFile(store, archive)

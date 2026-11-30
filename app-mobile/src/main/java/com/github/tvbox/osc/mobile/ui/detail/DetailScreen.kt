@@ -340,11 +340,12 @@ fun DetailScreen(
         }
     }
     // 播放进度交给扩展插件（例如追更进度同步，周历里能接着看）
-    session.onHistoryProgress = { position, duration ->
-        currentOnHistoryProgress(position, duration)
+    session.onHistoryProgress = progress@{ apiUrl, position, duration ->
         val latest = latestPlaybackState()
-        val info = latest.info
-        if (info != null && position > 0) {
+        val info = latest.info ?: return@progress
+        if (info.historyApi != apiUrl) return@progress
+        currentOnHistoryProgress(position, duration)
+        if (position > 0) {
             val progress = com.github.tvbox.osc.mobile.extension.PlaybackProgress(
                 tmdbId = latest.tmdb?.tmdbId?.toString(),
                 title = info.name,
@@ -467,6 +468,7 @@ fun DetailScreen(
             }
             session.play(
                 com.github.tvbox.osc.mobile.data.PlayRequest(
+                    historyApi = state.info?.historyApi.orEmpty(),
                     title = block.title.ifBlank { state.info?.name.orEmpty() },
                     url = target,
                     headers = block.headers,

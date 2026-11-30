@@ -120,6 +120,7 @@ class TmdbDetailViewModel : ViewModel() {
     private val _inline = MutableStateFlow(InlineVodState())
     val inline: StateFlow<InlineVodState> = _inline.asStateFlow()
     private data class InlineVodOwner(
+        val historyApi: String,
         val tmdbId: Int,
         val isMovie: Boolean,
         val sourceKey: String?,
@@ -155,11 +156,11 @@ class TmdbDetailViewModel : ViewModel() {
 
     fun start(tmdbId: Int, isMovie: Boolean, vodRef: TmdbVodRef?) {
         val metadataChanged = this.tmdbId != tmdbId || this.isMovie != isMovie
-        if (!metadataChanged && this.vodRef == vodRef) return
+        val owner = vodRef?.let { InlineVodOwner(RoomDataManger.currentHistoryApi(), tmdbId, isMovie, it.sourceKey, it.vodId) }
+        if (!metadataChanged && this.vodRef == vodRef && inlineOwner == owner) return
         this.tmdbId = tmdbId
         this.isMovie = isMovie
         this.vodRef = vodRef
-        val owner = vodRef?.let { InlineVodOwner(tmdbId, isMovie, it.sourceKey, it.vodId) }
         if (metadataChanged || inlineOwner != owner) {
             // Invalidate before cancelling: an old response or cancellation must
             // never update the newly bound source's loading state or episodes.
@@ -477,7 +478,7 @@ class TmdbDetailViewModel : ViewModel() {
     fun loadInlineVod() {
         val ref = vodRef ?: return
         val owner = inlineOwner ?: return
-        if (owner != InlineVodOwner(tmdbId, isMovie, ref.sourceKey, ref.vodId)) return
+        if (owner != InlineVodOwner(owner.historyApi, tmdbId, isMovie, ref.sourceKey, ref.vodId)) return
         if (_inline.value.loading || _inline.value.sources.isNotEmpty()) return
         val generation = ++inlineGeneration
         inlineDetailJob?.cancel()
@@ -549,7 +550,7 @@ class TmdbDetailViewModel : ViewModel() {
         val current = vodRef ?: return false
         return this.tmdbId == tmdbId && this.isMovie == isMovie &&
             current.sourceKey == requested.sourceKey && current.vodId == requested.vodId &&
-            inlineOwner == InlineVodOwner(tmdbId, isMovie, requested.sourceKey, requested.vodId)
+            inlineOwner == InlineVodOwner(RoomDataManger.currentHistoryApi(), tmdbId, isMovie, requested.sourceKey, requested.vodId)
     }
 
     fun selectInlineEpisode(index: Int) {
@@ -586,30 +587,32 @@ class TmdbDetailViewModel : ViewModel() {
             ref.vodName.orEmpty().ifBlank { _state.value.title }, ref.pic.orEmpty(),
         ).apply { recordEpisode(source, episodeIndex) }
         if (history.id.isNullOrBlank() || history.name.isNullOrBlank()) return
+        val historyApi = inlineOwner?.historyApi ?: return
         playingHistory = history
         viewModelScope.launch {
             historyMutex.withLock {
                 withContext(Dispatchers.IO) {
-                    val previous = RoomDataManger.getVodInfo(key, history.id)
+                    val previous = RoomDataManger.getVodInfo(historyApi, key, history.id)
                     if (previous != null && previous.playFlag == history.playFlag && previous.playIndex == history.playIndex) {
                         history.playPosition = previous.playPosition.coerceAtLeast(0)
                         history.totalDuration = previous.totalDuration.coerceAtLeast(0)
                     }
-                    RoomDataManger.insertVodRecord(key, history)
+                    RoomDataManger.insertVodRecord(historyApi, key, history)
                 }
             }
         }
     }
 
-    fun updateInlineHistoryProgress(position: Long, duration: Long) {
-        // Selection can change before the next stream starts; update the playing entry only.
+    fun updateInlineHistoryProgress(historyApi: String, position: Long, duration: Long) {
+        // A released decoder can report progress after another interface has already been selected.
+        if (inlineOwner?.historyApi != historyApi) return
         val history = playingHistory ?: return
         viewModelScope.launch {
             historyMutex.withLock {
                 withContext(Dispatchers.IO) {
                     history.playPosition = position.coerceAtLeast(0)
                     if (duration > 0) history.totalDuration = duration
-                    RoomDataManger.insertVodRecord(history.sourceKey, history)
+                    RoomDataManger.insertVodRecord(historyApi, history.sourceKey, history)
                 }
             }
         }
@@ -621,6 +624,7 @@ class TmdbDetailViewModel : ViewModel() {
      */
     suspend fun resolvePlay(sourceKey: String?, flag: String, episodeUrl: String): Pair<com.github.tvbox.osc.mobile.data.PlayRequest, List<com.github.tvbox.osc.mobile.data.QualityItem>>? {
         val key = sourceKey ?: return null
+        val historyApi = inlineOwner?.historyApi ?: RoomDataManger.currentHistoryApi()
         return try {
             val source = SourceViewModel()
             val result = source.playResult.request {
@@ -645,6 +649,7 @@ class TmdbDetailViewModel : ViewModel() {
                 result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
             }
             com.github.tvbox.osc.mobile.data.PlayRequest(
+                historyApi = historyApi,
                 title = "",
                 url = url,
                 headers = resolved.headers,

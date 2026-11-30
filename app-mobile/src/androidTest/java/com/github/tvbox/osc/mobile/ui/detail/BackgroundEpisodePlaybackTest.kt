@@ -161,6 +161,40 @@ class BackgroundEpisodePlaybackTest {
         assertEquals(listOf("episode-1", "episode-2", "episode-3", "episode-2", "episode-1"), server.playRequests.toList())
     }
 
+    @Test fun identicalSourceAndMediaUrlResumeOnlyWithinTheOriginalInterface() {
+        val original = Hawk.get<String?>(HawkConfig.API_URL, null)
+        val apiA = RoomDataManger.currentHistoryApi()
+        val apiB = "https://example.test/$sourceKey"
+        val item = VodItem("show", "后台测试剧", "", "", 2026, "电视剧", "", sourceKey, "")
+        fun open(api: String) {
+            instrumentation.runOnMainSync {
+                activePlayer()?.stopForSwitch()
+                Hawk.put(HawkConfig.API_URL, api)
+                vm.open(item, "后台切集测试", {}, { throw AssertionError(it) }, requestedAutoplay = true)
+            }
+            await("Did not play the fixture under $api") {
+                vm.state.value.inlinePlay?.historyApi == api && activePlayer()?.playing == true &&
+                    activePlayer()!!.videoView.currentPosition > 0L
+            }
+        }
+        try {
+            instrumentation.runOnMainSync {
+                Hawk.put("mobile_resume_progress", true)
+                checkNotNull(activePlayer()).seekTo(15_000L)
+            }
+            await("First interface did not seek") { activePlayer()!!.videoView.currentPosition >= 15_000L }
+            open(apiB)
+            instrumentation.runOnMainSync {
+                assertTrue("Second interface inherited playback progress", activePlayer()!!.videoView.currentPosition < 5_000L)
+            }
+            open(apiA)
+            await("Returning to the first interface lost its progress") { activePlayer()!!.videoView.currentPosition >= 15_000L }
+        } finally {
+            if (original == null) Hawk.delete(HawkConfig.API_URL) else Hawk.put(HawkConfig.API_URL, original)
+            com.github.tvbox.osc.data.AppDataManager.get().vodRecordDao.deleteAll(apiB)
+        }
+    }
+
     @Test fun autoAdvanceKeepsSelectedSpeedOnTheNewEpisode() {
         instrumentation.runOnMainSync {
             val session = checkNotNull(activePlayer())

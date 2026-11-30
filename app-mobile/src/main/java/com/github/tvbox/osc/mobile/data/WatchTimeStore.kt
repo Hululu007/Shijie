@@ -8,37 +8,39 @@ import kotlinx.coroutines.flow.asStateFlow
 /** 实际播放的累计时间，独立于续播位置和可删除、合并的历史记录。 */
 object WatchTimeStore {
     private const val SAVE_INTERVAL_MS = 15_000L
-    private const val TOTAL_KEY = "total_watched_ms"
     private var preferences: SharedPreferences? = null
-    private var savedTotalMs = 0L
-    private val _totalWatchedMs = MutableStateFlow(0L)
-    val totalWatchedMs = _totalWatchedMs.asStateFlow()
+    private class Counter(val key: String, var saved: Long) {
+        val total = MutableStateFlow(saved)
+    }
+    private val counters = mutableMapOf<String, Counter>()
 
     @Synchronized
     fun initialize(context: Context) {
-        if (preferences != null) return
-        val store = context.applicationContext.getSharedPreferences("watch_time", Context.MODE_PRIVATE)
-        preferences = store
-        // 旧版只有续播位置，不能据此还原实看时间；首次使用从零开始记录。
-        savedTotalMs = store.getLong(TOTAL_KEY, 0L).coerceAtLeast(0L)
-        _totalWatchedMs.value = savedTotalMs
+        if (preferences == null) preferences = context.applicationContext.getSharedPreferences("watch_time", Context.MODE_PRIVATE)
+    }
+
+    private fun counter(apiUrl: String): Counter = counters.getOrPut(apiUrl) {
+        val key = "total_watched_ms:$apiUrl"
+        Counter(key, checkNotNull(preferences).getLong(key, 0L).coerceAtLeast(0L))
     }
 
     @Synchronized
-    fun addWatchedTime(deltaMs: Long) {
+    fun totalWatchedMs(apiUrl: String) = counter(apiUrl).total.asStateFlow()
+
+    @Synchronized
+    fun addWatchedTime(apiUrl: String, deltaMs: Long) {
         if (deltaMs <= 0L) return
-        checkNotNull(preferences) { "WatchTimeStore must be initialized before recording playback" }
-        _totalWatchedMs.value += deltaMs
-        if (_totalWatchedMs.value - savedTotalMs >= SAVE_INTERVAL_MS) flush()
+        val counter = counter(apiUrl)
+        counter.total.value += deltaMs
+        if (counter.total.value - counter.saved >= SAVE_INTERVAL_MS) flush(apiUrl)
     }
 
-    /** SharedPreferences 在独立写入队列落盘，不随播放器会话的协程取消而丢弃。 */
     @Synchronized
-    fun flush() {
-        val store = preferences ?: return
-        val totalMs = _totalWatchedMs.value
-        if (totalMs == savedTotalMs) return
-        store.edit().putLong(TOTAL_KEY, totalMs).apply()
-        savedTotalMs = totalMs
+    fun flush(apiUrl: String) {
+        val counter = counters[apiUrl] ?: return
+        val total = counter.total.value
+        if (counter.saved == total) return
+        checkNotNull(preferences).edit().putLong(counter.key, total).apply()
+        counter.saved = total
     }
 }

@@ -338,6 +338,7 @@ fun MobileRoot() {
     }
     val searchVm: com.github.tvbox.osc.mobile.data.SearchViewModel = viewModel()
     val libraryVm: com.github.tvbox.osc.mobile.data.LibraryViewModel = viewModel()
+    LaunchedEffect(activeApiUrl) { libraryVm.loadHistory(activeApiUrl.trim()) }
     val vodLinkVm: com.github.tvbox.osc.mobile.data.VodLinkCategoryViewModel = viewModel()
     val vodLinkState by vodLinkVm.state.collectAsStateWithLifecycle()
     val browseVm: com.github.tvbox.osc.mobile.data.FolderBrowseViewModel = viewModel()
@@ -1529,15 +1530,18 @@ fun MobileRoot() {
                 )
             }
 
-            Page.History -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.library.HistoryScreen(
-                    vm = libraryVm,
-                    onBack = {
-                        navForward = false
-                        page = Page.Tabs
-                    },
-                    onOpenHistory = { item, flag, index -> openLibraryItem(item, flag, index) },
-                )
+            Page.History -> androidx.compose.runtime.key(activeApiUrl) {
+                WallpaperBackground(Modifier.fillMaxSize()) {
+                    com.github.tvbox.osc.mobile.ui.library.HistoryScreen(
+                        vm = libraryVm,
+                        historyApi = activeApiUrl.trim(),
+                        onBack = {
+                            navForward = false
+                            page = Page.Tabs
+                        },
+                        onOpenHistory = { item, flag, index -> openLibraryItem(item, flag, index) },
+                    )
+                }
             }
         }
             }

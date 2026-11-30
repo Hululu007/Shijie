@@ -50,6 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import okio.ByteString.Companion.encodeUtf8
 import kotlin.math.abs
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
@@ -293,20 +294,24 @@ class PlayerSession(context: Context) {
     private var lyricLines: List<LyricLine> = emptyList()
 
     /** 历史记录进度回写（详情页把进度存进 Room 的 VodRecord，见 DetailViewModel） */
-    var onHistoryProgress: ((position: Long, duration: Long) -> Unit)? = null
+    var onHistoryProgress: ((apiUrl: String, position: Long, duration: Long) -> Unit)? = null
+    private var mediaHistoryApi = ""
+
+    private fun progressKey(request: PlayRequest): String =
+        "vod-progress:" + "${request.historyApi}\u0000${request.url}".encodeUtf8().sha256().hex()
 
     private val progress = object : ProgressManager() {
         override fun saveProgress(url: String, progress: Long) {
             // Live playback has no ProgressManager. The previous VOD can still
             // save here while play() switches this.request to the next stream.
-            CacheManager.save(MD5.string2MD5(url), progress)
-            if (duration > 0) onHistoryProgress?.invoke(progress.coerceAtLeast(0L), duration)
+            CacheManager.save(url, progress)
+            if (duration > 0) onHistoryProgress?.invoke(mediaHistoryApi, progress.coerceAtLeast(0L), duration)
         }
 
         override fun getSavedProgress(url: String): Long {
             // 设置里关掉「记忆播放进度」：每次从头播，进度照常保存
             if (request?.isLive == true || !PlaybackPrefs.resumeProgress) return 0L
-            val cache = CacheManager.getCache(MD5.string2MD5(url))
+            val cache = CacheManager.getCache(url)
             return when (cache) {
                 is Long -> cache
                 is String -> cache.toLongOrNull() ?: 0L
@@ -490,7 +495,7 @@ class PlayerSession(context: Context) {
         // 切画质：同集只换地址，起播前记住进度，
         // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段。
         // 带续播定位（startPositionMs）时以续播为准，不被"当前进度"覆盖。
-        if (!request.isLive && request.startPositionMs <= 0 && previous != null && previous.title == request.title &&
+        if (!request.isLive && request.startPositionMs <= 0 && previous != null && previous.historyApi == request.historyApi && previous.title == request.title &&
             previous.url != request.url && videoView.currentPlayState != VideoView.STATE_IDLE
         ) {
             resumePosition = videoView.currentPosition
@@ -530,7 +535,8 @@ class PlayerSession(context: Context) {
         videoView.setLive(request.isLive)
         videoView.setProgressManager(if (request.isLive) null else progress)
         videoView.setScreenScaleType(scale)
-        videoView.setProgressKey(MD5.string2MD5(request.url))
+        mediaHistoryApi = request.historyApi
+        videoView.setProgressKey(progressKey(request))
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         videoView.setUrl(request.url, request.headers)
         videoView.start()
@@ -1514,7 +1520,7 @@ class PlayerSession(context: Context) {
         liveRecoveryAttempted = false
         if (refreshLivePlayback()) return
         releasePlayer()
-        if (!current.isLive) progress.saveProgress(MD5.string2MD5(current.url), 0L)
+        if (!current.isLive) progress.saveProgress(progressKey(current), 0L)
         play(current.copy(startPositionMs = 0L))
     }
 
@@ -1742,10 +1748,11 @@ class PlayerSession(context: Context) {
 
     private fun updateWatchTime(playing: Boolean = shouldCountWatchTime(), flush: Boolean = false) {
         val deltaMs = watchTimer.update(SystemClock.elapsedRealtime(), playing)
-        if (deltaMs > 0) WatchTimeStore.addWatchedTime(deltaMs)
+        val historyApi = request?.historyApi ?: return
+        if (deltaMs > 0) WatchTimeStore.addWatchedTime(historyApi, deltaMs)
         val stopped = watchTimeActive && !playing
         watchTimeActive = playing
-        if (flush || stopped) WatchTimeStore.flush()
+        if (flush || stopped) WatchTimeStore.flush(historyApi)
     }
 
     private fun seekPlayerTo(positionMs: Long) {

@@ -1,9 +1,5 @@
 package com.github.tvbox.osc.data;
 
-import android.annotation.SuppressLint;
-import android.database.Cursor;
-import android.database.sqlite.SQLiteException;
-
 import androidx.annotation.NonNull;
 import androidx.room.Room;
 import androidx.room.RoomDatabase;
@@ -44,67 +40,9 @@ public class AppDataManager {
 
     static final Migration MIGRATION_1_2 = new Migration(1, 2) {
         @Override
-        public void migrate(SupportSQLiteDatabase database) {
-            try {
-                database.execSQL("ALTER TABLE sourceState ADD COLUMN tidSort TEXT");
-            } catch (SQLiteException e) {
-                e.printStackTrace();
-            }
-        }
-    };
-
-    static final Migration MIGRATION_2_3 = new Migration(2, 3) {
-        @SuppressLint("Range")
-        @Override
-        public void migrate(SupportSQLiteDatabase database) {
-            database.execSQL("CREATE TABLE IF NOT EXISTS `vodRecordTmp` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `vodId` TEXT, `updateTime` INTEGER NOT NULL, `sourceKey` TEXT, `data` BLOB, `dataJson` TEXT, `testMigration` INTEGER NOT NULL)");
-
-            // Read every thing from the former Expense table
-            Cursor cursor = database.query("SELECT * FROM vodRecord");
-
-            int id;
-            int vodId;
-            long updateTime;
-            String sourceKey;
-            String dataJson;
-
-            while (cursor.moveToNext()) {
-                id = cursor.getInt(cursor.getColumnIndex("id"));
-                vodId = cursor.getInt(cursor.getColumnIndex("vodId"));
-                updateTime = cursor.getLong(cursor.getColumnIndex("updateTime"));
-                sourceKey = cursor.getString(cursor.getColumnIndex("sourceKey"));
-                dataJson = cursor.getString(cursor.getColumnIndex("dataJson"));
-                database.execSQL("INSERT INTO vodRecordTmp (id, vodId, updateTime, sourceKey, dataJson, testMigration) VALUES" +
-                        " ('" + id + "', '" + vodId + "', '" + updateTime + "', '" + sourceKey + "', '" + dataJson + "',0  )");
-            }
-
-
-            // Delete the former table
-            database.execSQL("DROP TABLE vodRecord");
-            // Rename the current table to the former table name so that all other code continues to work
-            database.execSQL("ALTER TABLE vodRecordTmp RENAME TO vodRecord");
-        }
-    };
-
-    static final Migration MIGRATION_3_4 = new Migration(3, 4) {
-        @Override
-        public void migrate(SupportSQLiteDatabase database) {
-            try {
-                database.execSQL("ALTER TABLE vodRecord ADD COLUMN dataJson TEXT");
-            } catch (SQLiteException e) {
-                e.printStackTrace();
-            }
-        }
-    };
-
-    static final Migration MIGRATION_4_5 = new Migration(4, 5) {
-        @Override
-        public void migrate(SupportSQLiteDatabase database) {
-            try {
-                database.execSQL("ALTER TABLE localSource ADD COLUMN type INTEGER NOT NULL DEFAULT 0");
-            } catch (SQLiteException e) {
-                e.printStackTrace();
-            }
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `vodRecord` ADD COLUMN `apiUrl` TEXT");
+            database.execSQL("CREATE UNIQUE INDEX `index_vodRecord_apiUrl_sourceKey_vodId` ON `vodRecord` (`apiUrl`, `sourceKey`, `vodId`)");
         }
     };
 
@@ -119,10 +57,7 @@ public class AppDataManager {
         if (dbInstance == null)
             dbInstance = Room.databaseBuilder(App.getInstance(), AppDataBase.class, dbPath())
                     .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
-                    //.addMigrations(MIGRATION_1_2)
-                    //.addMigrations(MIGRATION_2_3)
-                    //.addMigrations(MIGRATION_3_4)
-                    //.addMigrations(MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2)
                     .addCallback(new RoomDatabase.Callback() {
                         @Override
                         public void onCreate(@NonNull SupportSQLiteDatabase db) {

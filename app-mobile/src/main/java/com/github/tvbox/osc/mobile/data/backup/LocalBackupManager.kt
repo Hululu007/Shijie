@@ -222,7 +222,6 @@ object LocalBackupManager {
         if (sha256(snapshotFile) != manifest.getString("snapshotSha256")) throw IOException("备份内容校验失败，文件可能已损坏")
         val snapshot = JSONObject(snapshotFile.readText(Charsets.UTF_8))
         val databaseJson = snapshot.getJSONObject("database")
-        val database = validateDatabase(databaseJson, readBackupSchema(store.database.openHelper.writableDatabase))
         val preferences = decodePreferences(snapshot.getJSONObject("preferences"))
         val assets = linkedMapOf<String, File>()
         val manifestFiles = manifest.getJSONArray("files")
@@ -262,6 +261,7 @@ object LocalBackupManager {
                 configRelocation[oldUri] = newUri
             }
         }
+        val database = validateDatabase(databaseJson, readBackupSchema(store.database.openHelper.writableDatabase), configRelocation.toList())
         val relocated = relocatePreferences(store.context, preferences, relocation, configRelocation)
         return ValidatedBackup(summary(manifest, databaseJson, preferences), database, relocated, assets, assetGroups)
     }

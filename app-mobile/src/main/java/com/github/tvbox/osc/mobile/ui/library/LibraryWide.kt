@@ -340,7 +340,7 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
     if (confirmClear) {
         ConfirmWide(
             title = "清空播放历史",
-            message = "全部 ${all.size} 条记录都会删除，续播位置也一起清掉。此操作不能撤销。",
+            message = "当前接口的 ${all.size} 条记录都会删除，续播位置也一起清掉。此操作不能撤销。",
             confirm = "全部清空",
             onDismiss = { confirmClear = false },
             onConfirm = {

@@ -42,6 +42,7 @@ data class DetailInfo(
     val sourceName: String,
     /** 结构化图文详情（源返回 vod_content_json 时才有） */
     val article: DetailArticle? = null,
+    val historyApi: String = "",
 )
 
 /** 图文详情里的一个内容块 */
@@ -157,6 +158,7 @@ data class PlayRequest(
     val origin: PlayOrigin? = null,
     /** 直播不恢复点播进度；重开时由站源重新获取有效拉流地址。 */
     val isLive: Boolean = LivePlaybackPolicy.isLiveUrl(url),
+    val historyApi: String = "",
 )
 
 /** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */
