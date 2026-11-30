@@ -46,7 +46,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CallMerge
 import androidx.compose.material.icons.outlined.Celebration
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChildCare
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ClearAll
@@ -1248,13 +1247,6 @@ private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modi
                         )
                         if (loading) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.primary)
-                        } else if (count > 0) {
-                            Icon(
-                                Icons.Outlined.CheckCircle,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
                         }
                     }
                     if (count > 0) {
@@ -1620,13 +1612,6 @@ private fun LandscapeResultsView(state: SearchUiState, vm: SearchViewModel, onOp
                             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = scheme.primary)
                         } else if (count > 0) {
                             Spacer(Modifier.width(8.dp))
-                            Icon(
-                                Icons.Outlined.CheckCircle,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
                             Text(
                                 "$count",
                                 style = MaterialTheme.typography.labelSmall,
