@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Subject
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -40,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
+import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.QualityItem
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
@@ -98,12 +102,19 @@ internal fun ModernQualitySelector(qualities: List<QualityItem>, selected: Int, 
     }
 }
 
+internal fun EpisodeDisplayMode.icon(modern: Boolean) = when (this) {
+    EpisodeDisplayMode.SHORT -> if (modern) ModernIcons.Grid else Icons.Rounded.GridView
+    EpisodeDisplayMode.SOURCE -> if (modern) ModernIcons.ListRows else Icons.Rounded.Subject
+    EpisodeDisplayMode.TMDB -> if (modern) ModernIcons.Tv else Icons.Rounded.ViewAgenda
+}
+
 /** 选集标题行：「选集」+ 正在播放（律动条）+ 布局/定位/排序三枚圆钮 */
 @Composable
 internal fun ModernEpisodeHeader(
     current: Episode?,
     reversed: Boolean,
-    grid: Boolean,
+    mode: EpisodeDisplayMode,
+    nextMode: EpisodeDisplayMode,
     resolving: Boolean,
     playing: () -> Boolean,
     onToggleReversed: () -> Unit,
@@ -134,7 +145,7 @@ internal fun ModernEpisodeHeader(
             CircularProgressIndicator(color = palette.secondary, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(8.dp))
         }
-        ModernIconButton(if (grid) ModernIcons.Grid else ModernIcons.ListRows, if (grid) "切换为列表" else "切换为网格", onClick = onToggleLayout, size = 30.dp, iconSize = 15.dp)
+        ModernIconButton(mode.icon(modern = true), "切换为${nextMode.label}", onClick = onToggleLayout, size = 30.dp, iconSize = 15.dp)
         Spacer(Modifier.width(6.dp))
         ModernIconButton(ModernIcons.Locate, "定位当前集", onClick = onLocate, size = 30.dp, iconSize = 16.dp)
         Spacer(Modifier.width(6.dp))
@@ -152,10 +163,12 @@ internal fun ModernEpisodeHeader(
 
 /** 选集格：选中强调色实底 + 律动条；壁纸、沉浸背景下是半透明玻璃格 */
 @Composable
-internal fun ModernEpisodeCell(episode: Episode, index: Int, selected: Boolean, compact: Boolean, playing: () -> Boolean, onClick: () -> Unit) {
+internal fun ModernEpisodeCell(
+    episode: Episode, index: Int, label: String, selected: Boolean, compact: Boolean,
+    playing: () -> Boolean, onClick: () -> Unit,
+) {
     val palette = modernPalette()
     val shape = RoundedCornerShape(10.dp)
-    val label = if (compact) compactEpisodeLabel(episode.name, index) else episode.name.ifBlank { "第${index + 1}集" }
     // 长按看完整集名
     var fullName by remember { mutableStateOf<String?>(null) }
     fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
@@ -182,6 +195,7 @@ internal fun ModernEpisodeCell(episode: Episode, index: Int, selected: Boolean, 
             label,
             color = if (selected) palette.onAccent else palette.label,
             fontSize = 13.5.sp,
+            lineHeight = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -195,10 +209,26 @@ internal fun ModernEpisodeCell(episode: Episode, index: Int, selected: Boolean, 
 
 /** 带剧照/简介的集卡（TMDB 或源自带每集信息时，列表模式下用） */
 @Composable
-internal fun ModernRichEpisodeCell(episode: Episode, fallbackName: String, meta: EpisodeMeta?, selected: Boolean, playing: () -> Boolean, onClick: () -> Unit) {
+internal fun ModernRichEpisodeCell(
+    episode: Episode, fallbackName: String, meta: EpisodeMeta?, selected: Boolean, playing: () -> Boolean,
+    onClick: () -> Unit,
+) {
+    val title = episode.name.ifBlank { meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName }
+    val still = episode.displayImage.ifBlank { TmdbApi.getImageUrl(meta?.stillPath, "w300") }
+    ModernEpisodeCard(
+        meta?.episodeNumber?.let { "第${it}集 · $title" } ?: title,
+        episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() }, still, selected, playing, onClick,
+        imageDescription = title,
+    )
+}
+
+@Composable
+internal fun ModernEpisodeCard(
+    title: String, description: String, still: String, selected: Boolean, playing: () -> Boolean,
+    onClick: () -> Unit, imageDescription: String = title,
+) {
     val palette = modernPalette()
     val shape = RoundedCornerShape(12.dp)
-    val title = episode.name.ifBlank { meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName }
     Row(
         Modifier
             .fillMaxWidth()
@@ -210,10 +240,7 @@ internal fun ModernRichEpisodeCell(episode: Episode, fallbackName: String, meta:
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(width = 104.dp, height = 58.dp).clip(RoundedCornerShape(8.dp))) {
-            val still = episode.displayImage.ifBlank {
-                meta?.stillPath?.takeIf { it.isNotEmpty() }?.let { TmdbApi.getImageUrl(it, "w300") }.orEmpty()
-            }
-            ModernPoster(still, title, Modifier.fillMaxSize(), iconSize = 18.dp)
+            ModernPoster(still, imageDescription, Modifier.fillMaxSize(), iconSize = 18.dp)
             if (selected) {
                 Row(
                     Modifier.align(Alignment.BottomStart).padding(4.dp).clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 5.dp, vertical = 2.dp),
@@ -227,7 +254,7 @@ internal fun ModernRichEpisodeCell(episode: Episode, fallbackName: String, meta:
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                meta?.episodeNumber?.let { "第${it}集 · $title" } ?: title,
+                title,
                 color = if (selected) palette.accent else palette.label,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -236,7 +263,6 @@ internal fun ModernRichEpisodeCell(episode: Episode, fallbackName: String, meta:
                 modifier = Modifier.fillMaxWidth()
                     .then(if (selected) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp) else Modifier),
             )
-            val description = episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() }
             if (description.isNotBlank()) {
                 Text(description, color = palette.secondary, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }

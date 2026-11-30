@@ -143,18 +143,27 @@ object TmdbStore {
 
     fun allSavedMatches(): Map<String, SavedMatch> = savedMatches()
 
+    @Synchronized
     fun saveMatch(sourceKey: String?, vodId: String, match: SavedMatch) {
         val map = savedMatches()
-        map[savedMatchKey(sourceKey, vodId)] = match
+        val key = savedMatchKey(sourceKey, vodId)
+        val previous = map[key]?.takeIf { it.tmdbId == match.tmdbId && it.isMovie == match.isMovie }
+        map[key] = if (previous == null) match else match.copy(
+            title = match.title.ifBlank { previous.title },
+            posterPath = match.posterPath?.takeIf { it.isNotBlank() } ?: previous.posterPath,
+            logoPath = match.logoPath?.takeIf { it.isNotBlank() } ?: previous.logoPath,
+        )
         Hawk.put(KEY_SAVED_MATCHES, gson.toJson(map))
     }
 
+    @Synchronized
     fun deleteSavedMatch(sourceKey: String?, vodId: String) {
         val map = savedMatches()
         map.remove(savedMatchKey(sourceKey, vodId))
         Hawk.put(KEY_SAVED_MATCHES, gson.toJson(map))
     }
 
+    @Synchronized
     fun clearSavedMatches() = Hawk.put(KEY_SAVED_MATCHES, "{}")
 
     // ---------- 站源匹配开关（默认启用） ----------

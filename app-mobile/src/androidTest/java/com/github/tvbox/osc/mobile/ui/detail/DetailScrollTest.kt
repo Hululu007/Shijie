@@ -50,7 +50,7 @@ class DetailScrollTest {
                     state = state, showKey = "detail-scroll-test",
                     onBack = {}, onRetry = {}, onSelectSource = {}, onSelectEpisode = {}, onPlay = {},
                     onToggleReversed = { state = state.copy(reversed = !state.reversed) },
-                    onToggleEpisodeLayout = { state = state.copy(episodeGrid = !state.episodeGrid) },
+                    onToggleEpisodeLayout = { state = state.copy(episodeDisplayMode = state.episodeDisplayMode.next(state.hasTmdbEpisodeText)) },
                     onToggleSummary = { state = state.copy(summaryExpanded = !state.summaryExpanded) },
                     onLoadRecommend = {}, onQuickSearch = {}, onOpenItem = {},
                 )
@@ -115,7 +115,7 @@ class DetailScrollTest {
     @Test fun layoutReverseAndSummaryChangesKeepTheSourceLimit() {
         show()
         swipeOuterUp()
-        compose.onNodeWithContentDescription("切换为列表").performClick()
+        compose.onNodeWithContentDescription("切换为源集名").performClick()
         repeat(5) { swipeOuterUp() }
         assertClose("列表模式限位", viewport.top, sourceTop)
         compose.onNodeWithContentDescription("切换为倒序").performClick()

@@ -36,6 +36,14 @@ object EpisodeNumber {
         '六' to 6, '七' to 7, '八' to 8, '九' to 9,
     )
 
+    private val seasonMarker = Regex("""(?i)第\s*([0-9零〇一二三四五六七八九十百两]+)\s*季|(?<![A-Za-z0-9])S(?:eason)?\s*(\d{1,3})(?!\d)""")
+
+    internal fun season(name: String): Int? {
+        val match = seasonMarker.find(name) ?: return null
+        val number = match.groupValues[1].ifEmpty { match.groupValues[2] }
+        return number.toIntOrNull() ?: chineseNumber(number)
+    }
+
     /** 解析集号；认不出返回 null */
     fun parse(name: String?): Int? {
         val raw = name?.trim().orEmpty()

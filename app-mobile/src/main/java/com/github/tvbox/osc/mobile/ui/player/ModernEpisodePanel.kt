@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -44,6 +43,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
+import com.github.tvbox.osc.mobile.data.episodeLabel
+import com.github.tvbox.osc.mobile.tmdb.TmdbApi
+import com.github.tvbox.osc.mobile.ui.detail.ModernEpisodeCard
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.QualityItem
@@ -72,6 +75,8 @@ internal fun ModernEpisodePanel(
     qualities: List<QualityItem>,
     qualityIndex: Int,
     onSelectQuality: (Int) -> Unit,
+    displayMode: EpisodeDisplayMode?,
+    modeButton: @Composable () -> Unit,
 ) {
     val palette = modernPalette()
     val scope = rememberCoroutineScope()
@@ -89,9 +94,11 @@ internal fun ModernEpisodePanel(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("选集", color = palette.label, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            if (episodes.isNotEmpty()) Text("  共 ${episodes.size} 集", color = palette.secondary, fontSize = 13.sp)
-            Spacer(Modifier.weight(1f))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text("选集", color = palette.label, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (episodes.isNotEmpty()) Text("  共 ${episodes.size} 集", color = palette.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            modeButton()
             val tool: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, Boolean, () -> Unit) -> Unit = { icon, label, active, click ->
                 ModernIconButton(icon, label, onClick = click, size = 32.dp, iconSize = 16.dp, tint = if (active) palette.onAccent else palette.label, background = if (active) palette.accent else null)
                 Spacer(Modifier.width(6.dp))
@@ -149,17 +156,11 @@ internal fun ModernEpisodePanel(
             return@Column
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
-            val hasMeta = episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata }
-            val columns = if (hasMeta) 1 else {
-                // 集名长（网盘文件名）就少分几列，格子跟着变宽
-                val cap = (maxWidth * 0.64f).coerceAtLeast(82.dp)
-                val cellMin = episodeCellMinWidth(episodes, fontSize = 13.5.sp, extra = 30.dp)
-                    .coerceIn(82.dp, cap)
-                (maxWidth.value / cellMin.value).toInt().coerceIn(1, pageItems.size.coerceAtLeast(1))
-            }
+            val automaticCards = displayMode == null && (episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata })
+            val columns = episodePanelColumns(displayMode, automaticCards, episodes, maxWidth, pageItems.size, fontSize = 13.5.sp, extra = 30.dp)
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(columns),
+                columns = columns,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -172,8 +173,15 @@ internal fun ModernEpisodePanel(
                         onPickEpisode(original)
                         onDismiss()
                     }
-                    if (hasMeta) {
-                        ModernRichEpisodeCell(episode, episode.name.ifBlank { "第${original + 1}集" }, episodeMeta.getOrNull(original), current, { true }, pick)
+                    val meta = episodeMeta.getOrNull(original)
+                    if (displayMode == EpisodeDisplayMode.TMDB && meta != null) {
+                        ModernEpisodeCard(
+                            title = displayMode.episodeLabel(episode, original, meta),
+                            description = meta.overview.orEmpty(), still = TmdbApi.getImageUrl(meta.stillPath, "w300"),
+                            selected = current, playing = { true }, onClick = pick,
+                        )
+                    } else if (automaticCards) {
+                        ModernRichEpisodeCell(episode, episode.name.ifBlank { "第${original + 1}集" }, meta, current, { true }, pick)
                     } else {
                         Row(
                             Modifier
@@ -190,21 +198,22 @@ internal fun ModernEpisodePanel(
                                 .background(if (current) palette.accent else palette.fill)
                                 .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
+                            horizontalArrangement = if (displayMode == EpisodeDisplayMode.SOURCE) Arrangement.Start else Arrangement.Center,
                         ) {
                             if (current) {
                                 EqualizerBars(palette.onAccent)
                                 Spacer(Modifier.width(5.dp))
                             }
                             Text(
-                                com.github.tvbox.osc.mobile.data.EpisodeNumber.label(episode.name, original),
+                                displayMode?.episodeLabel(episode, original, meta)
+                                    ?: com.github.tvbox.osc.mobile.data.EpisodeNumber.label(episode.name, original),
                                 color = if (current) palette.onAccent else palette.label,
                                 fontSize = 13.5.sp,
                                 fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = if (current) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
+                                textAlign = if (displayMode == EpisodeDisplayMode.SOURCE) TextAlign.Start else TextAlign.Center,
                                 // 只有正在播的那集跑马灯，其余保持截断
                                 modifier = if (current) Modifier.basicMarquee() else Modifier,
                             )

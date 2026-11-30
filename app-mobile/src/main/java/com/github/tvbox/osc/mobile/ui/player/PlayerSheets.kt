@@ -346,6 +346,7 @@ internal fun PlayerSheets(
                 onPickEpisode = onSelectEpisode,
                 onDismiss = onDismiss,
                 episodeMeta = episodeMeta,
+                allowDisplayModeSwitch = true,
                 qualities = qualities,
                 qualityIndex = qualityIndex,
                 onSelectQuality = onSelectQuality,

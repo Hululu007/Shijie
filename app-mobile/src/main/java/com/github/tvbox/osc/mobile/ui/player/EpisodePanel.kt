@@ -65,6 +65,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
+import com.github.tvbox.osc.mobile.data.episodeLabel
+import com.github.tvbox.osc.mobile.data.hasTmdbEpisodeText
+import com.github.tvbox.osc.mobile.tmdb.TmdbApi
+import com.github.tvbox.osc.mobile.ui.modern.ModernIconButton
+import com.github.tvbox.osc.mobile.ui.detail.icon
+import com.orhanobut.hawk.Hawk
 import com.github.tvbox.osc.mobile.data.PlaySource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -77,11 +84,12 @@ private const val EpisodesPerPage = 50
  * 只量字符数最多的几十条，换线路才重算一次。
  */
 @Composable
-internal fun episodeCellMinWidth(
-    episodes: List<Episode>,
-    fontSize: TextUnit = 13.sp,
-    extra: Dp = 22.dp,
-): Dp {
+internal fun episodePanelColumns(
+    mode: EpisodeDisplayMode?, automaticCards: Boolean, episodes: List<Episode>, maxWidth: Dp, pageSize: Int,
+    fontSize: TextUnit = 13.sp, extra: Dp = 22.dp,
+): GridCells {
+    if (mode == EpisodeDisplayMode.SHORT) return GridCells.Adaptive(82.dp)
+    if (mode != null || automaticCards) return GridCells.Fixed(1)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val samples = remember(episodes) {
@@ -91,7 +99,9 @@ internal fun episodeCellMinWidth(
         val style = TextStyle(fontSize = fontSize)
         samples.maxOfOrNull { measurer.measure(it, style).size.width } ?: 0
     }
-    return with(density) { widest.toDp() } + extra
+    val cap = (maxWidth * 0.64f).coerceAtLeast(82.dp)
+    val cellMin = (with(density) { widest.toDp() } + extra).coerceIn(82.dp, cap)
+    return GridCells.Fixed((maxWidth.value / cellMin.value).toInt().coerceIn(1, pageSize.coerceAtLeast(1)))
 }
 
 /**
@@ -113,11 +123,38 @@ internal fun EpisodePanel(
     qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
     qualityIndex: Int = 0,
     onSelectQuality: (Int) -> Unit = {},
+    allowDisplayModeSwitch: Boolean = false,
 ) {
-    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+    val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+    var preference by remember(allowDisplayModeSwitch) {
+        mutableStateOf(if (allowDisplayModeSwitch) {
+            val saved = Hawk.get<String?>(PANEL_DISPLAY_MODE_KEY, null)
+            EpisodeDisplayMode.entries.firstOrNull { it.name == saved }
+        } else null)
+    }
+    val hasTmdb = remember(episodeMeta) { episodeMeta.hasTmdbEpisodeText() }
+    val defaultMode = if (hasTmdb) EpisodeDisplayMode.TMDB else EpisodeDisplayMode.SHORT
+    val displayMode = if (allowDisplayModeSwitch) (preference ?: defaultMode).visible(hasTmdb) else null
+    val modeButton: @Composable () -> Unit = {
+        if (displayMode != null) {
+            val next = displayMode.next(hasTmdb)
+            val switch: () -> Unit = {
+                preference = next
+                Hawk.put(PANEL_DISPLAY_MODE_KEY, next.name)
+            }
+            val label = "切换为${next.label}"
+            val icon = displayMode.icon(modern)
+            if (modern) {
+                ModernIconButton(icon, label, onClick = switch, size = 32.dp, iconSize = 16.dp)
+            } else {
+                ToolbarIcon(icon, label, onClick = switch)
+            }
+        }
+    }
+    if (modern) {
         ModernEpisodePanel(
             sources, sourceIndex, episodeIndex, onSelectSource, onPickEpisode, onDismiss,
-            episodeMeta, toolbarActions, qualities, qualityIndex, onSelectQuality,
+            episodeMeta, toolbarActions, qualities, qualityIndex, onSelectQuality, displayMode, modeButton,
         )
         return
     }
@@ -156,6 +193,7 @@ internal fun EpisodePanel(
         ) {
             Text("合集", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
             Spacer(Modifier.weight(1f))
+            modeButton()
             ToolbarIcon(
                 icon = if (reversed) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
                 label = if (reversed) "切换为正序" else "切换为倒序",
@@ -329,15 +367,11 @@ internal fun EpisodePanel(
                 .padding(horizontal = 16.dp),
         ) {
             // 有 TMDB 每集元数据 = 富卡片单列；否则自适应网格
-            val hasMeta = episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata }
-            val columns = if (hasMeta) 1 else {
-                val cap = (maxWidth * 0.64f).coerceAtLeast(82.dp)
-                val cellMin = episodeCellMinWidth(episodes).coerceIn(82.dp, cap)
-                (maxWidth.value / cellMin.value).toInt().coerceIn(1, pageItems.size.coerceAtLeast(1))
-            }
+            val automaticCards = displayMode == null && (episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata })
+            val columns = episodePanelColumns(displayMode, automaticCards, episodes, maxWidth, pageItems.size)
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(columns),
+                columns = columns,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 7.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -346,11 +380,18 @@ internal fun EpisodePanel(
                 items(pageItems, key = { it }) { originalIndex ->
                     val episode = episodes[originalIndex]
                     val isCurrent = originalIndex == episodeIndex
-                    if (hasMeta) {
+                    val meta = episodeMeta.getOrNull(originalIndex)
+                    if (automaticCards || (displayMode == EpisodeDisplayMode.TMDB && meta != null)) {
+                        val tmdb = displayMode == EpisodeDisplayMode.TMDB
+                        val sourceTitle = episode.name.ifBlank { meta?.name?.takeIf { it.isNotBlank() } ?: "第${originalIndex + 1}集" }
+                        val title = if (tmdb) EpisodeDisplayMode.TMDB.episodeLabel(episode, originalIndex, meta)
+                            else meta?.episodeNumber?.let { "第${it}集 $sourceTitle" } ?: sourceTitle
+                        val still = TmdbApi.getImageUrl(meta?.stillPath, "w300")
                         RichEpisodeCell(
-                            episode = episode,
-                            fallbackName = episode.name.ifBlank { "第${originalIndex + 1}集" },
-                            meta = episodeMeta.getOrNull(originalIndex),
+                            title = title,
+                            description = if (tmdb) meta?.overview.orEmpty() else episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() },
+                            still = if (tmdb) still else episode.displayImage.ifBlank { still },
+                            meta = meta,
                             isCurrent = isCurrent,
                             onClick = {
                                 onPickEpisode(originalIndex)
@@ -384,7 +425,7 @@ internal fun EpisodePanel(
                             )
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = if (displayMode == EpisodeDisplayMode.SOURCE) Arrangement.Start else Arrangement.Center,
                     ) {
                         if (isCurrent) {
                             Icon(
@@ -396,14 +437,15 @@ internal fun EpisodePanel(
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
-                            text = com.github.tvbox.osc.mobile.data.EpisodeNumber.label(episode.name, originalIndex),
+                            text = displayMode?.episodeLabel(episode, originalIndex, meta)
+                                ?: com.github.tvbox.osc.mobile.data.EpisodeNumber.label(episode.name, originalIndex),
                             fontSize = 13.sp,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                             color = if (isCurrent) scheme.primary else scheme.onSurface,
                             maxLines = 1,
                             softWrap = false,
                             overflow = if (isCurrent) TextOverflow.Clip else TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
+                            textAlign = if (displayMode == EpisodeDisplayMode.SOURCE) TextAlign.Start else TextAlign.Center,
                             // 只有正在播的那集跑马灯，其余保持截断
                             modifier = if (isCurrent) Modifier.basicMarquee() else Modifier,
                         )
@@ -487,15 +529,14 @@ private fun ToolbarIcon(
 /** 带剧照/标题/简介的富集卡 */
 @Composable
 private fun RichEpisodeCell(
-    episode: Episode,
-    fallbackName: String,
+    title: String,
+    description: String,
+    still: String,
     meta: com.github.tvbox.osc.mobile.data.EpisodeMeta?,
     isCurrent: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val title = episode.name.ifBlank { meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName }
-    val epLabel = meta?.episodeNumber?.let { "第${it}集" }
     Row(
         Modifier
             .fillMaxWidth()
@@ -520,10 +561,6 @@ private fun RichEpisodeCell(
                 .background(scheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center,
         ) {
-            val still = episode.displayImage.ifBlank {
-                meta?.stillPath?.takeIf { it.isNotEmpty() }
-                    ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
-            }
             if (still.isNotEmpty()) {
                 coil3.compose.AsyncImage(
                     model = com.github.tvbox.osc.mobile.ui.image.rememberPicModel(still),
@@ -543,14 +580,13 @@ private fun RichEpisodeCell(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = if (epLabel != null) "$epLabel $title" else title,
+                text = title,
                 fontSize = 13.sp,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                 color = if (isCurrent) scheme.primary else scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val description = episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -573,3 +609,5 @@ private fun RichEpisodeCell(
         }
     }
 }
+
+private const val PANEL_DISPLAY_MODE_KEY = "playerEpisodePanelDisplayMode"

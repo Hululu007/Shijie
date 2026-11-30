@@ -775,13 +775,7 @@ fun MobileRoot() {
                         val vodRef = TmdbVodRef(item.sourceKey, item.id, item.name, item.pic)
                         when (val action = TmdbNavigator.resolve(item.name, item.sourceKey, item.id)) {
                             is TmdbNavAction.OpenVod -> openVodDetail(item)
-                            is TmdbNavAction.OpenTmdb -> {
-                                TmdbStore.saveMatch(
-                                    item.sourceKey, item.id,
-                                    TmdbStore.SavedMatch(action.tmdbId, action.isMovie, item.name, null, null),
-                                )
-                                openTmdbDetail(action.tmdbId, action.isMovie, vodRef)
-                            }
+                            is TmdbNavAction.OpenTmdb -> openTmdbDetail(action.tmdbId, action.isMovie, vodRef)
                             is TmdbNavAction.MatchFailed -> tmdbMatchFailed = action
                             is TmdbNavAction.NetworkError -> tmdbNetworkError = action
                         }

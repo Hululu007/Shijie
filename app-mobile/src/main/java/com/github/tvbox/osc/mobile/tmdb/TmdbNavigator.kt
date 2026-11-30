@@ -60,6 +60,7 @@ object TmdbNavigator {
                 TmdbNavAction.MatchFailed(title, sourceKey)
             }
         } else {
+            TmdbStore.saveMatch(sourceKey, vodId, TmdbStore.SavedMatch(match.id, match.isMovie, match.title, match.posterPath, null))
             TmdbNavAction.OpenTmdb(match.id, match.isMovie)
         }
     }

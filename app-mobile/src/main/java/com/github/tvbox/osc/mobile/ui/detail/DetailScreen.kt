@@ -78,7 +78,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MyLocation
@@ -87,7 +86,6 @@ import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -155,7 +153,8 @@ import com.github.tvbox.osc.mobile.data.DetailInfo
 import com.github.tvbox.osc.mobile.data.DetailUiState
 import com.github.tvbox.osc.mobile.data.PlayRequest
 import com.github.tvbox.osc.mobile.data.Episode
-import com.github.tvbox.osc.mobile.data.EpisodeNumber
+import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
+import com.github.tvbox.osc.mobile.data.episodeLabel
 import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.VodItem
@@ -960,6 +959,9 @@ private fun IntroTab(
     val baseInlineHeight = inlineEpisodeHeight()
     val landscapeWindow = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     val episodes = state.visibleEpisodes
+    val hasTmdb = remember(state.episodeMeta) { state.hasTmdbEpisodeText }
+    val mode = state.episodeDisplayMode.visible(hasTmdb)
+    val compact = mode == EpisodeDisplayMode.SHORT
     val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     BoxWithConstraints(Modifier.fillMaxSize().testTag("detailIntroViewport")) {
@@ -1021,7 +1023,8 @@ private fun IntroTab(
                         ModernEpisodeHeader(
                             current = state.currentEpisode,
                             reversed = state.reversed,
-                            grid = state.episodeGrid,
+                            mode = mode,
+                            nextMode = mode.next(hasTmdb),
                             resolving = state.resolving,
                             playing = playing,
                             onToggleReversed = onToggleReversed,
@@ -1059,7 +1062,8 @@ private fun IntroTab(
                         immersive = immersive,
                         current = state.currentEpisode,
                         reversed = state.reversed,
-                        grid = state.episodeGrid,
+                        mode = mode,
+                        nextMode = mode.next(hasTmdb),
                         resolving = state.resolving,
                         onToggleReversed = onToggleReversed,
                         onToggleLayout = onToggleEpisodeLayout,
@@ -1085,11 +1089,10 @@ private fun IntroTab(
                             .nestedScroll(gate.episodeConnection),
                     ) {
                         if (episodes.isNotEmpty()) {
-                            val richMeta = state.episodeMeta
-                            val episodeCellHeight = if (state.episodeGrid) EpisodeCellHeight else 46.dp
+                            val episodeCellHeight = if (compact) EpisodeCellHeight else 46.dp
                             LazyVerticalGrid(
                                 state = episodeState,
-                                columns = if (state.episodeGrid) GridCells.Adaptive(82.dp) else GridCells.Fixed(1),
+                                columns = if (compact) GridCells.Adaptive(82.dp) else GridCells.Fixed(1),
                                 modifier = Modifier.fillMaxSize().testTag("detailEpisodeViewport"),
                                 overscrollEffect = null,
                                 contentPadding = PaddingValues(
@@ -1099,47 +1102,28 @@ private fun IntroTab(
                                     bottom = (inlineHeight - episodeCellHeight - 8.dp).coerceAtLeast(0.dp),
                                 ),
                                 horizontalArrangement = Arrangement.spacedBy(EpisodeSpacing),
-                                verticalArrangement = Arrangement.spacedBy(if (state.episodeGrid) 8.dp else 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 6.dp),
                             ) {
                                 items(episodes, key = { (index, _) -> index }) { (index, episode) ->
-                                    val meta = richMeta.getOrNull(index)
-                                    // 列表模式 + 有 TMDB 元数据 = 富卡片（剧照/标题/简介）；
-                                    // 网格模式保持紧凑格，切换按钮随时可用
-                                    if (modern && !state.episodeGrid && (meta != null || episode.hasVisualMetadata)) {
-                                        ModernRichEpisodeCell(
-                                            episode = episode,
-                                            fallbackName = episode.name.ifBlank { "第${index + 1}集" },
-                                            meta = meta,
-                                            selected = index == state.episodeIndex,
-                                            playing = playing,
-                                            onClick = { onPlay(index) },
-                                        )
+                                    val meta = state.episodeMeta.getOrNull(index)
+                                    val selected = index == state.episodeIndex
+                                    val pick = { onPlay(index) }
+                                    val label = mode.episodeLabel(episode, index, meta)
+                                    if (mode == EpisodeDisplayMode.TMDB && meta != null) {
+                                        val description = meta.overview.orEmpty()
+                                        val still = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(meta.stillPath, "w300")
+                                        if (modern) {
+                                            ModernEpisodeCard(label, description, still, selected, playing, pick)
+                                        } else {
+                                            InlineRichEpisodeCell(label, description, still, selected, pick)
+                                        }
                                     } else if (modern) {
-                                        ModernEpisodeCell(
-                                            episode = episode,
-                                            index = index,
-                                            selected = index == state.episodeIndex,
-                                            compact = state.episodeGrid,
-                                            playing = playing,
-                                            onClick = { onPlay(index) },
-                                        )
-                                    } else if (!state.episodeGrid && (meta != null || episode.hasVisualMetadata)) {
-                                        InlineRichEpisodeCell(
-                                            episode = episode,
-                                            fallbackName = episode.name.ifBlank { "第${index + 1}集" },
-                                            meta = meta,
-                                            selected = index == state.episodeIndex,
-                                            onClick = { onPlay(index) },
-                                        )
+                                        ModernEpisodeCell(episode, index, label, selected, compact, playing, pick)
                                     } else {
                                         EpisodeCell(
-                                            episode = episode,
-                                            index = index,
-                                            selected = index == state.episodeIndex,
-                                            compact = state.episodeGrid,
-                                            wallpaperActive = wallpaperActive,
-                                            wallpaperUseLightText = wallpaper.useLightText,
-                                            onClick = { onPlay(index) },
+                                            episode = episode, index = index, label = label, selected = selected,
+                                            compact = compact, wallpaperActive = wallpaperActive,
+                                            wallpaperUseLightText = wallpaper.useLightText, onClick = pick,
                                         )
                                     }
                                 }
@@ -2238,7 +2222,8 @@ private class DetailScrollGate(
 private fun EpisodeHeader(
     current: Episode?,
     reversed: Boolean,
-    grid: Boolean,
+    mode: EpisodeDisplayMode,
+    nextMode: EpisodeDisplayMode,
     resolving: Boolean,
     immersive: Boolean = false,
     onToggleReversed: () -> Unit,
@@ -2272,8 +2257,8 @@ private fun EpisodeHeader(
         }
         IconButton(onClick = onToggleLayout) {
             Icon(
-                imageVector = if (grid) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda,
-                contentDescription = if (grid) "切换为列表" else "切换为网格",
+                imageVector = mode.icon(modern = false),
+                contentDescription = "切换为${nextMode.label}",
                 tint = scheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp),
             )
@@ -2302,6 +2287,7 @@ private fun EpisodeHeader(
 private fun EpisodeCell(
     episode: Episode,
     index: Int,
+    label: String,
     selected: Boolean,
     compact: Boolean,
     wallpaperActive: Boolean,
@@ -2311,7 +2297,6 @@ private fun EpisodeCell(
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(8.dp)
     val wallpaperContrastBase = if (wallpaperUseLightText) Color.Black else Color.White
-    val label = if (compact) compactEpisodeLabel(episode.name, index) else episode.name.ifBlank { "第${index + 1}集" }
     // 长按看完整集名
     var fullName by remember { mutableStateOf<String?>(null) }
     fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
@@ -2347,14 +2332,13 @@ private fun EpisodeCell(
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (wallpaperActive) scheme.onSurface else if (selected) scheme.primary else scheme.onSurface,
+            lineHeight = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
     }
 }
-
-internal fun compactEpisodeLabel(name: String, index: Int): String = EpisodeNumber.label(name, index)
 
 /** 头部简介：TMDB 优先（类型 · 年份 / 简介 / 演员 / 导演），否则用接口数据 */
 internal fun summaryLines(info: DetailInfo, tmdb: com.github.tvbox.osc.mobile.data.DetailTmdbInfo?): List<String> {
@@ -2539,15 +2523,14 @@ private fun AmbientBackground(url: String) {
 /** 详情页内嵌选集的富集卡：剧照 + 第X集标题 + 简介 */
 @Composable
 private fun InlineRichEpisodeCell(
-    episode: Episode,
-    fallbackName: String,
-    meta: com.github.tvbox.osc.mobile.data.EpisodeMeta?,
+    title: String,
+    description: String,
+    still: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
-    val title = episode.name.ifBlank { meta?.name?.takeIf { it.isNotBlank() } ?: fallbackName }
     Row(
         Modifier
             .fillMaxWidth()
@@ -2565,10 +2548,6 @@ private fun InlineRichEpisodeCell(
                 .background(scheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center,
         ) {
-            val still = episode.displayImage.ifBlank {
-                meta?.stillPath?.takeIf { it.isNotEmpty() }
-                    ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w300") }.orEmpty()
-            }
             if (still.isNotEmpty()) {
                 AsyncImage(
                     model = rememberPicModel(still),
@@ -2581,14 +2560,13 @@ private fun InlineRichEpisodeCell(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = meta?.episodeNumber?.let { "第${it}集 $title" } ?: title,
+                text = title,
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected) scheme.primary else scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val description = episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() }
             if (description.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(

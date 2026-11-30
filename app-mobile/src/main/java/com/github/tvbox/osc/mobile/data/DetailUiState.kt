@@ -198,6 +198,18 @@ data class QuickSourceResult(
     val items: List<VodItem>,
 )
 
+enum class EpisodeDisplayMode(val label: String) {
+    SHORT("短集名"), SOURCE("源集名"), TMDB("TMDB 分集资料");
+
+    fun visible(hasTmdb: Boolean) = if (this == TMDB && !hasTmdb) SOURCE else this
+
+    fun next(hasTmdb: Boolean): EpisodeDisplayMode = when (this) {
+        SHORT -> SOURCE
+        SOURCE -> if (hasTmdb) TMDB else SHORT
+        TMDB -> SHORT
+    }
+}
+
 /** 详情页状态 */
 data class DetailUiState(
     val phase: LoadPhase = LoadPhase.Loading,
@@ -213,7 +225,7 @@ data class DetailUiState(
     val qualities: List<QualityItem> = emptyList(),
     val qualityIndex: Int = 0,
     val reversed: Boolean = false,
-    val episodeGrid: Boolean = true,
+    val episodeDisplayMode: EpisodeDisplayMode = EpisodeDisplayMode.SHORT,
     val summaryExpanded: Boolean = false,
     val detailLoading: Boolean = false,
     val resolving: Boolean = false,
@@ -246,6 +258,7 @@ data class DetailUiState(
     val quickResults: List<QuickSourceResult> = emptyList(),
     val quickSelected: Int = 0,
 ) {
+    val hasTmdbEpisodeText: Boolean get() = episodeMeta.hasTmdbEpisodeText()
     val currentSource: PlaySource? get() = sources.getOrNull(sourceIndex)
 
     val currentEpisode: Episode? get() = currentSource?.episodes?.getOrNull(episodeIndex)
