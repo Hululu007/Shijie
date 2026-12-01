@@ -245,6 +245,39 @@ class HomeOfflineSnapshotTest {
         assertNull(vm.actionMessage.value)
     }
 
+    @Test fun categoryWithoutPageCountAppendsNewVideosAndRemembersItsEnd() = runBlocking {
+        fun response(ids: IntRange): String {
+            val entries = ids.joinToString(",") { """{"vod_id":"/voddetail/$it.html","vod_name":"剧集$it"}""" }
+            return """{"list":[$entries],"parse":0,"jx":0}"""
+        }
+        server.reply = { request ->
+            NanoHTTPD.Response.Status.OK to when (request.params["t"]) {
+                "2" -> if (request.params["pg"] == "1") response(1..70) else response(70..72)
+                "other" -> response(IntRange.EMPTY)
+                else -> """{"class":[{"type_id":"2","type_name":"电视剧"},{"type_id":"other","type_name":"其他"}],"list":[]}"""
+            }
+        }
+        loadHome()
+        assertEquals(70, vm.state.value.items.size)
+        assertEquals(2, vm.state.value.pageCount)
+        main { vm.loadMore() }
+        val second = withTimeout(8_000) { vm.state.first { it.page == 2 && !it.loadingMore } }
+        assertEquals((1..72).map { "/voddetail/$it.html" }, second.items.map { it.id })
+        assertEquals(3, second.pageCount)
+
+        main { vm.loadMore() }
+        val last = withTimeout(8_000) { vm.state.first { it.page == 3 && !it.loadingMore } }
+        assertEquals(3, last.pageCount)
+        assertEquals(second.items, last.items)
+        main { vm.selectCategory("other") }
+        withTimeout(8_000) { vm.state.first { it.listPhase == LoadPhase.Empty } }
+        main { vm.selectCategory("2") }
+        val reopened = withTimeout(8_000) { vm.state.first { it.page == 3 && it.listPhase == LoadPhase.Ready } }
+        assertEquals(last.pageCount, reopened.pageCount)
+        main { vm.loadMore() }
+        assertEquals(listOf("1", "2", "3"), server.requests.filter { it.params["t"] == "2" }.map { it.params["pg"] })
+    }
+
     @Test fun usableCategoriesWithoutRecommendationsLoadNormallyWithInstantStart() = runBlocking {
         server.reply = { request ->
             NanoHTTPD.Response.Status.OK to if (request.params["t"] == "drama") {

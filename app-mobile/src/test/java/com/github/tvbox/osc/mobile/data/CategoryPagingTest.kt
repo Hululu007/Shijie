@@ -21,8 +21,20 @@ class CategoryPagingTest {
         assertEquals(3, pageCountOf(1, 3, false))
     }
 
-    @Test fun missingPageCountStopsAtFirstPage() {
-        assertEquals(1, pageCountOf(0, 1, false))
+    @Test fun unknownCountAllowsOneMoreRequestAfterEachNonemptyPage() {
+        assertEquals(2, pageCountOf(0, 1, false))
+        assertEquals(3, pageCountOf(0, 2, false))
+        assertEquals(3, pageCountOf(-1, 2, false))
+        assertEquals(3, pageCountOf(0, 3, true))
+    }
+
+    @Test fun explicitLastPageIsRespected() {
+        assertEquals(1, pageCountOf(1, 1, false))
+        assertEquals(2, pageCountOf(2, 2, false))
+    }
+
+    @Test fun unknownCountStopsAtTheSafetyLimit() {
+        assertEquals(9_999, pageCountOf(0, 9_999, false))
     }
 
     @Test fun echoedPageStuckAtFirstStillAdvances() {

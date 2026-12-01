@@ -1045,16 +1045,18 @@ class HomeViewModel : ViewModel() {
         } else {
             val previous = _state.value.items
             val merged = mergeItems(previous, feed.videos.map(::toVodItem))
+            // 源重复返回同一页时，当前列表和切回分类使用的缓存都记为已到底。
+            val pageCount = if (merged.size == previous.size) feed.page else feed.pageCount
             android.util.Log.i(
                 "HomeVM/list",
-                "page merged type=$typeId page=${feed.page}/${feed.pageCount} previous=${previous.size} incoming=${feed.videos.size} total=${merged.size}",
+                "page merged type=$typeId page=${feed.page}/$pageCount previous=${previous.size} incoming=${feed.videos.size} total=${merged.size}",
             )
             if (sortData != null && filters.isEmpty()) {
                 val cached = categoryCache[cacheKey]
                 val cachedVideos = mergeVideos(cached?.videos.orEmpty(), feed.videos)
                 categoryCache[cacheKey] = Feed(
                     page = feed.page,
-                    pageCount = feed.pageCount,
+                    pageCount = pageCount,
                     limit = feed.limit.takeIf { it > 0 } ?: cached?.limit ?: 0,
                     videos = cachedVideos,
                     lastPageSize = feed.lastPageSize,
@@ -1065,8 +1067,7 @@ class HomeViewModel : ViewModel() {
                     listPhase = if (merged.isEmpty()) LoadPhase.Empty else LoadPhase.Ready,
                     items = merged,
                     page = feed.page,
-                    // 这一页没带新条目（源忽略 pg）也算到底，别一直翻
-                    pageCount = if (merged.size == previous.size) feed.page else maxOf(feed.pageCount, 1),
+                    pageCount = pageCount,
                 )
             }
         }
