@@ -20,10 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -42,11 +42,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,10 +73,6 @@ import com.github.tvbox.osc.mobile.ui.detail.icon
 import com.orhanobut.hawk.Hawk
 import com.github.tvbox.osc.mobile.data.PlaySource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.launch
-
-/** 每页 50 集 */
-private const val EpisodesPerPage = 50
 
 /**
  * 最长那条集名大概占多宽：网盘那种长文件名据此把格子放宽，别让名字只剩半截。
@@ -160,27 +154,15 @@ internal fun EpisodePanel(
         return
     }
     val scheme = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
     // 长按集数看完整集名
     var fullName by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reversed by remember { mutableStateOf(false) }
-    var page by remember(sourceIndex) { mutableStateOf(0) }
-    val gridState = rememberLazyGridState()
-
-    val currentSource = sources.getOrNull(sourceIndex)
-    val episodes = currentSource?.episodes.orEmpty()
-    val ordering = remember(episodes, reversed) {
-        if (reversed) episodes.indices.reversed().toList() else episodes.indices.toList()
-    }
-    val pageCount = (episodes.size + EpisodesPerPage - 1) / EpisodesPerPage
-    val pageItems = remember(ordering, page) {
-        ordering.drop(page * EpisodesPerPage).take(EpisodesPerPage)
-    }
-
-    // 切线路/翻页后回到顶部
-    LaunchedEffect(sourceIndex, page) {
-        if (gridState.firstVisibleItemIndex > 0) gridState.scrollToItem(0)
-    }
+    val source = sources.getOrNull(sourceIndex)
+    val episodes = source?.episodes.orEmpty()
+    val paging = rememberEpisodePanelPaging(sourceIndex, source?.flag, episodes.size, episodeIndex, reversed, displayMode)
+    val page = paging.page
+    val pageCount = paging.pageCount
+    val pageItems = paging.items
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("playerEpisodePanel")) {
@@ -199,28 +181,9 @@ internal fun EpisodePanel(
                 icon = if (reversed) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
                 label = if (reversed) "切换为正序" else "切换为倒序",
             ) { reversed = !reversed }
-            ToolbarIcon(Icons.Rounded.VerticalAlignTop, "跳至顶部") {
-                page = 0
-                scope.launch { gridState.animateScrollToItem(0) }
-            }
-            ToolbarIcon(Icons.Rounded.VerticalAlignBottom, "跳至底部") {
-                page = pageCount - 1
-                scope.launch {
-                    // 翻页后的最后一页条数（pageItems 此时还是旧页，直接按总数算）
-                    val lastPageSize = episodes.size - (pageCount - 1) * EpisodesPerPage
-                    gridState.animateScrollToItem((lastPageSize - 1).coerceAtLeast(0))
-                }
-            }
-            ToolbarIcon(Icons.Rounded.MyLocation, "跳至当前") {
-                val position = ordering.indexOf(episodeIndex)
-                if (position >= 0) {
-                    page = position / EpisodesPerPage
-                    scope.launch {
-                        val inPage = position % EpisodesPerPage
-                        gridState.animateScrollToItem(inPage)
-                    }
-                }
-            }
+            ToolbarIcon(Icons.Rounded.VerticalAlignTop, "跳至顶部") { paging.jumpTo(0) }
+            ToolbarIcon(Icons.Rounded.VerticalAlignBottom, "跳至底部") { paging.jumpTo(episodes.lastIndex) }
+            ToolbarIcon(Icons.Rounded.MyLocation, "跳至当前") { paging.jumpTo(paging.currentPosition) }
             toolbarActions()
             ToolbarIcon(Icons.Rounded.Close, "关闭", tint = scheme.onSurfaceVariant, onClick = onDismiss)
         }
@@ -244,10 +207,7 @@ internal fun EpisodePanel(
                             .padding(end = 8.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) scheme.primaryContainer else Color.Transparent)
-                            .clickable {
-                                onSelectSource(index)
-                                page = 0
-                            }
+                            .clickable { onSelectSource(index) }
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -314,17 +274,17 @@ internal fun EpisodePanel(
 
         // 分页 chips（超过 50 集才显示）
         if (episodes.size > EpisodesPerPage) {
-            Row(
+            LazyRow(
                 Modifier
                     .fillMaxWidth()
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .horizontalScroll(rememberScrollState()),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                state = rememberSelectionRowState(page),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                repeat(pageCount) { index ->
+                items(pageCount) { index ->
                     val start = index * EpisodesPerPage + 1
                     val end = minOf((index + 1) * EpisodesPerPage, episodes.size)
                     val label = if (reversed) {
@@ -338,7 +298,7 @@ internal fun EpisodePanel(
                             .padding(end = 8.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) scheme.primaryContainer else Color.Transparent)
-                            .clickable { page = index }
+                            .clickable { paging.jumpTo(index * EpisodesPerPage) }
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
@@ -371,7 +331,7 @@ internal fun EpisodePanel(
             val automaticCards = displayMode == null && (episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata })
             val columns = episodePanelColumns(displayMode, automaticCards, episodes, maxWidth, pageItems.size)
             LazyVerticalGrid(
-                state = gridState,
+                state = paging.grid,
                 columns = columns,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 7.dp, bottom = 24.dp),

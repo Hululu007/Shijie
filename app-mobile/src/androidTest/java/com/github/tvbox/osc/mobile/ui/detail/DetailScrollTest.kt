@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.semantics.SemanticsActions
@@ -42,8 +43,8 @@ class DetailScrollTest {
     private val viewport get() = compose.onNodeWithTag("detailIntroViewport").fetchSemanticsNode().boundsInRoot
     private val grid get() = compose.onNodeWithTag("detailEpisodeViewport")
 
-    private fun show(episodeCount: Int = 80) {
-        state = fixture(episodeCount)
+    private fun show(episodeCount: Int = 80, current: Int = 0) {
+        state = fixture(episodeCount).copy(episodeIndex = current)
         compose.setContent {
             MaterialTheme {
                 DetailScreen(
@@ -82,6 +83,20 @@ class DetailScrollTest {
 
     private fun assertClose(label: String, expected: Float, actual: Float) {
         assertTrue("$label: expected=$expected actual=$actual", abs(expected - actual) <= 1.5f)
+    }
+
+    @Test fun openingAndChangingEpisodesRevealsTheSelectionWithoutMovingTheIntro() {
+        show(episodeCount = 240, current = 179)
+        val initialSourceTop = sourceTop
+        compose.onNodeWithText("第180集").assertIsDisplayed()
+        grid.performScrollToIndex(0)
+        compose.runOnIdle { state = state.copy(resolving = !state.resolving) }
+        compose.onNodeWithText("第1集").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(episodeIndex = 213) }
+        compose.onNodeWithText("第214集").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(reversed = true) }
+        compose.onNodeWithText("第214集").assertIsDisplayed()
+        assertClose("自动定位只滚动选集", initialSourceTop, sourceTop)
     }
 
     @Test fun repeatedFlingsStopAtSourceAndEpisodesKeepTheirOwnRange() {

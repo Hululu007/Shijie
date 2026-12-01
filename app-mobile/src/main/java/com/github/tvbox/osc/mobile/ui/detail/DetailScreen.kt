@@ -68,6 +68,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import com.github.tvbox.osc.mobile.ui.player.revealEpisode
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -124,6 +125,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Layout
@@ -955,12 +957,14 @@ private fun IntroTab(
     val scope = rememberCoroutineScope()
     val pageState = rememberScrollState()
     val episodeState = rememberLazyGridState()
+    var visibleGridHeight by remember { mutableIntStateOf(0) }
     val gate = remember(pageState) { DetailScrollGate(pageState) }
     val baseInlineHeight = inlineEpisodeHeight()
     val landscapeWindow = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
     val episodes = state.visibleEpisodes
     val hasTmdb = remember(state.episodeMeta) { state.hasTmdbEpisodeText }
     val mode = state.episodeDisplayMode.visible(hasTmdb)
+    val currentPosition = episodes.indexOfFirst { it.first == state.episodeIndex }
     val compact = mode == EpisodeDisplayMode.SHORT
     val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
@@ -1030,8 +1034,7 @@ private fun IntroTab(
                             onToggleReversed = onToggleReversed,
                             onToggleLayout = onToggleEpisodeLayout,
                             onLocate = {
-                                val target = episodes.indexOfFirst { it.first == state.episodeIndex }
-                                if (target >= 0) scope.launch { episodeState.animateScrollToItem(target) }
+                                if (currentPosition >= 0) scope.launch { episodeState.animateScrollToItem(currentPosition) }
                             },
                             modifier = Modifier
                                 .padding(start = 16.dp, end = 16.dp, top = ItemTopGap, bottom = 4.dp)
@@ -1068,8 +1071,7 @@ private fun IntroTab(
                         onToggleReversed = onToggleReversed,
                         onToggleLayout = onToggleEpisodeLayout,
                         onLocate = {
-                            val target = episodes.indexOfFirst { it.first == state.episodeIndex }
-                            if (target >= 0) scope.launch { episodeState.animateScrollToItem(target) }
+                            if (currentPosition >= 0) scope.launch { episodeState.animateScrollToItem(currentPosition) }
                         },
                         modifier = Modifier
                             .padding(start = 16.dp, end = 8.dp, top = ItemTopGap)
@@ -1089,11 +1091,17 @@ private fun IntroTab(
                             .nestedScroll(gate.episodeConnection),
                     ) {
                         if (episodes.isNotEmpty()) {
+                            LaunchedEffect(state.info?.id, state.info?.sourceKey, state.sourceIndex, state.reversed, currentPosition, mode) {
+                                if (currentPosition >= 0) episodeState.revealEpisode(currentPosition, visibleGridHeight)
+                            }
                             val episodeCellHeight = if (compact) EpisodeCellHeight else 46.dp
                             LazyVerticalGrid(
                                 state = episodeState,
                                 columns = if (compact) GridCells.Adaptive(82.dp) else GridCells.Fixed(1),
-                                modifier = Modifier.fillMaxSize().testTag("detailEpisodeViewport"),
+                                modifier = Modifier.fillMaxSize().testTag("detailEpisodeViewport").onGloballyPositioned {
+                                    // 详情页可裁掉网格下半截，定位时只计入实际露出的高度。
+                                    visibleGridHeight = it.boundsInWindow().height.toInt()
+                                },
                                 overscrollEffect = null,
                                 contentPadding = PaddingValues(
                                     start = 16.dp,

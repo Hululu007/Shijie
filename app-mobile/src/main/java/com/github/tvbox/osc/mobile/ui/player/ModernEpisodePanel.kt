@@ -15,10 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
@@ -27,12 +28,9 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +56,6 @@ import com.github.tvbox.osc.mobile.ui.modern.ModernIconButton
 import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
 import com.github.tvbox.osc.mobile.ui.modern.modernClick
 import com.github.tvbox.osc.mobile.ui.modern.modernPalette
-import kotlinx.coroutines.launch
-
-private const val PerPage = 50
 
 /** 选集面板现代版：粗标题 + 集数、圆形工具钮、线路/画质/分页胶囊行、强调色选中格（带律动条） */
 @Composable
@@ -80,17 +75,15 @@ internal fun ModernEpisodePanel(
     modeButton: @Composable () -> Unit,
 ) {
     val palette = modernPalette()
-    val scope = rememberCoroutineScope()
     // 长按集数看完整集名
     var fullName by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reversed by remember { mutableStateOf(false) }
-    var page by remember(sourceIndex) { mutableIntStateOf(0) }
-    val gridState = rememberLazyGridState()
-    val episodes = sources.getOrNull(sourceIndex)?.episodes.orEmpty()
-    val ordering = remember(episodes, reversed) { if (reversed) episodes.indices.reversed().toList() else episodes.indices.toList() }
-    val pageCount = (episodes.size + PerPage - 1) / PerPage
-    val pageItems = remember(ordering, page) { ordering.drop(page * PerPage).take(PerPage) }
-    LaunchedEffect(sourceIndex, page) { if (gridState.firstVisibleItemIndex > 0) gridState.scrollToItem(0) }
+    val source = sources.getOrNull(sourceIndex)
+    val episodes = source?.episodes.orEmpty()
+    val paging = rememberEpisodePanelPaging(sourceIndex, source?.flag, episodes.size, episodeIndex, reversed, displayMode)
+    val page = paging.page
+    val pageCount = paging.pageCount
+    val pageItems = paging.items
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("playerEpisodePanel")) {
@@ -105,21 +98,9 @@ internal fun ModernEpisodePanel(
                 Spacer(Modifier.width(6.dp))
             }
             tool(ModernIcons.Sort, if (reversed) "切换为正序" else "切换为倒序", reversed) { reversed = !reversed }
-            tool(Icons.Rounded.VerticalAlignTop, "跳至顶部", false) {
-                page = 0
-                scope.launch { gridState.animateScrollToItem(0) }
-            }
-            tool(Icons.Rounded.VerticalAlignBottom, "跳至底部", false) {
-                page = (pageCount - 1).coerceAtLeast(0)
-                scope.launch { gridState.animateScrollToItem((episodes.size - (pageCount - 1) * PerPage - 1).coerceAtLeast(0)) }
-            }
-            tool(ModernIcons.Locate, "跳至当前", false) {
-                val position = ordering.indexOf(episodeIndex)
-                if (position >= 0) {
-                    page = position / PerPage
-                    scope.launch { gridState.animateScrollToItem(position % PerPage) }
-                }
-            }
+            tool(Icons.Rounded.VerticalAlignTop, "跳至顶部", false) { paging.jumpTo(0) }
+            tool(Icons.Rounded.VerticalAlignBottom, "跳至底部", false) { paging.jumpTo(episodes.lastIndex) }
+            tool(ModernIcons.Locate, "跳至当前", false) { paging.jumpTo(paging.currentPosition) }
             toolbarActions()
             ModernIconButton(ModernIcons.Close, "关闭", onClick = onDismiss, size = 30.dp, iconSize = 15.dp, tint = palette.secondary)
         }
@@ -129,10 +110,7 @@ internal fun ModernEpisodePanel(
                 ModernChip(
                     source.flag.ifBlank { "线路${index + 1}" },
                     index == sourceIndex,
-                    onClick = {
-                        onSelectSource(index)
-                        page = 0
-                    },
+                    onClick = { onSelectSource(index) },
                     trailing = if (source.episodes.isEmpty()) ({
                         Icon(Icons.Rounded.WarningAmber, contentDescription = "无剧集", tint = Color(0xFFFF9F0A), modifier = Modifier.size(14.dp))
                     }) else null,
@@ -142,12 +120,12 @@ internal fun ModernEpisodePanel(
         if (qualities.size > 1) ChipRow {
             items(qualities.size) { index -> ModernChip(qualities[index].name, index == qualityIndex, onClick = { onSelectQuality(index) }) }
         }
-        if (episodes.size > PerPage) ChipRow {
+        if (episodes.size > EpisodesPerPage) ChipRow(rememberSelectionRowState(page)) {
             items(pageCount) { index ->
-                val start = index * PerPage + 1
-                val end = minOf((index + 1) * PerPage, episodes.size)
+                val start = index * EpisodesPerPage + 1
+                val end = minOf((index + 1) * EpisodesPerPage, episodes.size)
                 val label = if (reversed) "${episodes.size - end + 1}-${episodes.size - start + 1}" else "$start-$end"
-                ModernChip(label, index == page, onClick = { page = index }, height = 30.dp)
+                ModernChip(label, index == page, onClick = { paging.jumpTo(index * EpisodesPerPage) }, height = 30.dp)
             }
         }
         if (episodes.isEmpty()) {
@@ -160,7 +138,7 @@ internal fun ModernEpisodePanel(
             val automaticCards = displayMode == null && (episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata })
             val columns = episodePanelColumns(displayMode, automaticCards, episodes, maxWidth, pageItems.size, fontSize = 13.5.sp, extra = 30.dp)
             LazyVerticalGrid(
-                state = gridState,
+                state = paging.grid,
                 columns = columns,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
@@ -229,9 +207,13 @@ internal fun ModernEpisodePanel(
 }
 
 @Composable
-private fun ChipRow(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun ChipRow(
+    state: LazyListState = rememberLazyListState(),
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
     LazyRow(
         Modifier.fillMaxWidth().padding(top = 8.dp),
+        state = state,
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         content = content,

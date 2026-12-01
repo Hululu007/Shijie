@@ -897,7 +897,7 @@ private fun EpisodePreviewSection(state: TmdbDetailUiState, vm: TmdbDetailViewMo
         } else if (season == null || season.episodes.isEmpty()) {
             Text("暂无分集资料", color = Color.White.copy(alpha = .65f), fontSize = 13.sp)
         } else {
-            LazyRow(Modifier.testTag("tmdbPreviewEpisodes"), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyRow(Modifier.testTag("tmdbPreviewEpisodes"), state = rememberPreviewRowState(season, playback), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(season.episodes) { ep ->
                     EpisodeCard(ep, playback)
                 }

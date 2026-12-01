@@ -2046,6 +2046,7 @@ internal fun TmdbDetailWithPlay(
     val session = remember(context, binding, inlineMode) {
         if (inlineMode) com.github.tvbox.osc.mobile.ui.player.PlayerSession(context) else null
     }
+    var playingEpisode by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
     val inlinePlayback = remember(session, binding, inlineMode) { TmdbInlinePlaybackRequest(binding) }
     DisposableEffect(session, inlinePlayback) {
         onDispose {
@@ -2092,6 +2093,7 @@ internal fun TmdbDetailWithPlay(
             val full = request.copy(title = "$title · ${episode.name}", requestId = requestId, startPositionMs = startPositionMs)
             vm.lastInlineRequest = full
             player.play(full)
+            playingEpisode = lineIndex to index
             vm.recordInlinePlayback(lineIndex, index, startPositionMs)
         }
     }
@@ -2156,6 +2158,7 @@ internal fun TmdbDetailWithPlay(
             rememberPreviewIndices(state.tv?.seasons.orEmpty(), source, inline.info?.name.orEmpty(), it)
         }
         TmdbPreviewPlayback(inline.sources, sourceIndex, season?.seasonNumber, targets,
+            playingIndex = playingEpisode?.takeIf { it.first == sourceIndex }?.second,
             selectSource = { index ->
                 if (hasCurrentInlineBinding() && index in vm.inline.value.sources.indices && index != previewSourceIndex) {
                     inlinePlayback.invalidate()

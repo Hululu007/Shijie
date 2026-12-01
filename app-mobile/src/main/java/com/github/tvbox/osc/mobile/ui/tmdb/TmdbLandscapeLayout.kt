@@ -565,7 +565,7 @@ private fun EpisodesShelf(state: TmdbDetailUiState, vm: TmdbDetailViewModel, pla
         }
         return
     }
-    LazyRow(Modifier.testTag("tmdbPreviewEpisodes"), contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+    LazyRow(Modifier.testTag("tmdbPreviewEpisodes"), state = rememberPreviewRowState(season, playback), contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         items(season.episodes, key = { it.id }) { EpisodeCard(it, width, playback) }
     }
 }

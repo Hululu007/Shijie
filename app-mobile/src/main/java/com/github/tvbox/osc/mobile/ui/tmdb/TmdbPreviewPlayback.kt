@@ -18,6 +18,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.LazyListState
+import com.github.tvbox.osc.mobile.ui.player.rememberSelectionRowState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,11 +52,21 @@ internal class TmdbPreviewPlayback(
     val sourceIndex: Int,
     val seasonNumber: Int?,
     val targets: Map<Int, Int>?,
+    val playingIndex: Int?,
     val selectSource: (Int) -> Unit,
     val play: (Int) -> Unit,
 ) {
     fun canPlay(ep: TmdbEpisodeDetail): Boolean =
         (ep.seasonNumber == null || ep.seasonNumber == seasonNumber) && targets?.containsKey(ep.episodeNumber) == true
+}
+
+@Composable
+internal fun rememberPreviewRowState(season: TmdbSeasonDetail, playback: TmdbPreviewPlayback?): LazyListState {
+    val current = playback?.playingIndex
+    val index = if (current == null || playback.targets == null) -1 else season.episodes.indexOfFirst { ep ->
+        playback.canPlay(ep) && playback.targets[ep.episodeNumber] == current
+    }
+    return rememberSelectionRowState(index)
 }
 
 @Composable

@@ -36,6 +36,7 @@ class PlayerEpisodePanelModeTest {
     private val style = mutableStateOf(UiStyle.CLASSIC)
     private val open = mutableStateOf(true)
     private val picks = mutableListOf<Int>()
+    private val current = mutableStateOf(0)
 
     @Before fun resetMode() { previous = Hawk.get<String?>(key, null); Hawk.delete(key) }
     @After fun restoreMode() { previous?.let { Hawk.put(key, it) } ?: Hawk.delete(key) }
@@ -46,7 +47,7 @@ class PlayerEpisodePanelModeTest {
                 MaterialTheme {
                     Box(Modifier.width(320.dp).fillMaxHeight()) {
                         EpisodePanel(
-                            sources = listOf(PlaySource("蓝光HDR", episodes)), sourceIndex = 0, episodeIndex = 0,
+                            sources = listOf(PlaySource("蓝光HDR", episodes)), sourceIndex = 0, episodeIndex = current.value,
                             onSelectSource = {}, onPickEpisode = { picks += it }, onDismiss = { open.value = false },
                             episodeMeta = metadata, allowDisplayModeSwitch = player,
                         )
@@ -94,6 +95,28 @@ class PlayerEpisodePanelModeTest {
         compose.onNodeWithContentDescription("切换为短集名").performClick()
         compose.onNodeWithText("第1集").performClick()
         compose.runOnIdle { assertEquals(listOf(0), picks) }
+    }
+
+    @Test fun currentEpisodeIsVisibleAcrossPagesSortsAndReopening() {
+        current.value = 377
+        Hawk.put(key, "SOURCE")
+        show((1..420).map { Episode("原始片名 $it", it.toString()) })
+        for (theme in listOf(UiStyle.CLASSIC, UiStyle.MODERN)) {
+            compose.runOnIdle { style.value = theme }
+            compose.onNodeWithText("原始片名 378").assertIsDisplayed()
+            compose.onNodeWithText("351-400").assertIsDisplayed()
+            compose.onNodeWithContentDescription("切换为倒序").performClick()
+            compose.onNodeWithText("原始片名 378").assertIsDisplayed()
+            compose.onNodeWithText("321-370").performClick()
+            compose.onNodeWithText("原始片名 370").assertIsDisplayed()
+            compose.onNodeWithContentDescription("跳至当前").performClick()
+            compose.onNodeWithText("原始片名 378").assertIsDisplayed()
+            compose.runOnIdle { current.value = 62 }
+            compose.onNodeWithText("原始片名 63").assertIsDisplayed()
+            compose.onNodeWithContentDescription("关闭").performClick()
+            compose.runOnIdle { current.value = 377; open.value = true }
+            compose.onNodeWithText("原始片名 378").assertIsDisplayed()
+        }
     }
 
     @Test fun playerSheetToolbarSwitchesTheActiveSourceWithoutDismissing() {

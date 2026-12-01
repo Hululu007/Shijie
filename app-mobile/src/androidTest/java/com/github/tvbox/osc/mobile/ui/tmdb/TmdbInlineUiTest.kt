@@ -219,6 +219,11 @@ class TmdbInlineUiTest {
             assertEquals(1, vm.inline.value.sourceIndex)
             assertEquals(17, vm.inline.value.episodeIndex) // The source reordered the saved episode.
             assertEquals(listOf("备用线" to "b18"), requests.toList())
+            // Only scroll the outer detail page. The horizontal row must reveal the playing card itself.
+            val shelf = compose.onNodeWithTag("tmdbPreviewEpisodes")
+            compose.waitUntil(8_000) { compose.onAllNodes(hasTestTag("tmdbPreviewEpisodes")).fetchSemanticsNodes().isNotEmpty() }
+            shelf.performScrollTo()
+            compose.onNodeWithTag("tmdbPreview-1-18").assertIsDisplayed()
             val openedRoute = checkNotNull(route.value)
             compose.runOnIdle { back() }
             compose.runOnIdle { assertNull(route.value) }
