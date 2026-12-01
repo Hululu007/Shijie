@@ -540,8 +540,7 @@ class PlayerSession(context: Context) {
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         videoView.setUrl(request.url, request.headers)
         videoView.start()
-        // start() 里已建好画面层：视频走 SurfaceView 时弹幕用独立 Surface + 渲染线程，
-        // 走 TextureView 时只能画在窗口里（SurfaceView 会挖穿 TextureView）
+        // start() 已创建视频层，按实际渲染方式选择弹幕绘制线程。
         (danmakuView as? FrameDanmakuView)?.setSurfaceMode(videoView.surfaceView != null)
         // release 之后画面层是新建的，纯音频状态要再套一次
         applyAudioOnlyView()
@@ -640,7 +639,7 @@ class PlayerSession(context: Context) {
     /** 小窗里弹幕挤成一团，按设置收起；字幕保留。显隐归弹幕开关管，这里只动透明度 */
     fun onPipModeChanged(inPip: Boolean) {
         val hide = inPip && PlaybackPrefs.pipHideDanmaku
-        // SurfaceView 不吃 alpha，逐帧引擎单独收起
+        // 逐帧引擎收起绘制层，同时保留弹幕内容和时钟。
         val frame = danmakuView as? FrameDanmakuView
         if (frame != null) frame.setSuppressed(hide) else danmakuView.alpha = if (hide) 0f else 1f
     }

@@ -3,8 +3,8 @@ package com.github.tvbox.osc.player.danmu;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
+import android.graphics.SurfaceTexture;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -13,8 +13,7 @@ import android.util.AttributeSet;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.Surface;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.widget.FrameLayout;
 
@@ -29,9 +28,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * 逐帧弹幕层。逻辑都在 {@link FrameDanmakuEngine}，这里只管把它放到哪条线程、画到哪块画布：
  *
- * - Surface 模式（视频走 SurfaceView 时）：弹幕有自己的 SurfaceView，叠在视频之上、界面之下，
- *   在独立的渲染线程上按 vsync 出帧。主线程忙（呼出控件、长按倍速提示、Compose 重组）不再影响弹幕。
- * - 窗口模式（视频走 TextureView 时）：SurfaceView 会挖穿 TextureView，只能画在窗口里，跟主线程出帧。
+ * - 视频走 SurfaceView 时：透明 TextureView 将弹幕合成到播放器窗口中，保留视频四周的黑底，
+ *   弹幕仍在独立线程上按 vsync 绘制。
+ * - 视频走 TextureView 时：直接在窗口画布上绘制，跟主线程出帧。
  *
  * 对外方法都在主线程调用，内部转到引擎所在线程。
  */
@@ -83,7 +82,7 @@ public final class FrameDanmakuView extends FrameLayout {
     // ------------------------------------------------------------------ 对外接口
 
     /**
-     * 视频画面是否走 SurfaceView。是：弹幕用独立 Surface + 渲染线程；否：画在窗口里。
+     * 视频画面是否走 SurfaceView。是：弹幕用独立渲染线程；否：直接在窗口画布上绘制。
      * 切换时屏上弹幕按当前时间重建。
      */
     public void setSurfaceMode(boolean surface) {
@@ -97,6 +96,7 @@ public final class FrameDanmakuView extends FrameLayout {
         if (suppressed == value) return;
         suppressed = value;
         if (layer != null) layer.view().setVisibility(value ? INVISIBLE : VISIBLE);
+        updateEngineVisibility();
     }
 
     public void setPlaybackSource(PlaybackSource source) {
@@ -194,8 +194,13 @@ public final class FrameDanmakuView extends FrameLayout {
     @Override
     public void onVisibilityAggregated(boolean isVisible) {
         super.onVisibilityAggregated(isVisible);
-        run(() -> engine.setVisible(isVisible));
+        updateEngineVisibility();
         if (isVisible) sampleSoon();
+    }
+
+    private void updateEngineVisibility() {
+        boolean visible = isShown() && getWindowVisibility() == VISIBLE && !suppressed;
+        run(() -> engine.setVisible(visible));
     }
 
     private void installLayer() {
@@ -204,10 +209,11 @@ public final class FrameDanmakuView extends FrameLayout {
             old.dispose();
             removeView(old.view());
         }
-        layer = surfaceMode ? new SurfaceLayer(getContext()) : new WindowLayer(getContext());
+        layer = surfaceMode ? new ThreadedLayer(getContext()) : new WindowLayer(getContext());
         View view = layer.view();
         view.setVisibility(suppressed ? INVISIBLE : VISIBLE);
         addView(view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        updateEngineVisibility();
         boolean stats = statsEnabled;
         run(() -> {
             engine.setStatsEnabled(stats);
@@ -321,9 +327,9 @@ public final class FrameDanmakuView extends FrameLayout {
         }
     }
 
-    // ------------------------------------------------------------------ Surface 模式
+    // ------------------------------------------------------------------ 独立渲染线程
 
-    private final class SurfaceLayer extends SurfaceView implements Layer, SurfaceHolder.Callback,
+    private final class ThreadedLayer extends TextureView implements Layer, TextureView.SurfaceTextureListener,
             FrameDanmakuEngine.Host {
         private final HandlerThread thread;
         private final Handler handler;
@@ -335,12 +341,11 @@ public final class FrameDanmakuView extends FrameLayout {
         private boolean scheduled;
         private volatile boolean disposed;
 
-        SurfaceLayer(Context context) {
+        ThreadedLayer(Context context) {
             super(context);
-            // 叠在视频 SurfaceView 之上、窗口内容（字幕、控件）之下
-            setZOrderMediaOverlay(true);
-            getHolder().setFormat(PixelFormat.TRANSLUCENT);
-            getHolder().addCallback(this);
+            // 全尺寸 SurfaceView 会连视频外的黑边也挖穿。TextureView 只混合弹幕像素。
+            setOpaque(false);
+            setSurfaceTextureListener(this);
             thread = new HandlerThread("danmaku-render", Process.THREAD_PRIORITY_DISPLAY);
             thread.start();
             handler = new Handler(thread.getLooper());
@@ -364,21 +369,21 @@ public final class FrameDanmakuView extends FrameLayout {
 
         @Override
         public void dispose() {
-            getHolder().removeCallback(this);
+            setSurfaceTextureListener(null);
             // 排在已投递的任务之后：先把交代下去的事（比如 release）做完再停
             runBlocking(() -> {
                 disposed = true;
                 if (choreographer != null) choreographer.removeFrameCallback(callback);
                 handler.removeCallbacks(wake);
-                surface = null;
+                releaseSurface();
                 scheduled = false;
                 engine.setHost(null, "");
-            }, false);
+            });
             disposed = true;
             thread.quitSafely();
         }
 
-        private void runBlocking(Runnable task, boolean urgent) {
+        private void runBlocking(Runnable task) {
             if (Looper.myLooper() == thread.getLooper()) {
                 task.run();
                 return;
@@ -391,8 +396,7 @@ public final class FrameDanmakuView extends FrameLayout {
                     latch.countDown();
                 }
             };
-            boolean posted = urgent ? handler.postAtFrontOfQueue(wrapped) : handler.post(wrapped);
-            if (!posted) return;
+            if (!handler.post(wrapped)) return;
             try {
                 latch.await(500, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {
@@ -445,32 +449,43 @@ public final class FrameDanmakuView extends FrameLayout {
             }
         }
 
-        @Override
-        public void surfaceCreated(@NonNull SurfaceHolder holder) {
-            Surface created = holder.getSurface();
-            run(() -> {
-                surface = created;
-                engine.resetSurface();
-            });
+        private void releaseSurface() {
+            if (surface != null) {
+                surface.release();
+                surface = null;
+            }
         }
 
         @Override
-        public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
-            Surface changed = holder.getSurface();
+        public void onSurfaceTextureAvailable(@NonNull SurfaceTexture texture, int width, int height) {
             run(() -> {
-                surface = changed;
+                surface = new Surface(texture);
                 engine.setSize(width, height);
                 engine.resetSurface();
             });
         }
 
         @Override
-        public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
-            // 系统回收 Surface 之前必须让渲染线程放手
-            runBlocking(() -> {
-                surface = null;
+        public void onSurfaceTextureSizeChanged(@NonNull SurfaceTexture texture, int width, int height) {
+            run(() -> {
+                engine.setSize(width, height);
+                engine.resetSurface();
+            });
+        }
+
+        @Override
+        public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture texture) {
+            // 排在已投递的绘制之后释放，避免主线程提前回收正在使用的纹理。
+            run(() -> {
+                releaseSurface();
+                texture.release();
                 engine.setSize(0, 0);
-            }, true);
+            });
+            return false;
+        }
+
+        @Override
+        public void onSurfaceTextureUpdated(@NonNull SurfaceTexture texture) {
         }
     }
 }
