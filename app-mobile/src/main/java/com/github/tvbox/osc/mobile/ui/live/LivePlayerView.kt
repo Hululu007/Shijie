@@ -104,6 +104,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.github.tvbox.osc.mobile.data.live.LiveEpgProgram
 import com.github.tvbox.osc.mobile.data.live.LiveNotice
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
+import com.github.tvbox.osc.mobile.ui.player.rememberPlayerBrightness
 import kotlinx.coroutines.delay
 import xyz.doikki.videoplayer.player.VideoView
 import java.text.SimpleDateFormat
@@ -715,7 +716,7 @@ private fun GestureLayer(
     onSeekCommit: (Long) -> Unit,
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.liveActivity() }
+    val brightness = rememberPlayerBrightness()
     val audio = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val density = LocalDensity.current
     val edge = with(density) { 40.dp.toPx() }
@@ -730,7 +731,7 @@ private fun GestureLayer(
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { currentTap(it.x, size.width.toFloat()) })
             }
-            .pointerInput(Unit) {
+            .pointerInput(brightness) {
                 var mode = 0 // 0 未定 1 亮度 2 音量 3 进度 -1 忽略
                 var total = Offset.Zero
                 var startValue = 0f
@@ -753,8 +754,7 @@ private fun GestureLayer(
                             target = startPos
                             val left = start.x < size.width / 2f
                             startValue = if (left) {
-                                val b = activity?.window?.attributes?.screenBrightness ?: -1f
-                                if (b < 0f) 0.5f else b
+                                brightness.gestureStart
                             } else {
                                 val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
                                 (audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) / max.toFloat()
@@ -766,9 +766,7 @@ private fun GestureLayer(
                         when (mode) {
                             1 -> {
                                 val value = (startValue - total.y / size.height).coerceIn(0f, 1f)
-                                activity?.window?.let { w ->
-                                    w.attributes = w.attributes.apply { screenBrightness = value.coerceAtLeast(0.01f) }
-                                }
+                                brightness.set(value.coerceAtLeast(0.01f))
                             }
                             2 -> {
                                 val value = (startValue - total.y / size.height).coerceIn(0f, 1f)
@@ -805,9 +803,7 @@ private fun GestureLayer(
                             val percent = (value * 100).toInt()
                             if (mode == 1) {
                                 if (lastAppliedValue.isNaN() || kotlin.math.abs(value - lastAppliedValue) >= 0.005f) {
-                                    activity?.window?.let { w ->
-                                        w.attributes = w.attributes.apply { screenBrightness = value.coerceAtLeast(0.01f) }
-                                    }
+                                    brightness.set(value.coerceAtLeast(0.01f))
                                     lastAppliedValue = value
                                 }
                                 if (percent != lastHudPercent) {

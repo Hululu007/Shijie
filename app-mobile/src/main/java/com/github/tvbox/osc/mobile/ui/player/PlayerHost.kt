@@ -2313,7 +2313,7 @@ private fun GestureLayer(
     val audio = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
-    val activity = remember(context) { context.findActivity() }
+    val brightness = rememberPlayerBrightness()
 
     Box(
         Modifier
@@ -2391,7 +2391,7 @@ private fun GestureLayer(
                     },
                 )
             }
-            .pointerInput(enabled, fullscreen) {
+            .pointerInput(enabled, fullscreen, brightness) {
                 if (!enabled) return@pointerInput
                 var mode = 0 // 1 进度 2 亮度 3 音量 4 全屏
                 var start = Offset.Zero
@@ -2414,11 +2414,7 @@ private fun GestureLayer(
                         lastAppliedVolume = -1
                         lastHudPercent = -1
                         startLevel = when {
-                            offset.x < size.width / 3f -> {
-                                activity?.window?.attributes?.screenBrightness
-                                    ?.takeIf { it >= 0f }
-                                    ?: 0.5f
-                            }
+                            offset.x < size.width / 3f -> brightness.gestureStart
                             offset.x > size.width * 2 / 3f -> {
                                 val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
                                 (audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0) / max.toFloat()
@@ -2430,7 +2426,7 @@ private fun GestureLayer(
                     onDragEnd = {
                         when (mode) {
                             1 -> onSeekCommit(seekTarget)
-                            2 -> applyBrightness(activity, level)
+                            2 -> brightness.set(level.coerceIn(0.02f, 1f))
                             3 -> applyVolume(audio, level)
                         }
                         totalDrag = Offset.Zero
@@ -2494,7 +2490,7 @@ private fun GestureLayer(
                                 level = (startLevel - totalDrag.y / size.height).coerceIn(0f, 1f)
                                 val percent = (level * 100).roundToInt()
                                 if (lastAppliedLevel.isNaN() || abs(level - lastAppliedLevel) >= 0.005f) {
-                                    applyBrightness(activity, level)
+                                    brightness.set(level.coerceIn(0.02f, 1f))
                                     lastAppliedLevel = level
                                 }
                                 if (percent != lastHudPercent) {
@@ -2530,13 +2526,6 @@ private fun GestureLayer(
                 )
             },
     )
-}
-
-private fun applyBrightness(activity: Activity?, value: Float) {
-    val window = activity?.window ?: return
-    val params = window.attributes
-    params.screenBrightness = value.coerceIn(0.02f, 1f)
-    window.attributes = params
 }
 
 private fun applyVolume(audio: AudioManager?, value: Float) {
