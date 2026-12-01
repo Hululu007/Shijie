@@ -73,6 +73,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,7 +96,7 @@ import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
  * 状态栏白字，背景为海报底色接缝 + 压暗渐变。
  */
 @Composable
-fun TmdbDetailScreen(
+internal fun TmdbDetailScreen(
     tmdbId: Int,
     isMovie: Boolean,
     vodRef: TmdbVodRef?,
@@ -109,6 +110,7 @@ fun TmdbDetailScreen(
     inlineCanShowEpisodes: Boolean = false,
     onInlineEpisodeClick: () -> Unit = {},
     hazeState: dev.chrisbanes.haze.HazeState? = null,
+    previewPlayback: TmdbPreviewPlayback? = null,
 ) {
     val binding = TmdbPlaybackBinding.from(tmdbId, isMovie, vodRef)
     val vm: TmdbDetailViewModel = viewModel(key = binding.viewModelKey)
@@ -186,6 +188,7 @@ fun TmdbDetailScreen(
                 isMovie = isMovie,
                 hasVod = vodRef != null,
                 canShowEpisodes = inlineCanShowEpisodes,
+                previewPlayback = previewPlayback,
                 screenHeight = screenH,
                 onBack = onBack,
                 onPlay = onPlay,
@@ -321,10 +324,7 @@ fun TmdbDetailScreen(
                     }
                     if (!isMovie) {
                         Spacer(Modifier.height(16.dp))
-                        Style2EpisodesSection(
-                            state = state,
-                            vm = vm,
-                        )
+                        EpisodePreviewSection(state, vm, previewPlayback)
                     }
                     Spacer(Modifier.height(34.dp))
                     ContentSections(
@@ -394,6 +394,10 @@ fun TmdbDetailScreen(
                         )
                     }
                     Spacer(Modifier.height(24.dp))
+                    if (!isMovie && previewPlayback != null) {
+                        EpisodePreviewSection(state, vm, previewPlayback)
+                        Spacer(Modifier.height(24.dp))
+                    }
                     ContentSections(
                         state = state,
                         vm = vm,
@@ -865,61 +869,66 @@ private fun CircleIconButton(
     }
 }
 
-// ---------- 样式二分集区 ----------
+// ---------- 分集预览 ----------
 
 @Composable
-private fun Style2EpisodesSection(state: TmdbDetailUiState, vm: TmdbDetailViewModel) {
+private fun EpisodePreviewSection(state: TmdbDetailUiState, vm: TmdbDetailViewModel, playback: TmdbPreviewPlayback?) {
     val seasons = (state.tv?.seasons ?: emptyList()).filter { it.seasonNumber > 0 }
-    if (state.featuredSeasonLoading && state.featuredSeason == null) {
-        SectionTitle(if (seasons.isEmpty()) "分集" else (seasons.maxByOrNull { it.seasonNumber }?.name ?: "分集"))
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            repeat(3) {
-                Column {
-                    Box(
-                        Modifier
-                            .width(240.dp)
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.06f)),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Box(Modifier.width(148.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(alpha = 0.06f)))
-                }
-            }
-        }
-        return
-    }
-    val season = state.featuredSeason ?: return
-    if (season.episodes.isEmpty()) return
-    val title = season.name?.trim()?.takeIf { it.isNotEmpty() } ?: "第 ${season.seasonNumber} 季"
-
+    val season = state.featuredSeason
+    val selected = state.featuredSeasonNumber ?: season?.seasonNumber ?: seasons.maxOfOrNull { it.seasonNumber } ?: return
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle(title)
-            if (seasons.size > 1) {
-                var pickerOpen by remember { mutableStateOf(false) }
-                Box {
-                    IconButton(onClick = { pickerOpen = true }, modifier = Modifier.offset(y = (-6).dp)) {
-                        Icon(Icons.Rounded.ExpandMore, contentDescription = "选择季", tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
-                    if (pickerOpen) {
-                        SeasonPickerDropdown(
-                            seasons = seasons,
-                            current = season.seasonNumber,
-                            onDismiss = { pickerOpen = false },
-                            onSelect = {
-                                pickerOpen = false
-                                vm.selectSeason(it)
-                            },
+        EpisodePreviewHeader(seasons, selected, season?.name, playback, vm::selectSeason, Modifier.fillMaxWidth().padding(bottom = 12.dp))
+        if (season == null && state.featuredSeasonLoading) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(3) {
+                    Column {
+                        Box(
+                            Modifier
+                                .width(240.dp)
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.06f)),
                         )
+                        Spacer(Modifier.height(12.dp))
+                        Box(Modifier.width(148.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(alpha = 0.06f)))
                     }
                 }
             }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(season.episodes) { ep ->
-                EpisodeCard(ep)
+        } else if (season == null || season.episodes.isEmpty()) {
+            Text("暂无分集资料", color = Color.White.copy(alpha = .65f), fontSize = 13.sp)
+        } else {
+            LazyRow(Modifier.testTag("tmdbPreviewEpisodes"), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(season.episodes) { ep ->
+                    EpisodeCard(ep, playback)
+                }
             }
+        }
+    }
+}
+
+@Composable
+internal fun EpisodePreviewHeader(
+    seasons: List<TmdbSeasonSummary>, selected: Int, seasonName: String?, playback: TmdbPreviewPlayback?,
+    onSeason: (Int) -> Unit, modifier: Modifier = Modifier,
+) {
+    val title = seasonName?.takeIf { it.isNotBlank() } ?: seasons.firstOrNull { it.seasonNumber == selected }?.name?.takeIf { it.isNotBlank() } ?: "第 $selected 季"
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f, fill = false), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (seasons.size > 1) {
+            var pickerOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { pickerOpen = true }) {
+                    Icon(Icons.Rounded.ExpandMore, contentDescription = "选择季", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                if (pickerOpen) SeasonPickerDropdown(seasons, selected, onDismiss = { pickerOpen = false }) {
+                    pickerOpen = false
+                    onSeason(it)
+                }
+            }
+        }
+        if (playback != null) {
+            Spacer(Modifier.width(8.dp))
+            PreviewSourcePicker(playback)
         }
     }
 }
@@ -1017,7 +1026,7 @@ private fun ModalBottomSheetDialog(
 }
 
 @Composable
-private fun EpisodeCard(ep: TmdbEpisodeDetail) {
+private fun EpisodeCard(ep: TmdbEpisodeDetail, playback: TmdbPreviewPlayback?) {
     val still = TmdbApi.getImageUrl(ep.stillPath, "w780")
     val header = if (!ep.name.isNullOrEmpty()) "E%02d · %s".format(ep.episodeNumber ?: 0, ep.name) else "E%02d".format(ep.episodeNumber ?: 0)
     val subtitle = when {
@@ -1028,7 +1037,7 @@ private fun EpisodeCard(ep: TmdbEpisodeDetail) {
             ep.voteAverage?.takeIf { it > 0 }?.let { "TMDB %.1f".format(it) },
         ).joinToString(" · ")
     }
-    Column(Modifier.width(240.dp)) {
+    Column(Modifier.width(240.dp).previewPlayAction(playback, ep)) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -1042,6 +1051,7 @@ private fun EpisodeCard(ep: TmdbEpisodeDetail) {
             } else {
                 Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(30.dp))
             }
+            PreviewPlayBadge(playback, ep)
         }
         Spacer(Modifier.height(10.dp))
         Text(header, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -106,6 +107,7 @@ internal fun TmdbLandscapeLayout(
     isMovie: Boolean,
     hasVod: Boolean,
     canShowEpisodes: Boolean,
+    previewPlayback: TmdbPreviewPlayback?,
     screenHeight: Dp,
     onBack: () -> Unit,
     onPlay: () -> Unit,
@@ -181,7 +183,7 @@ internal fun TmdbLandscapeLayout(
                     .windowInsetsPadding(cutout)
                     .padding(bottom = 56.dp),
             ) {
-                if (!isMovie) EpisodesShelf(state, vm)
+                if (!isMovie) EpisodesShelf(state, vm, previewPlayback)
                 CastShelf(state, onOpenPerson)
                 if (!isMovie && !hasVod) SeasonsShelf(state, onOpenSeason)
                 StillsShelf(state)
@@ -526,15 +528,19 @@ private val ShelfPadding = PaddingValues(start = Gutter, end = 32.dp)
 
 /** 分集：多季时标题下一排季胶囊，点选直接切换；卡片是 16:9 剧照 + 集序角标 + 标题 + 两行简介 */
 @Composable
-private fun EpisodesShelf(state: TmdbDetailUiState, vm: TmdbDetailViewModel) {
+private fun EpisodesShelf(state: TmdbDetailUiState, vm: TmdbDetailViewModel, playback: TmdbPreviewPlayback?) {
     val season = state.featuredSeason
-    if (season == null && !state.featuredSeasonLoading) return
+    if (season == null && state.featuredSeasonNumber == null && !state.featuredSeasonLoading) return
     val seasons = state.tv?.seasons.orEmpty().filter { it.seasonNumber > 0 }
-    ShelfTitle("分集")
-    if (seasons.size > 1) {
+    val selectedSeason = state.featuredSeasonNumber ?: season?.seasonNumber
+    if (playback != null && selectedSeason != null) {
+        EpisodePreviewHeader(seasons, selectedSeason, season?.name, playback, vm::selectSeason,
+            Modifier.fillMaxWidth().padding(start = Gutter, end = 32.dp, top = 30.dp, bottom = 14.dp))
+    } else ShelfTitle("分集")
+    if (playback == null && seasons.size > 1) {
         LazyRow(contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
             items(seasons, key = { it.seasonNumber }) { s ->
-                val selected = s.seasonNumber == season?.seasonNumber
+                val selected = s.seasonNumber == selectedSeason
                 Text(
                     s.name?.takeIf { it.isNotBlank() } ?: "第 ${s.seasonNumber} 季",
                     color = if (selected) Canvas else Color.White.copy(alpha = 0.85f),
@@ -550,19 +556,23 @@ private fun EpisodesShelf(state: TmdbDetailUiState, vm: TmdbDetailViewModel) {
     }
     val width = 288.dp
     if (season == null || season.episodes.isEmpty()) {
+        if (!state.featuredSeasonLoading) {
+            Text("暂无分集资料", Modifier.padding(start = Gutter), color = Color.White.copy(alpha = .65f), fontSize = 13.sp)
+            return
+        }
         LazyRow(contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             items(4) { Box(Modifier.width(width).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f))) }
         }
         return
     }
-    LazyRow(contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        items(season.episodes, key = { it.id }) { EpisodeCard(it, width) }
+    LazyRow(Modifier.testTag("tmdbPreviewEpisodes"), contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        items(season.episodes, key = { it.id }) { EpisodeCard(it, width, playback) }
     }
 }
 
 @Composable
-private fun EpisodeCard(ep: TmdbEpisodeDetail, width: Dp) {
-    Column(Modifier.width(width)) {
+private fun EpisodeCard(ep: TmdbEpisodeDetail, width: Dp, playback: TmdbPreviewPlayback?) {
+    Column(Modifier.width(width).previewPlayAction(playback, ep)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.06f))) {
             val still = TmdbApi.getImageUrl(ep.stillPath, "w500")
             if (still.isNotEmpty()) {
@@ -587,6 +597,7 @@ private fun EpisodeCard(ep: TmdbEpisodeDetail, width: Dp) {
                 Text(minutesText(it), color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp))
             }
+            PreviewPlayBadge(playback, ep)
         }
         Spacer(Modifier.height(10.dp))
         Text(

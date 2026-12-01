@@ -49,6 +49,7 @@ object EpisodeNumber {
         val raw = name?.trim().orEmpty()
         if (raw.isEmpty()) return null
         byRules(raw)?.let { return it }
+        bracketedEpisodeName(raw)?.first?.takeIf(::plausible)?.let { return it }
         val cleaned = clean(raw)
         if (cleaned.isEmpty()) return null
         byRules(cleaned)?.let { return it }
@@ -116,4 +117,12 @@ object EpisodeNumber {
         }
         return total + temp
     }
+}
+
+// Accept numeric-only prefixes; bracketed titles and technical tags are not episode numbers.
+private val bracketedNumber = Regex("""^(?:【\s*(\d{1,4})\s*】|\[\s*(\d{1,4})\s*])\s*""")
+
+internal fun bracketedEpisodeName(raw: String): Pair<Int, String>? {
+    val match = bracketedNumber.find(raw) ?: return null
+    return match.groupValues[1].ifEmpty { match.groupValues[2] }.toInt() to raw.substring(match.range.last + 1).trim()
 }

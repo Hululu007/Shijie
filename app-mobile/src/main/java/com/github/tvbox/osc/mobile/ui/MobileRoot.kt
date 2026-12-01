@@ -108,6 +108,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.MainActivity
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
+import com.github.tvbox.osc.mobile.data.EpisodeMeta
 import com.github.tvbox.osc.mobile.data.DetailViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.data.HomeViewModel
@@ -139,6 +140,9 @@ import com.github.tvbox.osc.mobile.ui.tmdb.TmdbEditMatchSheet
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbMatchFailedSheet
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPersonScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPersonSheet
+import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPreviewPlayback
+import com.github.tvbox.osc.mobile.ui.tmdb.rememberPlayerPanelMetadata
+import com.github.tvbox.osc.mobile.ui.tmdb.rememberPreviewIndices
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbPlaybackBinding
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSeasonScreen
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbSourceMatchScreen
@@ -1963,6 +1967,7 @@ internal fun TmdbDetailWithPlay(
     val scope = rememberCoroutineScope()
 
     val inlineMode = TmdbStore.inlinePlaybackActive && route.vodRef != null
+    var previewSourceIndex by remember(binding, inlineMode) { mutableIntStateOf(inline.sourceIndex) }
     var episodeSheetOpen by remember(binding, inlineMode) { mutableStateOf(false) }
     // 选集面板两段式关闭：先收动画（统一 320ms）再卸载
     var episodeSheetMounted by remember(binding, inlineMode) { mutableStateOf(false) }
@@ -2010,38 +2015,35 @@ internal fun TmdbDetailWithPlay(
         inlinePlayback.binding == binding &&
         vm.isInlineBoundTo(route.tmdbId, route.isMovie, route.vodRef)
 
-    fun playInlineEpisode(index: Int) {
+    fun playInlineEpisode(index: Int, lineIndex: Int = vm.inline.value.sourceIndex) {
         val player = session ?: return
         if (!hasCurrentInlineBinding()) return
         // 通知与自动续播在后台仍运行，集数必须从 ViewModel 读取，不能使用页面快照。
         val current = vm.inline.value
-        val source = current.sources.getOrNull(current.sourceIndex) ?: return
+        val source = current.sources.getOrNull(lineIndex) ?: return
         val episode = source.episodes.getOrNull(index) ?: return
-        val target = Triple(current.sourceIndex, index, episode.url)
+        val target = Triple(lineIndex, index, episode.url)
         if (inlinePlayback.target == target && inlinePlayback.job?.isActive == true) return
         val requestId = ++inlinePlayback.requestId
         inlinePlayback.job?.cancel()
         inlinePlayback.target = target
-        vm.selectInlineEpisode(index)
-        vm.setInlineQualities(emptyList())
         inlinePlayback.job = scope.launch {
             val resolved = vm.resolvePlay(binding.sourceKey, source.flag, episode.url)
             if (requestId != inlinePlayback.requestId || !hasCurrentInlineBinding()) return@launch
             val latest = vm.inline.value
-            val latestSource = latest.sources.getOrNull(latest.sourceIndex)
-            if (latest.sourceIndex != current.sourceIndex || latest.episodeIndex != index ||
-                latestSource == null || latestSource.flag != source.flag ||
-                latestSource.episodes.getOrNull(index)?.url != episode.url
-            ) return@launch
+            if (latest.sourceIndex != current.sourceIndex || latest.sources.getOrNull(lineIndex) !== source) return@launch
             val (request, qualities) = resolved ?: run {
                 Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
                 return@launch
             }
+            // Keep the playing line/episode intact until the requested stream is ready.
+            if (lineIndex != latest.sourceIndex) vm.selectInlineSource(lineIndex)
+            vm.selectInlineEpisode(index)
             vm.setInlineQualities(qualities)
             val full = request.copy(title = "${vm.state.value.title} · ${episode.name}", requestId = requestId)
             vm.lastInlineRequest = full
             player.play(full)
-            vm.recordInlinePlayback(current.sourceIndex, index)
+            vm.recordInlinePlayback(lineIndex, index)
         }
     }
 
@@ -2052,6 +2054,7 @@ internal fun TmdbDetailWithPlay(
     fun selectInlineSource(index: Int) {
         if (!hasCurrentInlineBinding() || index !in vm.inline.value.sources.indices) return
         inlinePlayback.invalidate()
+        previewSourceIndex = index
         vm.selectInlineSource(index)
     }
 
@@ -2076,6 +2079,29 @@ internal fun TmdbDetailWithPlay(
     }
 
     val rotateFullscreen = rememberFullscreenRotation(inlineFullscreen, session?.videoAspect ?: 0f)
+
+    val sourceIndex = previewSourceIndex
+    val source = inline.sources.getOrNull(sourceIndex)
+    val season = state.featuredSeason
+    val preview = if (!route.isMovie && hasCurrentInlineBinding() && source != null) {
+        val targets = season?.let {
+            rememberPreviewIndices(state.tv?.seasons.orEmpty(), source, inline.info?.name.orEmpty(), it)
+        }
+        TmdbPreviewPlayback(inline.sources, sourceIndex, season?.seasonNumber, targets,
+            selectSource = { index ->
+                if (hasCurrentInlineBinding() && index in vm.inline.value.sources.indices && index != previewSourceIndex) {
+                    inlinePlayback.invalidate()
+                    previewSourceIndex = index
+                }
+            },
+            play = play@{ number ->
+                val index = targets?.get(number) ?: return@play
+                if (!hasCurrentInlineBinding() || previewSourceIndex != sourceIndex || vm.state.value.featuredSeason !== season ||
+                    vm.inline.value.sources.getOrNull(sourceIndex) !== source) return@play
+                playInlineEpisode(index, sourceIndex)
+            },
+        )
+    } else null
 
     fun doPlay() {
         val ref = route.vodRef
@@ -2116,12 +2142,13 @@ internal fun TmdbDetailWithPlay(
             return
         }
         val current = vm.inline.value
-        val episode = current.sources.getOrNull(current.sourceIndex)?.episodes?.getOrNull(current.episodeIndex)
-        if (episode == null) {
+        val lineIndex = preview?.sourceIndex ?: current.sourceIndex
+        val episodeIndex = if (lineIndex == current.sourceIndex) current.episodeIndex else 0
+        if (current.sources.getOrNull(lineIndex)?.episodes?.getOrNull(episodeIndex) == null) {
             Toast.makeText(context, "站源影片还没有加载好", Toast.LENGTH_SHORT).show()
             return
         }
-        playInlineEpisode(current.episodeIndex)
+        playInlineEpisode(episodeIndex, lineIndex)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -2139,15 +2166,23 @@ internal fun TmdbDetailWithPlay(
                 onOpenEditMatch = { onOpenEditMatch(route) },
                 onSkipTmdb = route.vodRef?.let { ref -> { onSkipTmdb(ref) } },
                 inlineCanShowEpisodes = hasCurrentInlineBinding() && inline.sources.isNotEmpty(),
+                previewPlayback = preview,
                 onInlineEpisodeClick = { episodeSheetOpen = true },
                 hazeState = hazeState,
             )
         }
 
+        val playerSource = inline.sources.getOrNull(inline.sourceIndex)
+        val playerStarted = session != null && session.playState != xyz.doikki.videoplayer.player.VideoView.STATE_IDLE
+        val panelMetadata = if (playerStarted && !route.isMovie && playerSource != null && hasCurrentInlineBinding()) {
+            rememberPlayerPanelMetadata(
+                route.tmdbId, state.tv?.seasons.orEmpty(), playerSource, inline.info?.name.orEmpty(), state.featuredSeason,
+                panelOpen = episodeSheetOpen || inlinePlayerSheet == com.github.tvbox.osc.mobile.ui.player.PlayerSheet.Episodes,
+            )
+        } else null
         // 内联播放器：非全屏时 16:9 停靠页面顶部，TMDB 详情内容在其下继续可见
         if (inlineMode && session != null) {
-            val playing = session.playState != xyz.doikki.videoplayer.player.VideoView.STATE_IDLE
-            if (playing) {
+            if (playerStarted) {
                 com.github.tvbox.osc.mobile.ui.player.PlayerHost(
                     session = session,
                     fullscreen = inlineFullscreen,
@@ -2159,6 +2194,7 @@ internal fun TmdbDetailWithPlay(
                     episodes = inline.sources.getOrNull(inline.sourceIndex)?.episodes
                         ?.mapIndexed { index, ep -> index to ep }.orEmpty(),
                     episodeIndex = inline.episodeIndex,
+                    episodeMeta = panelMetadata.orEmpty(),
                     episodeName = inline.sources.getOrNull(inline.sourceIndex)
                         ?.episodes?.getOrNull(inline.episodeIndex)?.name.orEmpty(),
                     title = state.title,
@@ -2220,6 +2256,7 @@ internal fun TmdbDetailWithPlay(
         if (episodeSheetMounted && hasCurrentInlineBinding()) {
             InlineEpisodeSheet(
                 inline = inline,
+                playerEpisodeMeta = panelMetadata,
                 hazeState = hazeState,
                 visible = episodeSheetVisible,
                 onSelectSource = ::selectInlineSource,
@@ -2241,6 +2278,7 @@ internal fun TmdbDetailWithPlay(
  */
 @Composable
 private fun InlineEpisodeSheet(
+    playerEpisodeMeta: List<EpisodeMeta?>?,
     inline: com.github.tvbox.osc.mobile.ui.tmdb.InlineVodState,
     hazeState: HazeState,
     visible: Boolean,
@@ -2360,6 +2398,8 @@ private fun InlineEpisodeSheet(
                     onSelectSource = onSelectSource,
                     onPickEpisode = onSelectEpisode,
                     onDismiss = onDismiss,
+                    episodeMeta = playerEpisodeMeta.orEmpty(),
+                    allowDisplayModeSwitch = playerEpisodeMeta != null,
                     qualities = inline.qualities,
                     qualityIndex = inline.qualityIndex,
                     onSelectQuality = onSelectQuality,

@@ -75,6 +75,7 @@ data class TmdbDetailUiState(
     // 精选季（样式二分集）
     val featuredSeason: TmdbSeasonDetail? = null,
     val featuredSeasonLoading: Boolean = false,
+    val featuredSeasonNumber: Int? = null,
     // 当前展示的图片（进入页面随机一次；内联模式取首图并轮播）
     val backdropPath: String? = null,
     /** 横屏英雄图：评分最高的无字剧照 */
@@ -302,7 +303,8 @@ class TmdbDetailViewModel : ViewModel() {
 
     // ---------- 精选季 ----------
 
-    private var featuredSeasonLoaded: Int? = null
+    private var featuredSeasonRequest: Pair<Int, Int>? = null
+    private var featuredSeasonJob: Job? = null
 
     private fun pickFeaturedSeasonNumber(): Int? {
         val tv = _state.value.tv ?: return null
@@ -315,34 +317,32 @@ class TmdbDetailViewModel : ViewModel() {
     }
 
     private fun loadFeaturedSeasonIfNeeded() {
-        if (isMovie || _state.value.featuredSeasonLoading) return
-        val seasonNumber = pickFeaturedSeasonNumber() ?: return
-        if (featuredSeasonLoaded == seasonNumber && _state.value.featuredSeason != null) return
-        _state.update { it.copy(featuredSeasonLoading = true) }
-        viewModelScope.launch {
-            try {
-                val detail = TmdbApi.getTvSeasonDetail(tmdbId, seasonNumber)
-                featuredSeasonLoaded = seasonNumber
-                _state.update { it.copy(featuredSeason = detail, featuredSeasonLoading = false) }
-            } catch (_: Exception) {
-                _state.update { it.copy(featuredSeasonLoading = false) }
-            }
-        }
+        if (!isMovie) pickFeaturedSeasonNumber()?.let(::requestFeaturedSeason)
     }
 
     fun selectSeason(seasonNumber: Int) {
         if (isMovie) return
         TmdbStore.saveSelectedSeason(tmdbId, seasonNumber)
-        if (featuredSeasonLoaded == seasonNumber && _state.value.featuredSeason != null) return
-        _state.update { it.copy(featuredSeasonLoading = true, featuredSeason = null) }
-        featuredSeasonLoaded = null
-        viewModelScope.launch {
+        requestFeaturedSeason(seasonNumber)
+    }
+
+    private fun requestFeaturedSeason(number: Int) {
+        val id = tmdbId
+        val target = id to number
+        if (target == featuredSeasonRequest && (featuredSeasonJob?.isActive == true || _state.value.featuredSeason?.seasonNumber == number)) return
+        featuredSeasonJob?.cancel()
+        featuredSeasonRequest = target
+        _state.update { it.copy(featuredSeasonLoading = true, featuredSeason = null, featuredSeasonNumber = number) }
+        featuredSeasonJob = viewModelScope.launch {
             try {
-                val detail = TmdbApi.getTvSeasonDetail(tmdbId, seasonNumber)
-                featuredSeasonLoaded = seasonNumber
-                _state.update { it.copy(featuredSeason = detail, featuredSeasonLoading = false) }
+                val detail = TmdbApi.getTvSeasonDetail(id, number)
+                if (tmdbId == id && !isMovie && featuredSeasonRequest == target) {
+                    _state.update { it.copy(featuredSeason = detail, featuredSeasonLoading = false) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                _state.update { it.copy(featuredSeasonLoading = false) }
+                if (tmdbId == id && !isMovie && featuredSeasonRequest == target) _state.update { it.copy(featuredSeasonLoading = false) }
             }
         }
     }

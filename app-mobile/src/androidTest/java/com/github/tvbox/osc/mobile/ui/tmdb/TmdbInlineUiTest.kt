@@ -3,12 +3,27 @@ package com.github.tvbox.osc.mobile.ui.tmdb
 import android.net.Uri
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -34,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -152,6 +168,208 @@ class TmdbInlineUiTest {
         compose.onNodeWithText("A-main-opening").assertDoesNotExist()
     }
 
+    @Test fun previewSelectsTheRealLineAndPlaysItsOriginalEpisode() {
+        val tvId = kotlin.random.Random.nextInt(1_000_000_000, Int.MAX_VALUE)
+        val oldToken = TmdbStore.accessToken
+        val oldProxy = TmdbStore.apiProxy
+        val oldBg = Hawk.get<Boolean?>("mobile_bg_play", null)
+        val oldFull = Hawk.get<Boolean?>("mobile_auto_fullscreen", null)
+        val oldOrientation = Hawk.get<String?>("mobile_fullscreen_orientation", null)
+        val oldPanelMode = Hawk.get<String?>("playerEpisodePanelDisplayMode", null)
+        val clip = java.io.File(instrumentation.targetContext.cacheDir, "preview-$tvId.mp4")
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String>>()
+        val pendingB = CountDownLatch(1)
+        val releaseB = CountDownLatch(1)
+        val fixture = detailRoute(sourceA, "show").copy(tmdbId = tvId)
+        fun card(n: Int): androidx.compose.ui.test.SemanticsNodeInteraction {
+            val row = hasTestTag("tmdbPreviewEpisodes")
+            compose.waitUntil(8_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(row).performScrollTo().performScrollToIndex(n - 1)
+            return compose.onNodeWithTag("tmdbPreview-1-$n")
+        }
+        fun playable(n: Int) {
+            card(n)
+            compose.waitUntil(8_000) { compose.onAllNodes(hasTestTag("tmdbPreview-1-$n") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        }
+        fun switchTo(label: String) {
+            val selector = compose.onNodeWithTag("tmdbPreviewSource").performScrollTo()
+            // The fixed landscape toolbar and the inline video cover the top of the scroll viewport.
+            // Scroll the picker into the exposed middle of the window before tapping it.
+            val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val center = selector.fetchSemanticsNode().boundsInRoot.center.y
+            if (window.width > window.height && center < window.center.y) {
+                compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and
+                    hasAnyDescendant(hasTestTag("tmdbPreviewSource"))).performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
+                    scroll(0f, center - window.center.y)
+                }
+            }
+            selector.performClick()
+            compose.waitUntil(3_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(label).performClick()
+        }
+        try {
+            TmdbStore.accessToken = "local-preview-fixture"
+            TmdbStore.apiProxy = "http://127.0.0.1:${server.port}"
+            Hawk.put("mobile_bg_play", true)
+            Hawk.put("mobile_auto_fullscreen", false)
+            val portrait = instrumentation.targetContext.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+            Hawk.put("mobile_fullscreen_orientation", if (portrait) "PORTRAIT" else "LANDSCAPE")
+            Hawk.delete("playerEpisodePanelDisplayMode")
+            instrumentation.context.assets.open("drama-preload-test.mp4").use { input -> clip.outputStream().use(input::copyTo) }
+            server.respond = { uri ->
+                val play = uri.getQueryParameter("play")
+                when {
+                    uri.path == "/3/tv/$tvId" -> """{"id":$tvId,"name":"预览测试","seasons":[{"name":"第 1 季","season_number":1,"episode_count":3}]}"""
+                    uri.path == "/3/tv/$tvId/season/1" -> """{"name":"第 1 季","season_number":1,"episodes":[{"id":1,"episode_number":1,"name":"开场"},{"id":2,"episode_number":2,"name":"重逢"},{"id":3,"episode_number":3,"name":"结局","overview":"第三集的 TMDB 简介"}]}"""
+                    uri.path == "/a" && play != null -> {
+                        requests += uri.getQueryParameter("flag") to play
+                        if (play == "b1") {
+                            pendingB.countDown()
+                            releaseB.await(10, TimeUnit.SECONDS)
+                        }
+                        JSONObject().put("parse", 0).put("url", clip.toURI().toString()).toString()
+                    }
+                    uri.path == "/a" -> {
+                        val video = JSONObject().put("vod_id", "show").put("vod_name", "预览测试").put("vod_play_from", "蓝光HDR\$\$\$高清720P")
+                            .put("vod_play_url", "【3】结局\$a3#【1】开场\$a1\$\$\$【2】重逢\$b2#【1】开场\$b1")
+                        JSONObject().put("list", JSONArray().put(video)).toString()
+                    }
+                    else -> "{}"
+                }
+            }
+            val vm = prepareUnboundViewModel(fixture)
+            show(fixture)
+            playable(1)
+            card(2).assertIsNotEnabled()
+            switchTo("高清720P")
+            playable(2)
+            assertTrue(requests.isEmpty())
+            card(2).performScrollTo().performClick()
+            compose.waitUntil(8_000) { vm.lastInlineRequest?.title?.endsWith("【2】重逢") == true }
+            compose.waitUntil(8_000) {
+                val player = com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService::class.java
+                    .getDeclaredField("player").apply { isAccessible = true }.get(null) as? com.github.tvbox.osc.mobile.ui.player.PlayerSession
+                player?.playing == true && player.position > 0L
+            }
+            switchTo("蓝光HDR")
+            playable(1)
+            card(2).assertIsNotEnabled()
+            assertEquals(listOf("高清720P" to "b2"), requests.toList())
+            card(1).performScrollTo().performClick()
+            compose.waitUntil(8_000) { vm.lastInlineRequest?.title?.endsWith("【1】开场") == true }
+            assertEquals(1, vm.inline.value.episodeIndex)
+            assertEquals(listOf("高清720P" to "b2", "蓝光HDR" to "a1"), requests.toList())
+            switchTo("高清720P")
+            playable(1)
+            card(1).performScrollTo().performClick()
+            assertTrue(pendingB.await(5, TimeUnit.SECONDS))
+            // Selecting another line while B is resolving must not commit B's selection or affect A's playback.
+            switchTo("蓝光HDR")
+            releaseB.countDown()
+            playable(1)
+            card(1).performScrollTo().performClick()
+            compose.waitUntil(8_000) { requests.count { it.second == "a1" } == 2 && vm.lastInlineRequest?.title?.endsWith("【1】开场") == true }
+            assertEquals(0, vm.inline.value.sourceIndex)
+            assertEquals(1, vm.inline.value.episodeIndex)
+
+            // Browsing B's previews leaves A playing. Open the player's own episode menu, then change lines in it.
+            switchTo("高清720P")
+            playable(2)
+            fun tapPlayerControl(host: String, label: String) {
+                compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(host)).fetchSemanticsNodes().isNotEmpty() }
+                val button = hasContentDescription(label) and hasAnyAncestor(hasTestTag(host))
+                if (compose.onAllNodes(button).fetchSemanticsNodes().isEmpty()) {
+                    compose.onNodeWithTag(host).performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .35f, height * .4f)) }
+                }
+                compose.waitUntil(5_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(button).performSemanticsAction(SemanticsActions.OnClick)
+            }
+            val inPanel = hasAnyAncestor(hasTestTag("playerEpisodePanel"))
+            fun awaitPanelText(text: String) {
+                val target = hasText(text) and inPanel
+                compose.waitUntil(5_000) { compose.onAllNodes(target, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(target, useUnmergedTree = true).assertIsDisplayed()
+            }
+            compose.onNode(episodeButton).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            awaitPanelText("第3集 · 结局")
+            awaitPanelText("第三集的 TMDB 简介")
+            compose.onNode(hasContentDescription("关闭") and inPanel, useUnmergedTree = true).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("playerEpisodePanel"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+            tapPlayerControl("playerInline", "进入全屏")
+            tapPlayerControl("playerFullscreen", "选集")
+            awaitPanelText("第3集 · 结局")
+            awaitPanelText("第三集的 TMDB 简介")
+            compose.onNode(hasText("第2集 · 重逢") and inPanel, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNode(hasText("高清720P") and inPanel, useUnmergedTree = true).performClick()
+            awaitPanelText("第2集 · 重逢")
+            compose.onNode(hasText("第3集 · 结局") and inPanel, useUnmergedTree = true).assertDoesNotExist()
+        } finally {
+            releaseB.countDown()
+            main { route.value = null }
+            compose.waitForIdle()
+            server.respond = null
+            TmdbStore.accessToken = oldToken
+            TmdbStore.apiProxy = oldProxy
+            if (oldBg == null) Hawk.delete("mobile_bg_play") else Hawk.put("mobile_bg_play", oldBg)
+            if (oldFull == null) Hawk.delete("mobile_auto_fullscreen") else Hawk.put("mobile_auto_fullscreen", oldFull)
+            if (oldOrientation == null) Hawk.delete("mobile_fullscreen_orientation") else Hawk.put("mobile_fullscreen_orientation", oldOrientation)
+            if (oldPanelMode == null) Hawk.delete("playerEpisodePanelDisplayMode") else Hawk.put("playerEpisodePanelDisplayMode", oldPanelMode)
+            com.github.tvbox.osc.cache.RoomDataManger.deleteVodRecord(sourceA, com.github.tvbox.osc.bean.VodInfo().apply { id = "show" })
+            clip.delete()
+        }
+    }
+
+    @Test fun changingSeasonWhileTheFirstSeasonRequestIsPendingKeepsTheLatestPreview() {
+        val tvId = kotlin.random.Random.nextInt(1_000_000_000, Int.MAX_VALUE)
+        val oldToken = TmdbStore.accessToken
+        val oldProxy = TmdbStore.apiProxy
+        val savedSeasons = Hawk.get<String?>("tmdbDetailSelectedSeasons", null)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            TmdbStore.accessToken = "local-preview-fixture"
+            TmdbStore.apiProxy = "http://127.0.0.1:${server.port}"
+            server.respond = { uri ->
+                when (uri.path) {
+                    "/3/tv/$tvId" -> """{"id":$tvId,"name":"测试剧","seasons":[{"name":"第一季","season_number":1,"episode_count":1},{"name":"第二季","season_number":2,"episode_count":1}]}"""
+                    "/3/tv/$tvId/season/2" -> {
+                        started.countDown()
+                        release.await(12, TimeUnit.SECONDS)
+                        """{"season_number":2,"name":"第二季","episodes":[{"id":20,"episode_number":1,"name":"第二季开场"}]}"""
+                    }
+                    "/3/tv/$tvId/season/1" -> """{"season_number":1,"name":"第一季","episodes":[{"id":10,"episode_number":1,"name":"第一季开场"}]}"""
+                    "/a" -> payload("show", "测试剧第一季")
+                    else -> "{}"
+                }
+            }
+            val first = detailRoute(sourceA, "show").copy(tmdbId = tvId)
+            val vm = prepareUnboundViewModel(first)
+            show(first)
+            assertTrue(started.await(8, TimeUnit.SECONDS))
+            val seasonPicker = hasContentDescription("选择季")
+            compose.waitUntil(8_000) { compose.onAllNodes(seasonPicker).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(seasonPicker).performScrollTo().performClick()
+            compose.onNodeWithText("第一季").performScrollTo().performClick()
+            compose.waitUntil(8_000) { vm.state.value.featuredSeason?.seasonNumber == 1 }
+            release.countDown()
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8_000) {
+                com.github.tvbox.osc.mobile.tmdb.TmdbApi.getTvSeasonDetail(tvId, 2)
+            } }
+            compose.waitForIdle()
+            assertEquals(1, vm.state.value.featuredSeason?.seasonNumber)
+            compose.onNodeWithTag("tmdbPreview-1-1").assertExists()
+            compose.onNodeWithTag("tmdbPreview-2-1").assertDoesNotExist()
+        } finally {
+            release.countDown()
+            main { route.value = null }
+            compose.waitForIdle()
+            server.respond = null
+            TmdbStore.accessToken = oldToken
+            TmdbStore.apiProxy = oldProxy
+            if (savedSeasons == null) Hawk.delete("tmdbDetailSelectedSeasons") else Hawk.put("tmdbDetailSelectedSeasons", savedSeasons)
+        }
+    }
+
     private fun detailRoute(sourceKey: String, id: String) = TmdbRoute.Detail(
         tmdbId = 0,
         isMovie = false,
@@ -231,6 +449,7 @@ class TmdbInlineUiTest {
     }
 
     private class FixtureServer : AutoCloseable {
+        @Volatile var respond: ((Uri) -> String)? = null
         private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         private val workers = Executors.newCachedThreadPool()
         private val replies = ConcurrentHashMap<String, ReplyGate>()
@@ -250,10 +469,13 @@ class TmdbInlineUiTest {
                             val target = reader.readLine()?.split(' ')?.getOrNull(1) ?: return@execute
                             while (!reader.readLine().isNullOrEmpty()) { /* headers */ }
                             val uri = Uri.parse("http://127.0.0.1$target")
-                            val gate = replies["${uri.path}:${uri.getQueryParameter("ids")}"] ?: return@execute
-                            gate.started.countDown()
-                            gate.awaitRelease()
-                            val bytes = gate.body.toByteArray(Charsets.UTF_8)
+                            val body = respond?.invoke(uri) ?: run {
+                                val gate = replies["${uri.path}:${uri.getQueryParameter("ids")}"] ?: return@execute
+                                gate.started.countDown()
+                                gate.awaitRelease()
+                                gate.body
+                            }
+                            val bytes = body.toByteArray(Charsets.UTF_8)
                             val output = it.getOutputStream()
                             output.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" +
                                 "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.UTF_8))
