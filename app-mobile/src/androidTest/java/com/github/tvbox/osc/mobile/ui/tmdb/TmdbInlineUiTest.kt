@@ -46,11 +46,14 @@ import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.ui.inlineResumeRoute
 import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
+import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.TmdbDetailWithPlay
 import com.github.tvbox.osc.mobile.ui.TmdbRoute
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.UiStyle
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import com.orhanobut.hawk.Hawk
 import dev.chrisbanes.haze.rememberHazeState
@@ -81,6 +84,7 @@ class TmdbInlineUiTest {
         override val viewModelStore = store
     }
     private val route = mutableStateOf<TmdbRoute.Detail?>(null)
+    private val appearance = mutableStateOf(UiStyle.CLASSIC)
     private val episodeButton = hasText("选集") or hasContentDescription("选集")
     private val previousSettings = mutableMapOf<String, Boolean?>()
     private lateinit var server: FixtureServer
@@ -411,15 +415,6 @@ class TmdbInlineUiTest {
             // Browsing B's previews leaves A playing. Open the player's own episode menu, then change lines in it.
             switchTo("高清720P")
             playable(2)
-            fun tapPlayerControl(host: String, label: String) {
-                compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(host)).fetchSemanticsNodes().isNotEmpty() }
-                val button = hasContentDescription(label) and hasAnyAncestor(hasTestTag(host))
-                if (compose.onAllNodes(button).fetchSemanticsNodes().isEmpty()) {
-                    compose.onNodeWithTag(host).performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .35f, height * .4f)) }
-                }
-                compose.waitUntil(5_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNode(button).performSemanticsAction(SemanticsActions.OnClick)
-            }
             val inPanel = hasAnyAncestor(hasTestTag("playerEpisodePanel"))
             fun awaitPanelText(text: String) {
                 val target = hasText(text) and inPanel
@@ -506,6 +501,79 @@ class TmdbInlineUiTest {
         }
     }
 
+    @Test fun inlinePlayerSettingsAndEpisodesFollowTheSelectedStyle() {
+        val fixture = detailRoute(sourceA, "panel-style")
+        val vm = prepareUnboundViewModel(fixture)
+        val clip = java.io.File.createTempFile("panel-style", ".mp4", instrumentation.targetContext.cacheDir)
+        val originalStyle = PlaybackPrefs.controlStyle
+        val fullscreenKey = "mobile_auto_fullscreen"
+        previousSettings[fullscreenKey] = Hawk.get<Boolean?>(fullscreenKey, null)
+        fun awaitText(text: String) = compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+        }
+        val inPanel = hasAnyAncestor(hasTestTag("playerEpisodePanel"))
+        fun awaitEpisodeHeading(text: String) {
+            val heading = hasText(text) and inPanel
+            compose.waitUntil(5_000) { compose.onAllNodes(heading, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(heading, useUnmergedTree = true).assertIsDisplayed()
+        }
+        fun closeSettings() {
+            compose.onNode(hasContentDescription("关闭")).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("更多设置")).fetchSemanticsNodes().isEmpty() }
+        }
+        try {
+            instrumentation.context.assets.open("drama-preload-test.mp4").use { input -> clip.outputStream().use(input::copyTo) }
+            server.respond = { uri ->
+                if (uri.getQueryParameter("play") != null) JSONObject().put("parse", 0).put("url", clip.toURI().toString()).toString()
+                else JSONObject().put("list", JSONArray().put(JSONObject().put("vod_id", "panel-style")
+                    .put("vod_name", "Style").put("vod_play_from", "本地")
+                    .put("vod_play_url", "Style-main-opening\$" + clip.toURI()))).toString()
+            }
+            main {
+                appearance.value = UiStyle.MODERN
+                PlaybackPrefs.controlStyle = PlaybackPrefs.STYLE_CLASSIC
+                Hawk.put(fullscreenKey, false)
+            }
+            show(fixture)
+            awaitLoaded(vm, "Style")
+            compose.onNode(episodeButton).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            awaitEpisodeHeading("合集")
+            compose.onNodeWithText("Style-main-opening").performClick()
+            tapPlayerControl("playerInline", "高级设置")
+            awaitText("底部进度条")
+            compose.runOnIdle { appearance.value = UiStyle.CLASSIC }
+            awaitText("底部进度条展示")
+            compose.onNodeWithText("控件样式").performScrollTo().performClick()
+            awaitText("切换后即时生效")
+            compose.onNodeWithText("影院").performClick()
+            awaitText("底部进度条")
+            closeSettings()
+            tapPlayerControl("playerInline", "更多")
+            compose.onNodeWithText("播放设置").performClick()
+            awaitText("底部进度条")
+            closeSettings()
+            tapPlayerControl("playerInline", "进入全屏")
+            tapPlayerControl("playerFullscreen", "选集")
+            awaitEpisodeHeading("选集")
+            compose.onNode(hasText("合集") and inPanel, useUnmergedTree = true).assertDoesNotExist()
+        } finally {
+            main { route.value = null }
+            if (contentShown) compose.waitForIdle()
+            main { PlaybackPrefs.controlStyle = originalStyle }
+            clip.delete()
+        }
+    }
+
+    private fun tapPlayerControl(host: String, label: String) {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(host)).fetchSemanticsNodes().isNotEmpty() }
+        val button = hasContentDescription(label) and hasAnyAncestor(hasTestTag(host))
+        if (compose.onAllNodes(button).fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithTag(host).performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .35f, height * .4f)) }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(button).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     private fun detailRoute(sourceKey: String, id: String) = TmdbRoute.Detail(
         tmdbId = 0,
         isMovie = false,
@@ -532,7 +600,7 @@ class TmdbInlineUiTest {
         route.value = initial
         compose.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                KoreplayTheme {
+                KoreplayTheme(ThemeConfig(uiStyle = appearance.value)) {
                     background()
                     val current = route.value
                     if (current != null) {

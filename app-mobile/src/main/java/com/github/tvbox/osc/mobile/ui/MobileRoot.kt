@@ -11,6 +11,8 @@ import com.github.tvbox.osc.mobile.ui.theme.NavQuickAction
 import com.github.tvbox.osc.mobile.ui.theme.NavMotion
 import com.github.tvbox.osc.mobile.ui.theme.MotionSpeed
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.UiStyle
+import com.github.tvbox.osc.mobile.ui.theme.WithUiStyle
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
@@ -1585,12 +1587,6 @@ fun MobileRoot() {
             label = "tmdbOverlay",
         ) { top ->
             if (top != null) {
-                // TMDB 页面（含内联播放器面板）不参与「现代」界面风格，固定按经典渲染
-                val themeConfig = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current
-                androidx.compose.runtime.CompositionLocalProvider(
-                    com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig provides
-                        themeConfig.copy(uiStyle = com.github.tvbox.osc.mobile.ui.theme.UiStyle.CLASSIC),
-                ) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -1694,7 +1690,6 @@ fun MobileRoot() {
                             }
                         },
                     )
-                }
                 }
             }
         }
@@ -1944,18 +1939,22 @@ private fun TmdbStackHost(
     onSkipTmdb: (TmdbVodRef) -> Unit,
 ) {
     when (top) {
-        is TmdbRoute.Person -> TmdbPersonScreen(
-            personId = top.personId,
-            onBack = onBack,
-            onOpenItem = onOpenItem,
-        )
-        is TmdbRoute.Season -> TmdbSeasonScreen(
-            tvId = top.tvId,
-            seasonNumber = top.seasonNumber,
-            tvName = top.tvName,
-            onBack = onBack,
-            onOpenPerson = onOpenPerson,
-        )
+        is TmdbRoute.Person -> WithUiStyle(UiStyle.CLASSIC) {
+            TmdbPersonScreen(
+                personId = top.personId,
+                onBack = onBack,
+                onOpenItem = onOpenItem,
+            )
+        }
+        is TmdbRoute.Season -> WithUiStyle(UiStyle.CLASSIC) {
+            TmdbSeasonScreen(
+                tvId = top.tvId,
+                seasonNumber = top.seasonNumber,
+                tvName = top.tvName,
+                onBack = onBack,
+                onOpenPerson = onOpenPerson,
+            )
+        }
         is TmdbRoute.Detail -> TmdbDetailWithPlay(
             route = top,
             hazeState = hazeState,
@@ -2225,22 +2224,24 @@ internal fun TmdbDetailWithPlay(
     Box(Modifier.fillMaxSize()) {
         // 标记为 Haze 源：选集面板磨砂背景取的是这层内容的实时模糊
         Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-            TmdbDetailScreen(
-                tmdbId = route.tmdbId,
-                isMovie = route.isMovie,
-                vodRef = route.vodRef,
-                onBack = onBack,
-                onPlay = ::doPlay,
-                onOpenPerson = onOpenPerson,
-                onOpenSeason = onOpenSeason,
-                onOpenItem = onOpenItem,
-                onOpenEditMatch = { onOpenEditMatch(route) },
-                onSkipTmdb = route.vodRef?.let { ref -> { onSkipTmdb(ref) } },
-                inlineCanShowEpisodes = hasCurrentInlineBinding() && inline.sources.isNotEmpty(),
-                previewPlayback = preview,
-                onInlineEpisodeClick = { episodeSheetOpen = true },
-                hazeState = hazeState,
-            )
+            WithUiStyle(UiStyle.CLASSIC) {
+                TmdbDetailScreen(
+                    tmdbId = route.tmdbId,
+                    isMovie = route.isMovie,
+                    vodRef = route.vodRef,
+                    onBack = onBack,
+                    onPlay = ::doPlay,
+                    onOpenPerson = onOpenPerson,
+                    onOpenSeason = onOpenSeason,
+                    onOpenItem = onOpenItem,
+                    onOpenEditMatch = { onOpenEditMatch(route) },
+                    onSkipTmdb = route.vodRef?.let { ref -> { onSkipTmdb(ref) } },
+                    inlineCanShowEpisodes = hasCurrentInlineBinding() && inline.sources.isNotEmpty(),
+                    previewPlayback = preview,
+                    onInlineEpisodeClick = { episodeSheetOpen = true },
+                    hazeState = hazeState,
+                )
+            }
         }
 
         val playerSource = inline.sources.getOrNull(inline.sourceIndex)
@@ -2325,19 +2326,21 @@ internal fun TmdbDetailWithPlay(
 
         // 内联选集面板
         if (episodeSheetMounted && hasCurrentInlineBinding()) {
-            InlineEpisodeSheet(
-                inline = inline,
-                playerEpisodeMeta = panelMetadata,
-                hazeState = hazeState,
-                visible = episodeSheetVisible,
-                onSelectSource = ::selectInlineSource,
-                onSelectEpisode = { index ->
-                    episodeSheetOpen = false
-                    playInlineEpisode(index)
-                },
-                onSelectQuality = ::selectInlineQuality,
-                onDismiss = { episodeSheetOpen = false },
-            )
+            WithUiStyle(UiStyle.CLASSIC) {
+                InlineEpisodeSheet(
+                    inline = inline,
+                    playerEpisodeMeta = panelMetadata,
+                    hazeState = hazeState,
+                    visible = episodeSheetVisible,
+                    onSelectSource = ::selectInlineSource,
+                    onSelectEpisode = { index ->
+                        episodeSheetOpen = false
+                        playInlineEpisode(index)
+                    },
+                    onSelectQuality = ::selectInlineQuality,
+                    onDismiss = { episodeSheetOpen = false },
+                )
+            }
         }
     }
 }

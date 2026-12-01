@@ -217,6 +217,14 @@ private object NoHaptics : HapticFeedback {
 @ReadOnlyComposable
 fun isModernUi(): Boolean = LocalThemeConfig.current.uiStyle == UiStyle.MODERN
 
+/** 只为当前区域选择界面风格，沿用用户的颜色、字号和动效设置。 */
+@Composable
+internal fun WithUiStyle(style: UiStyle, content: @Composable () -> Unit) {
+    val config = LocalThemeConfig.current
+    val scoped = remember(config, style) { if (config.uiStyle == style) config else config.copy(uiStyle = style) }
+    CompositionLocalProvider(LocalThemeConfig provides scoped, content = content)
+}
+
 /** 未自定义时保留各个详情布局的原始片名字号。 */
 @Composable
 @ReadOnlyComposable

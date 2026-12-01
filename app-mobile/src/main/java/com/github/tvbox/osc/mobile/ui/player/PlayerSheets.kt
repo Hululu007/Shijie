@@ -61,6 +61,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuEffectsSettings
+import com.github.tvbox.osc.mobile.ui.theme.UiStyle
+import com.github.tvbox.osc.mobile.ui.theme.WithUiStyle
 import com.github.tvbox.osc.player.TrackInfoBean
 import com.github.tvbox.osc.util.DanmuHelper
 import com.github.tvbox.osc.util.PlayerHelper
@@ -145,7 +147,7 @@ internal fun PlayerSheets(
     episodeMeta: List<com.github.tvbox.osc.mobile.data.EpisodeMeta?> = emptyList(),
     visible: Boolean = true,
     sheetAnchorTop: Dp? = null,
-) {
+) = WithUiStyle(if (PlaybackPrefs.iosPanels()) UiStyle.MODERN else UiStyle.CLASSIC) {
     when (sheet) {
         PlayerSheet.None -> Unit
 

@@ -1,8 +1,18 @@
 package com.github.tvbox.osc.mobile.ui.player
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
 
 /** All coordinates are relative to the same safe area, including in an embedded player. */
 internal fun playerTooltipPosition(anchor: IntRect, available: IntSize, bubble: IntSize, gap: Int): IntOffset {
@@ -17,3 +27,24 @@ internal fun playerTooltipPosition(anchor: IntRect, available: IntSize, bubble: 
 /** The bottom-progress preference also applies after the playback controls disappear. */
 internal fun showPlayerMiniProgress(mode: Int, fullscreen: Boolean, controlsVisible: Boolean, pip: Boolean, duration: Long): Boolean =
     !controlsVisible && !pip && duration > 0 && (mode == 0 || mode == 1 && !fullscreen)
+
+@Composable
+internal fun PlayerMiniProgress(
+    progress: Float,
+    fullscreen: Boolean,
+    modifier: Modifier = Modifier,
+    buffered: Float = 0f,
+) {
+    val accent = LocalAccentTones.current.dark
+    val played = progress.coerceIn(0f, 1f)
+    Canvas(
+        modifier.fillMaxWidth()
+            .then(if (fullscreen) Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp) else Modifier)
+            .height(2.dp)
+            .progressSemantics(played),
+    ) {
+        drawRect(Color.DarkGray.copy(alpha = 0.72f))
+        drawRect(accent.copy(alpha = 0.38f), size = size.copy(width = size.width * buffered.coerceIn(0f, 1f)))
+        drawRect(accent, size = size.copy(width = size.width * played))
+    }
+}

@@ -74,6 +74,7 @@ import com.github.tvbox.osc.mobile.data.shortdrama.*
 import com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan
 import com.github.tvbox.osc.mobile.ui.detail.VodLinkText
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.player.PlayerMiniProgress
 import com.github.tvbox.osc.mobile.ui.player.showPlayerMiniProgress
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.orhanobut.hawk.Hawk
@@ -729,12 +730,13 @@ fun ShortDramaPlayer(
             val bottomProgress = remember { Hawk.get<Int>("mobile_btm_progress", 0) }
             if (showPlayerMiniProgress(bottomProgress, fullscreen,
                     controlsVisible = controls && !locked, pip = false, duration = decoder?.duration ?: 0L)) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                    .padding(bottom = if (fullscreen) 0.dp else bottomInset)
-                    .height(2.dp).background(Color.White.copy(alpha = .16f))) {
-                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White.copy(alpha = .9f)))
-                }
+                PlayerMiniProgress(
+                    progress = progress,
+                    fullscreen = fullscreen,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .padding(bottom = if (fullscreen) 0.dp else bottomInset),
+                )
             }
         }
         if (boost) Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (fullscreen) 24.dp else 64.dp).clip(CircleShape)

@@ -45,8 +45,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -129,9 +127,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -363,9 +358,7 @@ fun PlayerHost(
         }
     }
 
-    // Immersive mode hides statusBars, but the rounded corners and camera cutout remain.
-    val overlayInsets = if (fullscreen) WindowInsets.safeDrawing.union(WindowInsets.statusBarsIgnoringVisibility)
-        else WindowInsets(0, 0, 0, 0)
+    val overlayInsets = if (fullscreen) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0)
     val statusTop = if (fullscreen) overlayInsets.asPaddingValues().calculateTopPadding()
         else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -571,17 +564,13 @@ fun PlayerHost(
                 OsdCorners(session = session, safeInsets = overlayInsets)
             }
             if (showPlayerMiniProgress(session.bottomProgress, fullscreen, controls && !locked, pip, session.duration)) {
-                val fraction = (session.position.toFloat() / session.duration).coerceIn(0f, 1f)
-                Canvas(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .windowInsetsPadding(overlayInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                        .height(2.dp)
-                        .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) },
-                ) {
-                    drawRect(Color.White.copy(alpha = 0.22f))
-                    drawRect(Color.White.copy(alpha = 0.5f), size = size.copy(width = size.width * (session.buffered / 100f).coerceIn(0f, 1f)))
-                    drawRect(Color.White, size = size.copy(width = size.width * fraction))
-                }
+                PlayerMiniProgress(
+                    progress = session.position.toFloat() / session.duration,
+                    buffered = session.buffered / 100f,
+                    fullscreen = fullscreen,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .windowInsetsPadding(overlayInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
+                )
             }
 
             // 控件收起后的 logo 水印，没有 logo 就整块不出现
