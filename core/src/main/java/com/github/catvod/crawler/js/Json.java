@@ -4,6 +4,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -12,6 +14,27 @@ import java.util.List;
 import java.util.Map;
 
 public class Json {
+
+    static String categoryPage(String result, String requestedPage) {
+        if (result == null || requestedPage == null) return result;
+        try {
+            JSONObject page = new JSONObject(result);
+            // JS receives the page as a string. Some scripts echo it into both fields on every page.
+            if (!requestedPage.equals(page.opt("page")) || !requestedPage.equals(page.opt("pagecount")) ||
+                    page.optLong("total") > 0 || page.optLong("limit") > 0) return result;
+            JSONArray list = page.optJSONArray("list");
+            if (list == null || list.length() == 0) return result;
+            // Only probe ahead for identified items: the list can then stop on a repeated page.
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null || item.isNull("vod_id") || item.optString("vod_id").isEmpty()) return result;
+            }
+            page.remove("pagecount");
+            return page.toString();
+        } catch (JSONException e) {
+            return result;
+        }
+    }
 
     public static boolean valid(String text) {
         try {

@@ -222,7 +222,8 @@ public class JsSpider extends Spider {
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend)  {
         try {
             JSObject obj = submit(() -> new JSUtils<String>().toObj(ctx, extend)).get();
-            return (String) call("category", tid, pg, filter, obj);
+            String result = (String) call("category", tid, pg, filter, obj);
+            return Json.categoryPage(result, pg);
         }catch (Exception e){
             return null;
         }

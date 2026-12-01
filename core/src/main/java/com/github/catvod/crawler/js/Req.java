@@ -25,6 +25,8 @@ public class Req {
     private String method;
     @SerializedName("body")
     private String body;
+    @SerializedName("bodyBase64")
+    private String bodyBase64;
     @SerializedName("data")
     private JsonElement data;
     @SerializedName("headers")
@@ -92,6 +94,10 @@ public class Req {
 
     public String getBody() {
         return body;
+    }
+
+    public String getBodyBase64() {
+        return bodyBase64;
     }
 
     public JsonElement getData() {
