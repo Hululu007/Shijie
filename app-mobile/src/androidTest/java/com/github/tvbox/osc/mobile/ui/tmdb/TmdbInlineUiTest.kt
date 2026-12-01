@@ -28,8 +28,24 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.tvbox.osc.mobile.data.LibraryViewModel
+import com.github.tvbox.osc.mobile.ui.library.HistoryScreen
+import kotlinx.coroutines.launch
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.tvbox.osc.api.ApiConfig
+import com.github.tvbox.osc.bean.VodInfo
+import com.github.tvbox.osc.cache.RoomDataManger
+import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.data.HistoryItem
+import com.github.tvbox.osc.mobile.data.PlaySource
+import com.github.tvbox.osc.mobile.ui.inlineResumeRoute
+import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
+import com.github.tvbox.osc.mobile.ui.player.PlayerSession
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.TmdbDetailWithPlay
@@ -118,6 +134,121 @@ class TmdbInlineUiTest {
             }
         }
         if (::server.isInitialized) server.close()
+    }
+
+    @Test fun historyResumesTheRecordedLineEpisodeAndPositionOnTheInlinePlayer() {
+        val tvId = kotlin.random.Random.nextInt(1_000_000_000, Int.MAX_VALUE)
+        val info = VodInfo().apply {
+            sourceKey = sourceA; id = "resume-$tvId"; name = "历史续播测试"
+            playFlag = "备用线"; playIndex = 0; watchedEpisodeName = "第18集"
+            playPosition = 12_000; totalDuration = 30_000
+        }
+        // Keep the history carousel on this fixture even if earlier playback tests left other records.
+        val apiKey = com.github.tvbox.osc.util.HawkConfig.API_URL
+        val oldApi = Hawk.get<String?>(apiKey, null)
+        val api = "local-history-$tvId"
+        Hawk.put(apiKey, api)
+        RoomDataManger.insertVodRecord(api, sourceA, info)
+        val history = HistoryItem(api, RoomDataManger.getVodInfo(api, sourceA, info.id), 0, null)
+        val clip = java.io.File(instrumentation.targetContext.cacheDir, "resume-$tvId.mp4")
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String>>()
+        val oldToken = TmdbStore.accessToken
+        val oldProxy = TmdbStore.apiProxy
+        val flags = listOf("mobile_bg_play", "mobile_resume_progress", "mobile_auto_fullscreen", "mobile_auto_play")
+            .associateWith { Hawk.get<Boolean?>(it, null) }
+        val detail = server.enqueue("/a", info.id, JSONObject().put("list", JSONArray().put(JSONObject()
+            .put("vod_id", info.id).put("vod_name", info.name).put("vod_play_from", "主线\$\$\$备用线")
+            .put("vod_play_url", "第1集\$a1\$\$\$" + (1..24).joinToString("#") { "第${it}集\$b$it" }))).toString())
+        try {
+            TmdbStore.accessToken = "local-history-fixture"
+            TmdbStore.apiProxy = "http://127.0.0.1:${server.port}"
+            TmdbStore.saveMatch(sourceA, info.id, TmdbStore.SavedMatch(tvId, false, info.name, null, null))
+            TmdbStore.inlinePlaybackEnabled = false
+            assertNull(kotlinx.coroutines.runBlocking { history.inlineResumeRoute(history.vodItem) })
+            TmdbStore.inlinePlaybackEnabled = true
+            val otherApi = history.copy(historyApi = "$api/other")
+            assertNull(kotlinx.coroutines.runBlocking { otherApi.inlineResumeRoute(history.vodItem) })
+            val entry = checkNotNull(kotlinx.coroutines.runBlocking { history.inlineResumeRoute(history.vodItem) })
+            assertEquals(tvId, entry.tmdbId)
+            Hawk.put("mobile_bg_play", true)
+            Hawk.put("mobile_resume_progress", true)
+            Hawk.put("mobile_auto_fullscreen", false)
+            Hawk.put("mobile_auto_play", false)
+            instrumentation.context.assets.open("drama-preload-test.mp4").use { input -> clip.outputStream().use(input::copyTo) }
+            server.respond = { uri ->
+                val play = uri.getQueryParameter("play")
+                when {
+                    uri.path == "/a" && play == null -> null // Hold the source response until the page is mounted.
+                    play != null -> {
+                        requests += uri.getQueryParameter("flag") to play
+                        JSONObject().put("parse", 0).put("url", clip.toURI().toString()).toString()
+                    }
+                    uri.path == "/3/tv/$tvId" -> JSONObject().put("id", tvId).put("name", info.name)
+                        .put("seasons", JSONArray().put(JSONObject().put("season_number", 1).put("episode_count", 24))).toString()
+                    uri.path == "/3/tv/$tvId/season/1" -> JSONObject().put("season_number", 1).put("episodes",
+                        JSONArray((1..24).map { JSONObject().put("id", it).put("episode_number", it).put("name", "分集 $it") })).toString()
+                    else -> "{}"
+                }
+            }
+            val vm = prepareUnboundViewModel(entry)
+            lateinit var back: () -> Unit
+            show(null) {
+                val scope = rememberCoroutineScope()
+                val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+                back = dispatcher::onBackPressed
+                BackHandler(enabled = route.value != null) { route.value = null }
+                HistoryScreen(vm = viewModel<LibraryViewModel>(), onBack = {}, onOpenHistory = { tapped ->
+                    scope.launch { route.value = tapped.inlineResumeRoute(tapped.vodItem) }
+                })
+            }
+            val continueButton = hasText("继续播放")
+            compose.waitUntil(8_000) { compose.onAllNodes(continueButton).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(continueButton).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(8_000) { route.value?.vodRef?.vodId == info.id }
+            compose.waitForIdle()
+            detail.awaitStarted()
+            assertTrue(requests.isEmpty())
+            detail.release()
+            val playerField = BackgroundPlaybackService::class.java.getDeclaredField("player").apply { isAccessible = true }
+            compose.waitUntil(15_000) {
+                val player = playerField.get(null) as? PlayerSession
+                player?.playing == true && player.position >= info.playPosition
+            }
+            compose.onNodeWithTag("playerInline").assertIsDisplayed()
+            assertEquals(info.playPosition, vm.lastInlineRequest?.startPositionMs)
+            assertEquals(1, vm.inline.value.sourceIndex)
+            assertEquals(17, vm.inline.value.episodeIndex) // The source reordered the saved episode.
+            assertEquals(listOf("备用线" to "b18"), requests.toList())
+            val openedRoute = checkNotNull(route.value)
+            compose.runOnIdle { back() }
+            compose.runOnIdle { assertNull(route.value) }
+            compose.onNode(continueButton).assertExists()
+            compose.onNodeWithTag("playerInline").assertDoesNotExist()
+            compose.runOnIdle { route.value = openedRoute }
+            compose.waitForIdle()
+            assertEquals(listOf("备用线" to "b18"), requests.toList())
+        } finally {
+            detail.release()
+            if (contentShown) { main { route.value = null }; compose.waitForIdle() }
+            TmdbStore.deleteSavedMatch(sourceA, info.id)
+            TmdbStore.accessToken = oldToken
+            TmdbStore.apiProxy = oldProxy
+            flags.forEach { (key, value) -> if (value == null) Hawk.delete(key) else Hawk.put(key, value) }
+            RoomDataManger.deleteVodRecord(sourceA, info)
+            if (oldApi == null) Hawk.delete(apiKey) else Hawk.put(apiKey, oldApi)
+            clip.delete()
+        }
+    }
+
+    @Test fun legacyReverseOrderResumesOnlyOnAnIdentifiableEpisode() {
+        val source = PlaySource("高清", listOf(Episode("开场", "a"), Episode("结局", "b")))
+        val info = VodInfo().apply { playFlag = source.flag; playIndex = 0; reverseSort = true }
+        assertEquals(0 to 1, HistoryResume("", info).target(listOf(source)))
+        info.playFlag = "失效线路"
+        assertNull(HistoryResume("", info).target(listOf(source)))
+        info.playFlag = source.flag
+        info.watchedEpisodeName = "已删除的集"
+        assertNull(HistoryResume("", info).target(listOf(source)))
     }
 
     @Test fun asynchronouslyLoadedEpisodesAppearWithoutPressingPlay() {
@@ -392,11 +523,12 @@ class TmdbInlineUiTest {
         return vm
     }
 
-    private fun show(initial: TmdbRoute.Detail) {
+    private fun show(initial: TmdbRoute.Detail?, background: @Composable () -> Unit = {}) {
         route.value = initial
         compose.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
                 KoreplayTheme {
+                    background()
                     val current = route.value
                     if (current != null) {
                         TmdbDetailWithPlay(
@@ -449,7 +581,7 @@ class TmdbInlineUiTest {
     }
 
     private class FixtureServer : AutoCloseable {
-        @Volatile var respond: ((Uri) -> String)? = null
+        @Volatile var respond: ((Uri) -> String?)? = null
         private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         private val workers = Executors.newCachedThreadPool()
         private val replies = ConcurrentHashMap<String, ReplyGate>()

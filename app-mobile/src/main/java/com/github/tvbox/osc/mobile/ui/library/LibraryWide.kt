@@ -149,7 +149,7 @@ import kotlin.math.sign
 // ================================================================ 入口
 
 @Composable
-internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory: (VodItem, String?, Int) -> Unit) {
+internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory: (HistoryItem) -> Unit) {
     val state by vm.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, vm) {
@@ -184,7 +184,6 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
         if (heroVisible && !heroShown) gridState.scrollToItem(0)
         heroShown = heroVisible
     }
-    val play: (HistoryItem) -> Unit = { onOpenHistory(it.vodItem, it.vodInfo.playFlag, it.vodInfo.playIndex) }
     val toggle: (HistoryItem) -> Unit = { val k = it.key; selected = if (k in selected) selected - k else selected + k }
     val startEdit: (HistoryItem) -> Unit = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -254,10 +253,10 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                         keyOf = { it.key },
                         picOf = { it.vodInfo.pic },
                         nameOf = { it.vodInfo.name },
-                        onOpenFront = { if (!editing) play(it) },
+                        onOpenFront = { if (!editing) onOpenHistory(it) },
                         modifier = Modifier.bleed(m.gutter),
                     ) { item ->
-                        HistoryHeroInfo(item, m, onPlay = { play(item) }, onDelete = { pendingDelete = listOf(item) })
+                        HistoryHeroInfo(item, m, onPlay = { onOpenHistory(item) }, onDelete = { pendingDelete = listOf(item) })
                     }
                 }
             }
@@ -271,7 +270,7 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                             horizontalArrangement = Arrangement.spacedBy(if (m.compact) 14.dp else 18.dp),
                         ) {
                             items(watching, key = { "u:" + it.key }) { item ->
-                                UpNextCard(item, m.compact, onClick = { if (editing) toggle(item) else play(item) })
+                                UpNextCard(item, m.compact, onClick = { if (editing) toggle(item) else onOpenHistory(item) })
                             }
                         }
                     }
@@ -309,7 +308,7 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                         meta = listOfNotNull(item.watchedText?.let { clean(it) }, formatRelativeTime(item.updateTime)).joinToString(" · "),
                         editing = editing,
                         selected = item.key in selected,
-                        onClick = { if (editing) toggle(item) else play(item) },
+                        onClick = { if (editing) toggle(item) else onOpenHistory(item) },
                         onLongClick = { if (editing) toggle(item) else startEdit(item) },
                         modifier = Modifier.animateItem(),
                     ) {

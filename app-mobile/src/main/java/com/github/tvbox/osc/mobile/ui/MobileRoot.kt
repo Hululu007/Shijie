@@ -110,6 +110,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.MainActivity
 import com.github.tvbox.osc.mobile.extension.ExtensionPage
+import com.github.tvbox.osc.cache.RoomDataManger
+import com.github.tvbox.osc.mobile.data.HistoryItem
+import com.github.tvbox.osc.mobile.ui.tmdb.HistoryResume
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
 import com.github.tvbox.osc.mobile.data.DetailViewModel
@@ -167,6 +170,7 @@ import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -217,10 +221,23 @@ internal sealed interface TmdbRoute {
         val tmdbId: Int,
         val isMovie: Boolean,
         val vodRef: TmdbVodRef?,
+        val historyResume: HistoryResume? = null,
     ) : TmdbRoute
 
     data class Person(val personId: Int) : TmdbRoute
     data class Season(val tvId: Int, val seasonNumber: Int, val tvName: String?) : TmdbRoute
+}
+
+internal suspend fun HistoryItem.inlineResumeRoute(item: VodItem): TmdbRoute.Detail? {
+    if (!TmdbStore.inlinePlaybackActive || item.id.isBlank() || item.id.contains("msearch:")) return null
+    if (historyApi != RoomDataManger.currentHistoryApi()) return null
+    val source = com.github.tvbox.osc.api.ApiConfig.get().getSource(item.sourceKey) ?: return null
+    if (source.isPush || source.key == "push_fallback") return null
+    val match = TmdbNavigator.resolve(item.name, item.sourceKey, item.id) as? TmdbNavAction.OpenTmdb ?: return null
+    return TmdbRoute.Detail(
+        match.tmdbId, match.isMovie, TmdbVodRef(item.sourceKey, item.id, item.name, item.pic),
+        historyResume = HistoryResume(historyApi, vodInfo),
+    )
 }
 
 @Composable
@@ -552,48 +569,57 @@ fun MobileRoot() {
         }
     }
 
-    /** 收藏/历史点开：站源还在就走详情（TV CollectActivity 逻辑），源没了退回搜索 */
-    val openLibraryItem: (VodItem, String?, Int) -> Unit = { item, resumeFlag, resumeIndex ->
-        val sourceMissing = item.sourceKey.isNotEmpty() &&
-            com.github.tvbox.osc.api.ApiConfig.get().getSource(item.sourceKey) == null
-        if (sourceMissing) {
+    fun openLibraryDetail(item: VodItem, resume: HistoryResume?) {
+        detailItem = item
+        enterDetail()
+        detailVm.open(
+            item, detailVm.sourceNameOf(item.sourceKey), onReady = {},
+            onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+            resumeFlag = resume?.flag,
+            resumeIndex = resume?.index ?: -1,
+            requestedAutoplay = if (resume != null) true else null,
+        )
+    }
+
+    // Opening is owned by the library page; a second tap replaces an outstanding lookup.
+    var libraryRequest by remember { mutableStateOf<Pair<VodItem, HistoryItem?>?>(null) }
+    fun openLibraryItem(item: VodItem, history: HistoryItem? = null) {
+        if (history != null && history.historyApi != RoomDataManger.currentHistoryApi()) return
+        val source = com.github.tvbox.osc.api.ApiConfig.get().getSource(item.sourceKey)
+        if (item.sourceKey.isNotEmpty() && source == null) {
+            libraryRequest = null
             navForward = true
             searchVm.onInput(item.name)
             searchVm.search(item.name)
             page = Page.Search
-        } else {
-            // 旧历史记录可能是空 id 存进去的（详情不带 vod_id 的源），按片名搜一次补回再进详情
-            if (item.id.isBlank() && item.name.isNotBlank()) {
-                scope.launch {
-                    val fixedId = runCatching {
-                        kotlinx.coroutines.withTimeoutOrNull(15_000) {
-                            searchVm.quickSearch(item.name, item.sourceKey).firstOrNull()?.id
-                        }
-                    }.getOrNull().orEmpty()
-                    detailItem = if (fixedId.isNotEmpty()) item.copy(id = fixedId) else item
-                    enterDetail()
-                    detailVm.open(
-                        detailItem ?: item,
-                        detailVm.sourceNameOf(item.sourceKey),
-                        onReady = {},
-                        onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
-                        resumeFlag = resumeFlag,
-                        resumeIndex = resumeIndex,
-                    )
+            return
+        }
+        libraryRequest = item to history
+    }
+
+    LaunchedEffect(libraryRequest, page, activeApiUrl) {
+        val (item, history) = libraryRequest ?: return@LaunchedEffect
+        val origin = if (history == null) Page.Favorite else Page.History
+        fun stillOnEntry() = page == origin && (history == null || history.historyApi == RoomDataManger.currentHistoryApi())
+        if (stillOnEntry()) {
+            val fixed = if (item.id.isBlank() && item.name.isNotBlank()) {
+                val id = kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                    searchVm.quickSearch(item.name, item.sourceKey).firstOrNull()?.id
                 }
-            } else {
-                detailItem = item
-                enterDetail()
-                detailVm.open(
-                    item,
-                    detailVm.sourceNameOf(item.sourceKey),
-                    onReady = {},
-                    onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
-                    resumeFlag = resumeFlag,
-                    resumeIndex = resumeIndex,
-                )
+                if (id.isNullOrBlank()) item else item.copy(id = id)
+            } else item
+            val route = if (history != null && stillOnEntry()) history.inlineResumeRoute(fixed) else null
+            ensureActive()
+            if (stillOnEntry()) {
+                if (route == null) {
+                    openLibraryDetail(fixed, history?.let { HistoryResume(it.historyApi, it.vodInfo) })
+                } else {
+                    navForward = true
+                    tmdbStack = tmdbStack + route
+                }
             }
         }
+        libraryRequest = null
     }
 
     val openTmdbDetail: (Int, Boolean, TmdbVodRef?) -> Unit = { tmdbId, isMovie, vodRef ->
@@ -1520,7 +1546,7 @@ fun MobileRoot() {
                         navForward = false
                         page = Page.Tabs
                     },
-                    onOpenItem = { openLibraryItem(it, null, -1) },
+                    onOpenItem = { openLibraryItem(it) },
                 )
             }
 
@@ -1533,8 +1559,11 @@ fun MobileRoot() {
                             navForward = false
                             page = Page.Tabs
                         },
-                        onOpenHistory = { item, flag, index -> openLibraryItem(item, flag, index) },
+                        onOpenHistory = { openLibraryItem(it.vodItem, it) },
                     )
+                    if (libraryRequest != null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
+                    }
                 }
             }
         }
@@ -1594,8 +1623,11 @@ fun MobileRoot() {
                                 sourceKey = ref.sourceKey.orEmpty(),
                                 tag = "",
                             )
-                            tmdbStack = emptyList()
-                            openVodDetail(item)
+                            if (tmdbStack.lastOrNull() == top) {
+                                tmdbStack = emptyList()
+                                val resume = (top as? TmdbRoute.Detail)?.historyResume
+                                if (resume == null) openVodDetail(item) else openLibraryDetail(item, resume)
+                            }
                         },
                         onPlayVod = { vodRef, meta ->
                             // 非内联模式：进 VOD 详情页
@@ -2027,18 +2059,21 @@ internal fun TmdbDetailWithPlay(
         inlinePlayback.binding == binding &&
         vm.isInlineBoundTo(route.tmdbId, route.isMovie, route.vodRef)
 
-    fun playInlineEpisode(index: Int, lineIndex: Int = vm.inline.value.sourceIndex) {
+    val resume = route.historyResume
+    fun playInlineEpisode(index: Int, lineIndex: Int = vm.inline.value.sourceIndex, startPositionMs: Long = 0L) {
         val player = session ?: return
         if (!hasCurrentInlineBinding()) return
         // 通知与自动续播在后台仍运行，集数必须从 ViewModel 读取，不能使用页面快照。
         val current = vm.inline.value
         val source = current.sources.getOrNull(lineIndex) ?: return
         val episode = source.episodes.getOrNull(index) ?: return
+        resume?.consumed = true
         val target = Triple(lineIndex, index, episode.url)
         if (inlinePlayback.target == target && inlinePlayback.job?.isActive == true) return
         val requestId = ++inlinePlayback.requestId
         inlinePlayback.job?.cancel()
         inlinePlayback.target = target
+        previewSourceIndex = lineIndex
         inlinePlayback.job = scope.launch {
             val resolved = vm.resolvePlay(binding.sourceKey, source.flag, episode.url)
             if (requestId != inlinePlayback.requestId || !hasCurrentInlineBinding()) return@launch
@@ -2052,10 +2087,31 @@ internal fun TmdbDetailWithPlay(
             if (lineIndex != latest.sourceIndex) vm.selectInlineSource(lineIndex)
             vm.selectInlineEpisode(index)
             vm.setInlineQualities(qualities)
-            val full = request.copy(title = "${vm.state.value.title} · ${episode.name}", requestId = requestId)
+            val meta = vm.state.value
+            val title = meta.tv?.name ?: meta.movie?.title ?: route.vodRef?.vodName.orEmpty().ifBlank { current.info?.name.orEmpty() }
+            val full = request.copy(title = "$title · ${episode.name}", requestId = requestId, startPositionMs = startPositionMs)
             vm.lastInlineRequest = full
             player.play(full)
-            vm.recordInlinePlayback(lineIndex, index)
+            vm.recordInlinePlayback(lineIndex, index, startPositionMs)
+        }
+    }
+
+    LaunchedEffect(resume, inlineMode, inline.sources, inline.loadFailed) {
+        if (resume == null || resume.consumed || !hasCurrentInlineBinding()) return@LaunchedEffect
+        if (resume.historyApi != RoomDataManger.currentHistoryApi()) return@LaunchedEffect
+        if (inline.sources.isEmpty()) {
+            if (inline.loadFailed) {
+                resume.consumed = true
+                route.vodRef?.let(onSkipTmdb)
+            }
+            return@LaunchedEffect
+        }
+        resume.consumed = true
+        val target = resume.target(inline.sources)
+        if (target == null) {
+            Toast.makeText(context, "上次播放的线路或剧集已变更，请重新选集", Toast.LENGTH_SHORT).show()
+        } else {
+            playInlineEpisode(target.second, target.first, resume.positionMs)
         }
     }
 
@@ -2075,7 +2131,7 @@ internal fun TmdbDetailWithPlay(
         val quality = vm.inline.value.qualities.getOrNull(index) ?: return
         val base = vm.lastInlineRequest ?: return
         vm.selectInlineQuality(index)
-        val request = base.copy(url = quality.url)
+        val request = base.copy(url = quality.url, startPositionMs = 0L)
         vm.lastInlineRequest = request
         // 同集换地址，PlayerSession 保进度。
         session?.play(request)

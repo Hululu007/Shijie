@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.github.tvbox.osc.cache.RoomDataManger
+import com.github.tvbox.osc.mobile.data.HistoryItem
 import com.github.tvbox.osc.mobile.data.LibraryViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
 
@@ -28,7 +29,7 @@ fun FavoriteScreen(
 fun HistoryScreen(
     vm: LibraryViewModel,
     onBack: () -> Unit,
-    onOpenHistory: (VodItem, String?, Int) -> Unit,
+    onOpenHistory: (HistoryItem) -> Unit,
     historyApi: String = RoomDataManger.currentHistoryApi(),
 ) {
     val state by vm.state.collectAsState()

@@ -38,14 +38,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.HistoryItem
 import com.github.tvbox.osc.mobile.data.LibraryViewModel
-import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.library.formatDuration
 import com.github.tvbox.osc.mobile.ui.library.formatRelativeTime
 import java.util.Calendar
 
 /** 播放历史：大标题 + 按「今天/昨天/本周…」分组的列表，海报底边带进度条 */
 @Composable
-fun ModernHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory: (VodItem, String?, Int) -> Unit) {
+fun ModernHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory: (HistoryItem) -> Unit) {
     val state by vm.state.collectAsState()
     val palette = modernPalette()
     var confirmClear by remember { mutableStateOf(false) }
@@ -80,7 +79,7 @@ fun ModernHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory:
                         item = item,
                         first = index == 0,
                         last = index == rows.lastIndex,
-                        onOpen = { onOpenHistory(item.vodItem, item.vodInfo.playFlag, item.vodInfo.playIndex) },
+                        onOpen = { onOpenHistory(item) },
                         onDelete = { deleteTarget = item },
                     )
                 }

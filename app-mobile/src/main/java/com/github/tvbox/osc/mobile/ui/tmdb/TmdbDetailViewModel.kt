@@ -98,6 +98,7 @@ data class TmdbDetailUiState(
 /** 内联播放的 VOD 详情 */
 data class InlineVodState(
     val loading: Boolean = false,
+    val loadFailed: Boolean = false,
     val info: Movie.Video? = null,
     val sources: List<PlaySource> = emptyList(),
     val sourceIndex: Int = 0,
@@ -483,7 +484,7 @@ class TmdbDetailViewModel : ViewModel() {
         val generation = ++inlineGeneration
         inlineDetailJob?.cancel()
         android.util.Log.i("TmdbInline", "loadInlineVod start source=${ref.sourceKey} id=${ref.vodId}")
-        _inline.update { it.copy(loading = true) }
+        _inline.update { it.copy(loading = true, loadFailed = false) }
         inlineDetailJob = viewModelScope.launch {
             try {
                 val source = SourceViewModel()
@@ -497,7 +498,7 @@ class TmdbDetailViewModel : ViewModel() {
                         "TmdbInline",
                         "inline detail empty source=${ref.sourceKey} id=${ref.vodId} xmlNull=${xml == null}",
                     )
-                    _inline.update { it.copy(loading = false) }
+                    _inline.update { it.copy(loading = false, loadFailed = true) }
                     return@launch
                 }
                 val visualMeta = parseEpisodeVisualMetadata(video.episodeMetaJson)
@@ -524,6 +525,7 @@ class TmdbDetailViewModel : ViewModel() {
                     InlineVodState(
                         loading = false,
                         info = video,
+                        loadFailed = playSources.isEmpty(),
                         sources = playSources,
                         sourceIndex = 0,
                         episodeIndex = 0,
@@ -534,7 +536,7 @@ class TmdbDetailViewModel : ViewModel() {
             } catch (e: Exception) {
                 if (!isCurrentInlineRequest(owner, generation)) return@launch
                 android.util.Log.w("TmdbInline", "inline detail failed source=${ref.sourceKey} id=${ref.vodId}", e)
-                _inline.update { it.copy(loading = false) }
+                _inline.update { it.copy(loading = false, loadFailed = true) }
             } finally {
                 if (isCurrentInlineRequest(owner, generation)) inlineDetailJob = null
             }
@@ -575,7 +577,7 @@ class TmdbDetailViewModel : ViewModel() {
     var lastInlineRequest: com.github.tvbox.osc.mobile.data.PlayRequest? = null
 
     /** Called after the player has flushed the previous episode's progress. */
-    fun recordInlinePlayback(sourceIndex: Int, episodeIndex: Int) {
+    fun recordInlinePlayback(sourceIndex: Int, episodeIndex: Int, startPositionMs: Long = 0L) {
         val ref = vodRef ?: return
         val key = ref.sourceKey?.takeIf { it.isNotBlank() } ?: return
         val current = _inline.value
@@ -597,6 +599,7 @@ class TmdbDetailViewModel : ViewModel() {
                         history.playPosition = previous.playPosition.coerceAtLeast(0)
                         history.totalDuration = previous.totalDuration.coerceAtLeast(0)
                     }
+                    if (startPositionMs > 0) history.playPosition = startPositionMs
                     RoomDataManger.insertVodRecord(historyApi, key, history)
                 }
             }
