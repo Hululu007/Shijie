@@ -73,12 +73,14 @@ import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +109,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.MainActivity
+import com.github.tvbox.osc.mobile.extension.ExtensionPage
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
 import com.github.tvbox.osc.mobile.data.DetailViewModel
@@ -1345,11 +1348,8 @@ fun MobileRoot() {
                     navForward = false
                     page = Page.Tabs
                 }
-                when {
-                    extension == null -> LaunchedEffect(Unit) { close() }
-                    extension.wallpaper -> WallpaperBackground(Modifier.fillMaxSize()) { extension.content(close) }
-                    else -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { extension.content(close) }
-                }
+                if (extension == null) LaunchedEffect(Unit) { close() }
+                else ExtensionPageHost(extension, close)
             }
 
             Page.ShortDramaSources -> WallpaperBackground(Modifier.fillMaxSize()) {
@@ -1882,6 +1882,18 @@ fun MobileRoot() {
 
     com.github.tvbox.osc.mobile.ui.action.ActionDialogHost()
     } // LocalExtensionNavigator
+}
+
+@Composable
+internal fun ExtensionPageHost(page: ExtensionPage, onBack: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+        if (page.wallpaper) {
+            WallpaperBackground(Modifier.fillMaxSize()) { page.content(onBack) }
+        } else {
+            Box(Modifier.fillMaxSize().background(scheme.background)) { page.content(onBack) }
+        }
+    }
 }
 
 /** TMDB 栈渲染：栈顶页面 + 内联播放覆盖层 */
