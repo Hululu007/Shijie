@@ -134,7 +134,8 @@ class FullscreenOverlayTest {
             assertTrue("Top control should follow visible insets (top=$top, insets=$insets)",
                 top - host.top - insets.top in 0f..(maxBackOffsetDp * density))
             if (rect != null) {
-                assertTrue("Mini progress should clear the bottom edge ($rect)", host.bottom - insets.bottom - rect.bottom >= 4f * density)
+                assertTrue("Mini progress should meet the player bottom (bar=$rect, player=$host)",
+                    abs(host.bottom - rect.bottom) <= 1f)
                 assertAccent(playedSegmentColor(rect), seed.intValue)
                 compose.runOnIdle { seed.intValue = AccentPresets.Amber.argb }
                 compose.waitForIdle()

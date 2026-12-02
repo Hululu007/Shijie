@@ -568,8 +568,7 @@ fun PlayerHost(
                     progress = session.position.toFloat() / session.duration,
                     buffered = session.buffered / 100f,
                     fullscreen = fullscreen,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .windowInsetsPadding(overlayInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
 

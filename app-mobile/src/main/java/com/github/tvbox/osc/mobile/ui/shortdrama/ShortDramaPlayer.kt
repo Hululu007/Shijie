@@ -730,12 +730,14 @@ fun ShortDramaPlayer(
             val bottomProgress = remember { Hawk.get<Int>("mobile_btm_progress", 0) }
             if (showPlayerMiniProgress(bottomProgress, fullscreen,
                     controlsVisible = controls && !locked, pip = false, duration = decoder?.duration ?: 0L)) {
+                val inlinePadding = if (fullscreen) Modifier else {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .padding(bottom = bottomInset)
+                }
                 PlayerMiniProgress(
                     progress = progress,
                     fullscreen = fullscreen,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                        .padding(bottom = if (fullscreen) 0.dp else bottomInset),
+                    modifier = Modifier.align(Alignment.BottomCenter).then(inlinePadding),
                 )
             }
         }

@@ -1,9 +1,14 @@
 package com.github.tvbox.osc.mobile.ui.player
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -37,9 +42,13 @@ internal fun PlayerMiniProgress(
 ) {
     val accent = LocalAccentTones.current.dark
     val played = progress.coerceIn(0f, 1f)
+    val edgePadding = if (fullscreen) {
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 12.dp)
+    } else Modifier
     Canvas(
         modifier.fillMaxWidth()
-            .then(if (fullscreen) Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp) else Modifier)
+            .then(edgePadding)
             .height(2.dp)
             .progressSemantics(played),
     ) {
