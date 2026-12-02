@@ -12,9 +12,11 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
@@ -52,8 +54,21 @@ class FullscreenOverlayTest {
     @Test fun hideProgressInBothOrientations() = checkPlayback(mode = 2)
     @Test fun classicControlsUseTheSameMiniProgress() = checkPlayback(mode = 0, style = PlaybackPrefs.STYLE_CLASSIC)
 
+    @Test fun classicControlsWithMiniProgressHiddenInFullscreen() = checkPlayback(mode = 1, style = PlaybackPrefs.STYLE_CLASSIC)
+    @Test fun classicControlsWithMiniProgressAlwaysHidden() = checkPlayback(mode = 2, style = PlaybackPrefs.STYLE_CLASSIC)
+
     private fun nodes(matcher: SemanticsMatcher) =
         compose.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes()
+
+    private fun seekBackWithControls(player: SemanticsMatcher) {
+        val inside = hasAnyAncestor(player)
+        compose.onNode(hasTestTag("playerSeekBar") and inside, useUnmergedTree = true).performTouchInput {
+            swipe(center, center.copy(x = width * 0.17f), durationMillis = 220)
+        }
+        // 拖到 30 秒测试视频的约第 5 秒，松手后控件应显示新的播放时间。
+        val soughtTime = hasText("00:05") or hasText("00:06") or hasText("00:04")
+        compose.waitUntil(3_000) { nodes(soughtTime and inside).isNotEmpty() }
+    }
 
     private fun playedSegmentColor(rect: Rect): Int {
         val image = instrumentation.uiAutomation.takeScreenshot()
@@ -112,6 +127,7 @@ class FullscreenOverlayTest {
             if (inlineRect != null) assertAccent(playedSegmentColor(inlineRect), seed.intValue)
             compose.onNode(inline).performTouchInput { click() }
             compose.waitUntil(5_000) { nodes(enter).isNotEmpty() }
+            seekBackWithControls(inline)
             compose.onNode(enter).performClick()
             compose.waitUntil(8_000) {
                 nodes(full).isNotEmpty() && activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -120,6 +136,7 @@ class FullscreenOverlayTest {
             compose.waitUntil(10_000) { nodes(exit).isEmpty() }
             compose.onNode(full).performTouchInput { click() }
             compose.waitUntil(5_000) { nodes(exit).isNotEmpty() }
+            seekBackWithControls(full)
             val top = nodes(exit).minOf { it.boundsInWindow.top }
             val host = compose.onNode(full).fetchSemanticsNode().boundsInWindow
             val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)!!

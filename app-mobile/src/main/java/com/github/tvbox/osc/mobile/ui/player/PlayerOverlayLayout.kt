@@ -29,7 +29,7 @@ internal fun playerTooltipPosition(anchor: IntRect, available: IntSize, bubble: 
     return IntOffset((anchor.center.x - bubble.width / 2).coerceIn(0, maxX), y.coerceIn(0, maxY))
 }
 
-/** The bottom-progress preference also applies after the playback controls disappear. */
+/** The mini progress bar is visible only while playback controls are hidden. */
 internal fun showPlayerMiniProgress(mode: Int, fullscreen: Boolean, controlsVisible: Boolean, pip: Boolean, duration: Long): Boolean =
     !controlsVisible && !pip && duration > 0 && (mode == 0 || mode == 1 && !fullscreen)
 

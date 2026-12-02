@@ -174,7 +174,7 @@ internal fun PlayerSettingsPanel(
             }
 
             PanelRow(
-                title = "底部进度条展示",
+                title = "迷你进度条展示",
                 detail = when (session.bottomProgress) {
                     1 -> "仅全屏时隐藏"
                     2 -> "总是隐藏"
@@ -271,7 +271,7 @@ internal fun PlayerSettingsPanel(
             }
         }
 
-        SettingsPage.BottomProgress -> PlayerPanel("底部进度条展示", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
+        SettingsPage.BottomProgress -> PlayerPanel("迷你进度条展示", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
             listOf(0 to "总是显示", 1 to "仅全屏时隐藏", 2 to "总是隐藏")
                 .forEachIndexed { index, (mode, label) ->
                     PanelRow(title = label, selected = session.bottomProgress == mode) {

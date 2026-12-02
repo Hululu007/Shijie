@@ -940,7 +940,7 @@ private fun InlineChrome(
             )
         }
 
-        if (session.bottomProgress != 2) Row(
+        Row(
             Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
@@ -1201,7 +1201,7 @@ private fun FullscreenChrome(
                     bottom = if (navBottom > 0.dp) navBottom + 6.dp else 14.dp,
                 ),
         ) {
-            if (session.bottomProgress == 0) Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 TimeLabel(formatTime(shown), compact = true)
                 Spacer(Modifier.width(10.dp))
                 ProSlider(
@@ -2072,7 +2072,7 @@ private fun ProSlider(
     val introFraction = if (duration > 0) (introSec * 1000f / duration).coerceIn(0f, 1f) else 0f
     val outroStart = if (duration > 0) ((duration - outroSec * 1000f) / duration).coerceIn(0f, 1f) else 1f
 
-    Box(modifier.fillMaxWidth().height(height)) {
+    Box(modifier.fillMaxWidth().height(height).testTag("playerSeekBar")) {
         // 片头/片尾时间标签：占轨道上方的独立一档，按分数定位，首尾自动收边。
         // matchParentSize 撑满外层盒，标签区在顶、轨道贴底，互不重叠
         if (showSkip) {

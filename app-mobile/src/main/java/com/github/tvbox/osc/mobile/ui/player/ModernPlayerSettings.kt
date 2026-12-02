@@ -119,7 +119,7 @@ internal fun ModernSettingsRoot(
                 }
             }
             Hairline(start = 16.dp)
-            ModernCell("底部进度条", { go(SettingsPage.BottomProgress) }, icon = Icons.Rounded.LinearScale, iconTile = T.Gray, value = bottomProgressLabel(session.bottomProgress), chevron = true, divider = false)
+            ModernCell("迷你进度条", { go(SettingsPage.BottomProgress) }, icon = Icons.Rounded.LinearScale, iconTile = T.Gray, value = bottomProgressLabel(session.bottomProgress), chevron = true, divider = false)
         }
 
         ModernGroup(title = "音视频", background = card, titleInset = 0.dp, modifier = Modifier.padding(top = 14.dp)) {

@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -147,8 +148,6 @@ internal fun CinemaInlineChrome(
     val shown = if (dragging >= 0f) dragging.toLong() else session.position
     var menu by remember { mutableStateOf(false) }
     MenuHold(menu, onMenuOpen)
-    // 底部进度条展示：0 总是显示，1 仅全屏时隐藏，2 总是隐藏
-    val showScrubber = session.bottomProgress != 2
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Shade()
@@ -216,22 +215,18 @@ internal fun CinemaInlineChrome(
                 .height(34.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showScrubber) {
-                TimeText(formatTime(shown), Color.White, 11.sp, Modifier.widthIn(min = 36.dp))
-                Scrubber(
-                    position = shown,
-                    duration = session.duration,
-                    buffered = session.buffered,
-                    idleTrack = 4.dp,
-                    activeTrack = 8.dp,
-                    onDrag = onDrag,
-                    onCommit = onSeekCommit,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
-                TimeText(remainingLabel(shown, session.duration), White72, 11.sp, Modifier.widthIn(min = 44.dp), TextAlign.End)
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
+            TimeText(formatTime(shown), Color.White, 11.sp, Modifier.widthIn(min = 36.dp))
+            Scrubber(
+                position = shown,
+                duration = session.duration,
+                buffered = session.buffered,
+                idleTrack = 4.dp,
+                activeTrack = 8.dp,
+                onDrag = onDrag,
+                onCommit = onSeekCommit,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            )
+            TimeText(remainingLabel(shown, session.duration), White72, 11.sp, Modifier.widthIn(min = 44.dp), TextAlign.End)
             Spacer(Modifier.width(4.dp))
             if (showDanmaku) DanmakuGlyph(session, box = 34.dp, icon = 19.dp)
             Glyph(CinemaIcons.Fullscreen, "进入全屏", box = 34.dp, icon = 20.dp, onClick = onToggleFullscreen)
@@ -289,7 +284,6 @@ internal fun CinemaFullscreenChrome(
     val side = sideInset(portrait)
     val hasTmdb = tmdbLogoUrl.isNotEmpty() || tmdbCast.isNotEmpty()
     val speedOn = abs(session.speed - 1f) > 0.001f
-    val showScrubber = session.bottomProgress == 0
     // 竖屏全屏宽度不够，状态单独占顶上一行
     val barTop = statusTop + if (portrait) 34.dp else 12.dp
     var menu by remember { mutableStateOf(false) }
@@ -415,24 +409,22 @@ internal fun CinemaFullscreenChrome(
                     Glyph(CinemaIcons.ExitFullscreen, "退出全屏", box = 40.dp, icon = 22.dp, onClick = onToggleFullscreen)
                 }
             }
-            if (showScrubber) {
-                Spacer(Modifier.height(6.dp))
-                Scrubber(
-                    position = shown,
-                    duration = session.duration,
-                    buffered = session.buffered,
-                    idleTrack = 6.dp,
-                    activeTrack = 12.dp,
-                    introSec = session.skipIntro,
-                    outroSec = session.skipOutro,
-                    onDrag = onDrag,
-                    onCommit = onSeekCommit,
-                )
-                Row(Modifier.fillMaxWidth().padding(top = 3.dp)) {
-                    TimeText(formatTime(shown), Color.White, 12.sp)
-                    Spacer(Modifier.weight(1f))
-                    TimeText(remainingLabel(shown, session.duration), White72, 12.sp)
-                }
+            Spacer(Modifier.height(6.dp))
+            Scrubber(
+                position = shown,
+                duration = session.duration,
+                buffered = session.buffered,
+                idleTrack = 6.dp,
+                activeTrack = 12.dp,
+                introSec = session.skipIntro,
+                outroSec = session.skipOutro,
+                onDrag = onDrag,
+                onCommit = onSeekCommit,
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 3.dp)) {
+                TimeText(formatTime(shown), Color.White, 12.sp)
+                Spacer(Modifier.weight(1f))
+                TimeText(remainingLabel(shown, session.duration), White72, 12.sp)
             }
         }
 
@@ -1014,7 +1006,7 @@ private fun Scrubber(
     val outroStart = if (duration > 0) ((duration - outroSec * 1000f) / duration).coerceIn(0f, 1f) else 1f
     val density = LocalDensity.current
 
-    BoxWithConstraints(modifier.fillMaxWidth().height(24.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(24.dp).testTag("playerSeekBar")) {
         if (bubble > 0.01f) {
             val bubbleWidth = 66.dp
             val x = with(density) {
