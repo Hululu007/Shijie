@@ -39,6 +39,14 @@ jobs:
     outputs:
       tag: ${{ steps.metadata.outputs.tag }}
     steps:
+      - name: Require main branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REF" != "refs/heads/main" ]]; then
+            echo "Release must be dispatched from main, got $REF" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - name: Validate release request
         id: metadata
@@ -54,6 +62,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: write
+    environment: release
     env:
       RELEASE_FLAVOR: universal
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
@@ -309,6 +318,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    environment: release
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}

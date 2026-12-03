@@ -27,6 +27,14 @@ jobs:
       OLLVM_REPOSITORY: https://github.com/bluesadi/Pluto.git
       OLLVM_BRANCH: llvm-14.0.6
     steps:
+      - name: Require main branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REF" != "refs/heads/main" ]]; then
+            echo "Toolchain build must be dispatched from main, got $REF" >&2
+            exit 1
+          fi
       - name: Install build dependencies
         run: |
           sudo apt-get update
