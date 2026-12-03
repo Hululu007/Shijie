@@ -98,18 +98,18 @@ Node.js 项目管理器的入口为「设置 → 服务与存储 → Node.js 项
 
 ## 插件开发
 
-扩展插件支持两种开发方式，共用 `MobileExtension` / `ExtensionRegistry` 公开接口。独立 SDK 仓库：[ingriddaleusag-dotcom/plugin-sdk](https://github.com/ingriddaleusag-dotcom/plugin-sdk)，提供示例工程、逐项 API 文档，以及打包与签发工具。
+扩展插件支持独立开发和主项目内开发，两者共用 `MobileExtension` / `ExtensionRegistry` 公开接口。独立 SDK 提供计算器和网页示例、可运行的调试宿主，以及生成待签名 ZIP 的工具。[koreplay-plugin-sdk 仓库](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk)
 
 | 方式 | 从哪里开始 | 开发与交付 |
 | --- | --- | --- |
-| 独立 SDK 开发 | [plugin-sdk 快速开始](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/01-快速开始.md) | 使用计算器 Demo、公开 API 和配套工具，不需要完整主应用源码；独立编译待签发包，提交官方签发后安装 |
+| 独立 SDK 开发 | [开发与调试](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/development.md) | 在 `plugins/<id>/` 编写插件，用 `dev-host` 在模拟器或真机上调试 |
 | 在主项目内开发 | [插件开发思路与架构](docs/插件开发思路与架构.md) | 在 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/` 编写扩展，用 Debug 包调试，再由现有项目打包脚本生成正式插件包 |
 
-**独立开发流程：** 克隆 SDK → 修改插件身份和业务代码 → 执行 `scripts/Build-Plugin.ps1` → 提交 `<id>-<version>.unsigned.zip` → 官方在可信 SDK 中校验、加密并签发 `.koreplugin` → 用户安装并重新打开应用。开发者编译不需要官方私钥；符合现有公开接口的扩展可单独更新，无需重新打包主应用。
+使用独立 SDK 时，希望分享给大家的插件向 SDK 仓库提交 PR。个人自用的插件用 `:plugins:<id>:preparePlugin` 生成 `.unsigned.zip`，私聊发给维护者，签发后私下返还，不收录到公开仓库。两种方式提交的插件都须经官方审核签发，才能在正式版安装。符合现有公开接口的扩展可以独立更新。
 
 **项目内开发流程：** 新建 `ext/<id>/`，提供 `PluginEntry.kt` 和 `plugin.properties` → 构建 `:app-mobile:assembleUniversalDebug` 调试 → 按[插件 API 维护规则](tools/plugin-api/维护说明.txt)登记版本并校验边界 → 使用 `tools/package-mobile.ps1` 或正式发布工作流生成签发包。该方式仍受支持，不要求把现有扩展迁出主项目。
 
-SDK 提供[公开方法逐项说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/03-公开API逐项说明.md)、[能力与边界](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/04-能力与边界.md)、[多插件开发组织](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/09-多插件开发组织.md)以及[打包、签发与安装说明](https://github.com/ingriddaleusag-dotcom/plugin-sdk/blob/main/docs/05-打包签发与安装.md)，覆盖底部/侧边 Tab、设置入口、独立页面、详情与导航等接入点。当前通用 SDK 面向扩展插件；运行时、播放内核和宿主 API 的开发仍使用主项目流程。
+底部或侧边导航、设置入口、独立页面和详情页签的注册方式见[扩展接口与运行边界](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/extension-api.md)。构建命令与交付方式见[生成和提交审核包](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/distribution.md)。运行时、播放内核和宿主 API 的开发仍使用主项目流程。
 
 **Node.js 项目管理器独立工程：** 本仓库另提供 `:app-mobile:exportNodeProjectsSdk` 导出任务，默认生成 `dist/nodeprojects-sdk/`，包含管理器源码、公开 API 二进制、依赖及打包模板。开发者在导出工程中执行 `preparePlugin` 生成待签发包，再由发行方使用正式 SDK 契约校验并签发；具体步骤见 [Node.js 项目管理器 SDK 说明](tools/nodeprojects-sdk/README.md)。
 
