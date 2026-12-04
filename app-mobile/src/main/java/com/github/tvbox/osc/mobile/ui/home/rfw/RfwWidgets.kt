@@ -208,6 +208,9 @@ private fun RfwNodeContent(e: RfwElement, modifier: Modifier) {
         "Image" -> RfwCoreImage(e, modifier)
         // peek.home
         "T4Image" -> T4Image(e, modifier)
+        "PeekMdbRatings" -> PeekMdbRatings(
+            e.int("tmdbId") ?: 0, e.bool("isMovie") == true, RfwArgs.color(e.args["color"]) ?: Color.White, modifier,
+        )
         "PeekCarousel" -> PeekCarousel(e, modifier)
         "PeekGlass" -> PeekGlass(e, modifier)
         "PeekImmersiveScaffold" -> PeekImmersiveScaffold(e, modifier)

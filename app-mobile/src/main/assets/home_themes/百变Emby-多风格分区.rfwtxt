@@ -150,6 +150,7 @@ widget HeroPortrait = Stack(
             HeroTitle(item: args.item, align: "center", size: 30.0, height: 92.0, maxWidth: 270.0, alignment: "bottomCenter", box: { x: 0.0, y: 1.0 }),
             HeroMetaLine(item: args.item),
             HeroOverview(item: args.item, align: "center", lines: 2),
+            PeekMdbRatings(tmdbId: args.item.tmdbId, isMovie: args.item.tmdbIsMovie, color: data.home.skin.ink),
           ],
         ),
       ),

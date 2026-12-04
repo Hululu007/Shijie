@@ -164,6 +164,8 @@ object RfwHomeData {
                 // 主题里只要写到 .tmdb / .titleLogo / .tmdbPoster / .tmdbYear / .backdrop 任意一个，壳子才会去查，
                 // 并把沉浸取色的主视觉（data.home.immersive.imageUrl）换成 TMDB 横图。
                 "tmdb" to (tmdbArt != null),
+                "tmdbId" to (tmdbArt?.tmdbId ?: 0).toLong(),
+                "tmdbIsMovie" to (tmdbArt?.isMovie == true),
                 "backdrop" to tmdbArt?.backdrop.orEmpty(),
                 "tmdbPoster" to tmdbArt?.poster.orEmpty(),
                 "tmdbYear" to tmdbArt?.year.orEmpty(),
@@ -274,6 +276,8 @@ object RfwHomeData {
                 "typeName" to "",
                 "titleLogo" to "",
                 "tmdb" to false,
+                "tmdbId" to 0L,
+                "tmdbIsMovie" to false,
                 "backdrop" to "",
                 "tmdbPoster" to "",
                 "tmdbYear" to "",
