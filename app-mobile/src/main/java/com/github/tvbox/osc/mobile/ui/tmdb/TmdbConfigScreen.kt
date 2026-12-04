@@ -105,9 +105,9 @@ fun TmdbConfigScreen(
 
     val matchCount = remember(integration) { TmdbStore.sourceMatchEnabledCount(sources.map { it.key }) }
     // 预览用已匹配影片的 Logo，一条都没匹配过就用占位提示
-    val previewLogo = remember {
+    val previewLogo = remember(TmdbStore.logoLocks) {
         TmdbStore.allSavedMatches().values
-            .mapNotNull { it.logoPath?.takeIf { path -> path.isNotEmpty() } }
+            .mapNotNull { (TmdbStore.lockedLogo(it.tmdbId, it.isMovie) ?: it.logoPath)?.takeIf { path -> path.isNotEmpty() } }
             .firstOrNull()
             ?.let { TmdbApi.getImageUrl(it, "w500") }
             .orEmpty()

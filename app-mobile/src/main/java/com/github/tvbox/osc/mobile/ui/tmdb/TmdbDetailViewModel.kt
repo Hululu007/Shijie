@@ -83,6 +83,7 @@ data class TmdbDetailUiState(
     val posterPath: String? = null,
     val logoPath: String? = null,
 ) {
+    val displayLogoPath: String? get() = TmdbStore.lockedLogo(movie?.id ?: tv?.id, movie != null) ?: logoPath
     val title: String get() = movie?.title ?: tv?.name ?: "未知"
     val tagline: String? get() = movie?.tagline ?: tv?.tagline
     val overview: String? get() = movie?.overview ?: tv?.overview

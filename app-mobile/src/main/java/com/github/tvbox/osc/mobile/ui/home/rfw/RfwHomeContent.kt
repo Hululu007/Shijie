@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.blur
@@ -380,7 +381,7 @@ private fun RfwHomeContentInner(
     val tmdbActive = tmdbFlags.enabled && options.allowTmdb && themeUsesTmdb && !options.booting
     // 本地已有的素材在第一次组合时就带上：冷启动第一帧就是 TMDB 横图，不会先出站源海报再换
     // （素材文件在界面挂载时已经预读进内存，这里只是查表）
-    var tmdbArt by remember(compiled) {
+    var tmdbArt by remember(compiled, state.sourceKey, tmdbActive) {
         val initial = if (tmdbActive && state.recommend.isNotEmpty()) {
             state.recommend.mapNotNull { vod -> RfwTmdbArtStore.cached(vod, state.sourceKey)?.let { vod.id to it } }.toMap()
         } else emptyMap()
@@ -516,8 +517,14 @@ private fun RfwHomeContentInner(
     BoxWithConstraints(modifier, propagateMinConstraints = true) {
         val width = maxWidth.value.toDouble()
         val height = maxHeight.value.toDouble()
-        val data = remember(state, refresh.holding, immersive, schemeColors, width, height, compiled, tmdbArt, tmdbFlags, showCategory, skin, options.booting) {
-            mapOf("home" to RfwHomeData.build(refresh.shown(state), compiled.theme.name, width, height, immersive, schemeColors, tmdbArt, tmdbFlags, showCategory, skin, options.booting))
+        val displayArt = remember(tmdbArt, TmdbStore.logoLocks) {
+            tmdbArt.mapValues { (_, art) ->
+                val path = TmdbStore.lockedLogo(art.tmdbId, art.isMovie)
+                if (path == null) art else art.copy(logo = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(path, "w500"))
+            }
+        }
+        val data = remember(state, refresh.holding, immersive, schemeColors, width, height, compiled, displayArt, tmdbFlags, showCategory, skin, options.booting) {
+            mapOf("home" to RfwHomeData.build(refresh.shown(state), compiled.theme.name, width, height, immersive, schemeColors, displayArt, tmdbFlags, showCategory, skin, options.booting))
         }
         // 骨架的呼吸：一个共享的进度，占位色块和文字条在绘制阶段读它，不触发重组
         val skeletonPulse = if (options.booting) {

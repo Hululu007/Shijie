@@ -31,6 +31,7 @@ data class RfwTmdbArt(
     val year: String = "",
     val rating: String = "",
     val runtime: String = "",
+    val tmdbId: Int? = null,
 ) {
     /** 主视觉用图：优先横图，没有就退回竖版海报 */
     val hero: String get() = backdrop.ifBlank { poster }
@@ -56,7 +57,7 @@ data class RfwTmdbFlags(
          * 才算「支持 TMDB」：只有这类主题才去查素材、才把沉浸主视觉换成 TMDB 横图，
          * 没写这些字段的主题保持原样，也不白跑网络。第三方主题照着写就能获得同款能力。
          */
-        private val USAGE = Regex("""\.(tmdb|tmdbPoster|tmdbYear|titleLogo|backdrop)\b""")
+        private val USAGE = Regex("""\.(tmdb|tmdbId|tmdbPoster|tmdbYear|titleLogo|backdrop)\b""")
 
         fun usedBy(source: String): Boolean = USAGE.containsMatchIn(source)
     }
@@ -99,7 +100,7 @@ object RfwTmdbArtStore {
         val todo = vods.filter { vod ->
             if (vod.id.isBlank()) return@filter false
             val stored = synchronized(cache) { cache[entry(vod.sourceKey.ifBlank { sourceKey }, vod.id)] }
-            stored == null || now - stored.savedAt !in 0 until freshMs
+            stored?.art?.tmdbId == null || now - stored.savedAt !in 0 until freshMs
         }
         if (todo.isEmpty()) return
         todo.chunked(2).forEach { pair ->
@@ -156,11 +157,13 @@ object RfwTmdbArtStore {
         fun rebase(url: String) =
             if (oldBase.isNotEmpty() && oldBase != newBase && url.startsWith(oldBase)) newBase + url.substring(oldBase.length) else url
         val items = root.optJSONArray("items") ?: return
+        val oldMatches by lazy { TmdbStore.allSavedMatches() }
         for (i in 0 until items.length()) {
             val o = items.optJSONObject(i) ?: continue
             val key = o.optString("k").takeIf { it.isNotEmpty() } ?: continue
             val art = RfwTmdbArt(
                 isMovie = o.optBoolean("movie", true),
+                tmdbId = o.optInt("tmdbId").takeIf { it > 0 } ?: oldMatches[key]?.takeIf { it.isMovie == o.optBoolean("movie", true) }?.tmdbId,
                 backdrop = rebase(o.optString("backdrop")),
                 poster = rebase(o.optString("poster")),
                 logo = rebase(o.optString("logo")),
@@ -187,7 +190,7 @@ object RfwTmdbArtStore {
                 for ((key, stored) in keep) {
                     val a = stored.art
                     items.put(JSONObject()
-                        .put("k", key).put("at", stored.savedAt).put("movie", a.isMovie)
+                        .put("k", key).put("at", stored.savedAt).put("movie", a.isMovie).put("tmdbId", a.tmdbId)
                         .put("backdrop", a.backdrop).put("poster", a.poster).put("logo", a.logo)
                         .put("tagline", a.tagline).put("overview", a.overview).put("genres", a.genres)
                         .put("year", a.year).put("rating", a.rating).put("runtime", a.runtime))
@@ -255,7 +258,7 @@ object RfwTmdbArtStore {
         if (saved == null) {
             TmdbStore.saveMatch(sourceKey, vod.id, TmdbStore.SavedMatch(match.id, match.isMovie, match.title, match.posterPath, null))
         }
-        return art
+        return art.copy(tmdbId = match.id)
     }
 
     private fun build(

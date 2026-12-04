@@ -281,7 +281,7 @@ private fun HeroInfo(
         // 字标和简介按屏宽 38% 排版，右侧留给画面；操作行不吃这个宽度，按钮多了往右铺
         val textWidth = (maxWidth * 0.38f).coerceIn(340.dp, 520.dp).coerceAtMost(maxWidth)
         Column {
-            val logo = TmdbApi.getImageUrl(state.logoPath, "w500")
+            val logo = TmdbApi.getImageUrl(state.displayLogoPath, "w500")
             if (logo.isNotEmpty()) {
                 AsyncImage(
                     model = rememberPicModel(logo),

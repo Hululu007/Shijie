@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.data
 
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
+
 /** 一集；源可能额外返回副标题/简介/分级图片 */
 data class Episode(
     val name: String,
@@ -174,7 +176,9 @@ data class DetailTmdbInfo(
     val genres: String? = null,
     val actors: String? = null,
     val directors: String? = null,
-)
+) {
+    val displayLogoPath: String? get() = TmdbStore.lockedLogo(tmdbId, isMovie) ?: logoPath
+}
 
 /** 播放器左下角演员头像条的一枚头像，取前 12 位演员 */
 data class DetailTmdbCast(val id: Int, val name: String, val profilePath: String?)

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.recommend
 
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import android.util.Log
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbItem
@@ -151,7 +152,7 @@ data class RecommendItem(
         get() = if (backdropPath.startsWith("http")) backdropPath else TmdbApi.getImageUrl(backdropPath, "w1280")
 
     val fullLogoPath: String
-        get() = logoPath?.let { if (it.startsWith("http")) it else TmdbApi.getImageUrl(it, "original") }.orEmpty()
+        get() = TmdbApi.getImageUrl(TmdbStore.lockedLogo(tmdbId, isMovie) ?: logoPath, "original")
 }
 
 /** 豆瓣热播榜分区定义 */

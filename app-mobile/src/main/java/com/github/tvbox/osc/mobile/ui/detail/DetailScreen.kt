@@ -825,7 +825,7 @@ fun DetailScreen(
             sheet = playerSheet,
             onOpenSheet = { playerSheet = it },
             showKey = showKey,
-            tmdbLogoUrl = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(state.tmdb?.logoPath, "original"),
+            tmdbLogoUrl = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(state.tmdb?.displayLogoPath, "original"),
             tmdbTitle = state.tmdb?.title.orEmpty(),
             tmdbCast = state.tmdbCast,
             onOpenTmdbPerson = onOpenPersonSheet,
@@ -1808,7 +1808,7 @@ private fun IntroCard(
                     .clickable(onClick = onToggle),
             ) {
                 // 有 TMDB logo 时标题行换成 logo 图（h38 + 投影）
-                val logoUrl = tmdb?.logoPath?.takeIf { it.isNotEmpty() }
+                val logoUrl = tmdb?.displayLogoPath?.takeIf { it.isNotEmpty() }
                     ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "original") }.orEmpty()
                 if (logoUrl.isNotEmpty()) {
                     Box(Modifier.fillMaxWidth().height(38.dp)) {

@@ -68,7 +68,7 @@ internal fun ModernIntroCard(
     val shade = if (overImage) TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 10f)) else TextStyle.Default
     val poster = tmdb?.posterPath?.takeIf { it.isNotEmpty() }?.let { TmdbApi.getImageUrl(it, "w500") }?.ifEmpty { null }
         ?: info.pic.ifEmpty { null }
-    val logo = tmdb?.logoPath?.takeIf { it.isNotEmpty() }?.let { TmdbApi.getImageUrl(it, "original") }.orEmpty()
+    val logo = tmdb?.displayLogoPath?.takeIf { it.isNotEmpty() }?.let { TmdbApi.getImageUrl(it, "original") }.orEmpty()
     val remarks = stripHtml(info.remarks)
     val summaryLines = if (remarks.isNotEmpty()) 2 else 3
 

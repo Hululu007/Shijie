@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.tmdb
 
+import androidx.compose.runtime.mutableStateOf
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.orhanobut.hawk.Hawk
@@ -114,6 +115,24 @@ object TmdbStore {
     }
 
     val inlinePlaybackActive: Boolean get() = integrationEnabled && inlinePlaybackEnabled
+
+    private const val KEY_LOGO_LOCKS = "tmdbTitleLogoLocks"
+    private val logoLockState by lazy { mutableStateOf<Map<String, String>>(readTypedMap(KEY_LOGO_LOCKS, String::class.java)) }
+    val logoLocks: Map<String, String> get() = logoLockState.value
+
+    private fun logoKey(id: Int, movie: Boolean) = if (movie) "movie/$id" else "tv/$id"
+
+    fun lockedLogo(id: Int?, movie: Boolean): String? = id?.takeIf { it > 0 }?.let { logoLocks[logoKey(it, movie)] }
+
+    @Synchronized
+    fun setLockedLogo(id: Int, movie: Boolean, path: String?): Boolean {
+        require(id > 0)
+        val key = logoKey(id, movie)
+        val next = if (path == null) logoLocks - key else logoLocks + (key to path)
+        if (!Hawk.put(KEY_LOGO_LOCKS, gson.toJson(next))) return false
+        logoLockState.value = next
+        return true
+    }
 
     // ---------- 匹配记录 ----------
 
