@@ -32,6 +32,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.extension.TmdbAction
 import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
+import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
 import com.github.tvbox.osc.mobile.tmdb.TrailerArtwork
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import androidx.lifecycle.asFlow
@@ -267,14 +268,10 @@ private fun portraitResource(context: Context, request: WebResourceRequest): Web
             segments.size == 2 && segments[0] == "trailer-art" && imagePath.matches("/" + segments[1]) ->
                 trailerResponse(TrailerArtwork.backdrop(context, "/" + segments[1])) ?: error(404)
             segments.size == 3 && segments[0] == "images" && segments[1] in imageSizes && imagePath.matches("/" + segments[2]) -> {
-                val response = TmdbApi.openPortraitImage(segments[1], "/" + segments[2])
-                val body = response.body()
-                val mime = body?.contentType()?.let { "${it.type()}/${it.subtype()}" }
-                if (!response.isSuccessful || body == null || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif", "image/svg+xml")) {
-                    response.close()
-                    error(404)
-                } else WebResourceResponse(mime, null, 200, "OK", mapOf("Cache-Control" to "public, max-age=604800", "X-Content-Type-Options" to "nosniff",
-                    "Content-Security-Policy" to "sandbox; default-src 'none'; style-src 'unsafe-inline'"), body.byteStream())
+                val url = TmdbApi.getImageUrl("/" + segments[2], segments[1])
+                val image = runBlocking { TmdbArtwork.open(context, url) }
+                WebResourceResponse(image.mimeType, null, 200, "OK", mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff",
+                    "Content-Security-Policy" to "sandbox; default-src 'none'; style-src 'unsafe-inline'"), TmdbArtwork.stream(image))
             }
             else -> error(404)
         }

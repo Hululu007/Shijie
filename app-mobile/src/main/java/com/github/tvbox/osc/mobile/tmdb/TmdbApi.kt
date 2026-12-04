@@ -87,9 +87,6 @@ object TmdbApi {
     private val portraitEndpoints = Regex("/(?:movie/[0-9]+(?:/videos)?|tv/[0-9]+(?:/videos|/season/[0-9]+)?|person/[0-9]+)")
     private val portraitQueryKeys = setOf("language", "append_to_response", "include_image_language")
 
-    internal fun openPortraitImage(size: String, path: String): okhttp3.Response =
-        client.newCall(Request.Builder().url(getImageUrl(path, size)).build()).execute()
-
     /** 清掉全部 TMDB 本地缓存（存储页「TMDB 资料」） */
     fun clearCache() = TmdbResponseCache.clear()
 

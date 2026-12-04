@@ -47,7 +47,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.lifecycle.LiveData
 import kotlinx.coroutines.CoroutineStart
-import okhttp3.Request
+import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
 import kotlin.random.Random
 import org.json.JSONArray
 import org.json.JSONObject
@@ -369,37 +369,22 @@ class TmdbDetailViewModel : ViewModel() {
         }
     }
 
-    /** 取色图床共享客户端（避免每张图起一套连接池/线程池） */
-    private val bitmapClient = okhttp3.OkHttpClient()
-
     private suspend fun loadBitmap(url: String, context: Context, width: Int? = null): Bitmap? =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val response = bitmapClient
-                    .newCall(Request.Builder().url(url).get().build())
-                    .execute()
-                response.use {
-                    val bytes = it.body()?.bytes() ?: return@runCatching null
-                    if (width != null) {
-                        // 先量尺寸，按宽度等比缩小
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        var sample = maxOf(1, bounds.outWidth / width)
-                        // 保证 sample 是 2 的幂，缩小更快
-                        var s = 1
-                        while (s * 2 <= sample) s *= 2
-                        sample = s
-                        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    } else {
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        var s = 1
-                        while (bounds.outWidth / (s * 2) >= 96) s *= 2
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = s })
-                    }
+            try {
+                TmdbArtwork.open(context, url).source.use { image ->
+                    val source = image.source()
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    source.peek().inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+                    val target = width ?: 96
+                    val sample = Integer.highestOneBit((bounds.outWidth / target).coerceAtLeast(1))
+                    BitmapFactory.decodeStream(source.inputStream(), null, BitmapFactory.Options().apply { inSampleSize = sample })
                 }
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
         }
 
     /** 简化版 vibrant/dominant 取色：量化直方图按饱和度加权取前几个色 */
