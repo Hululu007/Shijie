@@ -118,7 +118,10 @@ class TmdbPanelContext(
     val isMovie: Boolean,
     val dismiss: () -> Unit,
     val showOverlay: OverlayHost,
-)
+) {
+    var hasSheetHeader: Boolean = false
+        internal set
+}
 
 /** TMDB 影片页「播放」旁的玻璃按钮，点开是一个浮动面板 */
 class TmdbAction(
@@ -127,7 +130,10 @@ class TmdbAction(
     val icon: ImageVector,
     val order: Int,
     val panel: @Composable (TmdbPanelContext) -> Unit,
-)
+) {
+    /** Opt in when the panel can render its body under a host-provided header. */
+    var supportsSheetHeader: Boolean = false
+}
 
 /** 播放进度，详情页播放时周期性回调 */
 class PlaybackProgress(

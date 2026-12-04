@@ -119,6 +119,7 @@ internal fun EpisodePanel(
     qualityIndex: Int = 0,
     onSelectQuality: (Int) -> Unit = {},
     allowDisplayModeSwitch: Boolean = false,
+    hasSheetHeader: Boolean = false,
 ) {
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     var preference by remember(allowDisplayModeSwitch) {
@@ -168,14 +169,17 @@ internal fun EpisodePanel(
     Column(Modifier.fillMaxSize().testTag("playerEpisodePanel")) {
         // 工具栏
         Row(
-            Modifier
-                .fillMaxWidth()
-                .height(45.dp)
-                .padding(horizontal = 14.dp),
+            modifier = if (hasSheetHeader) {
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp))
+                    .background(scheme.surfaceContainerLow).horizontalScroll(rememberScrollState()).height(36.dp)
+            } else Modifier.fillMaxWidth().height(45.dp).padding(horizontal = 14.dp),
+            horizontalArrangement = if (hasSheetHeader) Arrangement.SpaceEvenly else Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("合集", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
-            Spacer(Modifier.weight(1f))
+            if (!hasSheetHeader) {
+                Text("合集", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                Spacer(Modifier.weight(1f))
+            }
             modeButton()
             ToolbarIcon(
                 icon = if (reversed) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
@@ -185,7 +189,7 @@ internal fun EpisodePanel(
             ToolbarIcon(Icons.Rounded.VerticalAlignBottom, "跳至底部") { paging.jumpTo(episodes.lastIndex) }
             ToolbarIcon(Icons.Rounded.MyLocation, "跳至当前") { paging.jumpTo(paging.currentPosition) }
             toolbarActions()
-            ToolbarIcon(Icons.Rounded.Close, "关闭", tint = scheme.onSurfaceVariant, onClick = onDismiss)
+            if (!hasSheetHeader) ToolbarIcon(Icons.Rounded.Close, "关闭", tint = scheme.onSurfaceVariant, onClick = onDismiss)
         }
 
         // 播放源 chips

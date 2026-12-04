@@ -174,12 +174,13 @@ class PluginEntry : MobileExtension {
         )
 
         registry.tmdbAction(
-            TmdbAction(id = "zhuiju.follow", label = "追更", icon = Icons.Rounded.EventAvailable, order = 10) { ctx -> ZhuijuTmdbPanel(ctx) },
+            TmdbAction(id = "zhuiju.follow", label = "追更", icon = Icons.Rounded.EventAvailable, order = 10) { ctx -> ZhuijuTmdbPanel(ctx) }
+                .apply { supportsSheetHeader = true },
         )
         registry.tmdbAction(
             TmdbAction(id = "zhuiju.review", label = "剧评", icon = Icons.Rounded.RateReview, order = 20) { ctx ->
                 ReviewPanel(ctx)
-            },
+            }.apply { supportsSheetHeader = true },
         )
 
         registry.playbackListener(PlaybackSync())
@@ -285,7 +286,7 @@ private class PlaybackSync : PlaybackListener {
 @Composable
 private fun ReviewPanel(ctx: com.github.tvbox.osc.mobile.extension.TmdbPanelContext) {
     Column(Modifier.fillMaxSize()) {
-        Row(
+        if (!ctx.hasSheetHeader) Row(
             Modifier
                 .fillMaxWidth()
                 .padding(start = 20.dp, top = 10.dp, end = 8.dp, bottom = 6.dp),
@@ -298,7 +299,7 @@ private fun ReviewPanel(ctx: com.github.tvbox.osc.mobile.extension.TmdbPanelCont
             }
         }
         MaterialTheme(
-            colorScheme = darkColorScheme(
+            colorScheme = if (ctx.hasSheetHeader) MaterialTheme.colorScheme else darkColorScheme(
                 background = Color.Transparent,
                 surface = Color.Transparent,
                 surfaceContainer = Color.Black.copy(alpha = 0.18f),
@@ -317,6 +318,7 @@ private fun ReviewPanel(ctx: com.github.tvbox.osc.mobile.extension.TmdbPanelCont
                 sourceKey = ctx.sourceKey,
                 isMovieHint = ctx.isMovie,
                 showKey = "tmdb_panel_${ctx.tmdbId}",
+                portraitSheet = ctx.hasSheetHeader,
                 onOpenReview = { review ->
                     ctx.showOverlay { dismiss ->
                         DoubanReviewDetailScreen(reviewId = review.id, preview = review, onBack = dismiss)

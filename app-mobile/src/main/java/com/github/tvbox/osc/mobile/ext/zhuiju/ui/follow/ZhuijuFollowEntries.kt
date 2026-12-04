@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,10 +57,18 @@ fun ZhuijuFollowTab(ctx: DetailTabContext) {
 /** TMDB 影片页「追更」玻璃面板：tmdb id 已知，直接出追更卡 */
 @Composable
 fun ZhuijuTmdbPanel(ctx: TmdbPanelContext) {
-    val style = ZhuijuStyle.immersive(accent = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark)
+    val scheme = MaterialTheme.colorScheme
+    val style = if (ctx.hasSheetHeader) {
+        ZhuijuStyle.immersive(scheme.primary).copy(
+            panel = scheme.surfaceContainerLow, panelStrong = scheme.surfaceContainerHighest,
+            hairline = scheme.outlineVariant, divider = scheme.outlineVariant,
+            textPrimary = scheme.onSurface, textSecondary = scheme.onSurfaceVariant, textMuted = scheme.outline,
+        )
+    } else ZhuijuStyle.immersive(com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current.dark)
+    val gutter = if (ctx.hasSheetHeader) 16.dp else 20.dp
     val navigator = LocalExtensionNavigator.current
     Column(Modifier.fillMaxSize()) {
-        Row(
+        if (!ctx.hasSheetHeader) Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, top = 10.dp, end = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -73,7 +82,7 @@ fun ZhuijuTmdbPanel(ctx: TmdbPanelContext) {
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, top = 6.dp, end = 20.dp, bottom = 28.dp),
+                .padding(start = gutter, top = 6.dp, end = gutter, bottom = 28.dp),
         ) {
             ZhuijuFollowCard(
                 title = ctx.title,

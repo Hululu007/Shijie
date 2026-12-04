@@ -170,6 +170,7 @@ fun DoubanReviewTab(
     sourceKey: String?,
     isMovieHint: Boolean?,
     showKey: String,
+    portraitSheet: Boolean = false,
     onOpenReview: (DoubanReviewItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -407,7 +408,7 @@ fun DoubanReviewTab(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 28.dp),
             ) {
                 subject?.let { s -> item(key = "subject") { SubjectHeader(s) { state = ReviewTabState.Searching } } }
-                item(key = "header") { ListHeader(feed, total, onSetFeed = { setFeed(it) }) }
+                item(key = "header") { ListHeader(feed, total, portraitSheet, onSetFeed = { setFeed(it) }) }
                 if (busy) item(key = "busy") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp)) }
                 if (empty) {
                     item(key = "empty") { EmptyState(subject, shortMode, failed, onRetry = { scope.launch { loadFeed(reset = true) } }) }
@@ -507,7 +508,7 @@ private fun SubjectHeader(subject: DoubanReviewSubject, onChangeMatch: () -> Uni
 
 /** 列表切换：剧评和短评，豆瓣式文字页签 */
 @Composable
-private fun ListHeader(feed: ReviewFeed, total: Int, onSetFeed: (ReviewFeed) -> Unit) {
+private fun ListHeader(feed: ReviewFeed, total: Int, portraitSheet: Boolean, onSetFeed: (ReviewFeed) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val label = if (feed == ReviewFeed.Reviews) "篇" else "条"
 
@@ -515,6 +516,15 @@ private fun ListHeader(feed: ReviewFeed, total: Int, onSetFeed: (ReviewFeed) -> 
     fun tab(target: ReviewFeed, text: String) {
         val selected = feed == target
         val color = if (selected) scheme.onSurface else scheme.onSurfaceVariant
+        if (portraitSheet) {
+            Box(Modifier.clip(CircleShape)
+                .background(if (selected) scheme.primaryContainer else Color.Transparent)
+                .clickable { onSetFeed(target) }.padding(horizontal = 16.dp, vertical = 7.dp)) {
+                Text(text, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
+            }
+            return
+        }
         Column(
             Modifier
                 .clip(RoundedCornerShape(6.dp))
@@ -545,9 +555,11 @@ private fun ListHeader(feed: ReviewFeed, total: Int, onSetFeed: (ReviewFeed) -> 
             .padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        tab(ReviewFeed.Reviews, "剧评")
-        Spacer(Modifier.width(16.dp))
-        tab(ReviewFeed.ShortComments, "短评")
+        Row(if (portraitSheet) Modifier.background(scheme.surfaceContainerLow, CircleShape).padding(3.dp) else Modifier) {
+            tab(ReviewFeed.Reviews, "剧评")
+            if (!portraitSheet) Spacer(Modifier.width(16.dp))
+            tab(ReviewFeed.ShortComments, "短评")
+        }
         Spacer(Modifier.weight(1f))
         if (total > 0) Text("$total $label", fontSize = 11.5.sp, color = scheme.onSurfaceVariant)
     }
