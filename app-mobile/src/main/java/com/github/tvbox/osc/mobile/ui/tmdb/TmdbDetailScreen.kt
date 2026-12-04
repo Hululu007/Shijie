@@ -51,6 +51,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +110,7 @@ internal fun TmdbDetailScreen(
     onOpenItem: (Int, Boolean) -> Unit,
     onOpenEditMatch: () -> Unit,
     onSkipTmdb: (() -> Unit)? = null,
+    portraitArtwork: MutableState<PortraitSheetArtwork>,
     inlineCanShowEpisodes: Boolean = false,
     onInlineEpisodeClick: () -> Unit = {},
     hazeState: dev.chrisbanes.haze.HazeState? = null,
@@ -119,8 +123,6 @@ internal fun TmdbDetailScreen(
     LaunchedEffect(vm, binding, vodRef) { vm.start(tmdbId, isMovie, vodRef) }
 
     val state by vm.state.collectAsStateWithLifecycle()
-    val tints by vm.tints.collectAsStateWithLifecycle()
-    val bottomColors by vm.bottomColors.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val screenW = LocalConfiguration.current.screenWidthDp.dp
     val screenH = LocalConfiguration.current.screenHeightDp.dp
@@ -128,9 +130,53 @@ internal fun TmdbDetailScreen(
 
     // 扩展插件的玻璃面板，例如追更/剧评
     val tmdbActions = remember { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.tmdbActions }
-    var openAction by remember { mutableStateOf<com.github.tvbox.osc.mobile.extension.TmdbAction?>(null) }
-    var panelOverlay by remember { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
+    var openAction by remember(binding) { mutableStateOf<com.github.tvbox.osc.mobile.extension.TmdbAction?>(null) }
+    var panelOverlay by remember(binding) { mutableStateOf<(@Composable (() -> Unit) -> Unit)?>(null) }
 
+    @Composable
+    fun DetailPanels() {
+        val portraitSheet = style2 && screenH >= screenW && vodRef != null && TmdbStore.inlinePlaybackActive && openAction?.supportsSheetHeader == true
+        openAction?.let { action ->
+            val ctx = com.github.tvbox.osc.mobile.extension.TmdbPanelContext(
+                title = state.title, vodId = vodRef?.vodId, sourceKey = vodRef?.sourceKey,
+                tmdbId = tmdbId, year = state.date?.take(4).orEmpty(), isMovie = isMovie,
+                dismiss = { openAction = null }, showOverlay = { content -> panelOverlay = content },
+            ).apply { hasSheetHeader = portraitSheet }
+            if (portraitSheet) {
+                PortraitTmdbSheet(action.label, portraitArtwork.value, ctx.dismiss) { action.panel(ctx) }
+            } else {
+                TmdbGlassPanelSheet(onDismiss = ctx.dismiss) { action.panel(ctx) }
+            }
+        }
+        panelOverlay?.let { overlay ->
+            val close = { panelOverlay = null }
+            if (portraitSheet) {
+                Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                    Box(Modifier.fillMaxSize()) { overlay(close) }
+                }
+            } else {
+                androidx.activity.compose.BackHandler(onBack = close)
+                Box(Modifier.fillMaxSize().zIndex(3f)) { overlay(close) }
+            }
+        }
+    }
+
+    if (style2 && screenH >= screenW) {
+        Box(Modifier.fillMaxSize()) {
+            androidx.compose.runtime.key(binding.viewModelKey) {
+                TmdbPortraitPage(
+                    tmdbId, isMovie, vm, vodRef, inlineCanShowEpisodes, previewPlayback,
+                    tmdbActions, onPlay, onBack, onOpenItem, onOpenEditMatch, onInlineEpisodeClick,
+                    onSkipTmdb?.takeIf { vodRef != null }, onAction = { openAction = it }, onArtwork = { portraitArtwork.value = it },
+                )
+            }
+            DetailPanels()
+        }
+        return
+    }
+
+    val tints by vm.tints.collectAsStateWithLifecycle()
+    val bottomColors by vm.bottomColors.collectAsStateWithLifecycle()
     val posterUrl = TmdbApi.getImageUrl(state.posterPath, "w780")
     val bgUrl = TmdbApi.getImageUrl(state.backdropPath ?: state.posterPath, "w1280")
     // 接缝色：海报底部取色，未就绪时用色板兜底
@@ -142,7 +188,6 @@ internal fun TmdbDetailScreen(
     val expandedHeight = when {
         // 横屏：英雄图占屏高的 78%，标题和播放按钮在首屏内
         !isPortraitScreen -> screenH * 0.78f
-        style2 -> minOf(screenH * 0.58f, 640.dp)
         else -> minOf(maxOf(screenH * 0.72f, screenW / (2f / 3f)), screenH * 0.88f)
     }
     LaunchedEffect(backgroundImage, expandedHeight) {
@@ -243,172 +288,100 @@ internal fun TmdbDetailScreen(
                     Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = if (style2) 4.dp else 16.dp)
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
                         .graphicsLayer { alpha = if (isPinned) 0f else 1f },
-                    horizontalAlignment = if (style2) Alignment.CenterHorizontally else Alignment.Start,
+                    horizontalAlignment = Alignment.Start,
                 ) {
-                    if (style2) {
-                        TitleVisual(
-                            title = state.title,
-                            logoUrl = TmdbApi.getImageUrl(state.logoPath, "original"),
-                            fontSize = if (state.logoPath != null) 22 else 30,
-                            logoHeight = if (state.logoPath != null) 96 else 64,
-                            center = true,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        MetaRow(state = state, center = true)
-                    } else {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Box(Modifier.weight(1f)) {
-                                TitleVisual(
-                                    title = state.title,
-                                    logoUrl = TmdbApi.getImageUrl(state.logoPath, "original"),
-                                    fontSize = 28,
-                                    logoHeight = 64,
-                                    center = false,
-                                )
-                            }
-                            state.vote?.takeIf { it > 0 }?.let {
-                                Spacer(Modifier.width(12.dp))
-                                InlineRating(it)
-                            }
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Box(Modifier.weight(1f)) {
+                            TitleVisual(
+                                title = state.title,
+                                logoUrl = TmdbApi.getImageUrl(state.displayLogoPath, "original"),
+                                fontSize = 28,
+                                logoHeight = 64,
+                                center = false,
+                            )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        MetaRow(state = state, center = false)
+                        state.vote?.takeIf { it > 0 }?.let {
+                            Spacer(Modifier.width(12.dp))
+                            InlineRating(it)
+                        }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    MetaRow(state = state, center = false)
                 }
             }
 
             // ---------- 内容 ----------
             Column(Modifier.padding(horizontal = 20.dp)) {
-                if (style2) {
-                    Spacer(Modifier.height(14.dp))
-                    state.tagline?.takeIf { it.isNotEmpty() }?.let {
-                        Text(
-                            it,
-                            fontSize = 13.5.sp,
-                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                            fontWeight = FontWeight.Medium,
-                            lineHeight = 20.sp,
-                            color = Color.White.copy(alpha = 0.74f),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(14.dp))
-                    }
-                    Style2ActionBar(
-                        state = state,
-                        vm = vm,
-                        hasVod = vodRef != null,
-                        canShowEpisodes = inlineCanShowEpisodes,
-                        onPlay = onPlay,
-                        onEditMatch = onOpenEditMatch,
-                        onEpisodes = onInlineEpisodeClick,
-                        actions = tmdbActions,
-                        onAction = { openAction = it },
-                        onRefreshArtwork = {
-                            val msg = vm.refreshArtwork(isPortraitScreen, true)
-                            Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                    Spacer(Modifier.height(24.dp))
-                    state.overview?.takeIf { it.trim().isNotEmpty() }?.let {
-                        Text(
-                            it.trim(),
-                            fontSize = 14.5.sp,
-                            lineHeight = 24.sp,
-                            color = Color.White.copy(alpha = 0.88f),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
+                Spacer(Modifier.height(16.dp))
+                // 播放按钮行：内联模式右侧带「选集」和扩展插件的玻璃按钮
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        FrostedPlayButton(
+                            text = "播放",
+                            onClick = onPlay,
                         )
                     }
-                    if (!isMovie) {
-                        Spacer(Modifier.height(16.dp))
-                        EpisodePreviewSection(state, vm, previewPlayback)
-                    }
-                    Spacer(Modifier.height(34.dp))
-                    ContentSections(
-                        state = state,
-                        vm = vm,
-                        isMovie = isMovie,
-                        hasVod = vodRef != null,
-                        onOpenPerson = onOpenPerson,
-                        onOpenSeason = onOpenSeason,
-                        onOpenItem = onOpenItem,
-                    )
-                    Spacer(Modifier.height(40.dp))
-                } else {
-                    Spacer(Modifier.height(16.dp))
-                    // 播放按钮行：内联模式右侧带「选集」和扩展插件的玻璃按钮
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            FrostedPlayButton(
-                                text = "播放",
-                                onClick = onPlay,
-                            )
-                        }
-                        if (inlineCanShowEpisodes) {
-                            Spacer(Modifier.width(8.dp))
-                            // 放不下时整组等比缩小，不溢出不挤播放键
-                            BoxWithConstraints {
-                                var fitScale by androidx.compose.runtime.mutableFloatStateOf(1f)
-                                Row(
-                    Modifier
-                        .graphicsLayer {
-                            scaleX = fitScale
-                            scaleY = fitScale
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)
-                        }
-                        .onSizeChanged { fitScale = minOf(1f, constraints.maxWidth.toFloat() / it.width.coerceAtLeast(1)) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                                    InlineEpisodeButton(onClick = onInlineEpisodeClick)
-                                    tmdbActions.forEach { action ->
-                                        Spacer(Modifier.width(8.dp))
-                                        InlineGlassButton(action.icon, action.label) { openAction = action }
-                                    }
+                    if (inlineCanShowEpisodes) {
+                        Spacer(Modifier.width(8.dp))
+                        // 放不下时整组等比缩小，不溢出不挤播放键
+                        BoxWithConstraints {
+                            var fitScale by androidx.compose.runtime.mutableFloatStateOf(1f)
+                            Row(
+                                Modifier.graphicsLayer {
+                                    scaleX = fitScale
+                                    scaleY = fitScale
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)
+                                }.onSizeChanged { fitScale = minOf(1f, constraints.maxWidth.toFloat() / it.width.coerceAtLeast(1)) },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                InlineEpisodeButton(onClick = onInlineEpisodeClick)
+                                tmdbActions.forEach { action ->
+                                    Spacer(Modifier.width(8.dp))
+                                    InlineGlassButton(action.icon, action.label) { openAction = action }
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    state.tagline?.takeIf { it.isNotEmpty() }?.let {
-                        Text(
-                            it,
-                            fontSize = 15.sp,
-                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                            fontWeight = FontWeight.Light,
-                            lineHeight = 22.sp,
-                            color = Color.White,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                    }
-                    state.overview?.takeIf { it.isNotEmpty() }?.let {
-                        Text(
-                            it,
-                            fontSize = 14.sp,
-                            lineHeight = 22.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.height(24.dp))
-                    if (!isMovie && previewPlayback != null) {
-                        EpisodePreviewSection(state, vm, previewPlayback)
-                        Spacer(Modifier.height(24.dp))
-                    }
-                    ContentSections(
-                        state = state,
-                        vm = vm,
-                        isMovie = isMovie,
-                        hasVod = vodRef != null,
-                        onOpenPerson = onOpenPerson,
-                        onOpenSeason = onOpenSeason,
-                        onOpenItem = onOpenItem,
-                    )
-                    Spacer(Modifier.height(40.dp))
                 }
+                Spacer(Modifier.height(16.dp))
+                state.tagline?.takeIf { it.isNotEmpty() }?.let {
+                    Text(
+                        it,
+                        fontSize = 15.sp,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        fontWeight = FontWeight.Light,
+                        lineHeight = 22.sp,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
+                state.overview?.takeIf { it.isNotEmpty() }?.let {
+                    Text(
+                        it,
+                        fontSize = 14.sp,
+                        lineHeight = 22.sp,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+                if (!isMovie && previewPlayback != null) {
+                    EpisodePreviewSection(state, vm, previewPlayback)
+                    Spacer(Modifier.height(24.dp))
+                }
+                ContentSections(
+                    state = state,
+                    vm = vm,
+                    isMovie = isMovie,
+                    hasVod = vodRef != null,
+                    onOpenPerson = onOpenPerson,
+                    onOpenSeason = onOpenSeason,
+                    onOpenItem = onOpenItem,
+                )
+                Spacer(Modifier.height(40.dp))
             }
         }
 
@@ -426,48 +399,20 @@ internal fun TmdbDetailScreen(
             ),
         )
 
-        // 顶栏（仅样式一）：毛玻璃图标 + 收起后的模糊标题栏；
-        // 样式二没有顶栏按钮（操作在播放胶囊旁的图标胶囊里），返回靠系统手势
-        if (!style2) {
-            TopBar(
-                isPinned = isPinned,
-                hasVod = vodRef != null,
-                hasRefreshable = vm.hasRefreshableArtwork,
-                onBack = onBack,
-                onEditMatch = onOpenEditMatch,
-                onRefresh = {
-                    val msg = vm.refreshArtwork(isPortraitScreen, isPortraitScreen)
-                    Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
-                },
-            )
-        }
+        TopBar(
+            isPinned = isPinned,
+            hasVod = vodRef != null,
+            hasRefreshable = vm.hasRefreshableArtwork,
+            onBack = onBack,
+            onEditMatch = onOpenEditMatch,
+            onRefresh = {
+                val msg = vm.refreshArtwork(isPortraitScreen, isPortraitScreen)
+                Toast.makeText(context, msg ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
+            },
+        )
         } // 竖屏版式
 
-        // 扩展面板：无遮罩悬浮磨砂玻璃，竖屏 50% 高
-        openAction?.let { action ->
-            TmdbGlassPanelSheet(onDismiss = { openAction = null }) {
-                action.panel(
-                    com.github.tvbox.osc.mobile.extension.TmdbPanelContext(
-                        title = state.title,
-                        vodId = vodRef?.vodId,
-                        sourceKey = vodRef?.sourceKey,
-                        tmdbId = tmdbId,
-                        year = state.date?.take(4).orEmpty(),
-                        isMovie = isMovie,
-                        dismiss = { openAction = null },
-                        showOverlay = { content -> panelOverlay = content },
-                    ),
-                )
-            }
-        }
-
-        // 面板里推入的整页（例如单篇剧评）：整页覆盖
-        panelOverlay?.let { overlay ->
-            androidx.activity.compose.BackHandler { panelOverlay = null }
-            Box(Modifier.fillMaxSize().zIndex(3f)) {
-                overlay { panelOverlay = null }
-            }
-        }
+        DetailPanels()
     }
 }
 
@@ -486,7 +431,7 @@ private fun heroVisibleFraction(
     return (heroHeight / displayHeight).coerceIn(0.15f, 0.98f)
 }
 
-private fun fallbackSeam(tint: Color?): Color {
+internal fun fallbackSeam(tint: Color?): Color {
     val base = tint ?: Color(0xFF6E2A22)
     return toneArtworkColor(base, 0.22f)
 }
@@ -744,7 +689,7 @@ private fun FrostedPlayButton(text: String, onClick: () -> Unit) {
     }
 }
 
-// ---------- 样式二操作行 ----------
+// ---------- 内联操作按钮 ----------
 
 /** 内联播放的「选集」玻璃按钮：圆角16、白8%底、白12%描边、view_list 图标（对齐播放键等高） */
 @Composable
@@ -779,93 +724,6 @@ private fun InlineGlassButton(
             Spacer(Modifier.width(5.dp))
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
         }
-    }
-}
-
-@Composable
-private fun Style2ActionBar(
-    state: TmdbDetailUiState,
-    vm: TmdbDetailViewModel,
-    hasVod: Boolean,
-    canShowEpisodes: Boolean,
-    onPlay: () -> Unit,
-    onEditMatch: () -> Unit,
-    onEpisodes: () -> Unit,
-    actions: List<com.github.tvbox.osc.mobile.extension.TmdbAction> = emptyList(),
-    onAction: (com.github.tvbox.osc.mobile.extension.TmdbAction) -> Unit = {},
-    onRefreshArtwork: () -> Unit,
-) {
-    val season = state.featuredSeason
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        // 白色播放胶囊
-        Surface(
-            color = Color.White,
-            shape = RoundedCornerShape(26.dp),
-            modifier = Modifier
-                .weight(1f)
-                .height(52.dp)
-                .clickable(onClick = onPlay),
-        ) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.Black.copy(alpha = 0.87f), modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(6.dp))
-                Column {
-                    Text(
-                        "播放",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Black.copy(alpha = 0.87f),
-                    )
-                    if (!vm.isMovie && season != null && season.episodes.isNotEmpty()) {
-                        Text(
-                            "第 ${season.seasonNumber} 季 · ${season.episodes.size} 集",
-                            fontSize = 11.sp,
-                            color = Color.Black.copy(alpha = 0.5f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        // 图标胶囊
-        Surface(
-            color = Color.White.copy(alpha = 0.12f),
-            shape = RoundedCornerShape(26.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-        ) {
-            Row(
-                Modifier.height(52.dp).padding(horizontal = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                if (hasVod) CircleIconButton(Icons.Rounded.Search, "编辑匹配", onEditMatch)
-                if (canShowEpisodes) {
-                    CircleIconButton(Icons.Rounded.MoreHoriz, "选集", onEpisodes)
-                    actions.forEach { action -> CircleIconButton(action.icon, action.label) { onAction(action) } }
-                }
-                CircleIconButton(Icons.Rounded.Refresh, "切换海报", onRefreshArtwork)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CircleIconButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String?,
-    onClick: () -> Unit,
-) {
-    // 34dp 紧凑圆钮：胶囊里塞了选集/追更/剧评后给左侧播放键留空间
-    Box(
-        Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = contentDescription, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(18.dp))
     }
 }
 

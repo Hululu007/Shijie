@@ -114,6 +114,8 @@ import com.github.tvbox.osc.mobile.MainActivity
 import com.github.tvbox.osc.mobile.extension.ExtensionPage
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.mobile.data.HistoryItem
+import com.github.tvbox.osc.mobile.ui.tmdb.PortraitSheetArtwork
+import com.github.tvbox.osc.mobile.ui.tmdb.PortraitTmdbSheet
 import com.github.tvbox.osc.mobile.ui.tmdb.HistoryResume
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
@@ -2221,9 +2223,13 @@ internal fun TmdbDetailWithPlay(
         playInlineEpisode(episodeIndex, lineIndex)
     }
 
+    val configuration = LocalConfiguration.current
+    val portraitArtwork = remember(binding) { mutableStateOf(PortraitSheetArtwork()) }
+    val portraitWeb = TmdbStore.style2Enabled && configuration.screenHeightDp >= configuration.screenWidthDp
+    // A hardware WebView draws its own tiles. Recording it into a second full-screen layer can drop tiles.
+    val detailSurface = if (portraitWeb) Modifier else Modifier.hazeSource(hazeState)
     Box(Modifier.fillMaxSize()) {
-        // 标记为 Haze 源：选集面板磨砂背景取的是这层内容的实时模糊
-        Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
+        Box(Modifier.fillMaxSize().then(detailSurface)) {
             WithUiStyle(UiStyle.CLASSIC) {
                 TmdbDetailScreen(
                     tmdbId = route.tmdbId,
@@ -2236,6 +2242,7 @@ internal fun TmdbDetailWithPlay(
                     onOpenItem = onOpenItem,
                     onOpenEditMatch = { onOpenEditMatch(route) },
                     onSkipTmdb = route.vodRef?.let { ref -> { onSkipTmdb(ref) } },
+                    portraitArtwork = portraitArtwork,
                     inlineCanShowEpisodes = hasCurrentInlineBinding() && inline.sources.isNotEmpty(),
                     previewPlayback = preview,
                     onInlineEpisodeClick = { episodeSheetOpen = true },
@@ -2287,7 +2294,7 @@ internal fun TmdbDetailWithPlay(
                     qualities = inline.qualities,
                     qualityIndex = inline.qualityIndex,
                     onSelectQuality = ::selectInlineQuality,
-                    tmdbLogoUrl = TmdbApi.getImageUrl(state.logoPath, "original"),
+                    tmdbLogoUrl = TmdbApi.getImageUrl(state.displayLogoPath, "original"),
                     // 全屏播放左下角头像条：数据来自 TMDB 详情的 credits
                     tmdbCast = state.credits?.cast.orEmpty().take(12).map {
                         com.github.tvbox.osc.mobile.data.DetailTmdbCast(it.id, it.name, it.profilePath)
@@ -2325,12 +2332,13 @@ internal fun TmdbDetailWithPlay(
         }
 
         // 内联选集面板
-        if (episodeSheetMounted && hasCurrentInlineBinding()) {
+        if ((if (portraitWeb) episodeSheetOpen else episodeSheetMounted) && hasCurrentInlineBinding()) {
             WithUiStyle(UiStyle.CLASSIC) {
                 InlineEpisodeSheet(
                     inline = inline,
                     playerEpisodeMeta = panelMetadata,
                     hazeState = hazeState,
+                    portraitArtwork = if (portraitWeb) portraitArtwork.value else null,
                     visible = episodeSheetVisible,
                     onSelectSource = ::selectInlineSource,
                     onSelectEpisode = { index ->
@@ -2347,14 +2355,14 @@ internal fun TmdbDetailWithPlay(
 
 /**
  * TMDB 页内选集面板：
- * 悬浮圆角 28 面板（四周 12dp 边距），磨砂=白渐变玻璃+描边，透明=仅描边阴影；
- * 右上磨砂/透明切换按钮持久化；高度 = 屏高减播放器后与 50% 屏高中的小者。
+ * 磨砂模式在可采样的页面使用浅色玻璃，WebView 上使用深色底；透明模式保留海报透视。
  */
 @Composable
 private fun InlineEpisodeSheet(
     playerEpisodeMeta: List<EpisodeMeta?>?,
     inline: com.github.tvbox.osc.mobile.ui.tmdb.InlineVodState,
     hazeState: HazeState,
+    portraitArtwork: PortraitSheetArtwork?,
     visible: Boolean,
     onSelectSource: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
@@ -2368,6 +2376,46 @@ private fun InlineEpisodeSheet(
     // 横屏屏高矮，面板给到 86% 屏高、宽度限制在 640dp 居中，不会只剩一两行
     val sheetHeight = if (landscape) config.screenHeightDp.dp * 0.86f else minOf(panelHeight, config.screenHeightDp.dp * 0.5f)
     var frosted by remember { mutableStateOf(com.github.tvbox.osc.mobile.tmdb.TmdbStore.inlineEpisodePanelFrosted) }
+    val episodeContent: @Composable () -> Unit = {
+        com.github.tvbox.osc.mobile.ui.player.EpisodePanel(
+            hasSheetHeader = portraitArtwork != null,
+            sources = inline.sources,
+            sourceIndex = inline.sourceIndex,
+            episodeIndex = inline.episodeIndex,
+            onSelectSource = onSelectSource,
+            onPickEpisode = onSelectEpisode,
+            onDismiss = onDismiss,
+            episodeMeta = playerEpisodeMeta.orEmpty(),
+            allowDisplayModeSwitch = playerEpisodeMeta != null,
+            qualities = inline.qualities,
+            qualityIndex = inline.qualityIndex,
+            onSelectQuality = onSelectQuality,
+            toolbarActions = {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.24f))
+                        .clickable {
+                            frosted = !frosted
+                            com.github.tvbox.osc.mobile.tmdb.TmdbStore.inlineEpisodePanelFrosted = frosted
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (frosted) Icons.Rounded.LayersClear else Icons.Rounded.BlurOn,
+                        contentDescription = if (frosted) "切换为透明" else "切换为磨砂",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            },
+        )
+    }
+    if (portraitArtwork != null) {
+        PortraitTmdbSheet("选集", portraitArtwork, onDismiss, frosted, episodeContent)
+        return
+    }
     val panelShape = RoundedCornerShape(28.dp)
 
     Box(Modifier.fillMaxSize()) {
@@ -2465,39 +2513,7 @@ private fun InlineEpisodeSheet(
                     )
                 },
             ) {
-                com.github.tvbox.osc.mobile.ui.player.EpisodePanel(
-                    sources = inline.sources,
-                    sourceIndex = inline.sourceIndex,
-                    episodeIndex = inline.episodeIndex,
-                    onSelectSource = onSelectSource,
-                    onPickEpisode = onSelectEpisode,
-                    onDismiss = onDismiss,
-                    episodeMeta = playerEpisodeMeta.orEmpty(),
-                    allowDisplayModeSwitch = playerEpisodeMeta != null,
-                    qualities = inline.qualities,
-                    qualityIndex = inline.qualityIndex,
-                    onSelectQuality = onSelectQuality,
-                    toolbarActions = {
-                        Box(
-                            Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black.copy(alpha = 0.24f))
-                                .clickable {
-                                    frosted = !frosted
-                                    com.github.tvbox.osc.mobile.tmdb.TmdbStore.inlineEpisodePanelFrosted = frosted
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (frosted) Icons.Rounded.LayersClear else Icons.Rounded.BlurOn,
-                                contentDescription = if (frosted) "切换为透明" else "切换为磨砂",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    },
-                )
+                episodeContent()
             }
         }
         }
