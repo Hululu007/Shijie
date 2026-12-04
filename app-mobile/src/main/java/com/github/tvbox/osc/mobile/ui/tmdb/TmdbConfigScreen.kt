@@ -87,6 +87,8 @@ fun TmdbConfigScreen(
     var accessToken by rememberSaveable {
         mutableStateOf(TmdbStore.accessToken)
     }
+    var mdbKey by rememberSaveable { mutableStateOf(TmdbStore.mdbListKey) }
+    var mdbKeyVisible by rememberSaveable { mutableStateOf(false) }
     var apiProxy by rememberSaveable { mutableStateOf(TmdbStore.apiProxy) }
     var imageProxy by rememberSaveable { mutableStateOf(TmdbStore.imageProxy) }
     var tokenVisible by rememberSaveable { mutableStateOf(false) }
@@ -135,6 +137,7 @@ fun TmdbConfigScreen(
                             Toast.makeText(context, "请填写 Access Token", Toast.LENGTH_SHORT).show()
                         } else {
                             TmdbStore.accessToken = token
+                            TmdbStore.mdbListKey = mdbKey
                             TmdbStore.apiProxy = apiProxy.trim()
                             TmdbStore.imageProxy = imageProxy.trim()
                             TmdbStore.integrationEnabled = integration
@@ -293,6 +296,27 @@ fun TmdbConfigScreen(
             }
         }
 
+        SettingsGroup(
+            title = "MDBList API Key",
+            footer = "选填。样式二竖屏详情可显示多个平台的评分和票数，留空或没有匹配时显示原 TMDB 评分。",
+        ) {
+            SettingsBlock(divider = false) {
+                SettingsTextField(
+                    value = mdbKey, onValueChange = { mdbKey = it }, placeholder = "输入 MDBList API Key",
+                    visualTransformation = if (mdbKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    leadingIcon = { Icon(Icons.Rounded.Key, null, modifier = Modifier.size(20.dp)) },
+                    trailingIcon = {
+                        IconButton(onClick = { mdbKeyVisible = !mdbKeyVisible }) {
+                            Icon(if (mdbKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (mdbKeyVisible) "隐藏 MDBList Key" else "显示 MDBList Key",
+                                modifier = Modifier.size(20.dp))
+                        }
+                    },
+                )
+            }
+        }
+
         SettingsGroup("代理", footer = "国内网络需设置代理才能访问 TMDB，留空使用官方地址。") {
             ProxyInput(
                 label = "API 代理",
@@ -319,13 +343,14 @@ fun TmdbConfigScreen(
                 onDismissRequest = { confirmClear = false },
                 title = { Text("清除配置？") },
                 text = {
-                    Text("清空 Access Token 和 API / 图片代理。功能开关和站源匹配记录保留。")
+                    Text("清空 Access Token、MDBList API Key 和 API / 图片代理。功能开关和站源匹配记录保留。")
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmClear = false
                         TmdbStore.clearConfig()
                         accessToken = ""
+                        mdbKey = ""
                         apiProxy = ""
                         imageProxy = ""
                         Toast.makeText(context, "配置已清除", Toast.LENGTH_SHORT).show()

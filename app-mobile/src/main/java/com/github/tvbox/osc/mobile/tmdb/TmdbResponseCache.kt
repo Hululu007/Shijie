@@ -59,7 +59,7 @@ internal object TmdbResponseCache {
         return when {
             endpoint.startsWith("/trending/") || endpoint.endsWith("/popular") -> Policy(3 * HOUR, 7 * DAY)
             endpoint.contains("/season/") && !endpoint.endsWith("/images") -> Policy(minOf(user, 12 * HOUR), usable)
-            TV_DETAIL.matches(endpoint) -> Policy(minOf(user, DAY), usable)
+            endpoint.startsWith("/mdblist/") || TV_DETAIL.matches(endpoint) -> Policy(minOf(user, DAY), usable)
             else -> Policy(user, usable)
         }
     }
@@ -89,6 +89,8 @@ internal object TmdbResponseCache {
             cached.body
         }
     }
+
+    fun cachedBody(key: String): String? = disk.read(key)?.body
 
     fun clear() {
         inflight.clear()

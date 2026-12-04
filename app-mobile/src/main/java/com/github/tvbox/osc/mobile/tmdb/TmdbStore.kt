@@ -47,6 +47,16 @@ object TmdbStore {
         get() = Hawk.get(KEY_ACCESS_TOKEN, "")
         set(value) { Hawk.put(KEY_ACCESS_TOKEN, value) }
 
+    private const val KEY_MDBLIST = "tmdbMdbListApiKey"
+    private val mdbKeyState by lazy { mutableStateOf(Hawk.get(KEY_MDBLIST, "")) }
+    var mdbListKey: String
+        get() = mdbKeyState.value
+        set(value) {
+            val key = value.trim()
+            if (key.isEmpty()) Hawk.delete(KEY_MDBLIST) else Hawk.put(KEY_MDBLIST, key)
+            mdbKeyState.value = key
+        }
+
     var apiProxy: String
         get() = Hawk.get(KEY_API_PROXY, "")
         set(value) { Hawk.put(KEY_API_PROXY, value) }
@@ -236,6 +246,7 @@ object TmdbStore {
 
     /** 清除全部 TMDB 配置，保留匹配记录 */
     fun clearConfig() {
+        mdbListKey = ""
         Hawk.delete(KEY_ACCESS_TOKEN)
         Hawk.delete(KEY_API_PROXY)
         Hawk.delete(KEY_IMAGE_PROXY)
