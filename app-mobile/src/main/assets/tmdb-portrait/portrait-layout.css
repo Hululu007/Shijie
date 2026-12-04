@@ -12,6 +12,13 @@
 #btn-back { justify-content: center; min-width: 40px; padding-inline: 9px; }
 #hero-section { position: relative; padding-top: 75cqw; }
 #hero-viewport { position: absolute; inset: 0; overflow: hidden; }
+/* Match the native 16:9 surface at the bottom of the 4:3 artwork band. */
+body.preview-playing, .preview-playing #app-shell { background-color: transparent; }
+.preview-playing #app-shell { box-shadow: 0 0 0 100vmax var(--ambient-outer,#070a0d); }
+.preview-playing #hero-carousel {
+  -webkit-mask-image: linear-gradient(black 18.75cqw, transparent 21cqw, transparent 72cqw, black 75cqw);
+  mask-image: linear-gradient(black 18.75cqw, transparent 21cqw, transparent 72cqw, black 75cqw);
+}
 #hero-viewport::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(to bottom, transparent 39%, rgba(var(--ambient-bg-rgb,17,22,27),.10) 52%, rgba(var(--ambient-bg-rgb,17,22,27),.53) 70%, rgba(var(--ambient-bg-rgb,17,22,27),.87) 88%, var(--ambient-bg,#11161b));
@@ -102,7 +109,7 @@
 #trailers-list :is(.trailer-art,.trailer-cover) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 #trailers-list .loaded { opacity: 1; }
 .trailer-missing { display: none; }
-#trailers-list article:has(.trailer-cover.failed):not(:has(.trailer-art:not(.failed))) .trailer-missing { display: block; position: absolute; top: 8px; left: 12px; font-size: 11px; color: #fff9; }
+#trailers-list button:not(:has(img:not(.failed))) .trailer-missing { display: block; position: absolute; top: 8px; left: 12px; font-size: 11px; color: #fff9; }
 #trailers-list [class*="backdrop-blur"] { backdrop-filter: none; }
 @media (prefers-reduced-motion: reduce) { .episode-art { transition: none; } }
 /* Percentages resolve against the fixed overlay. Some embedded WebViews report a zero vh unit. */
@@ -110,7 +117,7 @@
 .portrait-sheet { max-height: 82%; overscroll-behavior: contain; }
 #modal-synopsis .portrait-sheet { padding-bottom: calc(1.5rem + var(--safe-bottom)); }
 #modal-person .portrait-sheet { padding-bottom: calc(1.25rem + var(--safe-bottom)); }
-#modal-lightbox, #modal-video {
+#modal-lightbox {
   padding-top: calc(1rem + var(--safe-top));
   padding-bottom: calc(1rem + var(--safe-bottom));
 }

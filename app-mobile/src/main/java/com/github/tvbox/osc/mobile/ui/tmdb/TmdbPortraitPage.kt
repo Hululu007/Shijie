@@ -13,6 +13,11 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
@@ -20,10 +25,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -33,7 +43,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.extension.TmdbAction
 import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
 import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
-import com.github.tvbox.osc.mobile.tmdb.TrailerArtwork
+import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
+import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import androidx.lifecycle.asFlow
 import androidx.lifecycle.viewModelScope
@@ -49,10 +60,21 @@ import org.json.JSONObject
 
 private const val ORIGIN = "https://tmdb-portrait.androidplatform.net"
 private val imagePath = Regex("/[A-Za-z0-9_-]+\\.[A-Za-z0-9]+")
-private val youtubeVideoId = Regex("[A-Za-z0-9_-]{11}")
+private val imdbImageHosts = setOf("m.media-amazon.com", "images-na.ssl-images-amazon.com", "ia.media-imdb.com")
+
 private val imageSizes = setOf("original", "w185", "w300", "w342", "w500", "w780", "w1280")
 private val assets = mapOf("index.html" to "text/html", "portrait.js" to "application/javascript",
     "rating-marks.png" to "image/png", "portrait.css" to "text/css", "portrait-layout.css" to "text/css", "inter-latin.woff2" to "font/woff2")
+
+internal fun imdbThumbnailUrl(raw: String?): String? {
+    if (raw == null) return null
+    val uri = try {
+        java.net.URI(raw)
+    } catch (_: java.net.URISyntaxException) {
+        return null
+    }
+    return raw.takeIf { uri.scheme == "https" && uri.rawAuthority in imdbImageHosts && uri.rawFragment == null }
+}
 
 private data class HeroSample(val path: String, val poster: Boolean, val fraction: Float)
 
@@ -62,6 +84,7 @@ internal fun TmdbPortraitPage(
     tmdbId: Int, isMovie: Boolean, vm: TmdbDetailViewModel, vodRef: TmdbVodRef?, canShowEpisodes: Boolean,
     preview: TmdbPreviewPlayback?, actions: List<TmdbAction>, onPlay: () -> Unit, onBack: () -> Unit,
     onOpenItem: (Int, Boolean) -> Unit, onEditMatch: () -> Unit, onEpisodes: () -> Unit,
+    trailers: List<ImdbTrailer>, onTrailer: (ImdbTrailer) -> Unit, previewEnabled: Boolean,
     onSkip: (() -> Unit)?, onAction: (TmdbAction) -> Unit, onArtwork: (PortraitSheetArtwork) -> Unit,
 ) {
     val context = LocalContext.current
@@ -71,6 +94,11 @@ internal fun TmdbPortraitPage(
     var ready by remember { mutableStateOf(false) }
     var overlayOpen by remember { mutableStateOf(false) }
     var sample by remember { mutableStateOf<HeroSample?>(null) }
+    var webScrollY by remember { mutableIntStateOf(0) }
+    var previewSlide by remember { mutableStateOf<String?>(null) }
+    val covers by rememberUpdatedState(remember(trailers) {
+        trailers.mapNotNull { t -> imdbThumbnailUrl(t.thumbnailUrl)?.let { t.videoId to it } }.toMap()
+    })
     val tints by vm.tints.collectAsStateWithLifecycle()
     val bottoms by vm.bottomColors.collectAsStateWithLifecycle()
     val url = sample?.let { TmdbApi.getImageUrl(it.path, if (it.poster) "w780" else "w1280") }.orEmpty()
@@ -112,6 +140,15 @@ internal fun TmdbPortraitPage(
         send(JSONObject().put("action", "config").put("id", tmdbId).put("type", if (isMovie) "movie" else "tv")
             .put("canSkip", onSkip != null).put("buttons", buttons))
     }
+    LaunchedEffect(ready, trailers) {
+        if (!ready) return@LaunchedEffect
+        val items = JSONArray()
+        trailers.forEach { trailer ->
+            items.put(JSONObject().put("videoId", trailer.videoId).put("title", trailer.title)
+                .put("duration", trailer.durationSeconds).put("hasCover", trailer.videoId in covers))
+        }
+        send(JSONObject().put("action", "trailers").put("items", items))
+    }
     val mdbKey = TmdbStore.mdbListKey
     LaunchedEffect(ready, tmdbId, isMovie, mdbKey) {
         if (!ready) return@LaunchedEffect
@@ -141,6 +178,8 @@ internal fun TmdbPortraitPage(
         when (message.optString("action")) {
             "ready" -> ready = true
             "overlay" -> overlayOpen = message.optBoolean("open")
+            "previewSlide" -> previewSlide = message.optString("path").takeIf(imagePath::matches)
+            "trailer" -> trailers.find { it.videoId == message.optString("videoId") }?.let(onTrailer)
             "back" -> onBack()
             "skip" -> onSkip?.invoke()
             "open" -> message.optInt("id").takeIf { it > 0 }?.let { onOpenItem(it, message.optString("type") == "movie") }
@@ -201,38 +240,57 @@ internal fun TmdbPortraitPage(
         }
     }
     BackHandler(enabled = overlayOpen) { send(JSONObject().put("action", "dismiss")) }
-    AndroidView(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF11161B)),
-        factory = { ctx -> WebView(ctx).apply {
-            setBackgroundColor(android.graphics.Color.rgb(17, 22, 27))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.textZoom = 100
-            isVerticalScrollBarEnabled = false
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                    request.isForMainFrame || request.url.scheme != "https" || request.url.host != "www.youtube.com"
-
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = portraitResource(ctx, request)
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    if (url != "$ORIGIN/index.html" || port != null) return
-                    val (native, page) = view.createWebMessageChannel()
-                    port = native
-                    native.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
-                        override fun onMessage(port: WebMessagePort, message: WebMessage) {
-                            runCatching { JSONObject(message.data.orEmpty()) }.getOrNull()?.let(handle)
-                        }
-                    })
-                    view.postWebMessage(WebMessage("tmdb-portrait", arrayOf(page)), Uri.parse(ORIGIN))
+    Box(Modifier.fillMaxSize().background(base ?: Color(0xFF11161B))) {
+        // The WebView reveals this 16:9 band only after the first frame. Its controls keep all touch events.
+        Box(Modifier.align(Alignment.TopCenter).offset { IntOffset(0, -webScrollY) }
+            .widthIn(max = 430.dp).fillMaxWidth().aspectRatio(4f / 3f)) {
+            val slide = previewSlide
+            val trailer = trailers.firstOrNull()
+            val active = previewEnabled && !overlayOpen && slide != null && trailer != null
+            key(slide, trailer?.videoId) {
+                var playing by remember { mutableStateOf(false) }
+                ImdbTrailerPreview(trailer, active,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().aspectRatio(16f / 9f),
+                    onPlayingChanged = { playing = it })
+                LaunchedEffect(ready, active, playing) {
+                    if (ready) send(JSONObject().put("action", "previewPlaying").put("path", slide.orEmpty())
+                        .put("playing", active && playing))
                 }
             }
-            loadUrl("$ORIGIN/index.html")
-        } },
-        onRelease = { view -> port?.close(); port = null; view.stopLoading(); view.destroy() },
-    )
+        }
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx -> WebView(ctx).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.textZoom = 100
+                isVerticalScrollBarEnabled = false
+                setOnScrollChangeListener { _, _, y, _, _ -> webScrollY = y }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = portraitResource(ctx, request, covers)
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        if (url != "$ORIGIN/index.html" || port != null) return
+                        val (native, page) = view.createWebMessageChannel()
+                        port = native
+                        native.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                                runCatching { JSONObject(message.data.orEmpty()) }.getOrNull()?.let(handle)
+                            }
+                        })
+                        view.postWebMessage(WebMessage("tmdb-portrait", arrayOf(page)), Uri.parse(ORIGIN))
+                    }
+                }
+                loadUrl("$ORIGIN/index.html")
+            } },
+            onRelease = { view -> port?.close(); port = null; view.stopLoading(); view.destroy() },
+        )
+    }
 }
 
 private fun cssPalette(base: Color): JSONObject {
@@ -247,7 +305,7 @@ private fun cssPalette(base: Color): JSONObject {
 }
 
 // WebView calls this off the UI thread. Only the packaged document gets a message port.
-private fun portraitResource(context: Context, request: WebResourceRequest): WebResourceResponse? {
+private fun portraitResource(context: Context, request: WebResourceRequest, covers: Map<String, String>): WebResourceResponse? {
     val uri = request.url
     if (uri.scheme != "https" || uri.authority != Uri.parse(ORIGIN).authority) return null
     fun error(code: Int) = WebResourceResponse("text/plain", "utf-8", code, "Unavailable", emptyMap(), null)
@@ -263,21 +321,19 @@ private fun portraitResource(context: Context, request: WebResourceRequest): Web
                 val json = runBlocking { TmdbApi.portraitData("/" + segments.drop(1).joinToString("/"), query) }
                 WebResourceResponse("application/json", "utf-8", json.toString().byteInputStream())
             }
-            segments.size == 2 && segments[0] == "trailer-cover" && youtubeVideoId.matches(segments[1]) ->
-                trailerResponse(TrailerArtwork.cover(context, segments[1])) ?: error(404)
-            segments.size == 2 && segments[0] == "trailer-art" && imagePath.matches("/" + segments[1]) ->
-                trailerResponse(TrailerArtwork.backdrop(context, "/" + segments[1])) ?: error(404)
-            segments.size == 3 && segments[0] == "images" && segments[1] in imageSizes && imagePath.matches("/" + segments[2]) -> {
-                val url = TmdbApi.getImageUrl("/" + segments[2], segments[1])
-                val image = runBlocking { TmdbArtwork.open(context, url) }
-                WebResourceResponse(image.mimeType, null, 200, "OK", mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff",
-                    "Content-Security-Policy" to "sandbox; default-src 'none'; style-src 'unsafe-inline'"), TmdbArtwork.stream(image))
-            }
+            segments.size == 2 && segments[0] == "imdb-cover" ->
+                covers[segments[1]]?.let { cachedImageResponse(context, it) } ?: error(404)
+            segments.size == 3 && segments[0] == "images" && segments[1] in imageSizes && imagePath.matches("/" + segments[2]) ->
+                cachedImageResponse(context, TmdbApi.getImageUrl("/" + segments[2], segments[1]))
             else -> error(404)
         }
     } catch (_: Exception) { error(502) }
 }
 
-private fun trailerResponse(image: TrailerArtwork.Image?): WebResourceResponse? = image?.let {
-    WebResourceResponse(it.mime, null, 200, "OK", mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"), it.bytes.inputStream())
+private fun cachedImageResponse(context: Context, url: String): WebResourceResponse {
+    val image = runBlocking { TmdbArtwork.open(context, url) }
+    return WebResourceResponse(image.mimeType, null, 200, "OK", mapOf(
+        "Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff",
+        "Content-Security-Policy" to "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    ), TmdbArtwork.stream(image))
 }

@@ -139,8 +139,8 @@ async function loadMedia(type, id, pushHistory = true) {
 
   try {
     const appendFields = type === 'tv'
-      ? 'aggregate_credits,credits,images,videos,content_ratings,recommendations,similar'
-      : 'credits,images,videos,release_dates,recommendations,similar';
+      ? 'aggregate_credits,credits,images,content_ratings,recommendations,similar'
+      : 'credits,images,release_dates,recommendations,similar';
 
     const data = await tmdbFetch(`/${type}/${id}`, {
       language: 'zh-CN',
@@ -182,8 +182,6 @@ async function loadMedia(type, id, pushHistory = true) {
     posters.slice(0, 2).forEach(p => addSlide(p.file_path, 'poster'));
 
     state.heroSlides = slides.slice(0, 7);
-
-    state.trailers = selectTrailers(data.videos?.results || []);
 
     // Render all core sections
     renderHeroSection(data);
@@ -232,26 +230,7 @@ async function loadMedia(type, id, pushHistory = true) {
   }
 }
 
-function selectTrailers(allVideos) {
-  const seenKeys = new Set();
-  return allVideos.filter((v) => {
-    if (v.site !== 'YouTube' || !/^[\w-]{11}$/.test(v.key || '') || seenKeys.has(v.key)) return false;
-    seenKeys.add(v.key);
-    return ['Trailer', 'Teaser', 'Clip', 'Opening Credits', 'Featurette'].includes(v.type);
-  }).sort((a, b) => {
-    const rank = (t) => (t === 'Trailer' ? 3 : t === 'Teaser' ? 2 : 1);
-    return rank(b.type) - rank(a.type);
-  }).slice(0, 12);
-}
-
 function loadSupplementalDetails(type, id, data) {
-  tmdbFetch(`/${type}/${id}/videos`, {language: 'en-US'}).then(extra => {
-    if (state.mediaData !== data || !extra.results?.length) return;
-    const trailers = selectTrailers([...(data.videos?.results || []), ...extra.results]);
-    if (trailers.length === state.trailers.length && trailers.every((video, i) => video.key === state.trailers[i].key)) return;
-    state.trailers = trailers;
-    renderTrailers();
-  }).catch(() => {});
   if (!data.overview) {
     tmdbFetch(`/${type}/${id}`, {language: 'en-US'}).then(extra => {
       if (state.mediaData !== data || !extra.overview) return;
@@ -644,6 +623,7 @@ function renderTrailers() {
   const listEl = document.getElementById('trailers-list');
 
   if (!state.trailers.length) {
+    listEl.replaceChildren();
     sec.classList.add('hidden');
     return;
   }
@@ -651,23 +631,13 @@ function renderTrailers() {
   countEl.textContent = state.trailers.length;
 
   const artwork = state.mediaData?.backdrop_path || state.galleryItems.backdrops[0]?.file_path || state.mediaData?.poster_path;
-  const videoTypeMap = {
-    Trailer: '预告片',
-    Teaser: '先导预告',
-    Clip: '正片片段',
-    Featurette: '制作花絮',
-    'Opening Credits': '片头曲',
-  };
-
   listEl.innerHTML = state.trailers.map((v) => {
-    const typeLabel = videoTypeMap[v.type] || v.type || '视频';
-    const badgeText = v.size ? `${typeLabel} · ${v.size}P` : typeLabel;
-
+    const badgeText = v.duration > 0 ? `${Math.floor(v.duration / 60)}:${String(v.duration % 60).padStart(2, '0')}` : 'IMDb';
     return `
-      <article data-action="trailer" data-key="${esc(v.key)}" data-title="${esc(v.name)}"
+      <button type="button" data-action="trailer" data-id="${esc(v.videoId)}"
         class="w-[254px] shrink-0 aspect-video rounded-[16px] overflow-hidden relative bg-white/[0.08] ring-1 ring-white/[0.08] cursor-pointer group">
-        ${artwork ? `<img src="/trailer-art${artwork}" alt="" loading="lazy" class="trailer-art">` : ''}
-        <img src="/trailer-cover/${v.key}" alt="" loading="lazy" class="trailer-cover" />
+        ${artwork ? `<img src="${IMG_BASE}/w500${esc(artwork)}" alt="" loading="lazy" class="trailer-art">` : ''}
+        ${v.hasCover ? `<img src="/imdb-cover/${esc(encodeURIComponent(v.videoId))}" alt="" loading="lazy" class="trailer-cover">` : ''}
         <span class="trailer-missing">暂无封面</span>
         <div class="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors"></div>
         <div class="absolute inset-0 flex items-center justify-center">
@@ -678,10 +648,10 @@ function renderTrailers() {
           </div>
         </div>
         <div class="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3 pb-2.5 flex items-end justify-between gap-2">
-          <span class="text-[12.5px] font-medium text-white truncate">${esc(v.name)}</span>
+          <span class="text-[12.5px] font-medium text-white truncate">${esc(v.title || 'IMDb 预告片')}</span>
           <span class="text-[10.5px] font-medium text-white/80 shrink-0 px-1.5 py-0.5 rounded bg-black/45 backdrop-blur-sm">${esc(badgeText)}</span>
         </div>
-      </article>
+      </button>
     `;
   }).join('');
 }
@@ -824,7 +794,27 @@ function renderSimilarWorks(data, type) {
 
 /* ==================== INTERACTION HANDLERS ==================== */
 
+// Only the settled, visible hero may reveal the native video behind the WebView.
+const heroCarousel = document.getElementById('hero-carousel');
+let previewPath = '';
+let heroTouch = false;
+function syncHeroPreview() {
+  const {top, width} = heroCarousel.getBoundingClientRect();
+  const bandBottom = top + width * 3 / 4;
+  const bandHeight = width * 9 / 16;
+  const visibleHeight = Math.min(window.innerHeight, bandBottom) - Math.max(0, bandBottom - bandHeight);
+  const settled = Math.abs(heroCarousel.scrollLeft - state.heroSlideIndex * heroCarousel.clientWidth) <= 1;
+  const visible = !document.hidden && !heroTouch && settled && width > 0 && visibleHeight >= bandHeight * 0.75 &&
+    !document.getElementById('main-content').inert && !overlays.some(el => !el.classList.contains('hidden'));
+  const path = visible ? state.heroSlides[state.heroSlideIndex]?.path || '' : '';
+  if (path === previewPath) return;
+  previewPath = path;
+  document.body.classList.remove('preview-playing');
+  sendNative({action: 'previewSlide', path});
+}
+
 function updateScrollHeader() {
+  syncHeroPreview();
   const y = window.scrollY;
   const navBg = document.getElementById('top-nav-bg');
   const scrolledTitle = document.getElementById('nav-scrolled-title');
@@ -847,7 +837,7 @@ function updateScrollHeader() {
 window.addEventListener('scroll', updateScrollHeader, { passive: true });
 
 // Hero Carousel scroll listener syncing vertical dots & real-time ambient color
-document.getElementById('hero-carousel').addEventListener('scroll', (e) => {
+heroCarousel.addEventListener('scroll', (e) => {
   const el = e.target;
   const slideWidth = el.clientWidth || 1;
   const idx = Math.round(el.scrollLeft / slideWidth);
@@ -857,7 +847,14 @@ document.getElementById('hero-carousel').addEventListener('scroll', (e) => {
     updateHeroDots();
     syncAmbientForHeroSlide(idx);
   }
+  syncHeroPreview();
 }, { passive: true });
+heroCarousel.addEventListener('pointerdown', () => { heroTouch = true; syncHeroPreview(); });
+for (const event of ['pointerup', 'pointercancel']) {
+  window.addEventListener(event, () => { if (heroTouch) { heroTouch = false; syncHeroPreview(); } });
+}
+document.addEventListener('visibilitychange', syncHeroPreview);
+window.addEventListener('resize', syncHeroPreview);
 
 // Mouse drag support for Hero Carousel on desktop
 (function enableDesktopHeroDrag() {
@@ -964,17 +961,15 @@ function setGalleryTab(tab) {
 
 function closeModal(id) {
   document.getElementById(id).classList.add('hidden');
-  if (id === 'modal-video') document.getElementById('youtube-iframe').removeAttribute('src');
   document.body.classList.remove('overflow-hidden');
 }
 
 
 
 function closeAllModals() {
-  ['modal-synopsis', 'modal-video', 'modal-lightbox', 'modal-person'].forEach((id) => {
+  ['modal-synopsis', 'modal-lightbox', 'modal-person'].forEach((id) => {
     document.getElementById(id).classList.add('hidden');
   });
-  document.getElementById('youtube-iframe').removeAttribute('src');
   document.body.classList.remove('overflow-hidden');
 }
 
@@ -1006,19 +1001,6 @@ function openSynopsisModal() {
 
   document.getElementById('modal-synopsis').classList.remove('hidden');
   document.body.classList.add('overflow-hidden');
-}
-
-function openVideoModal(ytKey, title) {
-  if (!/^[\w-]+$/.test(ytKey)) return;
-  document.getElementById('modal-video-title').textContent = title || '官方预告片';
-  document.getElementById('youtube-iframe').src = `https://www.youtube.com/embed/${ytKey}?autoplay=1&rel=0`;
-  document.getElementById('modal-video').classList.remove('hidden');
-  document.body.classList.add('overflow-hidden');
-}
-
-function closeVideoModal() {
-  document.getElementById('youtube-iframe').removeAttribute('src');
-  closeModal('modal-video');
 }
 
 function openTitleLogo() {
@@ -1197,6 +1179,7 @@ function setHero(path, kind) {
   state.heroSlides = [{path, kind}, ...state.heroSlides.filter(s => s.path !== path)].slice(0, 8);
   state.heroSlideIndex = 0;
   renderHeroSection(state.mediaData);
+  syncHeroPreview();
   syncAmbientForHeroSlide(0);
 }
 function dismissOverlay() {
@@ -1215,6 +1198,13 @@ window.addEventListener('message', event => {
         renderNativeActions(msg.buttons);
         document.getElementById('skip-tmdb').hidden = !msg.canSkip;
         if (!state.currentId) loadMedia(msg.type, msg.id, false);
+        break;
+      case 'trailers':
+        state.trailers = msg.items;
+        renderTrailers();
+        break;
+      case 'previewPlaying':
+        document.body.classList.toggle('preview-playing', !!msg.playing && !!previewPath && previewPath === msg.path);
         break;
       case 'ratings':
         state.mdbRatings = msg;
@@ -1265,7 +1255,7 @@ const clickActions = {
   handleBackClick: () => sendNative({action: 'back'}),
   skip: () => sendNative({action: 'skip'}),
   open: el => loadMedia(el.dataset.type, Number(el.dataset.id)),
-  trailer: el => openVideoModal(el.dataset.key, el.dataset.title),
+  trailer: el => sendNative({action: 'trailer', videoId: el.dataset.id}),
   openLightbox: el => openLightbox(el.dataset.value, Number(el.dataset.index)),
   openPersonModal: el => openPersonModal(Number(el.dataset.value)),
   selectSeason: el => selectSeason(Number(el.dataset.value)),
@@ -1278,7 +1268,7 @@ const clickActions = {
   backdrop: (el, event) => { if (el === event.target) closeModal(el.id); },
   toggleSeasonMenu: () => toggleDropdown('season'),
   toggleSourceMenu: () => toggleDropdown('source'),
-  applyLightboxSelection, closeVideoModal, cycleHeroSlide, openTitleLogo,
+  applyLightboxSelection, cycleHeroSlide, openTitleLogo,
   openSynopsisModal, refreshCurrentMedia, toggleBookmark,
 };
 document.addEventListener('click', event => {
@@ -1306,5 +1296,8 @@ document.addEventListener('error', ({target}) => {
   }
 }, true);
 const overlays = [...document.querySelectorAll('[id^="modal-"].fixed, #season-menu, #source-menu')];
-const overlayObserver = new MutationObserver(() => sendNative({action: 'overlay', open: overlays.some(el => !el.classList.contains('hidden'))}));
+const overlayObserver = new MutationObserver(() => {
+  sendNative({action: 'overlay', open: overlays.some(el => !el.classList.contains('hidden'))});
+  syncHeroPreview();
+});
 overlays.forEach(el => overlayObserver.observe(el, {attributes: true, attributeFilter: ['class']}));

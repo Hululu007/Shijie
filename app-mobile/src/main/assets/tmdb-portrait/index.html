@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>TMDB</title>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://placehold.co; connect-src 'self'; frame-src https://www.youtube.com; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://placehold.co; connect-src 'self'; base-uri 'none'; form-action 'none'" />
   <link rel="stylesheet" href="portrait.css" />
   <link rel="stylesheet" href="portrait-layout.css" />
 </head>
@@ -114,7 +114,7 @@
       </section>
 
       <!-- 6. TRAILERS SECTION (预告片) -->
-      <section id="section-trailers" class="mt-7">
+      <section id="section-trailers" class="hidden mt-7">
         <div class="px-4 flex items-baseline gap-2">
           <h3 class="text-[17px] font-bold text-white">预告片</h3>
           <span id="trailers-count" class="text-[13px] font-medium text-white/45">0</span>
@@ -190,21 +190,6 @@
         </div>
         <p id="modal-synopsis-body" class="text-[14px] leading-[1.75] text-white/85 whitespace-pre-line"></p>
         <div id="modal-synopsis-extra" class="mt-5 pt-4 border-t border-white/10 grid grid-cols-2 gap-3 text-[12.5px]"></div>
-      </div>
-    </div>
-
-    <!-- ==================== MODAL: YOUTUBE TRAILER PLAYER ==================== -->
-    <div id="modal-video" data-action="backdrop" class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-xl flex items-center justify-center p-4">
-      <div class="w-full max-w-[430px] rounded-[24px] bg-[#141a20] border border-white/15 overflow-hidden">
-        <div class="px-4 py-3 flex items-center justify-between border-b border-white/10">
-          <h4 id="modal-video-title" class="text-[14px] font-semibold text-white truncate pr-3"></h4>
-          <button data-action="closeVideoModal" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0">
-            <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6L6 18M6 6l12 12" /></svg>
-          </button>
-        </div>
-        <div class="relative w-full aspect-video bg-black">
-          <iframe id="youtube-iframe" class="w-full h-full" title="预告片播放" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-        </div>
       </div>
     </div>
 

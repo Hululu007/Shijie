@@ -212,6 +212,7 @@ private fun RfwNodeContent(e: RfwElement, modifier: Modifier) {
             e.int("tmdbId") ?: 0, e.bool("isMovie") == true, RfwArgs.color(e.args["color"]) ?: Color.White, modifier,
             RfwArgs.alignment(e.args["alignment"]) ?: RAlign.Center,
         )
+        "PeekTrailerSlide" -> PeekTrailerSlide(e, modifier)
         "PeekCarousel" -> PeekCarousel(e, modifier)
         "PeekGlass" -> PeekGlass(e, modifier)
         "PeekImmersiveScaffold" -> PeekImmersiveScaffold(e, modifier)

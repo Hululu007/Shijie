@@ -16,7 +16,7 @@ object RfwCatalog {
     )
 
     val PEEK: Set<String> = setOf(
-        "T4Image", "PeekMdbRatings", "PeekCarousel", "PeekGlass", "PeekImmersiveScaffold", "PeekImmersiveHero",
+        "T4Image", "PeekMdbRatings", "PeekTrailerSlide", "PeekCarousel", "PeekGlass", "PeekImmersiveScaffold", "PeekImmersiveHero",
         "PeekImmersiveBackdrop", "PeekStickyGrid", "PeekThemeInspector", "PeekDrawer", "PeekMorph",
     )
 

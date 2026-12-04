@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import coil3.SingletonImageLoader
 import com.github.tvbox.osc.util.OkGoHelper
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -16,17 +17,12 @@ internal object TrailerArtwork {
     private const val MAX_BYTES = 2L * 1024 * 1024
     private val client by lazy {
         OkHttpClient.Builder()
+            .dns(OkGoHelper.getDefaultClient()?.dns() ?: Dns.SYSTEM)
             .proxySelector(OkGoHelper.proxySelector())
             .proxyAuthenticator(OkGoHelper.proxyAuthenticator())
             .callTimeout(8, TimeUnit.SECONDS)
             .build()
     }
-
-    fun cover(context: Context, videoId: String): Image? =
-        load(context, "youtube/$videoId", "https://img.youtube.com/vi/$videoId/hqdefault.jpg")
-
-    fun backdrop(context: Context, path: String): Image? =
-        load(context, "tmdb/w500$path", TmdbApi.getImageUrl(path, "w500"))
 
     internal fun load(context: Context, key: String, url: String): Image? {
         val cache = SingletonImageLoader.get(context.applicationContext).diskCache

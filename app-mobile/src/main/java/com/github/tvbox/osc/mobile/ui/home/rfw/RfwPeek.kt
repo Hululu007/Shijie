@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -96,6 +97,8 @@ class RfwPeekHost(
     val onSurfaceVariant: Color = Color(0xFF49454F),
     /** PeekGlass 的背景模糊来源；为空时只画着色和描边 */
     val hazeState: HazeState? = null,
+    val homeVisible: Boolean = true,
+    val allowTrailerPreview: Boolean = false,
 )
 
 val LocalRfwPeekHost = compositionLocalOf { RfwPeekHost() }
@@ -504,21 +507,33 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
         }
     }
 
-    // 自动轮播：每次停稳重新计时，手动翻过一页后不会紧跟着又自己跳走
-    LaunchedEffect(pager, autoPlay, interval, count, static) {
-        if (!autoPlay || count < 2 || static) return@LaunchedEffect
-        snapshotFlow { pager.settledPage }.collectLatest {
-            while (true) {
-                delay(interval)
-                if (!pager.isScrollInProgress) {
-                    try {
-                        pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(420, easing = EaseOutCubic))
-                    } catch (c: kotlinx.coroutines.CancellationException) {
-                        // 被手指打断：等下一次停稳重新计时
-                        if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) throw c
-                    }
-                }
-            }
+    // 用虚拟页号区分相邻的同一推荐项；拖动中没有任何一页拥有播放器。
+    val idlePage by remember(pager) {
+        derivedStateOf {
+            pager.settledPage.takeIf { !pager.isScrollInProgress && abs(pager.currentPageOffsetFraction) < 0.001f }
+        }
+    }
+    val slide = children[actual(pager.settledPage)]
+    val trailerSlide = style != "stack" && slide.type == "PeekTrailerSlide"
+    var inViewport by remember { mutableStateOf(false) }
+    val viewportModifier = if (trailerSlide) {
+        modifier.onVisibilityChanged(minFractionVisible = 0.5f) { inViewport = it }
+    } else modifier
+    val active = !static && e.bool("paused") != true &&
+        (!trailerSlide || (host.homeVisible && inViewport && trailerWindowActive()))
+    val preview = if (active && trailerSlide && host.allowTrailerPreview) {
+        rememberTrailerPreview(idlePage, slide)
+    } else null
+
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pager, idlePage, autoPlay, active, interval, count, preview) {
+        val page = idlePage ?: return@LaunchedEffect
+        if (!active || !autoPlay || count < 2) return@LaunchedEffect
+        delay(interval)
+        preview?.awaitFinished()
+        if (!pager.isScrollInProgress && pager.currentPage == page) {
+            // 开始动画会让 idlePage 变空并取消计时器；翻页动画由轮播本身持有。
+            scope.launch { pager.animateScrollToPage(page + 1, animationSpec = tween(420, easing = EaseOutCubic)) }
         }
     }
 
@@ -554,9 +569,8 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
             .collect { idle -> if (idle) userSwipe = false }
     }
 
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier, propagateMinConstraints = true) {
+    androidx.compose.foundation.layout.BoxWithConstraints(viewportModifier, propagateMinConstraints = true) {
         val w = constraints.maxWidth.takeIf { it != INF } ?: 0
         val h = constraints.maxHeight.takeIf { it != INF } ?: 0
         val wDp = with(density) { w.toDp() }
@@ -602,7 +616,10 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
                     flingBehavior = fling,
                 ) { page ->
                     val a = actual(page)
-                    CompositionLocalProvider(LocalRfwPageActive provides (a == settled)) {
+                    CompositionLocalProvider(
+                        LocalRfwPageActive provides (a == settled),
+                        LocalRfwTrailerPreview provides preview.takeIf { page == idlePage },
+                    ) {
                         if (bleed) {
                             // 通栏：页与页之间没有缝，离开的一页慢移 + 淡出、进来的一页正常滑入压在上面
                             Layout(

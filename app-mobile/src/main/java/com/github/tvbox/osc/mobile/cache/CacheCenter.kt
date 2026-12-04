@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.os.StatFs
+import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import com.github.tvbox.osc.mobile.data.HomeSnapshotStore
 import com.github.tvbox.osc.mobile.tmdb.TmdbAutoScraper
 import com.github.tvbox.osc.mobile.tmdb.TmdbMatcher
@@ -13,6 +14,7 @@ import com.github.tvbox.osc.mobile.ui.home.rfw.RfwTmdbArtStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import xyz.doikki.videoplayer.exo.ImdbTrailerMediaCache
 
 /** 存储页里的一类缓存。受保护的是用户数据，不进「全部清理」，只在对应页面里管理 */
 enum class CacheKind(val protected: Boolean = false) {
@@ -120,6 +122,7 @@ object CacheCenter {
         }.getOrNull() ?: -1
 
         val tmdb = TmdbResponseCache.usage()
+        val (trailerBytes, trailerItems) = trailerMediaUsage(context)
         val artFile = KpCacheDirs.tmdbArt(context)
         val (homeBytes, homeItems, homeStale) = HomeSnapshotStore.usage(SNAPSHOT_STALE_MS)
 
@@ -127,7 +130,10 @@ object CacheCenter {
         CacheReport(
             categories = listOf(
                 CacheCategory(CacheKind.Image, imageBytes, imageItems, 0L),
-                CacheCategory(CacheKind.Tmdb, tmdb.bytes + artFile.length(), tmdb.files + RfwTmdbArtStore.count(), tmdb.expiredBytes),
+                CacheCategory(
+                    CacheKind.Tmdb, tmdb.bytes + artFile.length() + trailerBytes,
+                    tmdb.files + RfwTmdbArtStore.count() + trailerItems, tmdb.expiredBytes,
+                ),
                 CacheCategory(CacheKind.Home, homeBytes, homeItems, homeStale),
                 CacheCategory(CacheKind.Spider, spider, -1, 0L),
                 CacheCategory(CacheKind.Network, network, -1, 0L),
@@ -163,7 +169,7 @@ object CacheCenter {
                             TmdbStore.clearSavedMatches()
                             TmdbAutoScraper.reset()
                         }
-                        before
+                        before + clearTrailerMedia(context)
                     }
                     CacheKind.Home -> {
                         val before = HomeSnapshotStore.usage(0L).first
@@ -215,6 +221,28 @@ object CacheCenter {
         CachePrefs.lastMaintainAt = now
         val freed = runCatching { smartClean(context) }.getOrDefault(0L)
         android.util.Log.i("CacheCenter", "daily maintenance freed ${freed shr 10} KB")
+    }
+
+    private fun trailerMediaUsage(context: Context): Pair<Long, Int> {
+        if (CapabilityBootstrap.hasCapability("media3")) {
+            val usage = ImdbTrailerMediaCache.usage(context)
+            return usage.bytes to usage.items
+        }
+        // A removed engine can leave a directory-local index and committed spans behind.
+        val directory = File(context.noBackupFilesDir, ImdbTrailerMediaCache.DIRECTORY)
+        val ids = mutableSetOf<String>()
+        var bytes = 0L
+        directory.walkTopDown().filter { it.isFile && it.name.endsWith(".v3.exo") }.forEach {
+            bytes += it.length()
+            ids += it.name.substringBefore('.')
+        }
+        return bytes to ids.size
+    }
+
+    private fun clearTrailerMedia(context: Context): Long = if (CapabilityBootstrap.hasCapability("media3")) {
+        ImdbTrailerMediaCache.clear(context)
+    } else {
+        deleteTree(File(context.noBackupFilesDir, ImdbTrailerMediaCache.DIRECTORY))
     }
 
     private fun clearImages(context: Context): Long {

@@ -27,7 +27,6 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbKeywords
 import com.github.tvbox.osc.mobile.tmdb.TmdbMovieDetail
 import com.github.tvbox.osc.mobile.tmdb.TmdbSeasonDetail
 import com.github.tvbox.osc.mobile.tmdb.TmdbTvDetail
-import com.github.tvbox.osc.mobile.tmdb.TmdbVideos
 import com.github.tvbox.osc.mobile.tmdb.TmdbListResponse
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +66,6 @@ data class TmdbDetailUiState(
     val tv: TmdbTvDetail? = null,
     val credits: TmdbCredits? = null,
     val images: TmdbImages? = null,
-    val videos: TmdbVideos? = null,
     val externalIds: TmdbExternalIds? = null,
     val keywords: TmdbKeywords? = null,
     val recommendations: TmdbListResponse? = null,
@@ -208,9 +206,6 @@ class TmdbDetailViewModel : ViewModel() {
 
     /** 扩展信息：不阻塞首屏，各自到位后单独并入 state */
     private fun loadExtended(id: Int) {
-        viewModelScope.launch {
-            runCatching { _state.update { it.copy(videos = if (isMovie) TmdbApi.getMovieVideos(id) else TmdbApi.getTvVideos(id)) } }
-        }
         viewModelScope.launch {
             runCatching { _state.update { it.copy(externalIds = if (isMovie) TmdbApi.getMovieExternalIds(id) else TmdbApi.getTvExternalIds(id)) } }
         }

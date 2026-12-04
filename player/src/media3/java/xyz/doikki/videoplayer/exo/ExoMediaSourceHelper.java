@@ -92,6 +92,15 @@ public final class ExoMediaSourceHelper {
         } else if ("rtsp".equals(contentUri.getScheme())) {
             return new RtspMediaSource.Factory().createMediaSource(MediaItem.fromUri(contentUri));
         }
+        if ("https".equalsIgnoreCase(contentUri.getScheme()) && contentUri.getHost() != null
+                && contentUri.getHost().toLowerCase(Locale.ROOT).endsWith(".media-imdb.com")) {
+            String format = formatHint(headers);
+            boolean offline = ImdbTrailerMediaCache.cacheOnly(contentUri, format);
+            String key = contentType == C.TYPE_OTHER || offline ? ImdbTrailerMediaCache.keyFor(uri, format) : null;
+            if (key != null) {
+                return ImdbTrailerMediaCache.get(mAppContext).mediaSource(key, contentUri, getHttpDataSourceFactory(headers), offline);
+            }
+        }
         DataSource.Factory factory;
         if (isCache) {
             factory = getCacheDataSourceFactory(headers);
@@ -148,11 +157,15 @@ public final class ExoMediaSourceHelper {
         return C.TYPE_OTHER;
     }
 
-    private int inferFormatContentType(Map<String, String> headers) {
-        String format = null;
+    private static String formatHint(Map<String, String> headers) {
         if (headers != null) for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (HEADER_FORMAT.equalsIgnoreCase(entry.getKey())) format = entry.getValue();
+            if (HEADER_FORMAT.equalsIgnoreCase(entry.getKey())) return entry.getValue();
         }
+        return null;
+    }
+
+    private int inferFormatContentType(Map<String, String> headers) {
+        String format = formatHint(headers);
         if (format == null) {
             return TYPE_UNKNOWN;
         }

@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +85,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
+import com.github.tvbox.osc.mobile.tmdb.ImdbTrailers
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbCastMember
 import com.github.tvbox.osc.mobile.tmdb.TmdbCrewMember
@@ -93,6 +96,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbSeasonSummary
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPlayer
 
 /**
  * TMDB 详情页（手机布局）：样式一（沉浸海报）/ 样式二（居中沉浸）。
@@ -161,13 +165,23 @@ internal fun TmdbDetailScreen(
         }
     }
 
+    var trailers by remember(tmdbId, isMovie, style2) { mutableStateOf(emptyList<ImdbTrailer>()) }
+    var selectedTrailer by remember(tmdbId, isMovie, style2) { mutableStateOf<ImdbTrailer?>(null) }
+    LaunchedEffect(tmdbId, isMovie, style2) {
+        if (style2) trailers = ImdbTrailers.list(tmdbId, isMovie)
+    }
+    // The fullscreen dialog keeps its player when rotation switches the layout underneath.
+    selectedTrailer?.let { trailer -> ImdbTrailerPlayer(trailer, onDismiss = { selectedTrailer = null }) }
+    val previewEnabled = style2 && selectedTrailer == null && openAction == null && panelOverlay == null &&
+        LocalWindowInfo.current.isWindowFocused
     if (style2 && screenH >= screenW) {
         Box(Modifier.fillMaxSize()) {
             androidx.compose.runtime.key(binding.viewModelKey) {
                 TmdbPortraitPage(
                     tmdbId, isMovie, vm, vodRef, inlineCanShowEpisodes, previewPlayback,
                     tmdbActions, onPlay, onBack, onOpenItem, onOpenEditMatch, onInlineEpisodeClick,
-                    onSkipTmdb?.takeIf { vodRef != null }, onAction = { openAction = it }, onArtwork = { portraitArtwork.value = it },
+                    trailers = trailers, onTrailer = { selectedTrailer = it }, previewEnabled = previewEnabled,
+                    onSkip = onSkipTmdb?.takeIf { vodRef != null }, onAction = { openAction = it }, onArtwork = { portraitArtwork.value = it },
                 )
             }
             DetailPanels()
@@ -234,6 +248,7 @@ internal fun TmdbDetailScreen(
                 hasVod = vodRef != null,
                 canShowEpisodes = inlineCanShowEpisodes,
                 previewPlayback = previewPlayback,
+                trailers = trailers, onTrailer = { selectedTrailer = it }, previewEnabled = previewEnabled,
                 screenHeight = screenH,
                 onBack = onBack,
                 onPlay = onPlay,

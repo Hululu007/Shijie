@@ -1002,6 +1002,7 @@ fun MobileRoot() {
                 }
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides railInset,
+                    com.github.tvbox.osc.mobile.ui.home.rfw.LocalRfwHomeVisible provides (page == Page.Tabs && tab == Tab.Home && tmdbStack.isEmpty()),
                     LocalNavRailEndInset provides railEndInset,
                     LocalBottomNavigationInset provides bottomInset,
                 ) {

@@ -13,6 +13,7 @@
 //   data.home.selectedTypeName / filterSummary / hasMoreFilters / sectionCountLabel
 //   PeekStickyGrid(heroHeight: -1.0, topPadding:, collapsedHeader:, collapsedHeight:, keepScrollWhenEmpty: true, onRefresh:, refreshing: data.home.refreshing)
 //   接口按钮（onTap 是 showApiConfigPicker / showNativeAppBar）长按自动 = 强制刷新接口；也可以自己写 event "refreshApi" {}
+//   PeekTrailerSlide(tmdbId:, isMovie:, poster:, child:) · 当前页停留后在海报和文案之间播放静音预告
 //   T4Image(fadeBottom:, fadeLeft:, drift: true) · PeekCarousel(style: "bleed", syncImmersivePalette: true)
 //   TMDB：item.tmdb / tmdbPoster / backdrop / titleLogo / rating / tmdbYear / genres / overview（要在设置里开 TMDB 集成 + 自动刮削）
 import core.widgets;
@@ -112,21 +113,22 @@ widget skins {
 // ================================================================ 首页：主视觉轮播
 
 // 竖屏：竖版海报铺满宽度，底部渐隐进当前风格的底色；logo、评分、年份、简介居中
-widget HeroPortrait = Stack(
+widget HeroPortraitPoster = T4Image(
+  url: switch args.item.tmdbPoster {
+    "": args.item.pic,
+    default: args.item.tmdbPoster,
+  },
+  fit: "cover",
+  alignment: "topCenter",
+  placeholderColor: 0x00000000,
+  useOldImageOnUrlChange: true,
+  fadeBottom: 0.5,
+  drift: true,
+);
+
+widget HeroPortraitCaption = Stack(
   fit: "expand",
   children: [
-    T4Image(
-      url: switch args.item.tmdbPoster {
-        "": args.item.pic,
-        default: args.item.tmdbPoster,
-      },
-      fit: "cover",
-      alignment: "topCenter",
-      placeholderColor: 0x00000000,
-      useOldImageOnUrlChange: true,
-      fadeBottom: 0.5,
-      drift: true,
-    ),
     Container(
       decoration: {
         type: "box",
@@ -173,26 +175,10 @@ widget HeroAmbient = T4Image(
   useOldImageOnUrlChange: true,
 );
 
-widget HeroWide = Stack(
+widget HeroWidePoster = Stack(
   fit: "expand",
   children: [
     HeroAmbient(item: args.item),
-    // 文字底：从左往右由实到虚，只到画面 60% 处
-    Opacity(
-      opacity: 0.80,
-      child: Container(
-        decoration: {
-          type: "box",
-          gradient: {
-            type: "linear",
-            begin: { x: -1.0, y: 0.0 },
-            end: { x: 1.0, y: 0.0 },
-            colors: [ data.home.skin.bg, data.home.skin.bg, data.home.skin.clear ],
-            stops: [ 0.0, 0.18, 0.60 ],
-          },
-        },
-      ),
-    ),
     switch args.item.backdrop {
       "": Align(
         alignment: { x: 1.0, y: 0.0 },
@@ -231,7 +217,29 @@ widget HeroWide = Stack(
         ),
       ),
     },
-    // 顶部托住状态栏，底部只在最后一小段融入分区底色，两张图共用同一层过渡。
+  ],
+);
+
+widget HeroWideCaption = Stack(
+  fit: "expand",
+  children: [
+    // 文字底：从左往右由实到虚，只到画面 60% 处
+    Opacity(
+      opacity: 0.80,
+      child: Container(
+        decoration: {
+          type: "box",
+          gradient: {
+            type: "linear",
+            begin: { x: -1.0, y: 0.0 },
+            end: { x: 1.0, y: 0.0 },
+            colors: [ data.home.skin.bg, data.home.skin.bg, data.home.skin.clear ],
+            stops: [ 0.0, 0.18, 0.60 ],
+          },
+        },
+      ),
+    ),
+    // 顶部托住状态栏，底部只在最后一小段融入分区底色。
     Container(
       decoration: {
         type: "box",
@@ -444,12 +452,20 @@ widget HeroOverview = Padding(
   ),
 );
 
-widget HeroSlide = GestureDetector(
-  onTap: event "openRecommend" { index: args.item.index },
-  child: switch data.home.gridColumns {
-    3: HeroPortrait(item: args.item),
-    default: HeroWide(item: args.item),
+widget HeroSlide = PeekTrailerSlide(
+  tmdbId: args.item.tmdbId,
+  isMovie: args.item.tmdbIsMovie,
+  poster: switch data.home.gridColumns {
+    3: HeroPortraitPoster(item: args.item),
+    default: HeroWidePoster(item: args.item),
   },
+  child: GestureDetector(
+    onTap: event "openRecommend" { index: args.item.index },
+    child: switch data.home.gridColumns {
+      3: HeroPortraitCaption(item: args.item),
+      default: HeroWideCaption(item: args.item),
+    },
+  ),
 );
 
 // syncImmersivePalette：翻页时让壳子给当前海报取色，「流光」风格的底色就跟着它变
@@ -461,6 +477,7 @@ widget HomeHero = switch data.home.hasRecommend {
     },
     child: PeekCarousel(
       autoPlay: true,
+      paused: state.menu,
       style: "bleed",
       showIndicators: true,
       syncImmersivePalette: true,
@@ -1056,7 +1073,7 @@ widget RoundButton = GestureDetector(
   ),
 );
 
-widget HomeChrome { menu: false } = Stack(
+widget HomeChrome = Stack(
   fit: "expand",
   children: [
     Align(
@@ -1099,7 +1116,7 @@ widget HomeChrome { menu: false } = Stack(
 );
 
 // 底色 700ms 渐变：切风格、「流光」跟海报变色时不会一下跳过去
-widget root = Container(
+widget root { menu: false } = Container(
   color: data.home.skin.bg,
   duration: 700,
   curve: "easeOutCubic",

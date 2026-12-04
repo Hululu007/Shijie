@@ -57,12 +57,13 @@ object RfwSchema {
             "fadeBottom" to "D", "fadeLeft" to "D", "fadeLeftMin" to "D", "drift" to "B", "blur" to "D",
         ),
         "PeekMdbRatings" to mapOf("tmdbId" to "I", "isMovie" to "B", "color" to "C", "alignment" to "A"),
+        "PeekTrailerSlide" to mapOf("tmdbId" to "I", "isMovie" to "B", "poster" to "W", "child" to "W"),
         "PeekCarousel" to mapOf(
             "children" to "WL", "autoPlay" to "B", "style" to "S", "showIndicators" to "B", "indicatorAlignment" to "S",
             "interval" to "I", "viewportFraction" to "D", "activeColor" to "C", "inactiveColor" to "C", "stackScale" to "D",
             "stackOpacity" to "D", "stackOffset" to "D", "stackRotation" to "D", "syncImmersivePalette" to "B",
             // 壳子扩展：style 多一个 "bleed"（通栏转场），指示器位置可调
-            "indicatorInset" to "D", "indicatorBottom" to "D",
+            "indicatorInset" to "D", "indicatorBottom" to "D", "paused" to "B",
         ),
         "PeekGlass" to mapOf("child" to "W", "blur" to "D", "radius" to "D", "tintColor" to "C", "borderColor" to "C"),
         "PeekImmersiveScaffold" to mapOf("imageUrl" to "S", "primaryColor" to "C", "secondaryColor" to "C", "backgroundColor" to "C", "child" to "W"),

@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +84,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
+import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
+import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
@@ -113,6 +116,9 @@ internal fun TmdbLandscapeLayout(
     hasVod: Boolean,
     canShowEpisodes: Boolean,
     previewPlayback: TmdbPreviewPlayback?,
+    trailers: List<ImdbTrailer>,
+    onTrailer: (ImdbTrailer) -> Unit,
+    previewEnabled: Boolean,
     screenHeight: Dp,
     onBack: () -> Unit,
     onPlay: () -> Unit,
@@ -161,6 +167,12 @@ internal fun TmdbLandscapeLayout(
                 }
             }
         }
+        trailers.firstOrNull()?.let { trailer ->
+            key(sharp, trailer.videoId) {
+                val active = previewEnabled && scroll.value <= heroPx / 4 && !scroll.isScrollInProgress
+                ImdbTrailerPreview(trailer, active, modifier = Modifier.fillMaxSize())
+            }
+        }
         BackdropScrims(progress)
 
         // ---------- 滚动内容 ----------
@@ -191,6 +203,7 @@ internal fun TmdbLandscapeLayout(
                 if (!isMovie) EpisodesShelf(state, vm, previewPlayback)
                 CastShelf(state, onOpenPerson)
                 if (!isMovie && !hasVod) SeasonsShelf(state, onOpenSeason)
+                if (trailers.isNotEmpty()) TrailersShelf(trailers, onTrailer)
                 StillsShelf(state)
                 RecsShelf(state, isMovie, onOpenItem)
                 AboutSection(state, isMovie)
@@ -664,6 +677,34 @@ private fun SeasonsShelf(state: TmdbDetailUiState, onOpenSeason: (Int, Int) -> U
                 Text(s.name?.takeIf { it.isNotBlank() } ?: "第 ${s.seasonNumber} 季", color = Color.White, fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 s.episodeCount?.let { Text("$it 集", color = Color.White.copy(alpha = 0.5f), fontSize = 11.5.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrailersShelf(trailers: List<ImdbTrailer>, onTrailer: (ImdbTrailer) -> Unit) {
+    ShelfTitle("预告片")
+    LazyRow(contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(trailers, key = { it.videoId }) { trailer ->
+            val title = trailer.title.ifBlank { "IMDb 预告片" }
+            Column(Modifier.width(240.dp).pressable(RoundedCornerShape(12.dp)) { onTrailer(trailer) }) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = .08f))) {
+                    // IMDb artwork paths contain literal '@' characters. Pass the URL intact to Coil.
+                    AsyncImage(model = remember(trailer.thumbnailUrl) { imdbThumbnailUrl(trailer.thumbnailUrl) },
+                        contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.align(Alignment.Center)
+                        .size(42.dp).background(Color.Black.copy(alpha = .48f), CircleShape).padding(8.dp))
+                    trailer.durationSeconds?.takeIf { it > 0 }?.let { seconds ->
+                        Text("%d:%02d".format(seconds / 60, seconds % 60), color = Color.White, fontSize = 11.sp,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                .background(Color.Black.copy(alpha = .65f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
