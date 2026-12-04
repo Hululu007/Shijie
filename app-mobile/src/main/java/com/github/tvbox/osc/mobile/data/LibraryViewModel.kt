@@ -99,6 +99,7 @@ class LibraryViewModel : ViewModel() {
 
     private val gson = Gson()
 
+    private var favoritesObserver: Job? = null
     private var historyObserver: Job? = null
 
     init {
@@ -107,11 +108,10 @@ class LibraryViewModel : ViewModel() {
     }
 
     fun loadFavorites() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val list = RoomDataManger.getAllVodCollect()
-                .map { it.toItem() }
-                .sortedByDescending { it.updateTime }
-            _state.update { it.copy(favorites = list, favoritesLoading = false) }
+        favoritesObserver?.cancel()
+        favoritesObserver = viewModelScope.launch {
+            AppDataManager.get().vodCollectDao.observeAll().asFlow().map { rows -> rows.map { it.toItem() } }
+                .flowOn(Dispatchers.IO).collect { list -> _state.update { it.copy(favorites = list, favoritesLoading = false) } }
         }
     }
 
@@ -143,14 +143,12 @@ class LibraryViewModel : ViewModel() {
     fun deleteFavorite(item: FavoriteItem) {
         viewModelScope.launch(Dispatchers.IO) {
             RoomDataManger.deleteVodCollect(item.rowId)
-            _state.update { s -> s.copy(favorites = s.favorites.filterNot { it.rowId == item.rowId }) }
         }
     }
 
     fun clearFavorites() {
         viewModelScope.launch(Dispatchers.IO) {
             RoomDataManger.deleteVodCollectAll()
-            _state.update { it.copy(favorites = emptyList()) }
         }
     }
 

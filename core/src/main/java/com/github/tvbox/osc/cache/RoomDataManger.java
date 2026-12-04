@@ -160,6 +160,13 @@ public class RoomDataManger {
         return vodInfo == null || vodInfo.name == null ? "" : vodInfo.name.trim();
     }
 
+    public static void setVodCollect(String sourceKey, VodInfo info, boolean saved) {
+        AppDataManager.get().runInTransaction(() -> {
+            if (saved) insertVodCollect(sourceKey, info);
+            else deleteVodCollect(sourceKey, info);
+        });
+    }
+
     public static void insertVodCollect(String sourceKey, VodInfo vodInfo) {
         VodCollect record = AppDataManager.get().getVodCollectDao().getVodCollect(sourceKey, vodInfo.id);
         if (record != null) {

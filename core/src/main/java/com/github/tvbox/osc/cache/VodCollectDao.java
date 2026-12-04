@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.cache;
 
+import androidx.lifecycle.LiveData;
 import androidx.room.Dao;
 import androidx.room.Delete;
 import androidx.room.Insert;
@@ -20,6 +21,12 @@ public interface VodCollectDao {
 
     @Query("select * from vodCollect  order by updateTime desc")
     List<VodCollect> getAll();
+
+    @Query("SELECT * FROM vodCollect ORDER BY updateTime DESC")
+    LiveData<List<VodCollect>> observeAll();
+
+    @Query("SELECT EXISTS(SELECT 1 FROM vodCollect WHERE sourceKey = :sourceKey AND vodId = :vodId)")
+    LiveData<Boolean> observeSaved(String sourceKey, String vodId);
 
     @Query("select * from vodCollect where `id`=:id")
     VodCollect getVodCollect(int id);

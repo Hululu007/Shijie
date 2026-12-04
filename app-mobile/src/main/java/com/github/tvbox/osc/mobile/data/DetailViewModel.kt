@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.data
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.asFlow
+import com.github.tvbox.osc.data.AppDataManager
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.api.ApiConfig
@@ -1010,12 +1012,17 @@ class DetailViewModel : ViewModel() {
 
     // ---- 收藏 / 播放历史（RoomDataManger） ----
 
+    private var favoriteObserver: Job? = null
+    private var favoriteWrite: Job? = null
+
     private fun checkFavorite() {
+        favoriteObserver?.cancel()
         val info = _state.value.info ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            val favorited = RoomDataManger.isVodCollect(info.sourceKey, info.id)
-            if (_state.value.info?.id == info.id) {
-                _state.update { it.copy(isFavorite = favorited) }
+        favoriteObserver = viewModelScope.launch {
+            AppDataManager.get().vodCollectDao.observeSaved(info.sourceKey, info.id).asFlow().collect { saved ->
+                _state.update { current ->
+                    if (current.info?.id == info.id && current.info.sourceKey == info.sourceKey) current.copy(isFavorite = saved) else current
+                }
             }
         }
     }
@@ -1028,18 +1035,12 @@ class DetailViewModel : ViewModel() {
             pic = info.pic
             sourceKey = info.sourceKey
         }
-        val wasFavorite = _state.value.isFavorite
-        // 先切状态再落库，Room 偶发慢时按钮也不卡
-        _state.update { it.copy(isFavorite = !wasFavorite) }
-        viewModelScope.launch(Dispatchers.IO) {
-            if (wasFavorite) {
-                RoomDataManger.deleteVodCollect(info.sourceKey, vodInfo)
-            } else {
-                RoomDataManger.insertVodCollect(info.sourceKey, vodInfo)
-            }
-            if (_state.value.info?.id == info.id) {
-                _state.update { it.copy(isFavorite = RoomDataManger.isVodCollect(info.sourceKey, info.id)) }
-            }
+        val saved = !_state.value.isFavorite
+        _state.update { it.copy(isFavorite = saved) }
+        val previous = favoriteWrite
+        favoriteWrite = viewModelScope.launch(Dispatchers.IO) {
+            previous?.join()
+            RoomDataManger.setVodCollect(info.sourceKey, vodInfo, saved)
         }
     }
 
