@@ -171,7 +171,6 @@ widget HeroAmbient = T4Image(
   blur: 36.0,
   placeholderColor: 0x00000000,
   useOldImageOnUrlChange: true,
-  fadeBottom: 0.32,
 );
 
 widget HeroWide = Stack(
@@ -226,14 +225,13 @@ widget HeroWide = Stack(
           alignment: "center",
           placeholderColor: 0x00000000,
           useOldImageOnUrlChange: true,
-          fadeBottom: 0.24,
           fadeLeft: 0.24,
           fadeLeftMin: 0.0,
           drift: true,
         ),
       ),
     },
-    // 只在最上面一窄条压一点底色，让左上角胶囊和状态栏在亮图上也看得清
+    // 顶部托住状态栏，底部只在最后一小段融入分区底色，两张图共用同一层过渡。
     Container(
       decoration: {
         type: "box",
@@ -241,15 +239,15 @@ widget HeroWide = Stack(
           type: "linear",
           begin: { x: 0.0, y: -1.0 },
           end: { x: 0.0, y: 1.0 },
-          colors: [ data.home.skin.heroTop, data.home.skin.clear, data.home.skin.clear ],
-          stops: [ 0.0, 0.12, 1.0 ],
+          colors: [ data.home.skin.heroTop, data.home.skin.clear, data.home.skin.clear, data.home.skin.bg ],
+          stops: [ 0.0, 0.12, 0.88, 1.0 ],
         },
       },
     ),
     Align(
       alignment: { x: -1.0, y: 1.0 },
       child: Padding(
-        padding: [ 48.0, 0.0, 48.0, 50.0 ],
+        padding: [ 48.0, 0.0, 48.0, 38.0 ],
         child: Container(
           constraints: { maxWidth: 380.0 },
           child: Column(
@@ -259,6 +257,7 @@ widget HeroWide = Stack(
               HeroTitle(item: args.item, align: "left", size: 34.0, height: 96.0, maxWidth: 360.0, alignment: "centerLeft", box: { x: -1.0, y: 1.0 }),
               HeroMetaLine(item: args.item),
               HeroOverview(item: args.item, align: "left", lines: 2),
+              PeekMdbRatings(tmdbId: args.item.tmdbId, isMovie: args.item.tmdbIsMovie, color: data.home.skin.ink, alignment: { x: -1.0, y: 0.0 }),
             ],
           ),
         ),
@@ -472,7 +471,7 @@ widget HomeHero = switch data.home.hasRecommend {
       indicatorInset: 48.0,
       indicatorBottom: switch data.home.gridColumns {
         3: 16.0,
-        default: 24.0,
+        default: 14.0,
       },
       interval: 6000,
       viewportFraction: 1.0,
@@ -525,7 +524,9 @@ widget SectionHeader = GestureDetector(
   onTap: event "openCategory" { typeId: args.section.typeId },
   child: Container(
     color: 0x00000000,
-    padding: [ data.home.metrics.rowPadding, 24.0, data.home.metrics.rowPadding, 14.0 ],
+    padding: [ data.home.metrics.rowPadding,
+      switch data.home.gridColumns { 3: 24.0, default: switch args.section.index { 0: 2.0, default: 24.0 } },
+      data.home.metrics.rowPadding, 14.0 ],
     child: Column(
       mainAxisSize: "min",
       children: [
@@ -749,7 +750,7 @@ widget RecommendOnly = switch data.home.sectionCount {
     crossAxisAlignment: "start",
     children: [
       Padding(
-        padding: [ data.home.metrics.rowPadding, 26.0, data.home.metrics.rowPadding, 14.0 ],
+        padding: [ data.home.metrics.rowPadding, switch data.home.gridColumns { 3: 26.0, default: 14.0 }, data.home.metrics.rowPadding, 14.0 ],
         child: Text(text: "精选推荐", style: { color: data.home.skin.ink, fontSize: data.home.skin.sectionSize, fontWeight: data.home.skin.sectionWeight }),
       ),
       SizedBox(

@@ -53,6 +53,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import org.json.JSONArray
+import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -277,6 +282,13 @@ private fun HeroInfo(
     onAction: (com.github.tvbox.osc.mobile.extension.TmdbAction) -> Unit,
     modifier: Modifier,
 ) {
+    val tmdbId = if (isMovie) state.movie?.id else state.tv?.id
+    val apiKey = if (TmdbStore.style2Enabled) TmdbStore.mdbListKey else ""
+    val ratings = remember(tmdbId, isMovie, apiKey) { mutableStateOf(JSONArray()) }
+    LaunchedEffect(tmdbId, isMovie, apiKey) {
+        if (tmdbId != null && apiKey.isNotBlank()) ratings.value = MdbListRatings.load(tmdbId, isMovie, apiKey)
+    }
+    val hasRatings = ratings.value.length() > 0
     BoxWithConstraints(modifier) {
         // 字标和简介按屏宽 38% 排版，右侧留给画面；操作行不吃这个宽度，按钮多了往右铺
         val textWidth = (maxWidth * 0.38f).coerceIn(340.dp, 520.dp).coerceAtMost(maxWidth)
@@ -305,7 +317,7 @@ private fun HeroInfo(
                 )
             }
             Spacer(Modifier.height(14.dp))
-            Box(Modifier.width(textWidth)) { MetaLine(state, isMovie) }
+            Box(Modifier.width(textWidth)) { MetaLine(state, isMovie, showTmdbScore = !hasRatings) }
             state.overview?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -318,6 +330,7 @@ private fun HeroInfo(
                     modifier = Modifier.width(textWidth),
                 )
             }
+            if (hasRatings) MdbRatingsRow(ratings.value, Color.White, Modifier.width(textWidth), Alignment.CenterStart, showVotes = true)
             Spacer(Modifier.height(20.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -354,7 +367,7 @@ private fun playSubtitle(state: TmdbDetailUiState, isMovie: Boolean): String? = 
 }
 
 @Composable
-private fun MetaLine(state: TmdbDetailUiState, isMovie: Boolean) {
+private fun MetaLine(state: TmdbDetailUiState, isMovie: Boolean, showTmdbScore: Boolean) {
     val genres = (state.movie?.genres ?: state.tv?.genres).orEmpty().take(3).joinToString(" · ") { it.name }
     val length = if (isMovie) {
         state.movie?.runtime?.takeIf { it > 0 }?.let(::minutesText)
@@ -373,7 +386,7 @@ private fun MetaLine(state: TmdbDetailUiState, isMovie: Boolean) {
                 .padding(horizontal = 6.dp, vertical = 1.dp),
         )
         Spacer(Modifier.width(12.dp))
-        state.vote?.takeIf { it > 0 }?.let { vote ->
+        state.vote?.takeIf { showTmdbScore && it > 0 }?.let { vote ->
             Icon(Icons.Rounded.Star, null, tint = Color(0xFFFFC94D), modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text("%.1f".format(vote), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)

@@ -56,7 +56,7 @@ object RfwSchema {
             "url" to "S", "fit" to "S", "alignment" to "S", "placeholderColor" to "C", "useOldImageOnUrlChange" to "B",
             "fadeBottom" to "D", "fadeLeft" to "D", "fadeLeftMin" to "D", "drift" to "B", "blur" to "D",
         ),
-        "PeekMdbRatings" to mapOf("tmdbId" to "I", "isMovie" to "B", "color" to "C"),
+        "PeekMdbRatings" to mapOf("tmdbId" to "I", "isMovie" to "B", "color" to "C", "alignment" to "A"),
         "PeekCarousel" to mapOf(
             "children" to "WL", "autoPlay" to "B", "style" to "S", "showIndicators" to "B", "indicatorAlignment" to "S",
             "interval" to "I", "viewportFraction" to "D", "activeColor" to "C", "inactiveColor" to "C", "stackScale" to "D",
