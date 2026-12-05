@@ -1,0 +1,180 @@
+/* Share the portrait components; only their arrangement changes in a wide window. */
+@media (orientation: landscape) {
+  :root {
+    --landscape-gutter: clamp(24px, 4.375vw, 56px);
+    --landscape-start: calc(var(--landscape-gutter) + max(var(--system-left, 0px), env(safe-area-inset-left, 0px)));
+    --landscape-end: calc(var(--landscape-gutter) + max(var(--system-right, 0px), env(safe-area-inset-right, 0px)));
+    --landscape-bottom: clamp(16px, calc(var(--viewport-height, 100vh) * .025), 24px);
+  }
+
+  #app-shell {
+    max-width: none;
+    margin-inline: 0;
+    padding-bottom: calc(64px + var(--safe-bottom));
+  }
+
+  #top-nav {
+    left: 0;
+    width: 100%;
+    max-width: none;
+    transform: none;
+    padding: calc(9px + var(--safe-top)) var(--landscape-end) 8px var(--landscape-start);
+  }
+
+  #hero-section {
+    display: flex;
+    align-items: flex-end;
+    min-height: max(300px, calc(var(--viewport-height, 100vh) * .76));
+    padding: calc(76px + var(--safe-top)) var(--landscape-end) var(--landscape-bottom) var(--landscape-start);
+  }
+
+  #hero-viewport::after {
+    background:
+      linear-gradient(to right,
+        rgba(var(--ambient-bg-rgb, 17,22,27), .84),
+        rgba(var(--ambient-bg-rgb, 17,22,27), .46) 32%,
+        rgba(var(--ambient-bg-rgb, 17,22,27), .08) 65%,
+        transparent),
+      linear-gradient(to bottom,
+        rgba(0,0,0,.16), transparent 24%,
+        rgba(var(--ambient-bg-rgb, 17,22,27), .12) 64%,
+        rgba(var(--ambient-bg-rgb, 17,22,27), .66) 88%,
+        var(--ambient-bg, #11161b));
+  }
+
+  #hero-info {
+    flex: 0 1 auto;
+    align-items: flex-start;
+    width: min(clamp(400px, 40vw, 520px), 100%);
+    padding: 0;
+    text-align: left;
+  }
+
+  #hero-logo-wrap {
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  #hero-logo-wrap button { width: min(78%, 300px); }
+  #hero-logo-wrap img { width: 100%; object-position: left bottom; }
+
+  #hero-meta-line {
+    justify-content: flex-start;
+    width: 100%;
+    min-width: 0;
+  }
+
+  #hero-meta-line > span:first-child { min-width: 0; }
+  #hero-meta-line .certification { flex-shrink: 0; }
+
+  /* Keep the shared 44px translucent capsules and their original icon cells. */
+  #native-actions { order: 1; width: 100%; justify-content: flex-start; }
+  #native-actions .play-action { flex: 0 1 180px; }
+  #native-actions .secondary-actions {
+    flex: 0 1 auto;
+    max-width: calc(100% - 100px);
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #hero-runtime, #hero-overview { text-align: left; }
+  #hero-ratings { justify-content: flex-start; }
+  #hero-ratings.multi-ratings { margin: 8px 0 0; }
+  .multi-ratings > .mdb-rating:first-child { margin-left: 0; }
+  .multi-ratings > .mdb-rating:last-child { margin-right: 0; }
+
+  #hero-rail {
+    right: var(--landscape-end);
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  #section-seasons { margin-top: 12px; }
+  .season-heading {
+    justify-content: flex-start;
+    gap: 14px;
+    margin-left: var(--landscape-start);
+    margin-right: var(--landscape-end);
+  }
+  #btn-season-dropdown { flex: 0 1 auto; min-width: 0; max-width: 60%; }
+  #current-season-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #btn-season-dropdown svg { flex: none; }
+  #source-picker { flex: 0 0 auto; min-width: 0; max-width: min(180px, 45%); }
+  #source-menu { left: 0; right: auto; }
+  #episode-ranges { padding-left: var(--landscape-start); padding-right: var(--landscape-end); }
+  #episodes-container {
+    --card-width: clamp(200px, 24vw, 288px);
+    --gap: clamp(16px, 2vw, 24px);
+    padding-left: var(--landscape-start);
+    padding-right: var(--landscape-end);
+    scroll-padding-left: var(--landscape-start);
+    scroll-padding-right: var(--landscape-end);
+  }
+  #episodes-container.pair { justify-content: flex-start; }
+
+  #section-cast > .px-4,
+  #section-trailers > .px-4,
+  #section-gallery > .px-4,
+  #section-similar > .px-4,
+  #cast-list, #trailers-list, #gallery-list, #similar-list,
+  #section-genres, #section-network { padding-left: var(--landscape-start); padding-right: var(--landscape-end); }
+
+  #section-cast, #section-genres, #section-trailers, #section-gallery { margin-top: 28px; }
+  #trailers-list > button { width: clamp(228px, 26vw, 288px); }
+
+  #similar-list { gap: 20px; }
+  #similar-list .similar-card {
+    display: flex;
+    flex: 0 0 clamp(260px, 30vw, 360px);
+    flex-direction: column;
+    width: clamp(260px, 30vw, 360px);
+    gap: 10px;
+  }
+  #similar-list .similar-art {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+  }
+  #similar-list .similar-art img { width: 100%; height: 100%; object-fit: cover; }
+  #similar-list .similar-info { width: 100%; min-width: 0; padding: 0; }
+
+  #modal-synopsis, #modal-person {
+    align-items: center;
+    padding: calc(12px + var(--safe-top)) var(--landscape-end) calc(12px + var(--safe-bottom)) var(--landscape-start);
+  }
+  #modal-synopsis .portrait-sheet, #modal-person .portrait-sheet {
+    max-width: 720px;
+    max-height: calc(var(--viewport-height, 100vh) - var(--safe-top) - var(--safe-bottom) - 24px);
+    border-radius: 24px;
+    overflow-y: auto;
+  }
+  #modal-synopsis .portrait-sheet { padding-bottom: 24px; }
+  #modal-person .portrait-sheet { padding-bottom: 20px; }
+  #modal-lightbox {
+    overflow-y: auto;
+    padding-left: var(--landscape-start);
+    padding-right: var(--landscape-end);
+  }
+  #modal-lightbox > button:first-child { right: var(--landscape-end); }
+  #lightbox-frame { max-width: 960px; }
+  #modal-lightbox > .mt-5 { margin-top: 12px; }
+  #btn-apply-hero-poster { margin-top: 10px; }
+}
+
+/* Retain every information row and action; compact only the artwork and gaps. */
+@media (orientation: landscape) and (max-height: 419px) {
+  :root { --landscape-bottom: 16px; }
+  #hero-section { padding-top: calc(64px + var(--safe-top)); }
+  #hero-logo-wrap { height: auto; min-height: 60px; }
+  #hero-logo-wrap button, #hero-logo-wrap img { height: 60px; }
+  #hero-meta-line { margin-top: 6px; }
+  #native-actions { margin-top: 8px; }
+  #hero-runtime { margin-top: 5px; }
+  #hero-overview { margin-top: 6px; }
+  #hero-ratings { margin-top: 8px; }
+  #hero-ratings.multi-ratings { margin-top: 6px; }
+  #modal-lightbox { padding-block: calc(8px + var(--safe-top)) calc(8px + var(--safe-bottom)); }
+  #lightbox-frame { height: 62%; }
+  #lightbox-frame.logo-preview { height: 48%; }
+}

@@ -93,9 +93,11 @@ body.preview-playing, .preview-playing #app-shell { background-color: transparen
 #btn-source-dropdown svg { flex: none; }
 #btn-source-dropdown:disabled svg { display: none; }
 .season-heading button[aria-expanded=true] svg { transform: rotate(180deg); }
-#source-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: max-content; min-width: 132px; max-width: min(256px, 85cqw); max-height: 320px; overflow: auto; overscroll-behavior: contain; border-radius: 14px; border: 1px solid #ffffff24; background: #25262c; }
-#source-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 42px; padding: 8px 12px; text-align: left; font-size: 13px; overflow-wrap: anywhere; }
-#source-menu button[aria-pressed=true]::after { content: '✓'; }
+#season-menu, #source-menu { max-width: min(256px, 85cqw); overscroll-behavior: contain; transform: translateX(var(--dropdown-x, 0px)); }
+#source-menu { left: auto; right: 0; width: max-content; }
+#source-menu button { gap: 12px; overflow-wrap: anywhere; }
+#source-menu button > span { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#source-menu button[aria-pressed=true]::after { content: '✓'; flex: none; }
 #main-content[aria-busy=true] #source-picker { visibility: hidden; }
 #main-content[aria-busy=true] #hero-indicator, #main-content[aria-busy=true] section:nth-of-type(n+3) { visibility: hidden; }
 #main-content[aria-busy=true] #btn-season-dropdown, #main-content[aria-busy=true] #native-actions button { color: transparent; }

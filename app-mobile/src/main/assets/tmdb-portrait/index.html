@@ -7,6 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://placehold.co; connect-src 'self'; base-uri 'none'; form-action 'none'" />
   <link rel="stylesheet" href="portrait.css" />
   <link rel="stylesheet" href="portrait-layout.css" />
+  <link rel="stylesheet" href="landscape.css" />
 </head>
 <body class="bg-[var(--ambient-outer,#070a0d)] text-white font-sans antialiased selection:bg-sky-500/30 overflow-x-hidden">
 
@@ -104,7 +105,7 @@
             <button id="btn-source-dropdown" data-action="toggleSourceMenu" aria-controls="source-menu" aria-expanded="false">
               <span id="source-label"></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
             </button>
-            <div id="source-menu" class="hidden" aria-label="选择播放源"></div>
+            <div id="source-menu" class="hidden absolute left-0 top-9 min-w-[180px] max-h-[280px] overflow-y-auto rounded-[20px] bg-[#1e262d]/92 backdrop-blur-3xl border border-white/15 z-30 divide-y divide-white/[0.08]" aria-label="选择播放源"></div>
           </div>
           <div id="season-menu" class="hidden absolute left-0 top-9 min-w-[180px] max-h-[280px] overflow-y-auto rounded-[20px] bg-[#1e262d]/92 backdrop-blur-3xl border border-white/15 z-30 divide-y divide-white/[0.08]"></div>
         </div>

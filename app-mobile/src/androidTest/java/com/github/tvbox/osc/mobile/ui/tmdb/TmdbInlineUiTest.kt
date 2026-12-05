@@ -102,8 +102,9 @@ class TmdbInlineUiTest {
                 .forEach { previousSettings[it] = Hawk.get<Boolean?>(it, null) }
             TmdbStore.integrationEnabled = true
             TmdbStore.inlinePlaybackEnabled = true
-            // Keep the action row visible in portrait as well as landscape test activities.
-            TmdbStore.style2Enabled = true
+            // These assertions exercise the native detail page and its Compose semantics.
+            // Style two uses the shared WebView layout in both orientations.
+            TmdbStore.style2Enabled = false
             val field = ApiConfig::class.java.getDeclaredField("sourceBeanList").apply { isAccessible = true }
             @Suppress("UNCHECKED_CAST")
             sources = field.get(ApiConfig.get()) as MutableMap<String, SourceBean>

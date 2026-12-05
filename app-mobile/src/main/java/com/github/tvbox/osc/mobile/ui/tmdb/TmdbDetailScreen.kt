@@ -139,22 +139,22 @@ internal fun TmdbDetailScreen(
 
     @Composable
     fun DetailPanels() {
-        val portraitSheet = style2 && screenH >= screenW && vodRef != null && TmdbStore.inlinePlaybackActive && openAction?.supportsSheetHeader == true
+        val sharedSheet = style2 && openAction?.supportsSheetHeader == true
         openAction?.let { action ->
             val ctx = com.github.tvbox.osc.mobile.extension.TmdbPanelContext(
                 title = state.title, vodId = vodRef?.vodId, sourceKey = vodRef?.sourceKey,
                 tmdbId = tmdbId, year = state.date?.take(4).orEmpty(), isMovie = isMovie,
                 dismiss = { openAction = null }, showOverlay = { content -> panelOverlay = content },
-            ).apply { hasSheetHeader = portraitSheet }
-            if (portraitSheet) {
-                PortraitTmdbSheet(action.label, portraitArtwork.value, ctx.dismiss) { action.panel(ctx) }
+            ).apply { hasSheetHeader = sharedSheet }
+            if (sharedSheet) {
+                TmdbStyle2Sheet(action.label, portraitArtwork.value, ctx.dismiss) { action.panel(ctx) }
             } else {
                 TmdbGlassPanelSheet(onDismiss = ctx.dismiss) { action.panel(ctx) }
             }
         }
         panelOverlay?.let { overlay ->
             val close = { panelOverlay = null }
-            if (portraitSheet) {
+            if (sharedSheet) {
                 Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                     Box(Modifier.fillMaxSize()) { overlay(close) }
                 }
@@ -183,10 +183,10 @@ internal fun TmdbDetailScreen(
     }
     val previewEnabled = style2 && TmdbStore.trailerAutoplayEnabled && selectedTrailer == null && openAction == null && panelOverlay == null &&
         LocalWindowInfo.current.isWindowFocused
-    if (style2 && screenH >= screenW) {
+    if (style2) {
         Box(Modifier.fillMaxSize()) {
             androidx.compose.runtime.key(binding.viewModelKey) {
-                TmdbPortraitPage(
+                TmdbStyle2Page(
                     tmdbId, isMovie, vm, vodRef, inlineCanShowEpisodes, previewPlayback,
                     tmdbActions, onPlay, onBack, onOpenItem, onOpenEditMatch, onInlineEpisodeClick,
                     trailers = trailers, onTrailer = { selectedTrailer = it }, previewEnabled = previewEnabled,

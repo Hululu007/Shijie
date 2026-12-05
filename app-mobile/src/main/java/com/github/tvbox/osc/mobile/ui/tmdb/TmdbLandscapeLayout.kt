@@ -136,7 +136,7 @@ internal fun TmdbLandscapeLayout(
     onOpenSeason: (Int, Int) -> Unit,
     onOpenItem: (Int, Boolean) -> Unit,
 ) {
-    ImmersiveSystemBars()
+    TmdbImmersiveSystemBars()
 
     // 英雄图优先用无字剧照：图里自带片名的海报和我们的字标会撞在一起
     val path = state.landscapeBackdropPath ?: state.backdropPath ?: state.posterPath
@@ -242,7 +242,7 @@ internal fun TmdbLandscapeLayout(
 
 /** 进页面隐藏系统栏（边缘滑动临时呼出），离开恢复 */
 @Composable
-private fun ImmersiveSystemBars() {
+internal fun TmdbImmersiveSystemBars() {
     val context = LocalContext.current
     DisposableEffect(context) {
         val window = context.findHostActivity()?.window

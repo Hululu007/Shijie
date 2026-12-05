@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -42,7 +44,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -164,8 +168,9 @@ internal fun EpisodePanel(
     val page = paging.page
     val pageCount = paging.pageCount
     val pageItems = paging.items
-
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Use the space left below the sheet header; dialog configuration can differ from the host.
+    val compactControls = hasSheetHeader && maxHeight < 300.dp
     Column(Modifier.fillMaxSize().testTag("playerEpisodePanel")) {
         // 工具栏
         Row(
@@ -192,8 +197,16 @@ internal fun EpisodePanel(
             if (!hasSheetHeader) ToolbarIcon(Icons.Rounded.Close, "关闭", tint = scheme.onSurfaceVariant, onClick = onDismiss)
         }
 
+        if (compactControls) {
+            CompactEpisodeOptions(
+                sources = sources, sourceIndex = sourceIndex, onSelectSource = onSelectSource,
+                qualities = qualities, qualityIndex = qualityIndex, onSelectQuality = onSelectQuality,
+                episodeCount = episodes.size, page = page, pageCount = pageCount, reversed = reversed,
+                onSelectPage = { paging.jumpTo(it * EpisodesPerPage) },
+            )
+        }
         // 播放源 chips
-        if (sources.isNotEmpty()) {
+        if (!compactControls && sources.isNotEmpty()) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -236,7 +249,7 @@ internal fun EpisodePanel(
         }
 
         // 画质行：播放源条下面的条形 chips；单画质不显示
-        if (qualities.size > 1) {
+        if (!compactControls && qualities.size > 1) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -277,7 +290,7 @@ internal fun EpisodePanel(
         }
 
         // 分页 chips（超过 50 集才显示）
-        if (episodes.size > EpisodesPerPage) {
+        if (!compactControls && episodes.size > EpisodesPerPage) {
             LazyRow(
                 Modifier
                     .fillMaxWidth()
@@ -420,6 +433,113 @@ internal fun EpisodePanel(
         }
     }
     fullName?.let { (label, name) -> EpisodeNameCard(label, name) { fullName = null } }
+    }
+}
+
+private data class CompactEpisodeOption(
+    val key: String,
+    val label: String,
+    val selected: Boolean = false,
+    val warning: Boolean = false,
+    val onClick: (() -> Unit)? = null,
+)
+
+/** Keep the controls on one rail so short landscape sheets retain room for episodes. */
+@Composable
+private fun CompactEpisodeOptions(
+    sources: List<PlaySource>,
+    sourceIndex: Int,
+    onSelectSource: (Int) -> Unit,
+    qualities: List<com.github.tvbox.osc.mobile.data.QualityItem>,
+    qualityIndex: Int,
+    onSelectQuality: (Int) -> Unit,
+    episodeCount: Int,
+    page: Int,
+    pageCount: Int,
+    reversed: Boolean,
+    onSelectPage: (Int) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val options = buildList {
+        if (sources.isNotEmpty()) {
+            add(CompactEpisodeOption("sources-label", "播放源"))
+            sources.forEachIndexed { index, source ->
+                add(CompactEpisodeOption("source-" + index, source.flag.ifBlank { "线路" + (index + 1) },
+                    selected = index == sourceIndex, warning = source.episodes.isEmpty(),
+                    onClick = { onSelectSource(index) }))
+            }
+        }
+        if (qualities.size > 1) {
+            add(CompactEpisodeOption("qualities-label", "画质"))
+            qualities.forEachIndexed { index, quality ->
+                add(CompactEpisodeOption("quality-" + index, quality.name, selected = index == qualityIndex,
+                    onClick = { onSelectQuality(index) }))
+            }
+        }
+        if (episodeCount > EpisodesPerPage) {
+            add(CompactEpisodeOption("pages-label", "分集"))
+            repeat(pageCount) { index ->
+                val start = index * EpisodesPerPage + 1
+                val end = minOf((index + 1) * EpisodesPerPage, episodeCount)
+                val label = if (reversed) "" + (episodeCount - end + 1) + "-" + (episodeCount - start + 1)
+                    else "$start-$end"
+                add(CompactEpisodeOption("page-" + index, label, selected = index == page,
+                    onClick = { onSelectPage(index) }))
+            }
+        }
+    }
+    if (options.isEmpty()) return
+
+    var focusKey by remember { mutableStateOf(if (page > 0) "page-" + page else "source-" + sourceIndex) }
+    var previousSource by remember { mutableIntStateOf(sourceIndex) }
+    var previousQuality by remember { mutableIntStateOf(qualityIndex) }
+    var previousPage by remember { mutableIntStateOf(page) }
+    var previousReversed by remember { mutableStateOf(reversed) }
+    LaunchedEffect(sourceIndex, qualityIndex, page, reversed) {
+        focusKey = when {
+            sourceIndex != previousSource -> "source-" + sourceIndex
+            qualityIndex != previousQuality -> "quality-" + qualityIndex
+            page != previousPage || reversed != previousReversed -> "page-" + page
+            else -> focusKey
+        }
+        previousSource = sourceIndex
+        previousQuality = qualityIndex
+        previousPage = page
+        previousReversed = reversed
+    }
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp)
+            .clip(RoundedCornerShape(18.dp)).background(scheme.surfaceContainerLow)
+            .padding(4.dp).testTag("tmdbCompactEpisodeOptions"),
+        state = rememberSelectionRowState(options.indexOfFirst { it.key == focusKey }),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(options.size, key = { options[it].key }) { index ->
+            val option = options[index]
+            val pick = option.onClick
+            if (pick == null) {
+                Text(option.label, Modifier.padding(start = 8.dp, end = 4.dp), fontSize = 11.sp,
+                    color = scheme.onSurfaceVariant)
+            } else {
+                Row(
+                    Modifier.heightIn(min = 30.dp).widthIn(max = 220.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (option.selected) scheme.primaryContainer else Color.Transparent)
+                        .selectable(selected = option.selected, onClick = pick)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(option.label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (option.selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (option.selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false))
+                    if (option.warning) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Rounded.WarningAmber, null, Modifier.size(14.dp), tint = scheme.error.copy(alpha = .85f))
+                    }
+                }
+            }
+        }
     }
 }
 

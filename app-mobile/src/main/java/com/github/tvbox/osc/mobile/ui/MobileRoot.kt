@@ -115,7 +115,7 @@ import com.github.tvbox.osc.mobile.extension.ExtensionPage
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.mobile.data.HistoryItem
 import com.github.tvbox.osc.mobile.ui.tmdb.PortraitSheetArtwork
-import com.github.tvbox.osc.mobile.ui.tmdb.PortraitTmdbSheet
+import com.github.tvbox.osc.mobile.ui.tmdb.TmdbStyle2Sheet
 import com.github.tvbox.osc.mobile.ui.tmdb.HistoryResume
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
@@ -2224,11 +2224,10 @@ internal fun TmdbDetailWithPlay(
         playInlineEpisode(episodeIndex, lineIndex)
     }
 
-    val configuration = LocalConfiguration.current
     val portraitArtwork = remember(binding) { mutableStateOf(PortraitSheetArtwork()) }
-    val portraitWeb = TmdbStore.style2Enabled && configuration.screenHeightDp >= configuration.screenWidthDp
+    val style2Web = TmdbStore.style2Enabled
     // A hardware WebView draws its own tiles. Recording it into a second full-screen layer can drop tiles.
-    val detailSurface = if (portraitWeb) Modifier else Modifier.hazeSource(hazeState)
+    val detailSurface = if (style2Web) Modifier else Modifier.hazeSource(hazeState)
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(detailSurface)) {
             WithUiStyle(UiStyle.CLASSIC) {
@@ -2333,13 +2332,13 @@ internal fun TmdbDetailWithPlay(
         }
 
         // 内联选集面板
-        if ((if (portraitWeb) episodeSheetOpen else episodeSheetMounted) && hasCurrentInlineBinding()) {
+        if ((if (style2Web) episodeSheetOpen else episodeSheetMounted) && hasCurrentInlineBinding()) {
             WithUiStyle(UiStyle.CLASSIC) {
                 InlineEpisodeSheet(
                     inline = inline,
                     playerEpisodeMeta = panelMetadata,
                     hazeState = hazeState,
-                    portraitArtwork = if (portraitWeb) portraitArtwork.value else null,
+                    portraitArtwork = if (style2Web) portraitArtwork.value else null,
                     visible = episodeSheetVisible,
                     onSelectSource = ::selectInlineSource,
                     onSelectEpisode = { index ->
@@ -2356,7 +2355,7 @@ internal fun TmdbDetailWithPlay(
 
 /**
  * TMDB 页内选集面板：
- * 磨砂模式在可采样的页面使用浅色玻璃，WebView 上使用深色底；透明模式保留海报透视。
+ * 样式二共用取色磨砂面板；原生页面保留可采样的玻璃效果与透明模式。
  */
 @Composable
 private fun InlineEpisodeSheet(
@@ -2414,7 +2413,7 @@ private fun InlineEpisodeSheet(
         )
     }
     if (portraitArtwork != null) {
-        PortraitTmdbSheet("选集", portraitArtwork, onDismiss, frosted, episodeContent)
+        TmdbStyle2Sheet("选集", portraitArtwork, onDismiss, frosted, content = episodeContent)
         return
     }
     val panelShape = RoundedCornerShape(28.dp)

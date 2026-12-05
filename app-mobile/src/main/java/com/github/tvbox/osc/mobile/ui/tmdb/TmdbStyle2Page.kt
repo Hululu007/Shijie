@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +63,8 @@ private val imdbImageHosts = setOf("m.media-amazon.com", "images-na.ssl-images-a
 
 private val imageSizes = setOf("original", "w185", "w300", "w342", "w500", "w780", "w1280")
 private val assets = mapOf("index.html" to "text/html", "portrait.js" to "application/javascript",
-    "rating-marks.png" to "image/png", "portrait.css" to "text/css", "portrait-layout.css" to "text/css", "inter-latin.woff2" to "font/woff2")
+    "rating-marks.png" to "image/png", "portrait.css" to "text/css", "portrait-layout.css" to "text/css",
+    "landscape.css" to "text/css", "inter-latin.woff2" to "font/woff2")
 
 internal fun imdbThumbnailUrl(raw: String?): String? {
     if (raw == null) return null
@@ -81,7 +84,7 @@ private const val PREVIEW_COORDINATE_EPSILON = .001
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun TmdbPortraitPage(
+internal fun TmdbStyle2Page(
     tmdbId: Int, isMovie: Boolean, vm: TmdbDetailViewModel, vodRef: TmdbVodRef?, canShowEpisodes: Boolean,
     preview: TmdbPreviewPlayback?, actions: List<TmdbAction>, onPlay: () -> Unit, onBack: () -> Unit,
     onOpenItem: (Int, Boolean) -> Unit, onEditMatch: () -> Unit, onEpisodes: () -> Unit,
@@ -89,6 +92,9 @@ internal fun TmdbPortraitPage(
     onSkip: (() -> Unit)?, onAction: (TmdbAction) -> Unit, onArtwork: (PortraitSheetArtwork) -> Unit,
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.screenWidthDp > configuration.screenHeightDp
+    if (landscape) TmdbImmersiveSystemBars()
     val hasVod = vodRef != null
     val favoriteRef = vodRef?.takeIf { TmdbStore.inlinePlaybackActive && !it.sourceKey.isNullOrBlank() && it.vodId.isNotBlank() }
     var port by remember { mutableStateOf<WebMessagePort?>(null) }
@@ -115,6 +121,9 @@ internal fun TmdbPortraitPage(
     val safe = WindowInsets.safeDrawing
     val safeTop = safe.getTop(density) / density.density
     val safeBottom = safe.getBottom(density) / density.density
+    val direction = LocalLayoutDirection.current
+    val safeLeft = safe.getLeft(density, direction) / density.density
+    val safeRight = safe.getRight(density, direction) / density.density
     val lockedLogo = TmdbStore.lockedLogo(tmdbId, isMovie)
     LaunchedEffect(url, bucket) {
         if (url.isNotEmpty()) {
@@ -130,19 +139,20 @@ internal fun TmdbPortraitPage(
             send(JSONObject().put("action", "favorite").put("enabled", true).put("saved", saved))
         }
     }
-    LaunchedEffect(ready, hasVod, canShowEpisodes, actions, onSkip != null) {
+    LaunchedEffect(ready, hasVod, canShowEpisodes, actions, onSkip != null, landscape) {
         if (!ready) return@LaunchedEffect
         val buttons = JSONArray()
         fun add(id: String, label: String) { buttons.put(JSONObject().put("id", id).put("label", label)) }
-        add("play", "播放")
+        add("play", if (landscape && !hasVod) "搜索播放" else "播放")
         if (hasVod) add("match", "编辑匹配")
         if (canShowEpisodes) {
             add("episodes", "选集")
-            actions.forEach { add(it.id, it.label) }
         }
-        add("refresh", "切换海报")
+        if (canShowEpisodes || landscape) actions.forEach { add(it.id, it.label) }
+        add("refresh", if (landscape) "切换剧照" else "切换海报")
         send(JSONObject().put("action", "config").put("id", tmdbId).put("type", if (isMovie) "movie" else "tv")
-            .put("canSkip", onSkip != null).put("buttons", buttons))
+            .put("canSkip", onSkip != null).put("buttons", buttons)
+            .put("initialSeason", if (landscape) TmdbStore.selectedSeasonFor(tmdbId) else null))
     }
     LaunchedEffect(ready, trailers) {
         if (!ready) return@LaunchedEffect
@@ -167,8 +177,9 @@ internal fun TmdbPortraitPage(
         send(JSONObject().put("action", "playback").put("sources", JSONArray(labels))
             .put("sourceIndex", preview?.sourceIndex).put("season", preview?.seasonNumber).put("playing", playing))
     }
-    LaunchedEffect(ready, safeTop, safeBottom) {
-        if (ready) send(JSONObject().put("action", "insets").put("top", safeTop.toDouble()).put("bottom", safeBottom.toDouble()))
+    LaunchedEffect(ready, safeTop, safeBottom, safeLeft, safeRight) {
+        if (ready) send(JSONObject().put("action", "insets").put("top", safeTop.toDouble()).put("bottom", safeBottom.toDouble())
+            .put("left", safeLeft.toDouble()).put("right", safeRight.toDouble()))
     }
     LaunchedEffect(ready, lockedLogo) {
         if (ready) send(JSONObject().put("action", "logoLock").put("path", lockedLogo.orEmpty()))
@@ -247,14 +258,15 @@ internal fun TmdbPortraitPage(
                 "episodes" -> if (canShowEpisodes) onEpisodes()
                 "refresh" -> {
                     val old = vm.state.value
-                    val result = vm.refreshArtwork(true, true)
+                    val result = vm.refreshArtwork(!landscape, !landscape)
                     val new = vm.state.value
-                    val poster = new.posterPath != old.posterPath
-                    val path = if (poster) new.posterPath else new.backdropPath
+                    val poster = !landscape && new.posterPath != old.posterPath
+                    val path = if (landscape) new.landscapeBackdropPath ?: new.backdropPath ?: new.posterPath
+                        else if (poster) new.posterPath else new.backdropPath
                     if (result != null && path != null) send(JSONObject().put("action", "artwork").put("path", path).put("poster", poster))
                     Toast.makeText(context, result ?: "当前没有更多可切换图片", Toast.LENGTH_SHORT).show()
                 }
-                else -> if (canShowEpisodes) actions.find { it.id == id }?.let(onAction)
+                else -> if (canShowEpisodes || landscape) actions.find { it.id == id }?.let(onAction)
             }
         }
     }

@@ -7,12 +7,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +45,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
@@ -87,13 +91,16 @@ internal data class PortraitSheetArtwork(val url: String = "", val tint: Color =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PortraitTmdbSheet(
+internal fun TmdbStyle2Sheet(
     title: String,
     artwork: PortraitSheetArtwork,
     onDismiss: () -> Unit,
     frosted: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val config = LocalConfiguration.current
+    val landscape = config.screenWidthDp > config.screenHeightDp
+    val panelHeight = config.screenHeightDp.dp * if (landscape) .86f else .66f
     val shape = RoundedCornerShape(26.dp)
     val scheme = tmdbGlassColors(artwork.tint)
     ModalBottomSheet(
@@ -103,21 +110,23 @@ internal fun PortraitTmdbSheet(
         shape = shape,
         containerColor = Color.Transparent,
         scrimColor = Color.Black.copy(alpha = .38f),
+        sheetMaxWidth = if (landscape) 720.dp else 640.dp,
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) },
     ) {
         Box(
-            Modifier.fillMaxWidth().fillMaxHeight(.66f)
+            Modifier.fillMaxWidth().height(panelHeight)
                 .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
-                .clip(shape).testTag("tmdbPortraitPanel"),
+                .clip(shape).testTag("tmdbStyle2Panel"),
         ) {
             TmdbFrostedBackdrop(artwork, shape, frosted)
             MaterialTheme(colorScheme = scheme) {
-                Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxWidth().fillMaxHeight()) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
                         .size(32.dp, 3.dp).background(scheme.outlineVariant, CircleShape))
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, Modifier.testTag("tmdbPortraitPanelTitle"), color = scheme.onSurface,
-                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
+                        Text(title, Modifier.weight(1f).testTag("tmdbStyle2PanelTitle"), color = scheme.onSurface,
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                         IconButton(onClick = onDismiss) {
                             Box(Modifier.size(30.dp).background(scheme.surfaceContainer, CircleShape), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Rounded.Close, "关闭", Modifier.size(18.dp), tint = scheme.onSurface)
@@ -125,7 +134,7 @@ internal fun PortraitTmdbSheet(
                         }
                     }
                     HorizontalDivider(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), color = scheme.outlineVariant, thickness = .5.dp)
-                    Box(Modifier.fillMaxSize()) { content() }
+                    Box(Modifier.fillMaxWidth().weight(1f)) { content() }
                 }
             }
         }
