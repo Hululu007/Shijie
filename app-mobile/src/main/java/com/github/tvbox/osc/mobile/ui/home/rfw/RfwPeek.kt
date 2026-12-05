@@ -63,12 +63,16 @@ import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import androidx.compose.ui.graphics.painter.Painter
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -129,7 +133,7 @@ internal fun peekAlignmentOf(name: String?): RAlign? = when (name?.trim()?.lower
 }
 
 @Composable
-internal fun T4Image(e: RfwElement, modifier: Modifier) {
+internal fun T4Image(e: RfwElement, modifier: Modifier, imageLoader: ImageLoader? = null) {
     // 扩展参数（壳子独有，PeekPro 没有）：
     //   fadeBottom  底部多高比例渐隐成透明（0~1），大图融进下面的沉浸背景色
     //   fadeLeft    左侧多宽比例渐隐（0~1），fadeLeftMin 是最左边保留的不透明度
@@ -138,24 +142,25 @@ internal fun T4Image(e: RfwElement, modifier: Modifier) {
     val fadeBottom = (e.double("fadeBottom") ?: 0.0).toFloat().coerceIn(0f, 1f)
     val fadeLeft = (e.double("fadeLeft") ?: 0.0).toFloat().coerceIn(0f, 1f)
     val fadeLeftMin = (e.double("fadeLeftMin") ?: 0.0).toFloat().coerceIn(0f, 1f)
+    val smoothBottom = e.string("fadeBottomCurve") == "smooth"
     // 慢推拉只在停稳的当前页上跑：相邻页（已组合但在屏外）不再每帧离屏重绘
     val drift = e.bool("drift") == true && !LocalRfwStatic.current && LocalRfwPageActive.current
     val blur = (e.double("blur") ?: 0.0).toFloat().coerceIn(0f, 80f)
     val outer = if (fadeBottom > 0f || fadeLeft > 0f || drift) {
-        modifier.clipToBounds().edgeFade(fadeBottom, fadeLeft, fadeLeftMin)
+        modifier.clipToBounds().edgeFade(fadeBottom, fadeLeft, fadeLeftMin, smoothBottom)
     } else modifier
     if (e.bool("trailerPreview") == true) {
         Box(outer.clipToBounds(), propagateMinConstraints = true) {
-            T4PosterImage(e, Modifier, blur, drift)
+            T4PosterImage(e, Modifier, blur, drift, imageLoader)
             RfwPosterPreview(Modifier.matchParentSize())
         }
     } else {
-        T4PosterImage(e, outer, blur, drift)
+        T4PosterImage(e, outer, blur, drift, imageLoader)
     }
 }
 
 @Composable
-private fun T4PosterImage(e: RfwElement, modifier: Modifier, blur: Float, drift: Boolean) {
+private fun T4PosterImage(e: RfwElement, modifier: Modifier, blur: Float, drift: Boolean, imageLoader: ImageLoader?) {
     T4ImageView(
         rawUrl = e.string("url") ?: "",
         fit = boxFitOf(e.string("fit")) ?: ContentScale.Crop,
@@ -167,11 +172,13 @@ private fun T4PosterImage(e: RfwElement, modifier: Modifier, blur: Float, drift:
         // 模糊底图不需要细节：小尺寸解码省内存，低版本系统放大后自然就是柔的
         sampleSizePx = if (blur > 0f) 96 else null,
         contentModifier = if (drift) driftModifier() else Modifier,
+        useOldImageOnUrlChange = e.bool("useOldImageOnUrlChange") == true,
+        imageLoader = imageLoader,
     )
 }
 
 /** 用 DstIn 蒙版把边缘擦成透明：缓入曲线，过渡比线性渐变柔和，看不出分界 */
-private fun Modifier.edgeFade(bottom: Float, left: Float, leftMin: Float): Modifier {
+private fun Modifier.edgeFade(bottom: Float, left: Float, leftMin: Float, smoothBottom: Boolean = false): Modifier {
     if (bottom <= 0f && left <= 0f) return this
     return this
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -180,7 +187,15 @@ private fun Modifier.edgeFade(bottom: Float, left: Float, leftMin: Float): Modif
             if (bottom > 0f) {
                 val s = 1f - bottom
                 drawRect(
-                    Brush.verticalGradient(
+                    if (smoothBottom) Brush.verticalGradient(
+                        // 平滑曲线在起止处斜率为零，短距离融合也不会留下突然发亮的横带。
+                        *Array(18) { index ->
+                            if (index == 0) 0f to Color.Black else {
+                                val t = (index - 1) / 16f
+                                (s + bottom * t) to Color.Black.copy(alpha = 1f - t * t * (3f - 2f * t))
+                            }
+                        },
+                    ) else Brush.verticalGradient(
                         0f to Color.Black,
                         s to Color.Black,
                         (s + bottom * 0.35f) to Color.Black.copy(alpha = 0.78f),
@@ -234,6 +249,8 @@ internal fun T4ImageView(
     blurSigma: Float = 0f,
     sampleSizePx: Int? = null,
     contentModifier: Modifier = Modifier,
+    useOldImageOnUrlChange: Boolean = false,
+    imageLoader: ImageLoader? = null,
 ) {
     val host = LocalRfwPeekHost.current
     val transparent = placeholderColor == Color.Transparent || (placeholderColor == null && fitIsContain)
@@ -268,7 +285,27 @@ internal fun T4ImageView(
             return@FConstrained
         }
         val request = rememberPicModelFade(url, sampleSizePx, crossfadeMs = 140)
-        val painter = rememberAsyncImagePainter(request)
+        // Keep only the latest successful image, never the AsyncImagePainter whose state changes
+        // to Loading/Error when a replacement URL is requested.
+        var lastSuccessfulPainter by remember(useOldImageOnUrlChange) { mutableStateOf<Painter?>(null) }
+        val painter = rememberAsyncImagePainter(
+            model = request,
+            imageLoader = imageLoader ?: SingletonImageLoader.get(LocalContext.current),
+            transform = { next ->
+                val previous = lastSuccessfulPainter.takeIf { useOldImageOnUrlChange }
+                when {
+                    previous != null && next is AsyncImagePainter.State.Loading -> next.copy(painter = previous)
+                    previous != null && next is AsyncImagePainter.State.Error -> next.copy(painter = previous)
+                    else -> next
+                }
+            },
+            onState = { next ->
+                if (useOldImageOnUrlChange && next is AsyncImagePainter.State.Success) {
+                    lastSuccessfulPainter = next.painter
+                }
+            },
+            contentScale = fit,
+        )
         val state by painter.state.collectAsState()
         val align = BiasAlignment(alignment.x, alignment.y)
         val blurMod = if (blurSigma > 0f && Build.VERSION.SDK_INT >= 31) {
@@ -282,7 +319,7 @@ internal fun T4ImageView(
                 alignment = align,
                 modifier = Modifier.fillMaxSize().then(contentModifier).then(blurMod),
             )
-            if (state is AsyncImagePainter.State.Error && bg != null) {
+            if (state is AsyncImagePainter.State.Error && bg != null && lastSuccessfulPainter == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     RfwIconGlyph(0xeeff, "MaterialIcons", 24f, host.onSurfaceVariant)
                 }

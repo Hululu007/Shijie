@@ -161,9 +161,8 @@ widget HeroPortraitCaption = Stack(
   ],
 );
 
-// 横屏 / 平板：画面是主角。
-// 底层是同一张图放大模糊铺满整块（以前左边 40% 是一整片纯底色，比海报还抢眼），
-// 左侧只压一层半透明底色托住文字；清晰的横图占右侧 84%，只留一小段过渡。没有横图就把竖版海报立在右边，同样有模糊底
+// 横屏 / 平板：横图单层通栏显示，底部用短距离平滑透明蒙版融入页面。
+// 只有缺少横图时才用淡淡的海报氛围底，不在清晰横图下面重复叠加模糊图。
 widget HeroAmbient = T4Image(
   url: switch args.item.backdrop {
     "": args.item.pic,
@@ -172,6 +171,8 @@ widget HeroAmbient = T4Image(
   fit: "cover",
   alignment: "center",
   blur: 36.0,
+  fadeBottom: 0.22,
+  fadeBottomCurve: "smooth",
   placeholderColor: 0x00000000,
   useOldImageOnUrlChange: true,
 );
@@ -179,7 +180,10 @@ widget HeroAmbient = T4Image(
 widget HeroWidePoster = Stack(
   fit: "expand",
   children: [
-    HeroAmbient(item: args.item),
+    switch args.item.backdrop {
+      "": Opacity(opacity: 0.20, child: HeroAmbient(item: args.item)),
+      default: SizedBoxShrink(),
+    },
     switch args.item.backdrop {
       "": Align(
         alignment: { x: 1.0, y: 0.0 },
@@ -202,22 +206,17 @@ widget HeroWidePoster = Stack(
           ),
         ),
       ),
-      default: FractionallySizedBox(
-        alignment: { x: 1.0, y: 0.0 },
-        widthFactor: 0.84,
-        heightFactor: 1.0,
-        child: T4Image(
+      default: T4Image(
           trailerPreview: true,
           url: args.item.backdrop,
           fit: "cover",
           alignment: "center",
           placeholderColor: 0x00000000,
           useOldImageOnUrlChange: true,
-          fadeLeft: 0.24,
-          fadeLeftMin: 0.0,
+          fadeBottom: 0.22,
+          fadeBottomCurve: "smooth",
           drift: true,
         ),
-      ),
     },
   ],
 );
@@ -229,6 +228,8 @@ widget HeroWideCaption = Stack(
     Opacity(
       opacity: 0.80,
       child: Container(
+        duration: 700,
+        curve: "easeOutCubic",
         decoration: {
           type: "box",
           gradient: {
@@ -241,16 +242,18 @@ widget HeroWideCaption = Stack(
         },
       ),
     ),
-    // 顶部托住状态栏，底部只在最后一小段融入分区底色。
+    // 只托住顶部状态栏，底边不再叠白色遮罩。
     Container(
+      duration: 700,
+      curve: "easeOutCubic",
       decoration: {
         type: "box",
         gradient: {
           type: "linear",
           begin: { x: 0.0, y: -1.0 },
           end: { x: 0.0, y: 1.0 },
-          colors: [ data.home.skin.heroTop, data.home.skin.clear, data.home.skin.clear, data.home.skin.bg ],
-          stops: [ 0.0, 0.12, 0.88, 1.0 ],
+          colors: [ data.home.skin.heroTop, data.home.skin.clear, data.home.skin.clear ],
+          stops: [ 0.0, 0.12, 1.0 ],
         },
       },
     ),
