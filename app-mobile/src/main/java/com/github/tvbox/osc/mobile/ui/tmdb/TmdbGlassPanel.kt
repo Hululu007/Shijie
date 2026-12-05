@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -93,19 +95,7 @@ internal fun PortraitTmdbSheet(
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(26.dp)
-    val scheme = remember(artwork.tint) {
-        val accent = lerp(artwork.tint, Color.White, .82f)
-        darkColorScheme(
-            primary = accent, onPrimary = Color(0xFF182029),
-            primaryContainer = lerp(artwork.tint, Color(0xFF455362), .72f), onPrimaryContainer = Color.White,
-            secondaryContainer = Color(0xFF38424B), onSecondaryContainer = Color.White,
-            background = Color.Transparent, surface = Color.Transparent,
-            surfaceContainerLow = Color.White.copy(alpha = .06f), surfaceContainer = Color.White.copy(alpha = .09f),
-            surfaceContainerHighest = Color.White.copy(alpha = .16f),
-            onSurface = Color.White, onSurfaceVariant = Color(0xFFE0E4E9),
-            outline = Color(0xFFBEC6D0), outlineVariant = Color.White.copy(alpha = .22f),
-        )
-    }
+    val scheme = tmdbGlassColors(artwork.tint)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -119,20 +109,7 @@ internal fun PortraitTmdbSheet(
                 .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
                 .clip(shape).testTag("tmdbPortraitPanel"),
         ) {
-            if (frosted) {
-                Box(Modifier.matchParentSize().background(artwork.tint))
-                // Only the artwork layer is blurred. Recording the underlying WebView can drop tiles.
-                if (android.os.Build.VERSION.SDK_INT >= 31 && artwork.url.isNotEmpty()) {
-                    AsyncImage(
-                        model = rememberPicModel(artwork.url, sizePx = 128), contentDescription = null,
-                        contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(30.dp),
-                    )
-                }
-            }
-            val ink = Color(0xFF101419)
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
-                ink.copy(alpha = if (frosted) .76f else .66f), ink.copy(alpha = if (frosted) .92f else .81f),
-            ))).border(1.dp, Color.White.copy(alpha = .18f), shape))
+            TmdbFrostedBackdrop(artwork, shape, frosted)
             MaterialTheme(colorScheme = scheme) {
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
@@ -153,4 +130,38 @@ internal fun PortraitTmdbSheet(
             }
         }
     }
+}
+
+@Composable
+internal fun tmdbGlassColors(tint: Color) =
+    remember(tint) {
+        val accent = lerp(tint, Color.White, .82f)
+        darkColorScheme(
+            primary = accent, onPrimary = Color(0xFF182029),
+            primaryContainer = lerp(tint, Color(0xFF455362), .72f), onPrimaryContainer = Color.White,
+            secondaryContainer = Color(0xFF38424B), onSecondaryContainer = Color.White,
+            background = Color.Transparent, surface = Color.Transparent,
+            surfaceContainerLow = Color.White.copy(alpha = .06f), surfaceContainer = Color.White.copy(alpha = .09f),
+            surfaceContainerHighest = Color.White.copy(alpha = .16f),
+            onSurface = Color.White, onSurfaceVariant = Color(0xFFE0E4E9),
+            outline = Color(0xFFBEC6D0), outlineVariant = Color.White.copy(alpha = .22f),
+        )
+    }
+
+@Composable
+internal fun BoxScope.TmdbFrostedBackdrop(artwork: PortraitSheetArtwork, shape: Shape, frosted: Boolean = true) {
+    if (frosted) {
+        Box(Modifier.matchParentSize().background(artwork.tint))
+        // Only the artwork layer is blurred. Recording the underlying WebView can drop tiles.
+        if (android.os.Build.VERSION.SDK_INT >= 31 && artwork.url.isNotEmpty()) {
+            AsyncImage(
+                model = rememberPicModel(artwork.url, sizePx = 128), contentDescription = null,
+                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(30.dp),
+            )
+        }
+    }
+    val ink = Color(0xFF101419)
+    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+        ink.copy(alpha = if (frosted) .76f else .66f), ink.copy(alpha = if (frosted) .92f else .81f),
+    ))).border(1.dp, Color.White.copy(alpha = .18f), shape))
 }

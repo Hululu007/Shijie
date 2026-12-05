@@ -170,8 +170,17 @@ internal fun TmdbDetailScreen(
     LaunchedEffect(tmdbId, isMovie, style2) {
         if (style2) ImdbTrailers.list(tmdbId, isMovie).collect { trailers = it }
     }
-    // The fullscreen dialog keeps its player when rotation switches the layout underneath.
-    selectedTrailer?.let { trailer -> ImdbTrailerPlayer(trailer, onDismiss = { selectedTrailer = null }) }
+    val tints by vm.tints.collectAsStateWithLifecycle()
+    selectedTrailer?.let { trailer ->
+        val backdrop = TmdbApi.getImageUrl(state.backdropPath, "w1280").ifEmpty { TmdbApi.getImageUrl(state.posterPath, "w780") }
+        val portrait = portraitArtwork.value
+        val art = if (screenH >= screenW && portrait.url.isNotBlank()) portrait
+            else PortraitSheetArtwork(backdrop, tints[backdrop]?.firstOrNull() ?: PortraitSheetArtwork().tint)
+        ImdbTrailerPlayer(
+            trailers, trailer, state.title, art,
+            onSelect = { selectedTrailer = it }, onDismiss = { selectedTrailer = null },
+        )
+    }
     val previewEnabled = style2 && selectedTrailer == null && openAction == null && panelOverlay == null &&
         LocalWindowInfo.current.isWindowFocused
     if (style2 && screenH >= screenW) {
@@ -189,7 +198,6 @@ internal fun TmdbDetailScreen(
         return
     }
 
-    val tints by vm.tints.collectAsStateWithLifecycle()
     val bottomColors by vm.bottomColors.collectAsStateWithLifecycle()
     val posterUrl = TmdbApi.getImageUrl(state.posterPath, "w780")
     val bgUrl = TmdbApi.getImageUrl(state.backdropPath ?: state.posterPath, "w1280")
