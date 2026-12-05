@@ -621,6 +621,10 @@ function renderTrailers() {
   const sec = document.getElementById('section-trailers');
   const countEl = document.getElementById('trailers-count');
   const listEl = document.getElementById('trailers-list');
+  const shortcut = document.getElementById('btn-trailer');
+  const firstVideoId = state.trailers[0]?.videoId || '';
+  shortcut.dataset.id = firstVideoId;
+  shortcut.hidden = shortcut.disabled = !firstVideoId;
 
   if (!state.trailers.length) {
     listEl.replaceChildren();
@@ -798,19 +802,42 @@ function renderSimilarWorks(data, type) {
 const heroCarousel = document.getElementById('hero-carousel');
 let previewPath = '';
 let heroTouch = false;
+let previewRect = '';
+let previewVisible = false;
+let pageScrolling = false;
+let scrollSettledTimer;
 function syncHeroPreview() {
-  const {top, width} = heroCarousel.getBoundingClientRect();
-  const bandBottom = top + width * 3 / 4;
-  const bandHeight = width * 9 / 16;
-  const visibleHeight = Math.min(window.innerHeight, bandBottom) - Math.max(0, bandBottom - bandHeight);
+  const slide = heroCarousel.children[state.heroSlideIndex];
+  const rect = slide?.getBoundingClientRect();
+  const width = window.innerWidth;
   const settled = Math.abs(heroCarousel.scrollLeft - state.heroSlideIndex * heroCarousel.clientWidth) <= 1;
-  const visible = !document.hidden && !heroTouch && settled && width > 0 && visibleHeight >= bandHeight * 0.75 &&
+  const visibleHeight = rect ? Math.min(window.innerHeight, rect.bottom) - Math.max(0, rect.top) : 0;
+  const visible = !document.hidden && !heroTouch && !pageScrolling && settled && width > 0 && rect?.height > 0 &&
+    visibleHeight >= Math.min(rect.height, window.innerHeight) * 0.75 &&
     !document.getElementById('main-content').inert && !overlays.some(el => !el.classList.contains('hidden'));
-  const path = visible ? state.heroSlides[state.heroSlideIndex]?.path || '' : '';
-  if (path === previewPath) return;
+  // Keep the poster identity and document bounds while scrolling: native playback
+  // pauses in place instead of discarding the decoder and starting over.
+  const path = state.heroSlides[state.heroSlideIndex]?.path || '';
+  // WebView's fractional scrollY and client rect can cancel to a tiny negative
+  // number. Quantize document coordinates to CSS layout precision before sending.
+  const documentY = y => Math.round((y + window.scrollY) * 64) / 64 / width;
+  const bounds = path && width > 0 && rect?.height > 0 ?
+    [heroCarousel.getBoundingClientRect().left / width, documentY(rect.top),
+      heroCarousel.getBoundingClientRect().right / width, documentY(rect.bottom)] : [];
+  const geometry = bounds.join(',');
+  if (path === previewPath && geometry === previewRect && visible === previewVisible) return;
+  if (path !== previewPath) setPreviewPlaying(false, true);
   previewPath = path;
-  document.body.classList.remove('preview-playing');
-  sendNative({action: 'previewSlide', path});
+  previewRect = geometry;
+  previewVisible = visible;
+  sendNative({action: 'previewSlide', path, rect: bounds, visible});
+}
+function setPreviewPlaying(playing, muted) {
+  document.body.classList.toggle('preview-playing', playing);
+  const button = document.getElementById('hero-preview-sound');
+  button.hidden = !playing;
+  button.setAttribute('aria-pressed', String(!muted));
+  button.setAttribute('aria-label', muted ? '开启预告声音' : '静音预告');
 }
 
 function updateScrollHeader() {
@@ -834,7 +861,12 @@ function updateScrollHeader() {
     btnBack.classList.remove('px-3');
   }
 }
-window.addEventListener('scroll', updateScrollHeader, { passive: true });
+window.addEventListener('scroll', () => {
+  pageScrolling = true;
+  clearTimeout(scrollSettledTimer);
+  updateScrollHeader();
+  scrollSettledTimer = setTimeout(() => { pageScrolling = false; syncHeroPreview(); }, 160);
+}, { passive: true });
 
 // Hero Carousel scroll listener syncing vertical dots & real-time ambient color
 heroCarousel.addEventListener('scroll', (e) => {
@@ -855,6 +887,7 @@ for (const event of ['pointerup', 'pointercancel']) {
 }
 document.addEventListener('visibilitychange', syncHeroPreview);
 window.addEventListener('resize', syncHeroPreview);
+new ResizeObserver(syncHeroPreview).observe(heroCarousel);
 
 // Mouse drag support for Hero Carousel on desktop
 (function enableDesktopHeroDrag() {
@@ -1204,7 +1237,7 @@ window.addEventListener('message', event => {
         renderTrailers();
         break;
       case 'previewPlaying':
-        document.body.classList.toggle('preview-playing', !!msg.playing && !!previewPath && previewPath === msg.path);
+        if (previewPath === msg.path) setPreviewPlaying(!!msg.playing && !!previewPath, msg.muted !== false);
         break;
       case 'ratings':
         state.mdbRatings = msg;
@@ -1252,6 +1285,7 @@ window.addEventListener('message', event => {
 });
 
 const clickActions = {
+  togglePreviewMute: () => { if (previewPath) sendNative({action: 'togglePreviewMute', path: previewPath}); },
   handleBackClick: () => sendNative({action: 'back'}),
   skip: () => sendNative({action: 'skip'}),
   open: el => loadMedia(el.dataset.type, Number(el.dataset.id)),

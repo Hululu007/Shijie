@@ -14,10 +14,6 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
@@ -30,9 +26,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
+import kotlin.math.roundToInt
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +41,7 @@ import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
 import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
+import com.github.tvbox.osc.mobile.ui.trailer.rememberPreviewTrailer
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import androidx.lifecycle.asFlow
 import androidx.lifecycle.viewModelScope
@@ -78,6 +75,10 @@ internal fun imdbThumbnailUrl(raw: String?): String? {
 
 private data class HeroSample(val path: String, val poster: Boolean, val fraction: Float)
 
+// Coordinates are fractions of the CSS viewport width, measured from the document origin.
+private data class PreviewSlide(val path: String, val left: Double, val top: Double, val right: Double, val bottom: Double, val visible: Boolean)
+private const val PREVIEW_COORDINATE_EPSILON = .001
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun TmdbPortraitPage(
@@ -95,7 +96,10 @@ internal fun TmdbPortraitPage(
     var overlayOpen by remember { mutableStateOf(false) }
     var sample by remember { mutableStateOf<HeroSample?>(null) }
     var webScrollY by remember { mutableIntStateOf(0) }
-    var previewSlide by remember { mutableStateOf<String?>(null) }
+    var previewSlide by remember { mutableStateOf<PreviewSlide?>(null) }
+    var previewMuted by remember(tmdbId, isMovie) { mutableStateOf(true) }
+    var previewHasFrame by remember(previewSlide?.path) { mutableStateOf(false) }
+    val previewTrailer = rememberPreviewTrailer(trailers, previewEnabled)
     val covers by rememberUpdatedState(remember(trailers) {
         trailers.mapNotNull { t -> imdbThumbnailUrl(t.thumbnailUrl)?.let { t.videoId to it } }.toMap()
     })
@@ -178,7 +182,22 @@ internal fun TmdbPortraitPage(
         when (message.optString("action")) {
             "ready" -> ready = true
             "overlay" -> overlayOpen = message.optBoolean("open")
-            "previewSlide" -> previewSlide = message.optString("path").takeIf(imagePath::matches)
+            "previewSlide" -> {
+                val path = message.optString("path")
+                val rect = message.optJSONArray("rect")
+                val measured = if (imagePath.matches(path) && rect?.length() == 4) {
+                    PreviewSlide(path, rect.optDouble(0), rect.optDouble(1), rect.optDouble(2), rect.optDouble(3), message.optBoolean("visible")).takeIf {
+                        it.left in -PREVIEW_COORDINATE_EPSILON..1.0 && it.right in it.left..1.001 && it.right > 0.0 && it.right > it.left &&
+                            it.top in -PREVIEW_COORDINATE_EPSILON..4.0 && it.bottom in it.top..8.0 && it.bottom > 0.0 && it.bottom > it.top
+                    }?.let { it.copy(left = it.left.coerceAtLeast(0.0), top = it.top.coerceAtLeast(0.0)) }
+                } else null
+                // Fractional scroll offsets can report a document top just below zero.
+                // A temporary layout measurement must never discard this poster's decoder.
+                previewSlide = measured ?: previewSlide?.takeIf { it.path == path }?.copy(visible = false)
+            }
+            "togglePreviewMute" -> if (previewEnabled && previewHasFrame && previewSlide?.path == message.optString("path")) {
+                previewMuted = !previewMuted
+            }
             "trailer" -> trailers.find { it.videoId == message.optString("videoId") }?.let(onTrailer)
             "back" -> onBack()
             "skip" -> onSkip?.invoke()
@@ -241,21 +260,28 @@ internal fun TmdbPortraitPage(
     }
     BackHandler(enabled = overlayOpen) { send(JSONObject().put("action", "dismiss")) }
     Box(Modifier.fillMaxSize().background(base ?: Color(0xFF11161B))) {
-        // The WebView reveals this 16:9 band only after the first frame. Its controls keep all touch events.
-        Box(Modifier.align(Alignment.TopCenter).offset { IntOffset(0, -webScrollY) }
-            .widthIn(max = 430.dp).fillMaxWidth().aspectRatio(4f / 3f)) {
-            val slide = previewSlide
-            val trailer = trailers.firstOrNull()
-            val active = previewEnabled && !overlayOpen && slide != null && trailer != null
-            key(slide, trailer?.videoId) {
-                var playing by remember { mutableStateOf(false) }
-                ImdbTrailerPreview(trailer, active,
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().aspectRatio(16f / 9f),
-                    onPlayingChanged = { playing = it })
-                LaunchedEffect(ready, active, playing) {
-                    if (ready) send(JSONObject().put("action", "previewPlaying").put("path", slide.orEmpty())
-                        .put("playing", active && playing))
+        val slide = previewSlide
+        val active = slide != null && previewEnabled && !overlayOpen
+        key(slide?.path) {
+            if (slide != null) {
+                Layout(modifier = Modifier.fillMaxSize(), content = {
+                    Box(Modifier.fillMaxSize()) {
+                        ImdbTrailerPreview(previewTrailer, active, Modifier.matchParentSize(), muted = previewMuted,
+                            paused = !slide.visible, onFrameVisible = { previewHasFrame = it })
+                    }
+                }) { children, constraints ->
+                    val w = constraints.maxWidth
+                    val x = (slide.left * w).roundToInt()
+                    val y = (slide.top * w).roundToInt()
+                    val size = Constraints.fixed(((slide.right * w).roundToInt() - x).coerceAtLeast(1),
+                        ((slide.bottom * w).roundToInt() - y).coerceAtLeast(1))
+                    val surface = children.single().measure(size)
+                    layout(w, constraints.maxHeight) { surface.place(x, y - webScrollY) }
                 }
+            }
+            LaunchedEffect(ready, active, previewHasFrame, previewMuted) {
+                if (ready) send(JSONObject().put("action", "previewPlaying").put("path", slide?.path.orEmpty())
+                    .put("playing", active && previewHasFrame).put("muted", previewMuted))
             }
         }
         AndroidView(

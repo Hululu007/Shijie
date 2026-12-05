@@ -96,6 +96,7 @@ fun TmdbConfigScreen(
     var integration by rememberSaveable { mutableStateOf(TmdbStore.integrationEnabled) }
     var inlinePlay by rememberSaveable { mutableStateOf(TmdbStore.inlinePlaybackEnabled) }
     var style2 by rememberSaveable { mutableStateOf(TmdbStore.style2Enabled) }
+    var trailerAutoplay by rememberSaveable { mutableStateOf(TmdbStore.trailerAutoplayEnabled) }
     var autoScrape by rememberSaveable { mutableStateOf(TmdbStore.autoScrapeEnabled) }
     var silentSkip by rememberSaveable { mutableStateOf(TmdbStore.silentSkipEnabled) }
     var watermark by rememberSaveable { mutableStateOf(TmdbStore.playerWatermarkEnabled) }
@@ -143,6 +144,7 @@ fun TmdbConfigScreen(
                             TmdbStore.integrationEnabled = integration
                             TmdbStore.inlinePlaybackEnabled = integration && inlinePlay
                             TmdbStore.style2Enabled = style2
+                            TmdbStore.trailerAutoplayEnabled = trailerAutoplay
                             TmdbStore.autoScrapeEnabled = autoScrape
                             TmdbStore.silentSkipEnabled = silentSkip
                             TmdbStore.playerWatermarkEnabled = watermark
@@ -187,6 +189,14 @@ fun TmdbConfigScreen(
                 subtitle = "切换到沉浸式布局，横竖屏均生效",
                 checked = style2,
                 onCheckedChange = { style2 = it },
+            )
+            SettingsSwitchRow(
+                title = "自动播放预告片",
+                icon = Icons.Rounded.PlayCircle,
+                iconColor = SettingsTint.Teal,
+                subtitle = "轮播停留后自动播放并缓存预告片；关闭后仍可手动观看并缓存",
+                checked = trailerAutoplay,
+                onCheckedChange = { trailerAutoplay = it },
             )
             SettingsSwitchRow(
                 title = "自动刮削",

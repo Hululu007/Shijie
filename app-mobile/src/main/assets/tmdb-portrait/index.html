@@ -33,12 +33,21 @@
           </div>
         </button>
 
-        <button id="btn-bookmark" data-action="toggleBookmark" aria-label="收藏" aria-pressed="false" hidden disabled
-          class="w-10 h-10 rounded-full bg-black/35 hover:bg-black/50 active:scale-90 backdrop-blur-2xl border border-white/15 flex items-center justify-center transition-all duration-200">
-          <svg id="icon-bookmark" class="w-[19px] h-[19px] text-white transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-          </svg>
-        </button>
+        <div class="flex shrink-0 items-center gap-2">
+          <button id="btn-trailer" data-action="trailer" type="button" aria-label="播放预告片" hidden disabled
+            class="w-10 h-10 rounded-full bg-black/35 hover:bg-black/50 active:scale-90 backdrop-blur-2xl border border-white/15 flex items-center justify-center transition-all duration-200">
+            <svg aria-hidden="true" class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="18" height="14" rx="3" />
+              <path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <button id="btn-bookmark" data-action="toggleBookmark" aria-label="收藏" aria-pressed="false" hidden disabled
+            class="w-10 h-10 rounded-full bg-black/35 hover:bg-black/50 active:scale-90 backdrop-blur-2xl border border-white/15 flex items-center justify-center transition-all duration-200">
+            <svg id="icon-bookmark" class="w-[19px] h-[19px] text-white transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -65,7 +74,15 @@
       <section id="hero-section">
         <div id="hero-viewport">
           <div id="hero-carousel" class="flex w-full h-full overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"></div>
-          <button id="hero-indicator" data-action="cycleHeroSlide" aria-label="切换海报与剧照背景" class="hidden"></button>
+          <div id="hero-rail">
+            <button id="hero-indicator" data-action="cycleHeroSlide" aria-label="切换海报与剧照背景" class="hidden"></button>
+            <button id="hero-preview-sound" type="button" hidden data-action="togglePreviewMute" aria-label="开启预告声音" aria-pressed="false">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 5 6 9H3v6h3l5 4z"/><path class="sound-off" d="m16 9 5 6m0-6-5 6"/>
+                <path class="sound-on" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+              </svg>
+            </button>
+          </div>
         </div>
         <div id="hero-info">
           <div id="hero-logo-wrap"></div>

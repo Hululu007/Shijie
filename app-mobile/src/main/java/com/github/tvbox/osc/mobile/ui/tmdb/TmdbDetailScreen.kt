@@ -181,7 +181,7 @@ internal fun TmdbDetailScreen(
             onSelect = { selectedTrailer = it }, onDismiss = { selectedTrailer = null },
         )
     }
-    val previewEnabled = style2 && selectedTrailer == null && openAction == null && panelOverlay == null &&
+    val previewEnabled = style2 && TmdbStore.trailerAutoplayEnabled && selectedTrailer == null && openAction == null && panelOverlay == null &&
         LocalWindowInfo.current.isWindowFocused
     if (style2 && screenH >= screenW) {
         Box(Modifier.fillMaxSize()) {

@@ -41,7 +41,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -51,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -85,6 +89,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
+import com.github.tvbox.osc.mobile.ui.trailer.rememberPreviewTrailer
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail
@@ -144,6 +149,10 @@ internal fun TmdbLandscapeLayout(
     val progress = (scroll.value / (heroPx * 0.75f)).coerceIn(0f, 1f)
     val cutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
 
+    var previewMuted by remember { mutableStateOf(true) }
+    var previewHasFrame by remember(sharp) { mutableStateOf(false) }
+    val previewActive = previewEnabled && scroll.value <= heroPx / 4 && !scroll.isScrollInProgress
+    val previewTrailer = rememberPreviewTrailer(trailers, previewEnabled)
     Box(Modifier.fillMaxSize().background(Canvas)) {
         // ---------- 固定背景 ----------
         Crossfade(sharp, animationSpec = tween(500), label = "tmdbBackdrop") { url ->
@@ -167,11 +176,10 @@ internal fun TmdbLandscapeLayout(
                 }
             }
         }
-        trailers.firstOrNull()?.let { trailer ->
-            key(sharp, trailer.videoId) {
-                val active = previewEnabled && scroll.value <= heroPx / 4 && !scroll.isScrollInProgress
-                ImdbTrailerPreview(trailer, active, modifier = Modifier.fillMaxSize())
-            }
+        key(sharp) {
+            ImdbTrailerPreview(previewTrailer, previewEnabled, paused = !previewActive,
+                modifier = Modifier.matchParentSize().graphicsLayer { alpha = 1f - progress },
+                muted = previewMuted, onFrameVisible = { previewHasFrame = it })
         }
         BackdropScrims(progress)
 
@@ -210,12 +218,20 @@ internal fun TmdbLandscapeLayout(
             }
         }
 
+        if (previewHasFrame && previewActive) {
+            Box(Modifier.align(Alignment.CenterEnd).windowInsetsPadding(cutout).padding(end = 32.dp)) {
+                RoundIcon(if (previewMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    if (previewMuted) "开启预告声音" else "静音预告", { previewMuted = !previewMuted })
+            }
+        }
+
         // ---------- 浮动顶栏 ----------
         TopControls(
             progress = progress,
             title = state.title,
             hasVod = hasVod,
             hasRefreshable = vm.hasRefreshableArtwork,
+            onOpenTrailer = trailers.firstOrNull()?.let { first -> { onTrailer(first) } },
             onBack = onBack,
             onEditMatch = onEditMatch,
             onRefresh = onRefreshArtwork,
@@ -485,6 +501,7 @@ private fun TopControls(
     title: String,
     hasVod: Boolean,
     hasRefreshable: Boolean,
+    onOpenTrailer: (() -> Unit)?,
     onBack: () -> Unit,
     onEditMatch: () -> Unit,
     onRefresh: () -> Unit,
@@ -514,6 +531,10 @@ private fun TopControls(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = 14.dp),
             )
+            if (onOpenTrailer != null) {
+                RoundIcon(Icons.Rounded.Slideshow, "播放预告片", onOpenTrailer)
+                if (hasVod) Spacer(Modifier.width(10.dp))
+            }
             if (hasVod) RoundIcon(Icons.Rounded.Edit, "编辑匹配", onEditMatch)
             if (hasRefreshable) {
                 Spacer(Modifier.width(10.dp))

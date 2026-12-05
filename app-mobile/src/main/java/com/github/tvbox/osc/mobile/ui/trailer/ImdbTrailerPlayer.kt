@@ -28,6 +28,7 @@ import androidx.lifecycle.withStarted
 import com.github.tvbox.osc.mobile.data.PlayRequest
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailerSource
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.mobile.ui.tmdb.PortraitSheetArtwork
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
@@ -162,6 +163,7 @@ private fun trailerPlayback(
             poster = trailer.thumbnailUrl.orEmpty(), isLive = false, historyApi = "imdb-trailer")
         val terminal = playUntilTerminal(session, lifecycle, start = { session.play(request) }) { height ->
             TrailerQuality.onFirstFrame(trailer.videoId, source, height)
+            TmdbStore.recordWatchedTrailer(trailer.titleId, trailer.videoId)
         }
         if (terminal == VideoView.STATE_PLAYBACK_COMPLETED) return@LaunchedEffect
         if (terminal == VideoView.STATE_IDLE) {

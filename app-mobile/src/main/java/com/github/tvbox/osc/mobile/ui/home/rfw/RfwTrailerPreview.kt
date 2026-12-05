@@ -13,11 +13,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailers
 import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
+import com.github.tvbox.osc.mobile.ui.trailer.preferredForPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -62,10 +64,11 @@ internal fun rememberTrailerPreview(page: Int?, slide: RfwElement): RfwTrailerPr
     if (page == null || tmdbId <= 0) return null
 
     val preview = remember(page, tmdbId, isMovie) { RfwTrailerPreview() }
+    val context = LocalContext.current
     if (preview.phase != TrailerPhase.Finished) {
         LaunchedEffect(preview) {
             preview.trailer = try {
-                ImdbTrailers.list(tmdbId, isMovie).firstOrNull { it.isNotEmpty() }?.firstOrNull()
+                ImdbTrailers.list(tmdbId, isMovie).firstOrNull { it.isNotEmpty() }?.preferredForPreview(context)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -86,19 +89,22 @@ internal fun rememberTrailerPreview(page: Int?, slide: RfwElement): RfwTrailerPr
 @Composable
 internal fun PeekTrailerSlide(element: RfwElement, modifier: Modifier) {
     Box(modifier, propagateMinConstraints = true) {
-        RfwNode(element.child("poster"))
-        val preview = LocalRfwTrailerPreview.current
-        if (preview != null && preview.phase != TrailerPhase.Finished && preview.trailer != null) {
-            key(preview) {
-                ImdbTrailerPreview(
-                    trailer = preview.trailer,
-                    active = true,
-                    modifier = Modifier.matchParentSize(),
-                    onPlayingChanged = preview::onPlayingChanged,
-                )
-            }
+        // Older themes provide a single poster slot. Built-in layouts place the preview inside their image.
+        element.child("poster")?.let { poster ->
+            RfwNode(poster)
+            RfwPosterPreview(Modifier.matchParentSize())
         }
         // 文案和点击区域同层，在视频上方；拖动仍由外层 Pager 接管。
         RfwNode(element.child(), Modifier.matchParentSize())
+    }
+}
+
+@Composable
+internal fun RfwPosterPreview(modifier: Modifier) {
+    val preview = LocalRfwTrailerPreview.current ?: return
+    key(preview) {
+        ImdbTrailerPreview(preview.trailer, preview.phase != TrailerPhase.Finished, modifier,
+            onFrameVisible = { visible -> if (visible) preview.onPlayingChanged(true) },
+            onFinished = { preview.onPlayingChanged(false) })
     }
 }

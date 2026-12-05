@@ -3,18 +3,22 @@ package com.github.tvbox.osc.mobile.ui.trailer
 import android.content.Context
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -23,11 +27,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailerSource
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.util.PlayerHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.AbstractPlayer
@@ -35,7 +46,7 @@ import xyz.doikki.videoplayer.player.VideoView
 import xyz.doikki.videoplayer.render.RenderViewFactory
 import xyz.doikki.videoplayer.render.TextureRenderView
 
-private const val PREVIEW_DWELL_MS = 2_000L
+private const val PREVIEW_DWELL_MS = 3_000L
 private const val PREVIEW_STALL_MS = 15_000L
 
 internal object TrailerQuality {
@@ -61,67 +72,71 @@ internal object TrailerQuality {
     }
 }
 
-/**
- * Place over the caller's poster. Set [active] for the visible item while the full player is closed.
- * A preview reports true at its first frame and false when it ends or runs out of sources.
- * Leaving after the first frame also reports false. Inactive siblings never publish playback state.
- */
+/** The caller keys the poster slot. Its dwell time starts when it becomes active, even if the list is still loading. */
 @Composable
 internal fun ImdbTrailerPreview(
-    trailer: ImdbTrailer?,
-    active: Boolean,
-    modifier: Modifier = Modifier,
-    onPlayingChanged: (Boolean) -> Unit = {},
+    trailer: ImdbTrailer?, active: Boolean, modifier: Modifier = Modifier,
+    muted: Boolean = true, onFrameVisible: (Boolean) -> Unit = {}, onFinished: () -> Unit = {},
+    paused: Boolean = false,
 ) {
-    Box(modifier) {
-        if (!active) return@Box
-        val context = LocalContext.current
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
-        key(trailer?.titleId, trailer?.videoId, lifecycle, context) {
-            val notify by rememberUpdatedState(onPlayingChanged)
-            var view by remember { mutableStateOf<VideoView<AbstractPlayer>?>(null) }
-            LaunchedEffect(Unit) {
-                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                    delay(PREVIEW_DWELL_MS)
-                    // The effect's dispatcher can be a test worker. Own the decoder and its
-                    // synchronous finally on Main, including resumptions after frame/timeout waits.
-                    withContext(Dispatchers.Main.immediate) {
-                        var announced = false
-                        var finished = false
-                        try {
-                            if (trailer != null) {
-                                suspend fun play(sources: List<ImdbTrailerSource>) =
-                                    TrailerQuality.orderedIndices(trailer.videoId, sources).any { index ->
-                                        val source = sources[index]
-                                        playPreviewSource(context, source, { view = it }) { height ->
-                                            TrailerQuality.onFirstFrame(trailer.videoId, source, height)
-                                            if (!announced) {
-                                                announced = true
-                                                notify(true)
-                                            }
-                                        }
-                                    }
-                                val sources = trailer.playableSources(context)
-                                if (!play(sources) && sources.firstOrNull()?.cacheOnly == true) {
-                                    play(trailer.playableSources(context, allowCached = false))
+    if (!active || !TmdbStore.trailerAutoplayEnabled) return
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val currentMuted by rememberUpdatedState(muted)
+    val currentTrailer by rememberUpdatedState(trailer)
+    val frameVisible by rememberUpdatedState(onFrameVisible)
+    val finished by rememberUpdatedState(onFinished)
+    val playbackActive = remember { MutableStateFlow(!paused) }
+    SideEffect { playbackActive.value = !paused }
+    var view by remember { mutableStateOf<VideoView<AbstractPlayer>?>(null) }
+    var showingFrame by remember { mutableStateOf(false) }
+    LaunchedEffect(muted, showingFrame, view, paused) { view?.setMute(!showingFrame || muted || paused) }
+    LaunchedEffect(context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val dwell = launch {
+                // Only a continuously visible poster starts a new preview. Resuming an
+                // existing decoder never re-enters this dwell or resolves its URL again.
+                do {
+                    playbackActive.first { it }
+                } while (withTimeoutOrNull(PREVIEW_DWELL_MS) { playbackActive.first { !it } } != null)
+            }
+            snapshotFlow { currentTrailer }.collectLatest { clip ->
+                if (clip == null) return@collectLatest
+                try {
+                    suspend fun play(sources: List<ImdbTrailerSource>) =
+                        TrailerQuality.orderedIndices(clip.videoId, sources).any { index ->
+                            val source = sources[index]
+                            try {
+                                playPreviewSource(context, source, playbackActive, { view = it }) { height ->
+                                    TrailerQuality.onFirstFrame(clip.videoId, source, height)
+                                    showingFrame = true
+                                    view?.setMute(currentMuted || !playbackActive.value)
+                                    frameVisible(true)
                                 }
+                            } finally {
+                                showingFrame = false
+                                frameVisible(false)
                             }
-                            finished = true
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (e: Exception) {
-                            Log.w("ImdbTrailerPreview", "Unable to resolve trailer sources", e)
-                            finished = true
-                        } finally {
-                            if (announced || finished) notify(false)
+                        }
+                    dwell.join()
+                    playbackActive.first { it }
+                    val sources = clip.playableSources(context)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!play(sources) && sources.firstOrNull()?.cacheOnly == true) {
+                            play(clip.playableSources(context, allowCached = false))
                         }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    Log.w("ImdbTrailerPreview", "Unable to resolve trailer sources", e)
                 }
-            }
-            view?.let { player ->
-                key(player) { AndroidView(factory = { player }, modifier = Modifier.fillMaxSize()) }
+                finished()
             }
         }
+    }
+    Box(modifier.clipToBounds()) {
+        view?.let { player -> key(player) { AndroidView(factory = { player }, modifier = Modifier.fillMaxSize()) } }
     }
 }
 
@@ -129,20 +144,28 @@ internal fun ImdbTrailerPreview(
 private suspend fun playPreviewSource(
     context: Context,
     source: ImdbTrailerSource,
+    playbackActive: StateFlow<Boolean>,
     show: (VideoView<AbstractPlayer>?) -> Unit,
     onFirstFrame: (Int) -> Unit,
-): Boolean {
-    if (source.cacheOnly && !usesTrailerMediaCache()) return false
+): Boolean = coroutineScope {
+    if (source.cacheOnly && !usesTrailerMediaCache()) return@coroutineScope false
+    playbackActive.first { it }
     val frame = CompletableDeferred<Boolean>()
     val completion = CompletableDeferred<Boolean>()
     val player = object : VideoView<AbstractPlayer>(context) {
         private var renderingStarted = false
+
+        override fun onPrepared() {
+            super.onPrepared()
+            if (!playbackActive.value) mMediaPlayer?.pause()
+        }
 
         override fun onInfo(what: Int, extra: Int) {
             super.onInfo(what, extra)
             if (what == AbstractPlayer.MEDIA_INFO_RENDERING_START) {
                 renderingStarted = true
                 if (videoSize[0] > 0 && videoSize[1] > 0) frame.complete(true)
+                if (!playbackActive.value) pause()
             }
         }
 
@@ -151,6 +174,7 @@ private suspend fun playPreviewSource(
             if (renderingStarted && width > 0 && height > 0) frame.complete(true)
         }
     }
+    var playbackControl: kotlinx.coroutines.Job? = null
     try {
         PlayerHelper.updateCfg(player)
         player.setRenderViewFactory(object : RenderViewFactory() {
@@ -184,26 +208,44 @@ private suspend fun playPreviewSource(
         player.setUrl(source.url, source.playerHeaders())
         show(player)
         player.start()
-        if (withTimeoutOrNull(PREVIEW_STALL_MS) { frame.await() } != true) return false
+        playbackControl = launch {
+            playbackActive.collect { playing -> if (playing) player.resume() else player.pause() }
+        }
+        if (awaitPreviewResult(frame, playbackActive) != true) return@coroutineScope false
         player.alpha = 1f
         onFirstFrame(player.videoSize[1])
         // A stalled decoder can keep a carousel waiting even after it delivered its first frame.
         var lastPosition = player.currentPosition
-        while (true) {
-            withTimeoutOrNull(PREVIEW_STALL_MS) { completion.await() }?.let { return it }
+        while (!completion.isCompleted) {
+            awaitPreviewResult(completion, playbackActive)?.let { return@coroutineScope it }
             val position = player.currentPosition
-            if (position <= lastPosition) return false
+            if (position <= lastPosition) return@coroutineScope false
             lastPosition = position
         }
+        completion.await()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (e: Exception) {
         player.onError() // release() also cleans up a partially initialized decoder.
         Log.w("ImdbTrailerPreview", "Unable to play trailer source", e)
-        return false
+        return@coroutineScope false
     } finally {
+        playbackControl?.cancel()
         show(null)
         player.clearOnStateChangeListeners()
         player.release()
     }
+}
+
+/** Paused time must not count as a failed or stalled stream. */
+private suspend fun <T> awaitPreviewResult(result: Deferred<T>, playbackActive: StateFlow<Boolean>): T? {
+    var elapsed = 0L
+    while (elapsed < PREVIEW_STALL_MS) {
+        if (result.isCompleted) return result.await()
+        playbackActive.first { it }
+        val start = SystemClock.elapsedRealtime()
+        withTimeoutOrNull(200) { result.await() }?.let { return it }
+        if (playbackActive.value) elapsed += SystemClock.elapsedRealtime() - start
+    }
+    return null
 }

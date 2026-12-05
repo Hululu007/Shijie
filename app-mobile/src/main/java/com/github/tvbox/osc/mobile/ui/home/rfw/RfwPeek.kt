@@ -144,13 +144,25 @@ internal fun T4Image(e: RfwElement, modifier: Modifier) {
     val outer = if (fadeBottom > 0f || fadeLeft > 0f || drift) {
         modifier.clipToBounds().edgeFade(fadeBottom, fadeLeft, fadeLeftMin)
     } else modifier
+    if (e.bool("trailerPreview") == true) {
+        Box(outer.clipToBounds(), propagateMinConstraints = true) {
+            T4PosterImage(e, Modifier, blur, drift)
+            RfwPosterPreview(Modifier.matchParentSize())
+        }
+    } else {
+        T4PosterImage(e, outer, blur, drift)
+    }
+}
+
+@Composable
+private fun T4PosterImage(e: RfwElement, modifier: Modifier, blur: Float, drift: Boolean) {
     T4ImageView(
         rawUrl = e.string("url") ?: "",
         fit = boxFitOf(e.string("fit")) ?: ContentScale.Crop,
         fitIsContain = e.string("fit")?.trim()?.lowercase() == "contain",
         alignment = peekAlignmentOf(e.string("alignment")) ?: RAlign.Center,
         placeholderColor = RfwArgs.color(e.args["placeholderColor"]),
-        modifier = outer,
+        modifier = modifier,
         blurSigma = blur,
         // 模糊底图不需要细节：小尺寸解码省内存，低版本系统放大后自然就是柔的
         sampleSizePx = if (blur > 0f) 96 else null,

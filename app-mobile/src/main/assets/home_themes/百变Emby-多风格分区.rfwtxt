@@ -114,6 +114,7 @@ widget skins {
 
 // 竖屏：竖版海报铺满宽度，底部渐隐进当前风格的底色；logo、评分、年份、简介居中
 widget HeroPortraitPoster = T4Image(
+  trailerPreview: true,
   url: switch args.item.tmdbPoster {
     "": args.item.pic,
     default: args.item.tmdbPoster,
@@ -195,7 +196,7 @@ widget HeroWidePoster = Stack(
               },
               child: ClipRRect(
                 borderRadius: [ { x: data.home.skin.heroRadius } ],
-                child: T4Image(url: args.item.pic, fit: "cover", useOldImageOnUrlChange: true),
+                child: T4Image(url: args.item.pic, fit: "cover", useOldImageOnUrlChange: true, trailerPreview: true),
               ),
             ),
           ),
@@ -206,6 +207,7 @@ widget HeroWidePoster = Stack(
         widthFactor: 0.84,
         heightFactor: 1.0,
         child: T4Image(
+          trailerPreview: true,
           url: args.item.backdrop,
           fit: "cover",
           alignment: "center",
@@ -455,16 +457,21 @@ widget HeroOverview = Padding(
 widget HeroSlide = PeekTrailerSlide(
   tmdbId: args.item.tmdbId,
   isMovie: args.item.tmdbIsMovie,
-  poster: switch data.home.gridColumns {
-    3: HeroPortraitPoster(item: args.item),
-    default: HeroWidePoster(item: args.item),
-  },
-  child: GestureDetector(
-    onTap: event "openRecommend" { index: args.item.index },
-    child: switch data.home.gridColumns {
-      3: HeroPortraitCaption(item: args.item),
-      default: HeroWideCaption(item: args.item),
-    },
+  child: Stack(
+    fit: "expand",
+    children: [
+      switch data.home.gridColumns {
+        3: HeroPortraitPoster(item: args.item),
+        default: HeroWidePoster(item: args.item),
+      },
+      GestureDetector(
+        onTap: event "openRecommend" { index: args.item.index },
+        child: switch data.home.gridColumns {
+          3: HeroPortraitCaption(item: args.item),
+          default: HeroWideCaption(item: args.item),
+        },
+      ),
+    ],
   ),
 );
 

@@ -588,7 +588,7 @@ private fun RfwHomeContentInner(
                 onSurfaceVariant = scheme.onSurfaceVariant,
                 hazeState = hazeState,
                 homeVisible = LocalRfwHomeVisible.current && !categoryActive,
-                allowTrailerPreview = tmdbActive && options.inspector == null,
+                allowTrailerPreview = tmdbActive && TmdbStore.trailerAutoplayEnabled && options.inspector == null,
             ),
             LocalRfwScrollHost provides RfwScrollHost(
                 gridState = gridState,

@@ -2,10 +2,15 @@ package com.github.tvbox.osc.mobile.ui.trailer
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailerSource
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailers
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +22,31 @@ internal fun usesTrailerMediaCache(): Boolean =
     Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2) != 1 && CapabilityBootstrap.hasCapability("media3")
 
 internal val ImdbTrailerSource.cacheOnly: Boolean get() = mimeType == ImdbTrailerMediaCache.OFFLINE_MP4_FORMAT
+
+/** Resume the last manually watched clip, including partial caches, then prefer complete local clips. */
+internal suspend fun List<ImdbTrailer>.preferredForPreview(context: Context): ImdbTrailer? = withContext(Dispatchers.IO) {
+    val watched = firstOrNull()?.titleId?.let(TmdbStore::lastWatchedTrailer)
+    firstOrNull { it.videoId == watched }?.let { return@withContext it }
+    if (usesTrailerMediaCache()) {
+        try {
+            firstOrNull { ImdbTrailerMediaCache.completeSources(context, it.videoId).isNotEmpty() }
+                ?.let { return@withContext it }
+        } catch (failure: IllegalStateException) {
+            Log.w("ImdbTrailerCache", "Unable to select cached trailer", failure)
+        }
+    }
+    firstOrNull()
+}
+
+@Composable
+internal fun rememberPreviewTrailer(trailers: List<ImdbTrailer>, enabled: Boolean): ImdbTrailer? {
+    val context = LocalContext.current
+    val allowed = enabled && TmdbStore.trailerAutoplayEnabled
+    val clip by produceState<ImdbTrailer?>(null, context, trailers, allowed) {
+        value = if (allowed) trailers.preferredForPreview(context) else null
+    }
+    return clip.takeIf { allowed }
+}
 
 internal suspend fun ImdbTrailer.playableSources(
     context: Context,

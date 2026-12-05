@@ -16,6 +16,8 @@ object TmdbStore {
     private const val KEY_INTEGRATION = "tmdbIntegrationEnabled"
     private const val KEY_DISABLE_DETAIL_JUMP = "tmdbDisableDetailJump"
     private const val KEY_STYLE2 = "tmdbInlinePlaybackStyle2Enabled"
+    private const val KEY_TRAILER_AUTOPLAY = "tmdbTrailerAutoplayEnabled"
+    private const val KEY_LAST_TRAILER = "tmdbLastWatchedTrailer/"
     private const val KEY_SELECTED_SEASONS = "tmdbDetailSelectedSeasons"
     private const val KEY_AUTO_SCRAPE = "tmdbAutoScrapeEnabled"
     private const val KEY_SILENT_SKIP = "tmdbSilentSkipEnabled"
@@ -77,6 +79,20 @@ object TmdbStore {
     var style2Enabled: Boolean
         get() = Hawk.get(KEY_STYLE2, false)
         set(value) { Hawk.put(KEY_STYLE2, value) }
+
+    private val trailerAutoplayState by lazy { mutableStateOf(Hawk.get(KEY_TRAILER_AUTOPLAY, true)) }
+    var trailerAutoplayEnabled: Boolean
+        get() = trailerAutoplayState.value
+        set(value) {
+            Hawk.put(KEY_TRAILER_AUTOPLAY, value)
+            trailerAutoplayState.value = value
+        }
+
+    internal fun lastWatchedTrailer(titleId: String): String? = Hawk.get(KEY_LAST_TRAILER + titleId)
+
+    internal fun recordWatchedTrailer(titleId: String, videoId: String) {
+        Hawk.put(KEY_LAST_TRAILER + titleId, videoId)
+    }
 
     var autoScrapeEnabled: Boolean
         get() = Hawk.get(KEY_AUTO_SCRAPE, false)
