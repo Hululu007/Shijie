@@ -2,7 +2,6 @@ package com.github.tvbox.osc.mobile.ui.trailer
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
@@ -44,7 +43,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.AbstractPlayer
 import xyz.doikki.videoplayer.player.VideoView
 import xyz.doikki.videoplayer.render.RenderViewFactory
-import xyz.doikki.videoplayer.render.TextureRenderView
 
 private const val PREVIEW_DWELL_MS = 3_000L
 private const val PREVIEW_STALL_MS = 15_000L
@@ -152,6 +150,7 @@ private suspend fun playPreviewSource(
     playbackActive.first { it }
     val frame = CompletableDeferred<Boolean>()
     val completion = CompletableDeferred<Boolean>()
+    var renderView: TrailerPreviewRenderView? = null
     val player = object : VideoView<AbstractPlayer>(context) {
         private var renderingStarted = false
 
@@ -178,15 +177,7 @@ private suspend fun playPreviewSource(
     try {
         PlayerHelper.updateCfg(player)
         player.setRenderViewFactory(object : RenderViewFactory() {
-            override fun createRenderView(context: Context) = TextureRenderView(context).apply {
-                // Callers can keep the whole layer at alpha zero until the first frame.
-                // Give the decoder its output before TextureView's first draw. Android skips
-                // the availability callback for an explicitly supplied SurfaceTexture.
-                setOpaque(false)
-                val output = SurfaceTexture(false)
-                setSurfaceTexture(output)
-                onSurfaceTextureAvailable(output, width, height)
-            }
+            override fun createRenderView(context: Context) = TrailerPreviewRenderView(context).also { renderView = it }
         })
         player.alpha = 0f
         player.setPlayerBackgroundColor(Color.TRANSPARENT)
@@ -212,6 +203,10 @@ private suspend fun playPreviewSource(
             playbackActive.collect { playing -> if (playing) player.resume() else player.pause() }
         }
         if (awaitPreviewResult(frame, playbackActive) != true) return@coroutineScope false
+        // Start TextureView's draws only after the decoder has its output, then inspect
+        // a few frames while the poster still covers the preview.
+        player.alpha = .01f
+        withTimeoutOrNull(1_500) { renderView?.cropReady?.await() }
         player.alpha = 1f
         onFirstFrame(player.videoSize[1])
         // A stalled decoder can keep a carousel waiting even after it delivered its first frame.
