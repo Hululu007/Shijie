@@ -21,6 +21,7 @@ import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 
 // 给查询、组件内停留和首帧留出时间。开始播放后由播放器的结束回调放行。
 private const val STARTUP_TIMEOUT_MS = 25_000L
@@ -64,7 +65,7 @@ internal fun rememberTrailerPreview(page: Int?, slide: RfwElement): RfwTrailerPr
     if (preview.phase != TrailerPhase.Finished) {
         LaunchedEffect(preview) {
             preview.trailer = try {
-                ImdbTrailers.list(tmdbId, isMovie).firstOrNull()
+                ImdbTrailers.list(tmdbId, isMovie).firstOrNull { it.isNotEmpty() }?.firstOrNull()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

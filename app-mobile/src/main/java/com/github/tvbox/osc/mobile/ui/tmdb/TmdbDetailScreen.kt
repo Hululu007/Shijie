@@ -168,7 +168,7 @@ internal fun TmdbDetailScreen(
     var trailers by remember(tmdbId, isMovie, style2) { mutableStateOf(emptyList<ImdbTrailer>()) }
     var selectedTrailer by remember(tmdbId, isMovie, style2) { mutableStateOf<ImdbTrailer?>(null) }
     LaunchedEffect(tmdbId, isMovie, style2) {
-        if (style2) trailers = ImdbTrailers.list(tmdbId, isMovie)
+        if (style2) ImdbTrailers.list(tmdbId, isMovie).collect { trailers = it }
     }
     // The fullscreen dialog keeps its player when rotation switches the layout underneath.
     selectedTrailer?.let { trailer -> ImdbTrailerPlayer(trailer, onDismiss = { selectedTrailer = null }) }
