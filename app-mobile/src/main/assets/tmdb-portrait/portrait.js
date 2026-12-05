@@ -1,5 +1,4 @@
 let mediaLoading = false;
-let landscapeLayout = window.matchMedia('(orientation: landscape)').matches;
 // Country ISO code to Chinese display name mapping
 const COUNTRY_MAP = {
   GB: '英国', US: '美国', CN: '中国大陆', HK: '中国香港', TW: '中国台湾',
@@ -29,6 +28,7 @@ const state = {
   currentId: 0,
   mediaData: null,
   mdbRatings: null,
+  parentalGuide: null,
   seasons: [],
   activeSeasonNumber: 1,
   episodes: [],
@@ -108,7 +108,7 @@ function syncAmbientForHeroSlide(index) {
   const image = document.querySelectorAll('#hero-carousel img')[index];
   const aspect = image?.naturalWidth ? image.naturalHeight / image.naturalWidth : (slide.kind === 'poster' ? 1.5 : 9 / 16);
   const visible = Math.min(1, (image?.clientHeight || 540) / ((image?.clientWidth || 430) * aspect));
-  const fraction = landscapeLayout || slide.kind === 'poster' ? (1 + visible) / 2 : visible;
+  const fraction = slide.kind === 'poster' ? (1 + visible) / 2 : visible;
   sendNative({action: 'palette', path: slide.path, poster: slide.kind === 'poster', fraction});
 }
 
@@ -126,6 +126,7 @@ async function loadMedia(type, id, pushHistory = true) {
   mediaLoading = true;
   state.currentType = type;
   state.currentId = id;
+  renderParentalGuide();
   const main = document.getElementById('main-content');
   const initial = !state.mediaData;
 
@@ -167,11 +168,27 @@ async function loadMedia(type, id, pushHistory = true) {
       logos: sortedLogos.slice(0, 18),
     };
 
-    state.heroSlides = buildHeroSlides(data);
+    // Prefer textless portrait artwork beneath the separate title logo.
+    const slides = [];
+    const usedPaths = new Set();
+    const addSlide = (path, kind) => {
+      if (!path || usedPaths.has(path)) return;
+      usedPaths.add(path);
+      slides.push({ path, kind });
+    };
+
+    addSlide(posters.find(p => p.iso_639_1 === null)?.file_path || data.poster_path, 'poster');
+    addSlide(data.backdrop_path, 'backdrop');
+    backdrops.slice(0, 4).forEach(b => addSlide(b.file_path, 'backdrop'));
+    addSlide(data.poster_path, 'poster');
+    posters.slice(0, 2).forEach(p => addSlide(p.file_path, 'poster'));
+
+    state.heroSlides = slides.slice(0, 7);
 
     // Render all core sections
     renderHeroSection(data);
     renderCastSection(data, type);
+    renderParentalGuide();
     renderGenres(data);
     renderTrailers();
     renderGallery();
@@ -186,9 +203,7 @@ async function loadMedia(type, id, pushHistory = true) {
       if (state.seasons.length > 0) {
         seasonsSection.classList.remove('hidden');
         if (initial || !state.seasons.some(s => s.season_number === state.activeSeasonNumber)) {
-          const preferred = state.seasons.find(s => s.season_number === state.initialSeasonNumber);
-          const latest = [...state.seasons].sort((a, b) => b.season_number - a.season_number);
-          state.activeSeasonNumber = (preferred || (landscapeLayout ? latest.find(s => s.episode_count > 0) || latest[0] : state.seasons[0])).season_number;
+          state.activeSeasonNumber = state.seasons[0].season_number;
         }
         sendNative({action: 'season', number: state.activeSeasonNumber});
         renderSeasonDropdown();
@@ -312,31 +327,6 @@ function renderTitleLogo() {
   }
 }
 
-function buildHeroSlides(data) {
-  const slides = [];
-  const used = new Set();
-  const add = (path, kind) => {
-    if (path && !used.has(path)) { used.add(path); slides.push({path, kind}); }
-  };
-  const posters = data.images?.posters || [];
-  const backdrops = data.images?.backdrops || [];
-  if (landscapeLayout) {
-    const clean = backdrops.filter(b => !b.iso_639_1 && b.file_path).sort((a, b) =>
-      ((b.vote_average || 0) * 100 + (b.width || 0) / 1000) - ((a.vote_average || 0) * 100 + (a.width || 0) / 1000));
-    clean.forEach(b => add(b.file_path, "backdrop"));
-    add(data.backdrop_path, "backdrop");
-    backdrops.forEach(b => add(b.file_path, "backdrop"));
-    if (!slides.length) add(data.poster_path, "poster");
-  } else {
-    add(posters.find(p => p.iso_639_1 === null)?.file_path || data.poster_path, "poster");
-    add(data.backdrop_path, "backdrop");
-    backdrops.slice(0, 4).forEach(b => add(b.file_path, "backdrop"));
-    add(data.poster_path, "poster");
-    posters.slice(0, 2).forEach(p => add(p.file_path, "poster"));
-  }
-  return slides.slice(0, 7);
-}
-
 function renderHeroSection(data) {
   const title = data.name || data.title || '';
   const carousel = document.getElementById('hero-carousel');
@@ -348,7 +338,7 @@ function renderHeroSection(data) {
     const size = slide.kind === 'poster' ? 'w780' : 'w1280';
     const imgUrl = `${IMG_BASE}/${size}${slide.path}`;
     const fallback = `https://placehold.co/800x1000/182026/ffffff?text=${encodeURIComponent(title)}`;
-    const objectPos = landscapeLayout || slide.kind === 'poster' ? 'object-center' : 'object-top';
+    const objectPos = slide.kind === 'poster' ? 'object-center' : 'object-top';
     return `
       <div class="w-full h-full shrink-0 snap-center relative overflow-hidden">
         <img ${idx <= 1 ? `src="${imgUrl}"` : ''} data-src="${imgUrl}" decoding="async" alt="${esc(title)} 海报 ${idx + 1}"
@@ -386,7 +376,7 @@ function renderHeroSection(data) {
   // Runtime (strictly from real TMDB fields, no fabricated defaults)
   let runtimeMin = null;
   if (state.currentType === 'tv') {
-    runtimeMin = (data.episode_run_time && data.episode_run_time[0]) || data.last_episode_to_air?.runtime || state.episodes[0]?.runtime || null;
+    runtimeMin = (data.episode_run_time && data.episode_run_time[0]) || data.last_episode_to_air?.runtime || null;
   } else {
     runtimeMin = data.runtime || null;
   }
@@ -456,7 +446,7 @@ function renderSeasonDropdown() {
   menu.innerHTML = state.seasons.map((s) => {
     const isSelected = s.season_number === state.activeSeasonNumber;
     return `
-      <button data-action="selectSeason" data-value="${s.season_number}" aria-pressed="${isSelected}"
+      <button data-action="selectSeason" data-value="${s.season_number}"
         class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-white/10 transition-colors ${isSelected ? 'text-white font-semibold bg-white/[0.08]' : 'text-white/75'}">
         <span class="text-[14px]">第 ${s.season_number} 季</span>
         <span class="text-[11.5px] text-white/45">${s.episode_count || ''} 集</span>
@@ -556,7 +546,7 @@ function renderSourcePicker() {
   }
   menu.innerHTML = sources.map((name, index) => `<button data-action="selectSource" data-value="${index}" aria-pressed="${index === sourceIndex}"
     class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-white/10 transition-colors ${index === sourceIndex ? 'text-white font-semibold bg-white/[0.08]' : 'text-white/75'}"><span class="text-[14px]">${esc(name)}</span></button>`).join('');
-  if (!menu.classList.contains('hidden')) positionDropdown('source');
+  positionSourceMenu();
 }
 
 function renderCastSection(data, type) {
@@ -615,6 +605,46 @@ function renderCastSection(data, type) {
       </article>
     `;
   }).join('');
+}
+
+const parentalCategories = {
+  nudity: '性与裸露', violence: '暴力与血腥', profanity: '粗俗语言',
+  alcohol: '烟酒与药物', frightening: '惊悚与紧张',
+};
+const parentalSeverities = {none: '无', mild: '轻度', moderate: '中度', severe: '严重'};
+
+function renderParentalGuide() {
+  const section = document.getElementById('section-parental-guide');
+  const list = document.getElementById('parental-guide-list');
+  const guide = state.parentalGuide;
+  const items = guide?.id === state.currentId && guide.type === state.currentType && Array.isArray(guide.items) ? guide.items : [];
+  const known = new Map();
+  for (const item of items) {
+    if (!item || !Object.prototype.hasOwnProperty.call(parentalCategories, item.category) ||
+        !Object.prototype.hasOwnProperty.call(parentalSeverities, item.severity)) continue;
+    known.set(item.category, item);
+  }
+  list.replaceChildren();
+  for (const [category, title] of Object.entries(parentalCategories)) {
+    const item = known.get(category);
+    if (!item) continue;
+    const card = document.createElement('div');
+    card.className = 'parental-guide-card';
+    card.dataset.severity = item.severity;
+    card.setAttribute('role', 'listitem');
+    const name = document.createElement('h4');
+    name.className = 'parental-guide-title';
+    name.textContent = title;
+    const summary = document.createElement('p');
+    summary.className = 'parental-guide-summary';
+    summary.textContent = parentalSeverities[item.severity];
+    if (Number.isInteger(item.votes) && Number.isInteger(item.totalVotes) && item.votes >= 0 && item.totalVotes > 0 && item.votes <= item.totalVotes) {
+      summary.textContent += ` · ${item.votes}/${item.totalVotes}`;
+    }
+    card.append(name, summary);
+    list.append(card);
+  }
+  section.hidden = !list.childElementCount;
 }
 
 function renderGenres(data) {
@@ -763,7 +793,7 @@ function renderSimilarWorks(data, type) {
   const combined = [...(data.recommendations?.results || []), ...(data.similar?.results || [])];
   const seen = new Set([Number(state.currentId)]);
   const items = combined.filter((item) => {
-    if (!item || seen.has(item.id) || !(landscapeLayout ? item.backdrop_path || item.poster_path : item.poster_path)) return false;
+    if (!item || seen.has(item.id) || !item.poster_path) return false;
     seen.add(item.id);
     return true;
   }).slice(0, 14);
@@ -780,8 +810,7 @@ function renderSimilarWorks(data, type) {
     const year = (item.first_air_date || item.release_date || '').slice(0, 4);
     const score = item.vote_average ? Number(item.vote_average.toFixed(1)) : 0;
     const starsOutOf5 = Math.round(score / 2);
-    const artwork = landscapeLayout ? item.backdrop_path || item.poster_path : item.poster_path;
-    const posterUrl = `${IMG_BASE}/${landscapeLayout ? 'w780' : 'w342'}${artwork}`;
+    const posterUrl = `${IMG_BASE}/w342${item.poster_path}`;
 
     const starsHtml = Array.from({ length: 5 }).map((_, i) => `
       <svg class="w-3 h-3 ${i < starsOutOf5 ? 'text-[#facc15]' : 'text-white/25'}" viewBox="0 0 24 24" fill="currentColor">
@@ -791,12 +820,12 @@ function renderSimilarWorks(data, type) {
 
     return `
       <article data-action="open" data-type="${itemType}" data-id="${item.id}"
-        class="similar-card w-[292px] shrink-0 flex gap-3.5 cursor-pointer group">
-        <div class="similar-art w-[104px] h-[156px] rounded-[12px] overflow-hidden bg-white/[0.08] ring-1 ring-white/[0.08] shrink-0">
+        class="w-[292px] shrink-0 flex gap-3.5 cursor-pointer group">
+        <div class="w-[104px] h-[156px] rounded-[12px] overflow-hidden bg-white/[0.08] ring-1 ring-white/[0.08] shrink-0">
           <img src="${posterUrl}" alt="${esc(name)}" loading="lazy"
             class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
         </div>
-        <div class="similar-info flex-1 min-w-0 py-0.5 flex flex-col">
+        <div class="flex-1 min-w-0 py-0.5 flex flex-col">
           <h4 class="text-[15px] font-bold text-white truncate group-hover:text-sky-300 transition-colors">${esc(name)}</h4>
           <div class="text-[12.5px] text-white/50 mt-0.5">${esc(year)}</div>
           <div class="flex items-center gap-0.5 mt-1">
@@ -863,8 +892,7 @@ function updateScrollHeader() {
   const scrolledTitle = document.getElementById('nav-scrolled-title');
   const btnBack = document.getElementById('btn-back');
 
-  const titleThreshold = landscapeLayout ? document.getElementById('hero-section').offsetHeight - 72 : 260;
-  if (y > titleThreshold) {
+  if (y > 260) {
     navBg.classList.remove('opacity-0');
     navBg.classList.add('opacity-100');
     scrolledTitle.classList.remove('hidden');
@@ -903,25 +931,7 @@ for (const event of ['pointerup', 'pointercancel']) {
   window.addEventListener(event, () => { if (heroTouch) { heroTouch = false; syncHeroPreview(); } });
 }
 document.addEventListener('visibilitychange', syncHeroPreview);
-function syncViewport() {
-  document.documentElement.style.setProperty('--viewport-height', `${window.innerHeight}px`);
-  const nextLandscape = window.matchMedia('(orientation: landscape)').matches;
-  if (nextLandscape !== landscapeLayout) {
-    closeDropdowns();
-    landscapeLayout = nextLandscape;
-    if (state.mediaData) {
-      state.heroSlides = buildHeroSlides(state.mediaData);
-      renderHeroSection(state.mediaData);
-      renderSimilarWorks(state.mediaData, state.currentType);
-    }
-  }
-  heroCarousel.scrollLeft = state.heroSlideIndex * heroCarousel.clientWidth;
-  for (const name of ['season', 'source']) {
-    if (!document.getElementById(`${name}-menu`).classList.contains('hidden')) positionDropdown(name);
-  }
-  updateScrollHeader();
-}
-window.addEventListener('resize', syncViewport);
+window.addEventListener('resize', syncHeroPreview);
 new ResizeObserver(syncHeroPreview).observe(heroCarousel);
 
 // Mouse drag support for Hero Carousel on desktop
@@ -1000,31 +1010,18 @@ function toggleDropdown(name) {
   if (open) {
     menu.classList.remove('hidden');
     document.getElementById(`btn-${name}-dropdown`).setAttribute('aria-expanded', 'true');
-    positionDropdown(name);
+    if (name === 'source') positionSourceMenu();
   }
 }
 
-function positionDropdown(name) {
-  const menu = document.getElementById(`${name}-menu`);
-  const button = document.getElementById(`btn-${name}-dropdown`);
-  const rect = button.getBoundingClientRect();
-  const rootStyle = getComputedStyle(document.documentElement);
-  const topInset = parseFloat(rootStyle.getPropertyValue('--system-top')) || 0;
-  const bottomInset = parseFloat(rootStyle.getPropertyValue('--system-bottom')) || 0;
-  const leftEdge = 12 + (parseFloat(rootStyle.getPropertyValue('--system-left')) || 0);
-  const rightEdge = window.innerWidth - 12 - (parseFloat(rootStyle.getPropertyValue('--system-right')) || 0);
-  const above = Math.max(0, rect.top - topInset - 12);
-  const below = Math.max(0, window.innerHeight - bottomInset - rect.bottom - 12);
-  const openAbove = below < Math.min(menu.scrollHeight, 280) && above > below;
-  menu.style.maxHeight = `${Math.max(1, Math.min(280, openAbove ? above : below))}px`;
-  menu.style.top = openAbove ? 'auto' : 'calc(100% + 8px)';
-  menu.style.bottom = openAbove ? 'calc(100% + 8px)' : 'auto';
-  menu.style.setProperty('--dropdown-x', '0px');
+function positionSourceMenu() {
+  const menu = document.getElementById('source-menu');
+  if (menu.classList.contains('hidden')) return;
+  menu.style.setProperty('--source-menu-x', '0px');
+  const shell = document.getElementById('app-shell').getBoundingClientRect();
   const bounds = menu.getBoundingClientRect();
-  const shift = bounds.left < leftEdge ? leftEdge - bounds.left : Math.min(0, rightEdge - bounds.right);
-  menu.style.setProperty('--dropdown-x', `${shift}px`);
-  const selected = menu.querySelector('[aria-pressed=true]');
-  if (selected) menu.scrollTop = selected.offsetTop - (menu.clientHeight - selected.offsetHeight) / 2;
+  const shift = Math.max(shell.left + 12 - bounds.left, Math.min(0, shell.right - 12 - bounds.right));
+  menu.style.setProperty('--source-menu-x', `${shift}px`);
 }
 
 function selectSeason(seasonNum) {
@@ -1233,7 +1230,7 @@ async function openPersonModal(personId) {
   }
 }
 
-// The port is handed only to this local top-level document by TmdbStyle2Page.
+// The port is handed only to this local top-level document by TmdbPortraitPage.
 let nativePort;
 function sendNative(message) { nativePort?.postMessage(JSON.stringify(message)); }
 
@@ -1287,7 +1284,6 @@ window.addEventListener('message', event => {
     const msg = JSON.parse(data);
     switch (msg.action) {
       case 'config':
-        state.initialSeasonNumber = msg.initialSeason;
         renderNativeActions(msg.buttons);
         document.getElementById('skip-tmdb').hidden = !msg.canSkip;
         if (!state.currentId) loadMedia(msg.type, msg.id, false);
@@ -1302,6 +1298,10 @@ window.addEventListener('message', event => {
       case 'ratings':
         state.mdbRatings = msg;
         renderRatings();
+        break;
+      case 'parentalGuide':
+        state.parentalGuide = msg;
+        renderParentalGuide();
         break;
       case 'favorite':
         state.favoriteEnabled = msg.enabled;
@@ -1328,8 +1328,6 @@ window.addEventListener('message', event => {
       case 'insets':
         document.documentElement.style.setProperty('--system-top', `${msg.top}px`);
         document.documentElement.style.setProperty('--system-bottom', `${msg.bottom}px`);
-        document.documentElement.style.setProperty('--system-left', `${msg.left || 0}px`);
-        document.documentElement.style.setProperty('--system-right', `${msg.right || 0}px`);
         break;
       case 'logoLock':
         state.lockedLogo = msg.path;
@@ -1397,4 +1395,3 @@ const overlayObserver = new MutationObserver(() => {
   syncHeroPreview();
 });
 overlays.forEach(el => overlayObserver.observe(el, {attributes: true, attributeFilter: ['class']}));
-syncViewport();

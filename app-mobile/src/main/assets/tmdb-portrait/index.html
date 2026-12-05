@@ -7,7 +7,6 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://placehold.co; connect-src 'self'; base-uri 'none'; form-action 'none'" />
   <link rel="stylesheet" href="portrait.css" />
   <link rel="stylesheet" href="portrait-layout.css" />
-  <link rel="stylesheet" href="landscape.css" />
 </head>
 <body class="bg-[var(--ambient-outer,#070a0d)] text-white font-sans antialiased selection:bg-sky-500/30 overflow-x-hidden">
 
@@ -121,6 +120,13 @@
         <div id="cast-list" class="mt-3 flex gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <!-- Cast cards injected dynamically -->
         </div>
+      </section>
+
+      <section id="section-parental-guide" class="mt-6" hidden aria-labelledby="parental-guide-heading">
+        <div class="px-4">
+          <h3 id="parental-guide-heading" class="text-[17px] font-bold text-white">家长指导</h3>
+        </div>
+        <div id="parental-guide-list" role="list" aria-label="内容分级"></div>
       </section>
 
       <!-- 4. GENRES SECTION (类型) -->

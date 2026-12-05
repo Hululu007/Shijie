@@ -131,6 +131,7 @@ internal fun TmdbDetailScreen(
     val screenW = LocalConfiguration.current.screenWidthDp.dp
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val style2 = TmdbStore.style2Enabled
+    val style2Landscape = screenW > screenH
 
     // 扩展插件的玻璃面板，例如追更/剧评
     val tmdbActions = remember { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.tmdbActions }
@@ -139,14 +140,18 @@ internal fun TmdbDetailScreen(
 
     @Composable
     fun DetailPanels() {
-        val sharedSheet = style2 && openAction?.supportsSheetHeader == true
+        val portraitSheet = style2 && !style2Landscape && vodRef != null && TmdbStore.inlinePlaybackActive && openAction?.supportsSheetHeader == true
+        val landscapeSheet = style2 && style2Landscape && openAction?.supportsSheetHeader == true
+        val sharedSheet = portraitSheet || landscapeSheet
         openAction?.let { action ->
             val ctx = com.github.tvbox.osc.mobile.extension.TmdbPanelContext(
                 title = state.title, vodId = vodRef?.vodId, sourceKey = vodRef?.sourceKey,
                 tmdbId = tmdbId, year = state.date?.take(4).orEmpty(), isMovie = isMovie,
                 dismiss = { openAction = null }, showOverlay = { content -> panelOverlay = content },
             ).apply { hasSheetHeader = sharedSheet }
-            if (sharedSheet) {
+            if (portraitSheet) {
+                PortraitTmdbSheet(action.label, portraitArtwork.value, ctx.dismiss) { action.panel(ctx) }
+            } else if (landscapeSheet) {
                 TmdbStyle2Sheet(action.label, portraitArtwork.value, ctx.dismiss) { action.panel(ctx) }
             } else {
                 TmdbGlassPanelSheet(onDismiss = ctx.dismiss) { action.panel(ctx) }
@@ -185,12 +190,13 @@ internal fun TmdbDetailScreen(
         LocalWindowInfo.current.isWindowFocused
     if (style2) {
         Box(Modifier.fillMaxSize()) {
-            androidx.compose.runtime.key(binding.viewModelKey) {
+            androidx.compose.runtime.key(binding.viewModelKey, style2Landscape) {
                 TmdbStyle2Page(
                     tmdbId, isMovie, vm, vodRef, inlineCanShowEpisodes, previewPlayback,
                     tmdbActions, onPlay, onBack, onOpenItem, onOpenEditMatch, onInlineEpisodeClick,
                     trailers = trailers, onTrailer = { selectedTrailer = it }, previewEnabled = previewEnabled,
                     onSkip = onSkipTmdb?.takeIf { vodRef != null }, onAction = { openAction = it }, onArtwork = { portraitArtwork.value = it },
+                    landscape = style2Landscape,
                 )
             }
             DetailPanels()

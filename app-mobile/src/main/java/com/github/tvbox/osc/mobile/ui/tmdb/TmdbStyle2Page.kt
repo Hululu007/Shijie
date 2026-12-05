@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +41,7 @@ import com.github.tvbox.osc.mobile.extension.TmdbAction
 import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
 import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
+import com.github.tvbox.osc.mobile.tmdb.ImdbParentalGuide
 import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
 import com.github.tvbox.osc.mobile.ui.trailer.rememberPreviewTrailer
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
@@ -51,6 +51,7 @@ import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.data.AppDataManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
@@ -62,9 +63,17 @@ private val imagePath = Regex("/[A-Za-z0-9_-]+\\.[A-Za-z0-9]+")
 private val imdbImageHosts = setOf("m.media-amazon.com", "images-na.ssl-images-amazon.com", "ia.media-imdb.com")
 
 private val imageSizes = setOf("original", "w185", "w300", "w342", "w500", "w780", "w1280")
-private val assets = mapOf("index.html" to "text/html", "portrait.js" to "application/javascript",
-    "rating-marks.png" to "image/png", "portrait.css" to "text/css", "portrait-layout.css" to "text/css",
-    "landscape.css" to "text/css", "inter-latin.woff2" to "font/woff2")
+private val assets = mapOf(
+    "tmdb-portrait/index.html" to "text/html",
+    "tmdb-portrait/portrait.js" to "application/javascript",
+    "tmdb-portrait/portrait.css" to "text/css",
+    "tmdb-portrait/portrait-layout.css" to "text/css",
+    "tmdb-portrait/rating-marks.png" to "image/png",
+    "tmdb-portrait/inter-latin.woff2" to "font/woff2",
+    "tmdb-landscape/index.html" to "text/html",
+    "tmdb-landscape/landscape.js" to "application/javascript",
+    "tmdb-landscape/landscape-layout.css" to "text/css",
+)
 
 internal fun imdbThumbnailUrl(raw: String?): String? {
     if (raw == null) return null
@@ -90,10 +99,10 @@ internal fun TmdbStyle2Page(
     onOpenItem: (Int, Boolean) -> Unit, onEditMatch: () -> Unit, onEpisodes: () -> Unit,
     trailers: List<ImdbTrailer>, onTrailer: (ImdbTrailer) -> Unit, previewEnabled: Boolean,
     onSkip: (() -> Unit)?, onAction: (TmdbAction) -> Unit, onArtwork: (PortraitSheetArtwork) -> Unit,
+    landscape: Boolean,
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val landscape = configuration.screenWidthDp > configuration.screenHeightDp
+    val pageUrl = "$ORIGIN/${if (landscape) "tmdb-landscape" else "tmdb-portrait"}/index.html"
     if (landscape) TmdbImmersiveSystemBars()
     val hasVod = vodRef != null
     val favoriteRef = vodRef?.takeIf { TmdbStore.inlinePlaybackActive && !it.sourceKey.isNullOrBlank() && it.vodId.isNotBlank() }
@@ -169,6 +178,19 @@ internal fun TmdbStyle2Page(
         val scores = MdbListRatings.load(tmdbId, isMovie, mdbKey)
         send(JSONObject().put("action", "ratings").put("id", tmdbId)
             .put("type", if (isMovie) "movie" else "tv").put("items", scores))
+    }
+    LaunchedEffect(ready, tmdbId, isMovie) {
+        if (!ready) return@LaunchedEffect
+        val guide = try {
+            val ids = if (isMovie) TmdbApi.getMovieExternalIds(tmdbId) else TmdbApi.getTvExternalIds(tmdbId)
+            ImdbParentalGuide.load(ids.imdbId.orEmpty())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            JSONArray()
+        }
+        send(JSONObject().put("action", "parentalGuide").put("id", tmdbId)
+            .put("type", if (isMovie) "movie" else "tv").put("items", guide))
     }
     LaunchedEffect(ready, preview?.sources, preview?.sourceIndex, preview?.targets, preview?.seasonNumber, preview?.playingIndex) {
         if (!ready) return@LaunchedEffect
@@ -313,7 +335,7 @@ internal fun TmdbStyle2Page(
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = portraitResource(ctx, request, covers)
 
                     override fun onPageFinished(view: WebView, url: String) {
-                        if (url != "$ORIGIN/index.html" || port != null) return
+                        if (url != pageUrl || port != null) return
                         val (native, page) = view.createWebMessageChannel()
                         port = native
                         native.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
@@ -324,7 +346,7 @@ internal fun TmdbStyle2Page(
                         view.postWebMessage(WebMessage("tmdb-portrait", arrayOf(page)), Uri.parse(ORIGIN))
                     }
                 }
-                loadUrl("$ORIGIN/index.html")
+                loadUrl(pageUrl)
             } },
             onRelease = { view -> port?.close(); port = null; view.stopLoading(); view.destroy() },
         )
@@ -350,10 +372,10 @@ private fun portraitResource(context: Context, request: WebResourceRequest, cove
     if (request.method != "GET") return error(405)
     val segments = uri.pathSegments
     return try {
-        val file = segments.singleOrNull()
+        val file = segments.joinToString("/")
         when {
-            file != null && file in assets -> WebResourceResponse(assets.getValue(file), if (file.endsWith("woff2") || file.endsWith(".png")) null else "utf-8",
-                context.applicationContext.assets.open("tmdb-portrait/$file"))
+            file in assets -> WebResourceResponse(assets.getValue(file), if (file.endsWith("woff2") || file.endsWith(".png")) null else "utf-8",
+                context.applicationContext.assets.open(file))
             segments.firstOrNull() == "api" && request.requestHeaders.any { (key, value) -> key.equals("X-Detail-Page", ignoreCase = true) && value == "1" } -> {
                 val query = uri.queryParameterNames.associateWith { uri.getQueryParameter(it).orEmpty() }
                 val json = runBlocking { TmdbApi.portraitData("/" + segments.drop(1).joinToString("/"), query) }
