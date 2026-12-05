@@ -18,6 +18,14 @@ internal object MdbListRatings {
         OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).followRedirects(false).build()
     }
 
+    /** Recreated carousel pages can display a warm rating row before any coroutine is scheduled. */
+    fun cachedAll(tmdbId: Int, isMovie: Boolean, apiKey: String): JSONArray? {
+        if (apiKey.isBlank() || tmdbId <= 0) return null
+        val endpoint = "/mdblist${path(tmdbId, isMovie)}"
+        return TmdbResponseCache.peekBody(endpoint, allCacheKey(endpoint, apiKey))
+            ?.let { runCatching { JSONArray(it) }.getOrNull() }
+    }
+
     suspend fun load(tmdbId: Int, isMovie: Boolean, apiKey: String, fetch: (String, String) -> String = ::request): JSONArray {
         if (apiKey.isBlank() || tmdbId <= 0) return JSONArray()
         val all = loadAll(tmdbId, isMovie, apiKey, fetch)
@@ -42,7 +50,7 @@ internal object MdbListRatings {
         val type = if (isMovie) "movie" else "show"
         val path = path(tmdbId, isMovie)
         val endpoint = "/mdblist$path"
-        val cacheKey = "$endpoint:all-v1:${apiKey.encodeUtf8().sha256().hex()}"
+        val cacheKey = allCacheKey(endpoint, apiKey)
         return withContext(Dispatchers.IO) {
             try {
                 JSONArray(TmdbResponseCache.get(endpoint, cacheKey) {
@@ -74,6 +82,9 @@ internal object MdbListRatings {
     }
 
     private fun path(id: Int, isMovie: Boolean) = "/tmdb/${if (isMovie) "movie" else "show"}/$id/"
+
+    private fun allCacheKey(endpoint: String, apiKey: String) =
+        "$endpoint:all-v1:${apiKey.encodeUtf8().sha256().hex()}"
 
     private fun request(path: String, apiKey: String): String {
         val url = HttpUrl.Builder().scheme("https").host("api.mdblist.com").encodedPath(path)

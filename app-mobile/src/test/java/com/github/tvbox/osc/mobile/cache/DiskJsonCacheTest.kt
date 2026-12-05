@@ -28,6 +28,39 @@ class DiskJsonCacheTest {
     }
 
     @Test
+    fun peekDoesNotReadDiskAndReturnsEntriesWarmedByRead() {
+        val dir = temp.newFolder()
+        cache(dir).write("a", "cached ratings", savedAt = 1234L)
+        var allowDisk = false
+        val c = DiskJsonCache({
+            check(allowDisk) { "A memory lookup must not resolve the cache directory" }
+            dir
+        }, maxBytes = 1L shl 20)
+
+        assertNull(c.peek("a"))
+        allowDisk = true
+        c.read("a")
+        allowDisk = false
+        val entry = c.peek("a")
+        assertNotNull(entry)
+        assertEquals("cached ratings", entry!!.body)
+        assertEquals(1234L, entry.savedAt)
+        assertNull(c.peek("missing"))
+    }
+
+    @Test
+    fun dropMemoryInvalidatesPeekWhileKeepingTheDiskEntry() {
+        val c = cache(temp.newFolder())
+        c.write("a", "cached ratings")
+        assertNotNull(c.peek("a"))
+
+        c.dropMemory()
+        assertNull(c.peek("a"))
+        assertEquals("cached ratings", c.read("a")!!.body)
+        assertEquals("cached ratings", c.peek("a")!!.body)
+    }
+
+    @Test
     fun bodyWithNewlinesRoundTrips() {
         val dir = temp.newFolder()
         val body = "{\n  \"overview\": \"第一行\\n第二行\"\n}"
@@ -87,6 +120,7 @@ class DiskJsonCacheTest {
         val c = cache(dir)
         c.write("a", "1")
         c.clear()
+        assertNull(c.peek("a"))
         assertNull(c.read("a"))
         assertEquals(0, c.usage().files)
     }

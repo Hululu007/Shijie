@@ -28,10 +28,12 @@ internal fun PeekMdbRatings(
         return
     }
     key(tmdbId, isMovie, apiKey) {
-        var ratings by remember { mutableStateOf(JSONArray()) }
+        var ratings by remember { mutableStateOf(MdbListRatings.cachedAll(tmdbId, isMovie, apiKey) ?: JSONArray()) }
         val active = LocalRfwPageActive.current
+        // Pager composes adjacent pages ahead of time; read their cache before they become current.
         LaunchedEffect(active) {
-            if (active) ratings = MdbListRatings.loadAll(tmdbId, isMovie, apiKey)
+            val loaded = MdbListRatings.loadAll(tmdbId, isMovie, apiKey)
+            if (loaded.length() > 0) ratings = loaded
         }
         if (ratings.length() == 0) Spacer(modifier.size(0.dp)) else MdbRatingsRow(ratings, color, modifier, BiasAlignment(alignment.x, alignment.y))
     }

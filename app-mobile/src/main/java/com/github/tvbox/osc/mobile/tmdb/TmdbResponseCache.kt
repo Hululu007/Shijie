@@ -93,6 +93,13 @@ internal object TmdbResponseCache {
 
     fun cachedBody(key: String): String? = disk.read(key)?.body
 
+    /** 首帧只读取可用期内的内存快照；磁盘读取和后台更新仍由 [get] 处理。 */
+    fun peekBody(endpoint: String, key: String): String? {
+        val cached = disk.peek(key) ?: return null
+        val age = System.currentTimeMillis() - cached.savedAt
+        return cached.body.takeIf { age in 0 until policyOf(endpoint).usableMs }
+    }
+
     fun clear() {
         inflight.clear()
         disk.clear()

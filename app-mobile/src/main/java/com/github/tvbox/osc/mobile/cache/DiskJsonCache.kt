@@ -30,8 +30,11 @@ class DiskJsonCache(
     @Volatile private var writesSinceTrim = 0
     private val tempSeq = java.util.concurrent.atomic.AtomicLong()
 
+    /** 只查内存，供首帧同步恢复已加载内容；未命中时不会访问磁盘。 */
+    fun peek(key: String): Entry? = synchronized(lock) { memory[key] }
+
     fun read(key: String): Entry? {
-        synchronized(lock) { memory[key]?.let { return it } }
+        peek(key)?.let { return it }
         val file = fileOf(key)
         if (!file.isFile) return null
         val entry = runCatching { parse(file, key) }.getOrNull() ?: return null
