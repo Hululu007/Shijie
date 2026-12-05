@@ -94,7 +94,7 @@ internal fun PeekTrailerSlide(element: RfwElement, modifier: Modifier) {
             RfwNode(poster)
             RfwPosterPreview(Modifier.matchParentSize())
         }
-        // 文案和点击区域同层，在视频上方；拖动仍由外层 Pager 接管。
+        // 文案和点击区域始终保留在视频上方；拖动仍由外层 Pager 接管。
         RfwNode(element.child(), Modifier.matchParentSize())
     }
 }

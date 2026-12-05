@@ -304,6 +304,18 @@ private fun RfwHomeContentInner(
     callbacks: RfwHomeCallbacks,
     modifier: Modifier,
     options: RfwHostOptions,
+) = BoxWithConstraints(modifier, propagateMinConstraints = true) {
+    RfwHomeViewport(compiled, state, callbacks, options, maxWidth.value.toDouble(), maxHeight.value.toDouble())
+}
+
+@Composable
+private fun RfwHomeViewport(
+    compiled: RfwCompiledTheme,
+    state: HomeUiState,
+    callbacks: RfwHomeCallbacks,
+    options: RfwHostOptions,
+    width: Double,
+    height: Double,
 ) {
     val context = LocalContext.current
     // 主题自己铺满整屏、画自己的底色，壁纸在它下面看不到：给主题的系统配色（data.home.theme、占位色、默认文字色）
@@ -372,7 +384,10 @@ private fun RfwHomeContentInner(
     // 多风格：主题声明了 widget skins 才有；选择按主题记住
     val skinTable = remember(compiled) { RfwSkins.of(compiled.runtime) }
     var skinId by remember(compiled) { mutableStateOf(RfwThemeStore.skin(compiled.theme.id)) }
-    val skin = remember(skinTable, skinId, immersive.colors) { RfwSkins.resolve(skinTable, skinId, immersive.colors) }
+    val landscape = width > height
+    val skin = remember(skinTable, skinId, immersive.colors, landscape) {
+        RfwSkins.resolve(skinTable, skinId, immersive.colors, landscape)
+    }
     var paletteRequest by remember { mutableStateOf(0) }
 
     // 轮播的 TMDB 素材：TMDB 集成和自动刮削都开着、而且主题里用到了 TMDB 字段才去查
@@ -514,9 +529,7 @@ private fun RfwHomeContentInner(
         RfwIconTheme(if (scheme.surface.luminance() < 0.5f) Color.White else Color(0xDD000000))
     }
 
-    BoxWithConstraints(modifier, propagateMinConstraints = true) {
-        val width = maxWidth.value.toDouble()
-        val height = maxHeight.value.toDouble()
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), propagateMinConstraints = true) {
         val displayArt = remember(tmdbArt, TmdbStore.logoLocks) {
             tmdbArt.mapValues { (_, art) ->
                 val path = TmdbStore.lockedLogo(art.tmdbId, art.isMovie)

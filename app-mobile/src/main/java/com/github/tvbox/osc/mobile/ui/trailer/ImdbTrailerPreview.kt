@@ -44,7 +44,7 @@ import xyz.doikki.videoplayer.player.AbstractPlayer
 import xyz.doikki.videoplayer.player.VideoView
 import xyz.doikki.videoplayer.render.RenderViewFactory
 
-private const val PREVIEW_DWELL_MS = 3_000L
+private const val PREVIEW_DWELL_MS = 1_500L
 private const val PREVIEW_STALL_MS = 15_000L
 
 internal object TrailerQuality {

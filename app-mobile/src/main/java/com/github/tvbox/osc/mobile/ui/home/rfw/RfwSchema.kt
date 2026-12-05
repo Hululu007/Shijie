@@ -65,6 +65,8 @@ object RfwSchema {
             // 壳子扩展：style 多一个 "bleed"（通栏转场），指示器位置可调
             "indicatorInset" to "D", "indicatorBottom" to "D", "paused" to "B",
         ),
+        // 独立背景与子轮播共用滑动进度和预告片，背景可延伸到轮播下方的首分区。
+        "PeekCarouselScene" to mapOf("backgrounds" to "WL", "backgroundHeight" to "D", "child" to "W"),
         "PeekGlass" to mapOf("child" to "W", "blur" to "D", "radius" to "D", "tintColor" to "C", "borderColor" to "C"),
         "PeekImmersiveScaffold" to mapOf("imageUrl" to "S", "primaryColor" to "C", "secondaryColor" to "C", "backgroundColor" to "C", "child" to "W"),
         "PeekImmersiveHero" to mapOf(

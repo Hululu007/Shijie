@@ -37,6 +37,25 @@ data class RfwTmdbArt(
     val hero: String get() = backdrop.ifBlank { poster }
 }
 
+private val TMDB_IMAGE_SIZE_SEGMENT = Regex("^(?:w|h)[0-9]+/")
+
+/** 只升级当前 TMDB 图床的尺寸段，保留代理前缀、图片路径和查询参数；站源图片不改。 */
+internal fun rfwOriginalTmdbImage(url: String, imageBase: String): String {
+    val base = imageBase.trimEnd('/')
+    if (base.isEmpty() || !url.startsWith("$base/")) return url
+    val path = url.substring(base.length + 1)
+    val size = TMDB_IMAGE_SIZE_SEGMENT.find(path) ?: return url
+    return "$base/original/" + path.substring(size.range.last + 1)
+}
+
+/** 旧素材缓存也即时使用清晰图，不必等待素材过期或重新刮削。 */
+internal fun RfwTmdbArt.withOriginalImages(imageBase: String): RfwTmdbArt {
+    val originalBackdrop = rfwOriginalTmdbImage(backdrop, imageBase)
+    val originalPoster = rfwOriginalTmdbImage(poster, imageBase)
+    return if (originalBackdrop == backdrop && originalPoster == poster) this
+    else copy(backdrop = originalBackdrop, poster = originalPoster)
+}
+
 /** 壳子的三个 TMDB 条件，主题按它决定要不要换成 TMDB 素材 */
 data class RfwTmdbFlags(
     val integration: Boolean = false,
@@ -90,6 +109,7 @@ object RfwTmdbArtStore {
     fun cached(vod: VodItem, sourceKey: String?): RfwTmdbArt? {
         ensureLoaded()
         return synchronized(cache) { cache[entry(vod.sourceKey.ifBlank { sourceKey }, vod.id)]?.art }
+            ?.withOriginalImages(TmdbApi.imageUrlBase)
     }
 
     /** 按顺序两两补齐，每查到一部回调一次，主题不用等全部到齐 */
@@ -173,7 +193,7 @@ object RfwTmdbArtStore {
                 year = o.optString("year"),
                 rating = o.optString("rating"),
                 runtime = o.optString("runtime"),
-            )
+            ).withOriginalImages(newBase)
             cache[key] = Stored(o.optLong("at"), art)
         }
     }
@@ -290,13 +310,13 @@ object RfwTmdbArtStore {
         val clean = images?.backdrops.orEmpty()
             .filter { it.iso639_1.isNullOrBlank() && !it.filePath.isNullOrEmpty() }
             .maxByOrNull { (it.voteAverage ?: 0.0) * 100 + (it.width ?: 0) / 1000.0 }
-        return TmdbApi.getImageUrl(clean?.filePath ?: fallback, "w780")
+        return TmdbApi.getImageUrl(clean?.filePath ?: fallback, "original")
     }
 
     private fun bestPoster(images: TmdbImages?, fallback: String?): String {
         val posters = images?.posters.orEmpty().filter { !it.filePath.isNullOrEmpty() }
         val pick = posters.firstOrNull { it.iso639_1?.trim()?.lowercase() == "zh" } ?: posters.firstOrNull()
-        return TmdbApi.getImageUrl(pick?.filePath ?: fallback, "w500")
+        return TmdbApi.getImageUrl(pick?.filePath ?: fallback, "original")
     }
 
     private fun bestLogo(images: TmdbImages?): String {

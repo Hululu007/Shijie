@@ -214,6 +214,7 @@ private fun RfwNodeContent(e: RfwElement, modifier: Modifier) {
         )
         "PeekTrailerSlide" -> PeekTrailerSlide(e, modifier)
         "PeekCarousel" -> PeekCarousel(e, modifier)
+        "PeekCarouselScene" -> PeekCarouselScene(e, modifier)
         "PeekGlass" -> PeekGlass(e, modifier)
         "PeekImmersiveScaffold" -> PeekImmersiveScaffold(e, modifier)
         "PeekImmersiveHero" -> PeekImmersiveHero(e, modifier)

@@ -34,6 +34,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
+import coil3.compose.rememberConstraintsSizeResolver
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import androidx.compose.ui.graphics.painter.Painter
@@ -284,7 +287,12 @@ internal fun T4ImageView(
             }
             return@FConstrained
         }
-        val request = rememberPicModelFade(url, sampleSizePx, crossfadeMs = 140)
+        // 高清源按真实显示像素解码；模糊氛围图仍保留显式的小尺寸取样。
+        val sizeResolver = rememberConstraintsSizeResolver()
+        val baseRequest = rememberPicModelFade(url, sampleSizePx, crossfadeMs = 140)
+        val request = remember(baseRequest, sizeResolver, sampleSizePx) {
+            if (sampleSizePx == null) baseRequest?.newBuilder()?.size(sizeResolver)?.build() else baseRequest
+        }
         // Keep only the latest successful image, never the AsyncImagePainter whose state changes
         // to Loading/Error when a replacement URL is requested.
         var lastSuccessfulPainter by remember(useOldImageOnUrlChange) { mutableStateOf<Painter?>(null) }
@@ -317,7 +325,7 @@ internal fun T4ImageView(
                 contentDescription = null,
                 contentScale = fit,
                 alignment = align,
-                modifier = Modifier.fillMaxSize().then(contentModifier).then(blurMod),
+                modifier = Modifier.fillMaxSize().then(sizeResolver).then(contentModifier).then(blurMod),
             )
             if (state is AsyncImagePainter.State.Error && bg != null && lastSuccessfulPainter == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -538,7 +546,9 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
     }
     val virtual = count > 1
     val initial = if (virtual) VIRTUAL_BASE - (VIRTUAL_BASE % count) else 0
-    val pager = rememberPagerState(initialPage = initial) { if (virtual) Int.MAX_VALUE else 1 }
+    val scene = LocalRfwCarouselScene.current?.takeIf { it.count == count }
+    val ownPager = rememberPagerState(initialPage = initial) { if (virtual) Int.MAX_VALUE else 1 }
+    val pager = scene?.pager ?: ownPager
     fun actual(page: Int): Int = ((page % count) + count) % count
     val static = LocalRfwStatic.current
 
@@ -573,6 +583,9 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
     val preview = if (active && trailerSlide && host.allowTrailerPreview) {
         rememberTrailerPreview(idlePage, slide)
     } else null
+    // 独立大背景与文案共用同一播放器、停留计时和轮播页。
+    SideEffect { scene?.preview = preview }
+    DisposableEffect(scene) { onDispose { scene?.preview = null } }
 
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager, idlePage, autoPlay, active, interval, count, preview) {

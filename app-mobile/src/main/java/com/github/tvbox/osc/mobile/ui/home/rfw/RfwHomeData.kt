@@ -233,6 +233,12 @@ object RfwHomeData {
         }.coerceAtLeast(80.0)
         val rowCardHeight = rowCardWidth * 1.5
         val rowTextHeight = 48.0
+        val posterHero = minOf(width * 1.42, height * 0.74)
+        // 横屏风格共用主视觉高度，首个分类离顶部的位置保持一致。
+        val backdropHero = minOf(width * 0.42, height * 0.66).coerceIn(260.0, 600.0)
+        // 通透的大背景独立延伸，结束点严格落在首排竖海报的一半。
+        val transparentHero = if (gridColumns == 3) posterHero else backdropHero
+        val transparentSectionHeader = 56.0
         val gridPad = if (gridColumns == 3) 14.0 else 28.0
         val gridGap = if (gridColumns == 3) 10.0 else 16.0
         val gridColumnsPoster = gridColumns + if (gridColumns >= 5) 1 else 0
@@ -240,9 +246,12 @@ object RfwHomeData {
         val metrics = linkedMapOf(
             "landscape" to landscapeView,
             // 竖版海报主视觉：竖屏铺满宽度、按 2:3 留出大半屏
-            "posterHero" to minOf(width * 1.42, height * 0.74),
+            "posterHero" to posterHero,
             // 横图主视觉：横屏 / 平板。以前占到屏高 82%，首屏几乎只剩轮播；留出下面第一排海报
-            "backdropHero" to minOf(width * 0.42, height * 0.66).coerceIn(260.0, 600.0),
+            "backdropHero" to backdropHero,
+            "transparentHero" to transparentHero,
+            "transparentSectionHeader" to transparentSectionHeader,
+            "transparentBackdrop" to transparentHero + transparentSectionHeader + rowCardHeight * 0.5,
             "rowPadding" to rowPad,
             "rowGap" to rowGap,
             "rowCardWidth" to rowCardWidth,

@@ -17,6 +17,8 @@ import kotlin.math.pow
  * 第一套是默认，后面的只写和它不同的键（没写的继承第一套）。键名、取值随主题自己定，颜色、数字、字符串都行，
  * 主题里用 data.home.skin.xxx 读当前风格，data.home.skins 是全部风格（画切换器用），
  * event "selectSkin" { id: "glow" } 切换，壳子按主题记住选择。
+ * orientation: "landscape" / "portrait" 可限定风格的可用方向；旋转时只临时回落，不覆盖保存的选择。
+ * menuOrder 控制切换器显示顺序（默认 0，越小越靠前），不改变默认风格和继承基底。
  *
  * 壳子自动补的键（主题没写才补）：
  *   clear / heroTop / heroMid / bar   = bg 的 0% / 45% / 65% / 96% 透明度版本，做渐变和半透明顶栏用
@@ -48,10 +50,23 @@ object RfwSkins {
     }
 
     /** [immersive] 是沉浸取色的四色（primary / secondary / background / accent） */
-    fun resolve(table: Table?, selected: String?, immersive: List<Long> = RfwImmersive.DEFAULT_COLORS): Resolved {
+    fun resolve(
+        table: Table?,
+        selected: String?,
+        immersive: List<Long> = RfwImmersive.DEFAULT_COLORS,
+        landscape: Boolean? = null,
+    ): Resolved {
         if (table == null) return Resolved.None
         val first = table.order.first()
-        val id = selected?.takeIf { it in table.raw } ?: first
+        val available = table.order.filter { key ->
+            when (table.raw.getValue(key)["orientation"]) {
+                "landscape" -> landscape != false
+                "portrait" -> landscape != true
+                else -> true
+            }
+        }
+        if (available.isEmpty()) return Resolved.None
+        val id = selected?.takeIf { it in available } ?: available.first()
         val base = table.raw.getValue(first)
         fun build(key: String): Map<String, Any?> {
             val own = table.raw.getValue(key)
@@ -64,7 +79,10 @@ object RfwSkins {
             return m
         }
         val skin = build(id)
-        val list = table.order.mapIndexed { i, key ->
+        val menu = available.sortedBy { key ->
+            (table.raw.getValue(key)["menuOrder"] as? Number)?.toDouble() ?: 0.0
+        }
+        val list = menu.mapIndexed { i, key ->
             val s = if (key == id) skin else build(key)
             linkedMapOf(
                 "index" to i.toLong(),
