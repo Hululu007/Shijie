@@ -50,10 +50,12 @@ body.preview-playing, .preview-playing #app-shell { background-color: transparen
 #hero-ratings { display: flex; align-items: center; justify-content: center; gap: 4px; height: 16px; font-size: 12px; margin-top: 12px; }
 .rating-mark { font-size: 8px; font-weight: 800; letter-spacing: -.35px; color: #74c9bd; }
 #hero-ratings.multi-ratings {
-  width: 100%; height: 31px; margin: 8px 0 -11px; gap: 0; justify-content: space-around;
+  width: 100%; height: 31px; margin: 8px 0 -11px; gap: 14px; justify-content: flex-start;
   overflow-x: auto; scrollbar-width: none; pointer-events: auto; overscroll-behavior-x: contain;
 }
 .mdb-rating { flex: 0 0 auto; padding: 0 2px; text-align: center; white-space: nowrap; }
+.multi-ratings > .mdb-rating:first-child { margin-left: auto; }
+.multi-ratings > .mdb-rating:last-child { margin-right: auto; }
 .mdb-score { display: flex; align-items: baseline; justify-content: center; line-height: 17px; }
 .mdb-score i { width: 15px; height: 15px; align-self: center; margin-right: 3px; background: url('rating-marks.png') no-repeat; background-size: 600% 100%; background-position: calc(var(--mark) * 20%) center; }
 .mdb-score strong { font-size: 13px; font-weight: 700; }

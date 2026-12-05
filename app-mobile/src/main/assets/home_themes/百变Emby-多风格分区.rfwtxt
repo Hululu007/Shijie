@@ -549,7 +549,7 @@ widget SectionHeader = GestureDetector(
   child: Container(
     color: 0x00000000,
     padding: [ data.home.metrics.rowPadding,
-      switch data.home.gridColumns { 3: 24.0, default: switch args.section.index { 0: 2.0, default: 24.0 } },
+      switch args.section.index { 0: switch data.home.gridColumns { 3: 4.0, default: 2.0 }, default: 24.0 },
       data.home.metrics.rowPadding, 14.0 ],
     child: Column(
       mainAxisSize: "min",
@@ -557,7 +557,7 @@ widget SectionHeader = GestureDetector(
         // 画廊风格的黑色细线；其他风格是透明的
         Container(height: 1.0, color: data.home.skin.rule),
         Padding(
-          padding: [ 0.0, 12.0, 0.0, 0.0 ],
+          padding: [ 0.0, switch data.home.gridColumns { 3: switch args.section.index { 0: 8.0, default: 12.0 }, default: 12.0 }, 0.0, 0.0 ],
           child: Row(
             crossAxisAlignment: "center",
             children: [
