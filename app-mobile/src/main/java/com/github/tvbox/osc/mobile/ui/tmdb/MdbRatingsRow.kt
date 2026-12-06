@@ -76,7 +76,8 @@ internal fun MdbRatingsRow(
     val formatter = remember { CompactDecimalFormat.getInstance(Locale.US, CompactDecimalFormat.CompactStyle.SHORT).apply { maximumFractionDigits = 1 } }
     val votes = remember(ratings) { ratings.map { rating -> rating.votes?.let { "${formatter.format(it)} 票" } } }
     val voteStyle = TextStyle(fontSize = 10.sp, color = color.copy(alpha = color.alpha * .72f))
-    val assets = LocalContext.current.assets
+    // Release UI assets are mounted on the Application, not the Activity.
+    val assets = LocalContext.current.applicationContext.assets
     val sprite = remember(assets) {
         assets.open("tmdb-portrait/rating-marks.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
     }
