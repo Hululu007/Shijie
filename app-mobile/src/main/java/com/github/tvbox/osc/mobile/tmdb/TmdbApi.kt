@@ -8,7 +8,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * TMDB API 服务：Bearer Access Token 认证，支持 API/图片代理，language 固定 zh-CN。
+ * TMDB API 服务：Bearer Access Token 认证，资料默认中文；完整图库不按语言过滤。
  */
 object TmdbApi {
 
@@ -53,16 +53,18 @@ object TmdbApi {
     private suspend fun request(
         endpoint: String,
         query: Map<String, String?> = emptyMap(),
+        defaultLanguage: Boolean = true,
     ): JSONObject = withContext(Dispatchers.IO) {
-        val key = TmdbResponseCache.key(endpoint, query)
-        JSONObject(TmdbResponseCache.get(endpoint, key) { network(endpoint, query) })
+        // Separate unfiltered artwork from older language-filtered (and often empty) cache entries.
+        val key = TmdbResponseCache.key(endpoint, query) + if (defaultLanguage) "" else "&image_languages=all"
+        JSONObject(TmdbResponseCache.get(endpoint, key) { network(endpoint, query, defaultLanguage) })
     }
 
     /** 只有 2xx 且是合法 JSON 才返回，失败的响应不会进缓存 */
-    private suspend fun network(endpoint: String, query: Map<String, String?>): String = withContext(Dispatchers.IO) {
+    private suspend fun network(endpoint: String, query: Map<String, String?>, defaultLanguage: Boolean): String = withContext(Dispatchers.IO) {
         val httpUrl = okhttp3.HttpUrl.parse("$apiUrl$endpoint") ?: throw IllegalStateException("非法 TMDB 地址")
         val builder = httpUrl.newBuilder()
-        if (query["language"] == null) builder.addQueryParameter("language", "zh-CN")
+        if (defaultLanguage && query["language"] == null) builder.addQueryParameter("language", "zh-CN")
         query.forEach { (k, v) -> if (v != null) builder.addQueryParameter(k, v) }
         val request = Request.Builder()
             .url(builder.build())
@@ -78,14 +80,14 @@ object TmdbApi {
         }
     }
 
-    /** The bundled portrait document uses TMDB's combined response, including certifications and studios. */
-    internal suspend fun portraitData(endpoint: String, query: Map<String, String>): JSONObject {
-        require(portraitEndpoints.matches(endpoint))
-        return request(endpoint, query.filterKeys { it in portraitQueryKeys })
+    /** Additional native detail data: certifications, studios and aggregate credits. */
+    internal suspend fun detailSupplement(endpoint: String, query: Map<String, String>): JSONObject {
+        require(detailEndpoints.matches(endpoint))
+        return request(endpoint, query.filterKeys { it in detailQueryKeys })
     }
 
-    private val portraitEndpoints = Regex("/(?:movie/[0-9]+(?:/videos)?|tv/[0-9]+(?:/videos|/season/[0-9]+)?|person/[0-9]+)")
-    private val portraitQueryKeys = setOf("language", "append_to_response", "include_image_language")
+    private val detailEndpoints = Regex("/(?:movie/[0-9]+(?:/videos)?|tv/[0-9]+(?:/videos|/season/[0-9]+)?|person/[0-9]+)")
+    private val detailQueryKeys = setOf("language", "append_to_response", "include_image_language")
 
     /** 清掉全部 TMDB 本地缓存（存储页「TMDB 资料」） */
     fun clearCache() = TmdbResponseCache.clear()
@@ -263,7 +265,7 @@ object TmdbApi {
 
     private suspend fun images(endpoint: String, allLanguages: Boolean): TmdbImages {
         val query = if (allLanguages) emptyMap() else mapOf("include_image_language" to "zh-CN,zh,en,null")
-        val j = request(endpoint, query)
+        val j = request(endpoint, query, defaultLanguage = !allLanguages)
         fun list(key: String) = j.optJSONArray(key)?.let { arr -> List(arr.length()) { TmdbImage.fromJson(arr.optJSONObject(it)) } } ?: emptyList()
         return TmdbImages(backdrops = list("backdrops"), posters = list("posters"), logos = list("logos"))
     }
@@ -403,6 +405,7 @@ object TmdbApi {
                     voteAverage = o.optDoubleOrNull("vote_average"),
                     mediaType = o.optStringOrNull("media_type"),
                     episodeCount = if (o.has("episode_count") && !o.isNull("episode_count")) o.optInt("episode_count") else null,
+                    popularity = o.optDoubleOrNull("popularity"),
                 )
             }
         } ?: emptyList()

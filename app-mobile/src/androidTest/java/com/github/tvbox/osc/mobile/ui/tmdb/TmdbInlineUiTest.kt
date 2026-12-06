@@ -8,8 +8,8 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDisplayed
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -64,6 +65,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -103,7 +105,7 @@ class TmdbInlineUiTest {
             TmdbStore.integrationEnabled = true
             TmdbStore.inlinePlaybackEnabled = true
             // These assertions exercise the native detail page and its Compose semantics.
-            // Style two uses the shared WebView layout in both orientations.
+            // Style two has a separate native layout and its own acceptance suite.
             TmdbStore.style2Enabled = false
             val field = ApiConfig::class.java.getDeclaredField("sourceBeanList").apply { isAccessible = true }
             @Suppress("UNCHECKED_CAST")
@@ -272,9 +274,11 @@ class TmdbInlineUiTest {
         detail.release()
         awaitLoaded(vm, "A")
 
-        // No tap, scroll, route change, or metadata update may force the parent to recompose.
-        compose.onNode(episodeButton).assertIsDisplayed().performClick()
-        compose.onNodeWithText("A-main").assertIsDisplayed()
+        // Assert insertion before scrolling: no interaction may cause the asynchronous
+        // parent update. The button can sit below the hero on the current window size.
+        compose.onNode(episodeButton).assertExists()
+        revealOnDetail(compose.onNode(episodeButton), episodeButton).assertIsDisplayed().performClick()
+        awaitDisplayed(compose.onNodeWithText("A-main"))
         compose.onNodeWithText("A-main-opening").assertIsDisplayed()
     }
 
@@ -289,8 +293,8 @@ class TmdbInlineUiTest {
         firstDetail.awaitStarted()
         firstDetail.release()
         awaitLoaded(firstVm, "A")
-        compose.onNode(episodeButton).performClick()
-        compose.onNodeWithText("A-main").assertIsDisplayed()
+        revealOnDetail(compose.onNode(episodeButton), episodeButton).assertIsDisplayed().performClick()
+        awaitDisplayed(compose.onNodeWithText("A-main"))
 
         compose.runOnIdle { route.value = next }
         // Advance the pending recomposition/effects before blocking on the HTTP worker.
@@ -302,8 +306,9 @@ class TmdbInlineUiTest {
 
         nextDetail.release()
         awaitLoaded(nextVm, "B")
-        compose.onNode(episodeButton).assertIsDisplayed().performClick()
-        compose.onNodeWithText("B-main").assertIsDisplayed()
+        compose.onNode(episodeButton).assertExists()
+        revealOnDetail(compose.onNode(episodeButton), episodeButton).assertIsDisplayed().performClick()
+        awaitDisplayed(compose.onNodeWithText("B-main"))
         compose.onNodeWithText("B-main-opening").assertIsDisplayed()
         compose.onNodeWithText("A-main").assertDoesNotExist()
         compose.onNodeWithText("A-main-opening").assertDoesNotExist()
@@ -325,28 +330,18 @@ class TmdbInlineUiTest {
         fun card(n: Int): androidx.compose.ui.test.SemanticsNodeInteraction {
             val row = hasTestTag("tmdbPreviewEpisodes")
             compose.waitUntil(8_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(row).performScrollTo().performScrollToIndex(n - 1)
-            return compose.onNodeWithTag("tmdbPreview-1-$n")
+            compose.onNode(row).performScrollToIndex(n - 1)
+            return revealOnDetail(compose.onNodeWithTag("tmdbPreview-1-$n"), row)
         }
         fun playable(n: Int) {
             card(n)
             compose.waitUntil(8_000) { compose.onAllNodes(hasTestTag("tmdbPreview-1-$n") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         }
         fun switchTo(label: String) {
-            val selector = compose.onNodeWithTag("tmdbPreviewSource").performScrollTo()
-            // The fixed landscape toolbar and the inline video cover the top of the scroll viewport.
-            // Scroll the picker into the exposed middle of the window before tapping it.
-            val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            val center = selector.fetchSemanticsNode().boundsInRoot.center.y
-            if (window.width > window.height && center < window.center.y) {
-                compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and
-                    hasAnyDescendant(hasTestTag("tmdbPreviewSource"))).performSemanticsAction(SemanticsActions.ScrollBy) { scroll ->
-                    scroll(0f, center - window.center.y)
-                }
-            }
+            val selector = revealOnDetail(compose.onNodeWithTag("tmdbPreviewSource"), hasTestTag("tmdbPreviewSource"))
             selector.performClick()
             compose.waitUntil(3_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(label).performClick()
+            awaitVisibleNode(hasText(label)).performClick()
         }
         try {
             TmdbStore.accessToken = "local-preview-fixture"
@@ -385,7 +380,7 @@ class TmdbInlineUiTest {
             switchTo("高清720P")
             playable(2)
             assertTrue(requests.isEmpty())
-            card(2).performScrollTo().performClick()
+            card(2).performClick()
             compose.waitUntil(8_000) { vm.lastInlineRequest?.title?.endsWith("【2】重逢") == true }
             compose.waitUntil(8_000) {
                 val player = com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService::class.java
@@ -396,19 +391,19 @@ class TmdbInlineUiTest {
             playable(1)
             card(2).assertIsNotEnabled()
             assertEquals(listOf("高清720P" to "b2"), requests.toList())
-            card(1).performScrollTo().performClick()
+            card(1).performClick()
             compose.waitUntil(8_000) { vm.lastInlineRequest?.title?.endsWith("【1】开场") == true }
             assertEquals(1, vm.inline.value.episodeIndex)
             assertEquals(listOf("高清720P" to "b2", "蓝光HDR" to "a1"), requests.toList())
             switchTo("高清720P")
             playable(1)
-            card(1).performScrollTo().performClick()
+            card(1).performClick()
             assertTrue(pendingB.await(5, TimeUnit.SECONDS))
             // Selecting another line while B is resolving must not commit B's selection or affect A's playback.
             switchTo("蓝光HDR")
             releaseB.countDown()
             playable(1)
-            card(1).performScrollTo().performClick()
+            card(1).performClick()
             compose.waitUntil(8_000) { requests.count { it.second == "a1" } == 2 && vm.lastInlineRequest?.title?.endsWith("【1】开场") == true }
             assertEquals(0, vm.inline.value.sourceIndex)
             assertEquals(1, vm.inline.value.episodeIndex)
@@ -418,11 +413,10 @@ class TmdbInlineUiTest {
             playable(2)
             val inPanel = hasAnyAncestor(hasTestTag("playerEpisodePanel"))
             fun awaitPanelText(text: String) {
-                val target = hasText(text) and inPanel
-                compose.waitUntil(5_000) { compose.onAllNodes(target, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNode(target, useUnmergedTree = true).assertIsDisplayed()
+                awaitDisplayed(compose.onNodeWithTag("playerEpisodePanel", useUnmergedTree = true))
+                awaitVisibleNode(hasText(text) and inPanel, useUnmergedTree = true)
             }
-            compose.onNode(episodeButton).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            revealOnDetail(compose.onNode(episodeButton), episodeButton).performClick()
             awaitPanelText("第3集 · 结局")
             awaitPanelText("第三集的 TMDB 简介")
             compose.onNode(hasContentDescription("关闭") and inPanel, useUnmergedTree = true).performClick()
@@ -432,7 +426,7 @@ class TmdbInlineUiTest {
             awaitPanelText("第3集 · 结局")
             awaitPanelText("第三集的 TMDB 简介")
             compose.onNode(hasText("第2集 · 重逢") and inPanel, useUnmergedTree = true).assertDoesNotExist()
-            compose.onNode(hasText("高清720P") and inPanel, useUnmergedTree = true).performClick()
+            awaitVisibleNode(hasText("高清720P") and inPanel, useUnmergedTree = true).performClick()
             awaitPanelText("第2集 · 重逢")
             compose.onNode(hasText("第3集 · 结局") and inPanel, useUnmergedTree = true).assertDoesNotExist()
         } finally {
@@ -507,20 +501,20 @@ class TmdbInlineUiTest {
         val vm = prepareUnboundViewModel(fixture)
         val clip = java.io.File.createTempFile("panel-style", ".mp4", instrumentation.targetContext.cacheDir)
         val originalStyle = PlaybackPrefs.controlStyle
+        val orientationKey = "mobile_fullscreen_orientation"
+        val originalOrientation = Hawk.get<String?>(orientationKey, null)
         val fullscreenKey = "mobile_auto_fullscreen"
         previousSettings[fullscreenKey] = Hawk.get<Boolean?>(fullscreenKey, null)
-        fun awaitText(text: String) = compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
-        }
+        fun awaitText(text: String) { awaitVisibleNode(hasText(text)) }
         val inPanel = hasAnyAncestor(hasTestTag("playerEpisodePanel"))
         fun awaitEpisodeHeading(text: String) {
-            val heading = hasText(text) and inPanel
-            compose.waitUntil(5_000) { compose.onAllNodes(heading, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNode(heading, useUnmergedTree = true).assertIsDisplayed()
+            awaitDisplayed(compose.onNodeWithTag("playerEpisodePanel", useUnmergedTree = true))
+            awaitVisibleNode(hasText(text) and inPanel, useUnmergedTree = true)
         }
         fun closeSettings() {
             compose.onNode(hasContentDescription("关闭")).performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText("更多设置")).fetchSemanticsNodes().isEmpty() }
+            compose.waitForIdle()
         }
         try {
             instrumentation.context.assets.open("drama-preload-test.mp4").use { input -> clip.outputStream().use(input::copyTo) }
@@ -534,6 +528,10 @@ class TmdbInlineUiTest {
                 appearance.value = UiStyle.MODERN
                 PlaybackPrefs.controlStyle = PlaybackPrefs.STYLE_CLASSIC
                 Hawk.put(fullscreenKey, false)
+                // ComponentActivity does not retain the rule's setContent across rotation.
+                // Fullscreen behavior is exercised without changing this fixture's orientation.
+                val portrait = instrumentation.targetContext.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                Hawk.put(orientationKey, if (portrait) "PORTRAIT" else "LANDSCAPE")
             }
             show(fixture)
             awaitLoaded(vm, "Style")
@@ -548,9 +546,11 @@ class TmdbInlineUiTest {
             awaitText("切换后即时生效")
             compose.onNodeWithText("影院").performClick()
             awaitText("迷你进度条")
+            assertEquals(PlaybackPrefs.STYLE_CINEMA, PlaybackPrefs.controlStyle)
             closeSettings()
             tapPlayerControl("playerInline", "更多")
-            compose.onNodeWithText("播放设置").performClick()
+            // The inline cinema menu scrolls when its 16:9 host cannot fit every entry.
+            compose.onNodeWithText("播放设置").performScrollTo().assertIsDisplayed().performClick()
             awaitText("迷你进度条")
             closeSettings()
             tapPlayerControl("playerInline", "进入全屏")
@@ -561,6 +561,7 @@ class TmdbInlineUiTest {
             main { route.value = null }
             if (contentShown) compose.waitForIdle()
             main { PlaybackPrefs.controlStyle = originalStyle }
+            if (originalOrientation == null) Hawk.delete(orientationKey) else Hawk.put(orientationKey, originalOrientation)
             clip.delete()
         }
     }
@@ -573,6 +574,50 @@ class TmdbInlineUiTest {
         }
         compose.waitUntil(5_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(button).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun awaitDisplayed(target: SemanticsNodeInteraction) {
+        // The real sheet first mounts in LaunchedEffect, then completes its entrance animation.
+        compose.waitUntil(5_000) { target.isDisplayed() }
+        target.assertIsDisplayed()
+    }
+
+    private fun awaitVisibleNode(matcher: SemanticsMatcher, useUnmergedTree: Boolean = false): SemanticsNodeInteraction {
+        compose.waitUntil(5_000) { compose.onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty() }
+        val target = compose.onNode(matcher, useUnmergedTree)
+        val scrollable = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) or
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        // An episode grid initially follows the playing item. Metadata can be composed
+        // outside its viewport, and settings can retain their previous scroll position.
+        if (compose.onAllNodes(matcher and hasAnyAncestor(scrollable), useUnmergedTree).fetchSemanticsNodes().isNotEmpty()) {
+            target.performScrollTo()
+        }
+        awaitDisplayed(target)
+        return target
+    }
+
+    private fun revealOnDetail(target: SemanticsNodeInteraction, descendant: SemanticsMatcher): SemanticsNodeInteraction {
+        target.performScrollTo()
+        val page = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(descendant))
+        repeat(8) {
+            val viewport = page.fetchSemanticsNode().boundsInRoot
+            val node = target.fetchSemanticsNode()
+            val centerX = node.positionInRoot.x + node.size.width / 2f
+            val centerY = node.positionInRoot.y + node.size.height / 2f
+            val players = compose.onAllNodes(hasTestTag("playerInline")).fetchSemanticsNodes().map { it.boundsInRoot }
+            val covered = players.any { centerX in it.left..it.right && centerY in it.top..it.bottom }
+            // A fixed toolbar occupies the top of the detail scroll viewport. The inline
+            // player can cover its right side as well, so use the exposed middle for taps.
+            val clearTop = viewport.top + viewport.height * .20f
+            if (target.isDisplayed() && centerY in clearTop..viewport.bottom && !covered) return target.assertIsDisplayed()
+            val overlappingPlayer = players.filter { centerX in it.left..it.right }.maxOfOrNull { it.bottom }
+            val desiredY = maxOf(viewport.center.y, overlappingPlayer?.let { it + (viewport.bottom - it) * .4f } ?: viewport.center.y)
+                .coerceIn(clearTop, viewport.bottom - 1f)
+            val delta = (centerY - desiredY).coerceIn(-viewport.height * .8f, viewport.height * .8f)
+            check(abs(delta) > 1f) { "Detail target cannot be exposed: target=$node, viewport=$viewport, players=$players" }
+            page.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, delta) }
+        }
+        throw AssertionError("Detail target remained clipped or covered after eight bounded scrolls: ${target.fetchSemanticsNode()}")
     }
 
     private fun detailRoute(sourceKey: String, id: String) = TmdbRoute.Detail(

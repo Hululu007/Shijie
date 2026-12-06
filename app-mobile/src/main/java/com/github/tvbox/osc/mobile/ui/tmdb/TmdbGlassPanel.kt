@@ -161,7 +161,7 @@ internal fun tmdbGlassColors(tint: Color) =
 internal fun BoxScope.TmdbFrostedBackdrop(artwork: PortraitSheetArtwork, shape: Shape, frosted: Boolean = true) {
     if (frosted) {
         Box(Modifier.matchParentSize().background(artwork.tint))
-        // Only the artwork layer is blurred. Recording the underlying WebView can drop tiles.
+        // Blur the artwork layer independently of the scrolling detail content.
         if (android.os.Build.VERSION.SDK_INT >= 31 && artwork.url.isNotEmpty()) {
             AsyncImage(
                 model = rememberPicModel(artwork.url, sizePx = 128), contentDescription = null,

@@ -189,17 +189,20 @@ internal fun TmdbDetailScreen(
     val previewEnabled = style2 && TmdbStore.trailerAutoplayEnabled && selectedTrailer == null && openAction == null && panelOverlay == null &&
         LocalWindowInfo.current.isWindowFocused
     if (style2) {
-        Box(Modifier.fillMaxSize()) {
-            androidx.compose.runtime.key(binding.viewModelKey, style2Landscape) {
-                TmdbStyle2Page(
-                    tmdbId, isMovie, vm, vodRef, inlineCanShowEpisodes, previewPlayback,
-                    tmdbActions, onPlay, onBack, onOpenItem, onOpenEditMatch, onInlineEpisodeClick,
-                    trailers = trailers, onTrailer = { selectedTrailer = it }, previewEnabled = previewEnabled,
-                    onSkip = onSkipTmdb?.takeIf { vodRef != null }, onAction = { openAction = it }, onArtwork = { portraitArtwork.value = it },
-                    landscape = style2Landscape,
-                )
+        Style2Typography {
+            Box(Modifier.fillMaxSize()) {
+                androidx.compose.runtime.key(binding.viewModelKey, style2Landscape) {
+                    TmdbStyle2Page(
+                        tmdbId, isMovie, vm, vodRef, inlineCanShowEpisodes, previewPlayback,
+                        tmdbActions, onPlay, onBack, onOpenItem, onOpenEditMatch, onInlineEpisodeClick,
+                        trailers = trailers, onTrailer = { selectedTrailer = it }, previewEnabled = previewEnabled,
+                        onOpenPerson = onOpenPerson,
+                        onSkip = onSkipTmdb?.takeIf { vodRef != null }, onAction = { openAction = it }, onArtwork = { portraitArtwork.value = it },
+                        landscape = style2Landscape,
+                    )
+                }
+                DetailPanels()
             }
-            DetailPanels()
         }
         return
     }

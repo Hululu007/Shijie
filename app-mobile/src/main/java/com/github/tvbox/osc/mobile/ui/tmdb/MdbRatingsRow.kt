@@ -51,11 +51,12 @@ private val marks = mapOf(
 
 private data class Rating(val mark: Mark, val text: String, val votes: Long?)
 
-private fun JSONArray.toRatings(detail: Boolean) = List(length()) { i ->
+private fun JSONArray.toRatings(detail: Boolean, showDenominators: Boolean) = List(length()) { i ->
     val item = getJSONObject(i)
     val source = item.getString("source")
     val mark = marks[source] ?: Mark(source, "")
-    val suffix = if (item.optBoolean("normalized")) "%" else if (detail && source == "tmdb") "/100" else mark.suffix
+    val scale = if (item.optBoolean("normalized")) "%" else if (detail && source == "tmdb") "/100" else mark.suffix
+    val suffix = scale.takeUnless { !showDenominators && it.startsWith("/") }.orEmpty()
     Rating(mark, JSONObject.numberToString(item.getDouble("value")) + suffix, item.optLong("votes", -1).takeIf { detail && it >= 0 })
 }
 
@@ -71,15 +72,16 @@ private val sizes = listOf(
 @Composable
 internal fun MdbRatingsRow(
     items: JSONArray, color: Color, modifier: Modifier, alignment: Alignment, showVotes: Boolean = false,
+    showDenominators: Boolean = true,
 ) {
-    val ratings = remember(items, showVotes) { items.toRatings(showVotes) }
+    val ratings = remember(items, showVotes, showDenominators) { items.toRatings(showVotes, showDenominators) }
     val formatter = remember { CompactDecimalFormat.getInstance(Locale.US, CompactDecimalFormat.CompactStyle.SHORT).apply { maximumFractionDigits = 1 } }
     val votes = remember(ratings) { ratings.map { rating -> rating.votes?.let { "${formatter.format(it)} 票" } } }
     val voteStyle = TextStyle(fontSize = 10.sp, color = color.copy(alpha = color.alpha * .72f))
     // Release UI assets are mounted on the Application, not the Activity.
     val assets = LocalContext.current.applicationContext.assets
     val sprite = remember(assets) {
-        assets.open("tmdb-portrait/rating-marks.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
+        assets.open("tmdb-rating-marks.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
     }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current

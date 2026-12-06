@@ -78,10 +78,10 @@ class RfwMdbRatingsTest {
         show(active = false)
 
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasContentDescription("IMDb 8.1/10"))
+            compose.onAllNodes(hasContentDescription("IMDb 8.1"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithContentDescription("IMDb 8.1/10").assertIsDisplayed()
+        compose.onNodeWithContentDescription("IMDb 8.1").assertIsDisplayed()
     }
 
     @Test fun ratingsUseApplicationAssetsWhenActivityCannotSeePluginAssets() {
@@ -91,26 +91,26 @@ class RfwMdbRatingsTest {
             override fun getAssets(): AssetManager = instrumentation.context.assets
         }
         assertThrows(FileNotFoundException::class.java) {
-            activityContext.assets.open("tmdb-portrait/rating-marks.png").use { }
+            activityContext.assets.open("tmdb-rating-marks.png").use { }
         }
         prime(isMovie = true, apiKey = fixtureKey, score = 8.4)
         show(active = false, context = activityContext)
 
-        compose.onNodeWithContentDescription("IMDb 8.4/10").assertIsDisplayed()
+        compose.onNodeWithContentDescription("IMDb 8.4").assertIsDisplayed()
     }
 
     @Test fun remountingAWarmPageShowsRatingsOnItsFirstFrame() {
         prime(isMovie = true, apiKey = fixtureKey, score = 8.2)
         show(active = false)
-        compose.onNodeWithContentDescription("IMDb 8.2/10").assertIsDisplayed()
+        compose.onNodeWithContentDescription("IMDb 8.2").assertIsDisplayed()
         compose.runOnIdle { mounted.value = false }
-        compose.onNodeWithContentDescription("IMDb 8.2/10").assertDoesNotExist()
+        compose.onNodeWithContentDescription("IMDb 8.2").assertDoesNotExist()
 
         // Do not advance a second composition frame for an asynchronous reload to fill an empty row.
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { mounted.value = true }
         compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithContentDescription("IMDb 8.2/10").assertIsDisplayed()
+        compose.onNodeWithContentDescription("IMDb 8.2").assertIsDisplayed()
     }
 
     @Test fun switchingMediaTypeAndCredentialsKeepsEachRatingSeparate() {
@@ -119,30 +119,53 @@ class RfwMdbRatingsTest {
         prime(isMovie = false, apiKey = fixtureKey, score = 6.4)
         prime(isMovie = true, apiKey = secondKey, score = 9.5)
         show(active = false)
-        compose.onNodeWithContentDescription("IMDb 8.3/10").assertIsDisplayed()
+        compose.onNodeWithContentDescription("IMDb 8.3").assertIsDisplayed()
 
         compose.runOnIdle { movie.value = false }
-        compose.onNodeWithContentDescription("IMDb 6.4/10").assertIsDisplayed()
-        compose.onNodeWithContentDescription("IMDb 8.3/10").assertDoesNotExist()
+        compose.onNodeWithContentDescription("IMDb 6.4").assertIsDisplayed()
+        compose.onNodeWithContentDescription("IMDb 8.3").assertDoesNotExist()
         compose.runOnIdle {
             movie.value = true
             TmdbStore.mdbListKey = secondKey
         }
-        compose.onNodeWithContentDescription("IMDb 9.5/10").assertIsDisplayed()
-        compose.onNodeWithContentDescription("IMDb 6.4/10").assertDoesNotExist()
+        compose.onNodeWithContentDescription("IMDb 9.5").assertIsDisplayed()
+        compose.onNodeWithContentDescription("IMDb 6.4").assertDoesNotExist()
     }
 
-    private fun prime(isMovie: Boolean, apiKey: String, score: Double) {
+    @Test fun carouselRatingsOmitDenominatorsAndKeepPercentageMeaning() {
+        prime(isMovie = true, apiKey = fixtureKey, score = 8.1, moreRatings = listOf(
+            JSONObject().put("source", "letterboxd").put("value", 4.2),
+            JSONObject().put("source", "metacritic").put("value", 82),
+            JSONObject().put("source", "rogerebert").put("value", 3.5),
+            JSONObject().put("source", "tomatoes").put("value", 95),
+            JSONObject().put("source", "trakt").put("value", 92),
+            JSONObject().put("source", "tmdb").put("value", 86),
+            // A score-only result is normalized to percent even for a ten-point source.
+            JSONObject().put("source", "myanimelist").put("score", 84),
+        ))
+        show(active = false)
+
+        listOf("IMDb 8.1", "Letterboxd 4.2", "Metacritic 82", "Roger Ebert 3.5",
+            "烂番茄影评人 95%", "Trakt 92%", "TMDB 86%", "MyAnimeList 84%")
+            .forEach { compose.onNodeWithContentDescription(it).assertExists() }
+        listOf("IMDb 8.1/10", "Letterboxd 4.2/5", "Metacritic 82/100", "Roger Ebert 3.5/4",
+            "烂番茄影评人 95", "Trakt 92", "TMDB 86", "MyAnimeList 84")
+            .forEach { compose.onNodeWithContentDescription(it).assertDoesNotExist() }
+    }
+
+    private fun prime(isMovie: Boolean, apiKey: String, score: Double, moreRatings: List<JSONObject> = emptyList()) {
         val type = if (isMovie) "movie" else "show"
         val key = "/mdblist/tmdb/$type/$fixtureId/:all-v1:${apiKey.encodeUtf8().sha256().hex()}"
         cacheFiles += File(TmdbResponseCache.dir(), DiskJsonCache.nameOf(key))
         runBlocking {
             val ratings = MdbListRatings.loadAll(fixtureId, isMovie, apiKey) { _, _ ->
+                val items = JSONArray().put(JSONObject().put("source", "imdb").put("value", score))
+                moreRatings.forEach(items::put)
                 JSONObject().put("ids", JSONObject().put("tmdb", fixtureId)).put("type", type)
-                    .put("ratings", JSONArray().put(JSONObject().put("source", "imdb").put("value", score)))
+                    .put("ratings", items)
                     .toString()
             }
-            assertEquals(1, ratings.length())
+            assertEquals(1 + moreRatings.size, ratings.length())
             assertEquals(score, ratings.getJSONObject(0).getDouble("value"), 0.0)
         }
     }

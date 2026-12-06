@@ -1,58 +1,48 @@
 package com.github.tvbox.osc.mobile.tmdb
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.util.LruCache
+import coil3.Image
 import coil3.SingletonImageLoader
-import coil3.annotation.ExperimentalCoilApi
-import coil3.fetch.SourceFetchResult
-import coil3.network.DeDupeConcurrentRequestStrategy
-import coil3.network.HttpException
-import coil3.request.Options
-import coil3.toUri
+import coil3.request.SuccessResult
+import coil3.toBitmap
 import com.github.tvbox.osc.mobile.StableImageKeys
-import java.io.FilterInputStream
-import java.io.IOException
-import java.io.InputStream
+import com.github.tvbox.osc.mobile.ui.image.picSampleRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
-/** Encoded originals for the detail WebView and palette sampler, shared with native Coil requests. */
-@OptIn(ExperimentalCoilApi::class)
+/** Palette work reuses displayed Coil images; neighbouring artwork uses its normal cache. */
 internal object TmdbArtwork {
-    private val concurrent = DeDupeConcurrentRequestStrategy()
-    private val imageTypes = setOf("image/jpeg", "image/png", "image/webp", "image/avif", "image/gif", "image/svg+xml")
+    private val colors = LruCache<String, TmdbArtworkColors>(48)
+    private fun key(url: String) = StableImageKeys.stableKey(url) ?: url
 
-    suspend fun open(context: Context, url: String): SourceFetchResult {
-        val app = context.applicationContext
-        val loader = SingletonImageLoader.get(app)
-        val key = StableImageKeys.stableKey(url) ?: url
-        return concurrent.apply(key) {
-            val options = Options(app, diskCacheKey = key)
-            val fetcher = loader.components.newFetcher(url.toUri(), options, loader)?.first
-                ?: throw IOException("No image fetcher")
-            val result = try {
-                fetcher.fetch() as? SourceFetchResult ?: throw IOException("Missing image source")
-            } catch (e: HttpException) {
-                // A proxy can temporarily return a cacheable 404 for a real image.
-                loader.diskCache?.remove(key)
-                throw e
-            }
-            if (result.mimeType !in imageTypes) {
-                result.source.close()
-                loader.diskCache?.remove(key)
-                throw IOException("Unexpected image type")
-            }
-            result
-        } as SourceFetchResult
+    fun cachedColors(url: String): TmdbArtworkColors? = colors.get(key(url))
+
+    suspend fun colorSample(context: Context, url: String): TmdbArtworkColors? {
+        cachedColors(url)?.let { return it }
+        val request = picSampleRequest(context.applicationContext, url, 144) ?: return null
+        val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
+        return colorSample(url, result.image)
     }
 
-    /** WebView owns this stream and closes it when it finishes or abandons a request. */
-    fun stream(result: SourceFetchResult): InputStream {
-        val source = result.source
-        return try {
-            object : FilterInputStream(source.source().inputStream()) {
-                override fun close() = source.close()
+    suspend fun colorSample(url: String, image: Image): TmdbArtworkColors? {
+        cachedColors(url)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            val bitmap = image.toBitmap()
+            val readable = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return@withContext null else bitmap
+            val scale = (96f / readable.width).coerceAtMost(1f)
+            val sample = if (scale < 1f) Bitmap.createScaledBitmap(readable, (readable.width * scale).roundToInt().coerceAtLeast(1),
+                (readable.height * scale).roundToInt().coerceAtLeast(1), true) else readable
+            try {
+                val pixels = IntArray(sample.width * sample.height)
+                sample.getPixels(pixels, 0, sample.width, 0, 0, sample.width, sample.height)
+                sampleArtworkColors(sample.width, sample.height, pixels).takeIf { it.seams.isNotEmpty() }?.also { colors.put(key(url), it) }
+            } finally {
+                if (sample !== readable) sample.recycle()
+                if (readable !== bitmap) readable.recycle()
             }
-        } catch (e: Exception) {
-            source.close()
-            throw e
         }
     }
 }

@@ -1,9 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Color as AColor
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -47,6 +44,8 @@ import kotlinx.coroutines.sync.withLock
 import androidx.lifecycle.LiveData
 import kotlinx.coroutines.CoroutineStart
 import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
+import com.github.tvbox.osc.mobile.tmdb.TmdbArtworkColors
+import coil3.Image
 import kotlin.random.Random
 import org.json.JSONArray
 import org.json.JSONObject
@@ -140,7 +139,7 @@ class TmdbDetailViewModel : ViewModel() {
     private val _bottomColors = MutableStateFlow<Map<String, Color>>(emptyMap())
     val bottomColors: StateFlow<Map<String, Color>> = _bottomColors.asStateFlow()
 
-    private val requested = HashSet<String>()
+    private val artworkJobs = HashMap<String, Job>()
     private val random = Random.Default
 
     private var landscapePaths: List<String> = emptyList()
@@ -347,112 +346,55 @@ class TmdbDetailViewModel : ViewModel() {
     // ---------- 取色（页面底色） ----------
 
     fun artworkTint(url: String, context: Context) {
-        if (url.isEmpty() || !requested.add(url)) return
-        viewModelScope.launch {
-            val colors = extractPalette(url, context)
-            if (colors.isNotEmpty()) _tints.update { it + (url to colors) }
-        }
+        requestArtworkColors(url) { TmdbArtwork.colorSample(context, url) }
     }
 
     fun artworkBottomColor(url: String, fraction: Float, context: Context) {
-        val bucket = (fraction.coerceIn(0.15f, 1f) * 20).toInt() / 20f
-        val key = "$url|$bucket"
-        if (url.isEmpty() || !requested.add(key)) return
-        viewModelScope.launch {
-            val color = averageBottomColor(url, fraction, context)
-            if (color != null) _bottomColors.update { it + (key to color) }
-        }
+        requestArtworkColors(url) { TmdbArtwork.colorSample(context, url) }
     }
 
-    private suspend fun loadBitmap(url: String, context: Context, width: Int? = null): Bitmap? =
-        withContext(Dispatchers.IO) {
+    /** The successful hero decode wins over a slower neighbouring-image prefetch. */
+    fun artworkLoaded(url: String, image: Image) {
+        requestArtworkColors(url, replacePending = true) { TmdbArtwork.colorSample(url, image) }
+    }
+
+    /** The page owns cancellation, so fast swipes stop obsolete neighbouring downloads. */
+    suspend fun prefetchArtworkColors(urls: List<String>, context: Context) {
+        for (url in urls) {
+            if (_bottomColors.value.containsKey("$url|1.0")) continue
             try {
-                TmdbArtwork.open(context, url).source.use { image ->
-                    val source = image.source()
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    source.peek().inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
-                    val target = width ?: 96
-                    val sample = Integer.highestOneBit((bounds.outWidth / target).coerceAtLeast(1))
-                    BitmapFactory.decodeStream(source.inputStream(), null, BitmapFactory.Options().apply { inSampleSize = sample })
-                }
-            } catch (e: CancellationException) {
-                throw e
+                TmdbArtwork.colorSample(context, url)?.let { publishArtworkColors(url, it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                null
+                // Prefetch is optional; the displayed image supplies its own sample.
             }
-        }
-
-    /** 简化版 vibrant/dominant 取色：量化直方图按饱和度加权取前几个色 */
-    private suspend fun extractPalette(url: String, context: Context): List<Color> {
-        val bitmap = loadBitmap(url, context) ?: return emptyList()
-        return withContext(Dispatchers.Default) {
-            val w = bitmap.width
-            val h = bitmap.height
-            if (w <= 0 || h <= 0) return@withContext emptyList()
-            val pixels = IntArray(w * h)
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-            val counts = HashMap<Int, Int>()
-            val step = maxOf(1, w / 48)
-            var y = 0
-            while (y < h) {
-                var x = 0
-                while (x < w) {
-                    val p = pixels[y * w + x]
-                    val key = (AColor.red(p) shr 3 shl 10) or (AColor.green(p) shr 3 shl 5) or (AColor.blue(p) shr 3)
-                    counts[key] = (counts[key] ?: 0) + 1
-                    x += step
-                }
-                y += step
-            }
-            counts.entries
-                .sortedByDescending { it.value }
-                .take(24)
-                .map { (key, _) ->
-                    Color(
-                        red = (((key shr 10) and 0x1F) shl 3) / 255f,
-                        green = (((key shr 5) and 0x1F) shl 3) / 255f,
-                        blue = ((key and 0x1F) shl 3) / 255f,
-                    )
-                }
-                .sortedByDescending { c ->
-                    val max = maxOf(c.red, c.green, c.blue)
-                    val min = minOf(c.red, c.green, c.blue)
-                    (max - min) * 0.6f + max * 0.4f
-                }
-                .distinctBy { listOf((it.red * 32).toInt(), (it.green * 32).toInt(), (it.blue * 32).toInt()) }
-                .take(4)
         }
     }
 
-    /** 海报可见底部一条的平均色，压暗并增加暖色 */
-    private suspend fun averageBottomColor(url: String, fraction: Float, context: Context): Color? {
-        val bitmap = loadBitmap(url, context, width = 48) ?: return null
-        return withContext(Dispatchers.Default) {
-            val w = bitmap.width
-            val h = bitmap.height
-            if (w <= 0 || h <= 0) return@withContext null
-            val pixels = IntArray(w * h)
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-            val endRow = (h * fraction).toInt().coerceIn(1, h)
-            val startRow = (endRow - h * 0.12).toInt().coerceIn(0, endRow - 1)
-            var r = 0L; var g = 0L; var b = 0L; var count = 0L
-            var y = startRow
-            while (y < endRow) {
-                var x = 0
-                while (x < w) {
-                    val p = pixels[y * w + x]
-                    r += AColor.red(p); g += AColor.green(p); b += AColor.blue(p); count++
-                    x++
-                }
-                y++
+    private fun publishArtworkColors(url: String, colors: TmdbArtworkColors) {
+        _bottomColors.update { old -> old + colors.seams.mapKeys { (fraction, _) -> "$url|$fraction" } }
+        if (colors.palette.isNotEmpty()) _tints.update { it + (url to colors.palette) }
+    }
+
+    private fun requestArtworkColors(url: String, replacePending: Boolean = false, sample: suspend () -> TmdbArtworkColors?) {
+        if (url.isBlank() || _bottomColors.value.containsKey("$url|1.0")) return
+        TmdbArtwork.cachedColors(url)?.let { publishArtworkColors(url, it); return }
+        if (!replacePending && artworkJobs[url]?.isActive == true) return
+        if (replacePending) artworkJobs.remove(url)?.cancel()
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                sample()?.let { publishArtworkColors(url, it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed fetch is retryable the next time this image is displayed.
+            } finally {
+                if (artworkJobs[url] === coroutineContext[Job]) artworkJobs.remove(url)
             }
-            if (count == 0L) null
-            else Color(
-                red = ((r / count * 0.45).toInt() / 255f),
-                green = ((g / count * 0.38).toInt() / 255f),
-                blue = ((b / count * 0.38).toInt() / 255f),
-            )
         }
+        artworkJobs[url] = job
+        job.start()
     }
 
     // ---------- 内联播放：后台拉取 VOD 详情 ----------

@@ -8,11 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.TmdbRoute
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import com.github.tvbox.osc.mobile.ui.theme.HideSystemBars
 import com.github.tvbox.osc.mobile.ui.theme.LocalSystemBarIconClaimsEnabled
+import com.github.tvbox.osc.mobile.ui.theme.ShowTransparentStatusBar
 
 /** 保留底层页面，系统栏按目标路由交接，覆盖层始终占满窗口。 */
 @Composable
@@ -22,8 +24,11 @@ internal fun TmdbNavigationOverlay(
     modifier: Modifier = Modifier,
     content: @Composable (TmdbRoute) -> Unit,
 ) {
-    // 返回时在动画开始前恢复系统栏，路由之间的退出页面不再自行 show()。
-    if (top is TmdbRoute.Detail && windowLayout().landscape) HideSystemBars()
+    // 样式二让海报延伸到透明状态栏下方，时间和电量始终可见；
+    // 其他详情样式继续使用原有沉浸行为。请求放在转场外以立即交接窗口。
+    if (top is TmdbRoute.Detail && windowLayout().landscape) {
+        if (TmdbStore.style2Enabled) ShowTransparentStatusBar() else HideSystemBars()
+    }
     AnimatedContent(
         targetState = top,
         modifier = modifier.fillMaxSize(),

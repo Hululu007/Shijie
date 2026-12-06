@@ -331,6 +331,7 @@ data class TmdbPersonCreditEntry(
     val voteAverage: Double?,
     val mediaType: String?,
     val episodeCount: Int?,
+    val popularity: Double? = null,
 ) {
     val displayTitle: String get() = title ?: name ?: "未知"
     val date: String? get() = releaseDate ?: firstAirDate

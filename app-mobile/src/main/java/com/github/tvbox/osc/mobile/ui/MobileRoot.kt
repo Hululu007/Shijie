@@ -2213,9 +2213,9 @@ internal fun TmdbDetailWithPlay(
     }
 
     val portraitArtwork = remember(binding) { mutableStateOf(PortraitSheetArtwork()) }
-    val style2Web = TmdbStore.style2Enabled
-    // A hardware WebView draws its own tiles. Recording it into a second full-screen layer can drop tiles.
-    val detailSurface = if (style2Web) Modifier else Modifier.hazeSource(hazeState)
+    val style2 = TmdbStore.style2Enabled
+    // 样式二在页面内采样弹出菜单背景；选集面板使用当前主图与底色。
+    val detailSurface = if (style2) Modifier else Modifier.hazeSource(hazeState)
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(detailSurface)) {
             WithUiStyle(UiStyle.CLASSIC) {
@@ -2320,13 +2320,13 @@ internal fun TmdbDetailWithPlay(
         }
 
         // 内联选集面板
-        if ((if (style2Web) episodeSheetOpen else episodeSheetMounted) && hasCurrentInlineBinding()) {
+        if ((if (style2) episodeSheetOpen else episodeSheetMounted) && hasCurrentInlineBinding()) {
             WithUiStyle(UiStyle.CLASSIC) {
                 InlineEpisodeSheet(
                     inline = inline,
                     playerEpisodeMeta = panelMetadata,
                     hazeState = hazeState,
-                    portraitArtwork = if (style2Web) portraitArtwork.value else null,
+                    portraitArtwork = if (style2) portraitArtwork.value else null,
                     visible = episodeSheetVisible,
                     onSelectSource = ::selectInlineSource,
                     onSelectEpisode = { index ->
@@ -2343,7 +2343,7 @@ internal fun TmdbDetailWithPlay(
 
 /**
  * TMDB 页内选集面板：
- * 样式二共用取色磨砂面板；原生页面保留可采样的玻璃效果与透明模式。
+ * 样式二共用取色磨砂面板；样式一保留可采样的玻璃效果与透明模式。
  */
 @Composable
 private fun InlineEpisodeSheet(

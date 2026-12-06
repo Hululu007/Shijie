@@ -35,6 +35,8 @@ internal fun PeekMdbRatings(
             val loaded = MdbListRatings.loadAll(tmdbId, isMovie, apiKey)
             if (loaded.length() > 0) ratings = loaded
         }
-        if (ratings.length() == 0) Spacer(modifier.size(0.dp)) else MdbRatingsRow(ratings, color, modifier, BiasAlignment(alignment.x, alignment.y))
+        if (ratings.length() == 0) Spacer(modifier.size(0.dp)) else MdbRatingsRow(
+            ratings, color, modifier, BiasAlignment(alignment.x, alignment.y), showDenominators = false,
+        )
     }
 }
