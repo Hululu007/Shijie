@@ -264,7 +264,7 @@ class RfwThemeKitTest {
         val table = RfwSkins.of(compiled.runtime)
         assertTrue("$emby 应当声明 skins", table != null)
         assertEquals("默认风格应当是奶油", "cream", table!!.order.first())
-        assertTrue("至少 6 套风格", table.order.size >= 6)
+        assertTrue("原有 7 套风格之外应当增加通透", table.order.size >= 8 && "transparent" in table.order)
         val state = RfwFixtures.state()
         val backgrounds = HashSet<Long>()
         table.order.forEach { id ->
@@ -279,13 +279,141 @@ class RfwThemeKitTest {
             }
         }
         assertTrue("各风格底色应当不同", backgrounds.size >= table.order.size - 1)
-        val menu = RfwStateStore()
-        val open = findEvents(compiled.runtime.render(data = RfwFixtures.data(state, compiled = compiled), states = menu)!!)
-            .first { it.name == RfwRuntime.SET_STATE && it.arguments["value"] == true }
-        menu.handle(open) {}
-        val opened = compiled.runtime.render(data = RfwFixtures.data(state, compiled = compiled), states = menu)!!
-        val ids = findEvents(opened).filter { it.name == "selectSkin" }.map { it.arguments["id"] }.toSet()
-        assertEquals("切换器应当列出全部风格", table.order.toSet(), ids)
+        listOf(400.0 to 890.0, 1280.0 to 800.0).forEach { (w, h) ->
+            val menu = RfwStateStore()
+            val data = RfwFixtures.data(state, w, h, compiled = compiled)
+            val open = findEvents(compiled.runtime.render(data = data, states = menu)!!)
+                .first { it.name == RfwRuntime.SET_STATE && it.arguments["value"] == true }
+            menu.handle(open) {}
+            val opened = compiled.runtime.render(data = data, states = menu)!!
+            val ids = findEvents(opened).filter { it.name == "selectSkin" }.map { it.arguments["id"] }.toSet()
+            val available = RfwSkins.resolve(table, null, landscape = w > h).list.map { it["id"] }.toSet()
+            assertEquals("切换器应当列出当前方向的全部风格", available, ids)
+        }
+    }
+
+    /** 通透仅用于横屏；旋转时的临时回落不改变用户选择，横屏可以恢复它。 */
+    @Test
+    fun embyTransparentSkinIsLandscapeOnly() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val table = RfwSkins.of(compiled.runtime)!!
+        val wide = RfwSkins.resolve(table, "transparent", landscape = true)
+        assertEquals("transparent", wide.id)
+        assertEquals("通透", wide.skin["name"])
+        assertEquals("transparent", wide.skin["layout"])
+        assertEquals(true, wide.skin["dark"])
+        assertTrue("横屏切换器应当包含通透", wide.list.any { it["id"] == "transparent" })
+
+        val portrait = RfwSkins.resolve(table, "transparent", landscape = false)
+        assertEquals("竖屏应当临时回落奶油", "cream", portrait.id)
+        assertTrue("竖屏切换器不应出现通透", portrait.list.none { it["id"] == "transparent" })
+        assertEquals("其他风格不受方向限制", wide.list.size - 1, portrait.list.size)
+        assertEquals("旋回横屏应当能恢复已保存的通透", "transparent", RfwSkins.resolve(table, "transparent", landscape = true).id)
+        assertEquals("未指定方向时供主题校验遍历全部风格", table.order.toSet(), RfwSkins.resolve(table, null).list.map { it["id"] }.toSet())
+
+        val home = RfwFixtures.data(RfwFixtures.state(), 400.0, 890.0, compiled = compiled, skinId = "transparent")["home"] as Map<*, *>
+        assertEquals("Fixtures 必须与生产环境一样按视口过滤风格", "cream", home["skinId"])
+    }
+
+    /** 背景页与文案页一一对应，由共享轮播同步切换；预告仍可以在背景播放。 */
+    @Test
+    fun embyTransparentUsesSynchronizedBackdropPagesAndTrailers() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val state = RfwFixtures.state()
+        val art = RfwFixtures.tmdbArt(state)
+        val backdropUrls = art.values.map { it.backdrop }.toSet()
+        listOf(0, 2).forEach { activeIndex ->
+            val data = RfwFixtures.data(
+                state, 1280.0, 800.0, art, RfwFixtures.tmdbOn, compiled = compiled, skinId = "transparent",
+                immersive = RfwImmersive(index = activeIndex),
+            )
+            val root = compiled.runtime.render(data = data)!!
+            val nodes = findElements(root)
+            val scene = nodes.single { it.type == "PeekCarouselScene" }
+            val backgrounds = scene.children("backgrounds")
+            assertEquals("每个推荐项应当有一个同步背景页", state.recommend.size, backgrounds.size)
+            val images = backgrounds.map { background ->
+                findElements(background).single { it.type == "T4Image" && it.string("url") in backdropUrls }
+            }
+            assertEquals("背景页顺序必须与推荐轮播一致，不能依赖停稳后的 active 数据",
+                state.recommend.map { art.getValue(it.id).backdrop }, images.map { it.string("url") })
+            assertTrue("大背景应当保持清晰", images.all { it.double("blur") == null || it.double("blur") == 0.0 })
+            assertTrue("所有背景页都应当提供预告播放位置", images.all { it.bool("trailerPreview") == true })
+            val carousel = nodes.first { it.type == "PeekCarousel" }
+            assertTrue("轮播文案不应再重复绘制大背景", findElements(carousel).none {
+                it.type == "T4Image" && it.string("url") in backdropUrls
+            })
+            assertEquals("每页必须保留自动预告宿主", state.recommend.size, carousel.children().count { it.type == "PeekTrailerSlide" })
+
+            val feed = nodes.first { it.type == "ListView" && it.string("scrollDirection") != "horizontal" }
+            val intro = feed.children().first()
+            assertEquals("大背景与首排应当处于同一个滚动场景", "PeekCarouselScene", intro.type)
+            val content = scene.child()!!
+            assertTrue("场景内容应当包含主视觉和首分区", "剧集" in collectStrings(content) && findElements(content).any { it.type == "PeekCarousel" })
+            assertTrue("后续分区应当全部使用纯色底", feed.children().drop(1).none { node ->
+                collectStrings(node).any { it in backdropUrls }
+            })
+        }
+    }
+
+    /** 不同横屏宽高下，大背景均在首排竖海报的一半位置结束。 */
+    @Test
+    fun embyTransparentBackdropEndsAtHalfOfFirstPoster() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val state = RfwFixtures.state()
+        val art = RfwFixtures.tmdbArt(state)
+        listOf(560.0 to 320.0, 640.0 to 360.0, 890.0 to 400.0, 1280.0 to 800.0, 1920.0 to 1080.0).forEach { (w, h) ->
+            val data = RfwFixtures.data(state, w, h, art, RfwFixtures.tmdbOn, compiled = compiled, skinId = "transparent")
+            val home = data["home"] as Map<*, *>
+            val metrics = home["metrics"] as Map<*, *>
+            val hero = metrics["transparentHero"] as Double
+            val header = metrics["transparentSectionHeader"] as Double
+            val poster = metrics["rowCardHeight"] as Double
+            val backdrop = metrics["transparentBackdrop"] as Double
+            val ordinaryHero = metrics[if (RfwHomeData.gridColumnsFor(w) == 3) "posterHero" else "backdropHero"] as Double
+            assertEquals("通透的首分类应当与流光、暮色使用相同主视觉高度", ordinaryHero, hero, 0.001)
+            assertEquals("首分区标题采用固定高度以对齐背景边界", 56.0, header, 0.001)
+            assertEquals("背景应当延伸到首排海报半高", hero + header + poster * 0.5, backdrop, 0.001)
+            val root = compiled.runtime.render(data = data)!!
+            val scene = findElements(root).single { it.type == "PeekCarouselScene" }
+            assertEquals("背景场景必须使用计算后的半高边界", backdrop, scene.double("backgroundHeight")!!, 0.001)
+            assertTrue("实际首分区标题应当采用同一高度", findElements(root).any {
+                it.double("height") == header && "剧集" in collectStrings(it)
+            })
+        }
+    }
+
+    /** 缺少横图时单图退回海报；没有推荐和分类也保留可用的首页。 */
+    @Test
+    fun embyTransparentSurvivesMissingArtworkAndSections() {
+        val compiled = RfwCompiledTheme.compile(RfwTheme(emby, emby, true, RfwFixtures.theme(emby)))!!
+        val state = RfwFixtures.state()
+        val art = RfwFixtures.tmdbArt(state)
+        val id = state.recommend.first().id
+        listOf(
+            art.mapValues { (_, value) -> value.copy(backdrop = "") } to art.getValue(id).poster,
+            art.mapValues { (_, value) -> value.copy(backdrop = "", poster = "") } to state.recommend.first().pic,
+            emptyMap<String, RfwTmdbArt>() to state.recommend.first().pic,
+        ).forEach { (missingArt, expected) ->
+            val root = compiled.runtime.render(data = RfwFixtures.data(state, 1280.0, 800.0, missingArt, RfwFixtures.tmdbOn, compiled = compiled, skinId = "transparent"))!!
+            val scene = findElements(root).single { it.type == "PeekCarouselScene" }
+            val background = scene.children("backgrounds").first()
+            val images = findElements(background).filter { it.type == "T4Image" }
+            assertEquals("缺少横图时每页仍只用一张背景", listOf(expected), images.map { it.string("url") })
+        }
+
+        val withoutRecommend = state.copy(recommend = emptyList())
+        val noHero = compiled.runtime.render(data = RfwFixtures.data(withoutRecommend, 1280.0, 800.0, compiled = compiled, skinId = "transparent"))!!
+        assertTrue("无推荐时不应绘制空的大背景", findElements(noHero).filter { it.type == "PeekCarouselScene" }.all {
+            it.children("backgrounds").isEmpty()
+        })
+        assertTrue("无推荐仍应当保留分区", "剧集" in collectStrings(noHero))
+
+        val withoutSections = state.copy(classes = emptyList(), sections = emptyMap())
+        val recommendOnly = compiled.runtime.render(data = RfwFixtures.data(withoutSections, 1280.0, 800.0, art, RfwFixtures.tmdbOn, compiled = compiled, skinId = "transparent"))!!
+        assertTrue("无分区时保留精选推荐", "精选推荐" in collectStrings(recommendOnly))
+        assertTrue("无分区时仍使用大背景", art.getValue(id).backdrop in collectStrings(recommendOnly))
+        assertTrue("无推荐也无分区时仍可渲染", compiled.runtime.render(data = RfwFixtures.data(withoutSections.copy(recommend = emptyList()), 1280.0, 800.0, compiled = compiled, skinId = "transparent")) != null)
     }
 
     /** 流光：底色跟着主视觉取色变，而且始终是浅色 */
@@ -329,7 +457,7 @@ class RfwThemeKitTest {
     fun docExamplesRender() {
         val doc = listOf(java.io.File("../docs/首页DIY主题开发文档.md"), java.io.File("docs/首页DIY主题开发文档.md"))
             .first { it.isFile }.readText()
-        val blocks = Regex("```rfwtxt\\n(.*?)```", RegexOption.DOT_MATCHES_ALL).findAll(doc)
+        val blocks = Regex("```rfwtxt\\r?\\n(.*?)```", RegexOption.DOT_MATCHES_ALL).findAll(doc)
             .map { it.groupValues[1] }
             .filter { it.startsWith("// ") && it.contains("widget root") }
             .toList()

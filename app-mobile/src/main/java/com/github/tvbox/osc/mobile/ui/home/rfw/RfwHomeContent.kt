@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.github.tvbox.osc.mobile.ui.home.rfw
 
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
@@ -12,7 +14,6 @@ import androidx.compose.ui.Alignment
 import android.os.Build
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.animateFloat
-import android.app.Activity
 import android.content.res.Resources
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -21,14 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +45,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.core.view.WindowCompat
 import com.github.tvbox.osc.mobile.data.HomeUiState
 import com.github.tvbox.osc.mobile.ui.home.rememberRefreshFeedback
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconPriority
 import com.github.tvbox.osc.mobile.data.VodItem
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -482,7 +482,6 @@ private fun RfwHomeViewport(
             bottom = blendBackdrop(topBackdrop, secondary.copy(alpha = 0.12f).compositeOver(background)),
         )
     }
-    val view = LocalView.current
     val darkStatus = when (options.barIcons) {
         RfwBarIcons.Auto -> uiStyle.darkStatusIcons
         RfwBarIcons.Dark -> true
@@ -493,25 +492,19 @@ private fun RfwHomeViewport(
         RfwBarIcons.Dark -> true
         RfwBarIcons.Light -> false
     }
-    DisposableEffect(darkStatus, darkNav, view, options.controlSystemBars) {
-        if (!options.controlSystemBars) return@DisposableEffect onDispose {}
-        val window = (view.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val previousStatus = controller?.isAppearanceLightStatusBars
-        val previousNav = controller?.isAppearanceLightNavigationBars
-        controller?.isAppearanceLightStatusBars = darkStatus
-        controller?.isAppearanceLightNavigationBars = darkNav
-        onDispose {
-            if (previousStatus != null) controller.isAppearanceLightStatusBars = previousStatus
-            if (previousNav != null) controller.isAppearanceLightNavigationBars = previousNav
-        }
+    if (options.controlSystemBars) {
+        SystemBarIconClaim(
+            lightStatusIcons = !darkStatus,
+            lightNavigationIcons = !darkNav,
+            priority = SystemBarIconPriority.Home,
+        )
     }
 
     // MediaQuery
     val layoutDirection = LocalLayoutDirection.current
-    val status = WindowInsets.statusBars
-    val nav = WindowInsets.navigationBars
-    val sys = WindowInsets.systemBars
+    val status = WindowInsets.statusBarsIgnoringVisibility
+    val nav = WindowInsets.navigationBarsIgnoringVisibility
+    val sys = WindowInsets.systemBarsIgnoringVisibility
     val realPadding = with(density) {
         REdges(
             sys.getLeft(this, layoutDirection) / density.density,

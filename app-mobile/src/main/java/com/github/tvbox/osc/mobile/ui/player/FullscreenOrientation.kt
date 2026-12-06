@@ -10,10 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+import com.github.tvbox.osc.mobile.ui.theme.HideSystemBars
 
 internal enum class FullscreenOrientation(val label: String) {
     AUTO("自动"), LANDSCAPE("横屏"), PORTRAIT("竖屏");
@@ -37,12 +35,9 @@ internal fun rememberFullscreenRotation(fullscreen: Boolean, videoAspect: Float)
 
     var orientation by remember { mutableStateOf(PlaybackPrefs.fullscreenOrientation) }
     val requested = orientation.requestedOrientation(videoAspect)
+    HideSystemBars()
     DisposableEffect(activity) {
-        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         onDispose {
-            controller.show(WindowInsetsCompat.Type.systemBars())
             activity.releaseOrientation()
         }
     }

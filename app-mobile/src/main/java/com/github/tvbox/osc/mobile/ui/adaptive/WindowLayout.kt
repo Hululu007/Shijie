@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.github.tvbox.osc.mobile.ui.adaptive
 
 import android.app.Activity
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
@@ -58,21 +61,22 @@ fun windowLayout(): WindowLayout {
 }
 
 /** 横屏时系统导航栏和挖孔会落在左右两侧，页面内容要让开 */
-private val horizontalSafeInsets: WindowInsets
-    @Composable get() = WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+@Composable
+private fun horizontalSafeInsets(ignoreVisibility: Boolean = false): WindowInsets =
+    WindowInsets.displayCutout.union(if (ignoreVisibility) WindowInsets.navigationBarsIgnoringVisibility else WindowInsets.navigationBars)
         .only(WindowInsetsSides.Horizontal)
 
 /** 让开左右两侧的挖孔和导航栏（竖屏时这两边为 0，不影响原布局） */
 @Composable
-fun Modifier.horizontalSafePadding(): Modifier = windowInsetsPadding(horizontalSafeInsets)
+fun Modifier.horizontalSafePadding(): Modifier = windowInsetsPadding(horizontalSafeInsets())
 
 @Composable
-fun safeStartInset(): Dp =
-    horizontalSafeInsets.asPaddingValues().calculateStartPadding(LocalLayoutDirection.current)
+fun safeStartInset(ignoreVisibility: Boolean = false): Dp =
+    horizontalSafeInsets(ignoreVisibility).asPaddingValues().calculateStartPadding(LocalLayoutDirection.current)
 
 @Composable
-fun safeEndInset(): Dp =
-    horizontalSafeInsets.asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
+fun safeEndInset(ignoreVisibility: Boolean = false): Dp =
+    horizontalSafeInsets(ignoreVisibility).asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
 
 /** 正文最大阅读宽度：横屏/平板上设置、表单、长文不再拉满整屏，居中显示 */
 val ReadableWidth = 720.dp
@@ -118,20 +122,21 @@ val LocalTabPaddingApplied = compositionLocalOf { false }
  * 没有侧边导航时只让安全区。背景不要挂这个，挂在内容层上。
  */
 @Composable
-fun Modifier.tabContentPadding(): Modifier {
+fun Modifier.tabContentPadding(ignoreVisibility: Boolean = false): Modifier {
     if (LocalTabPaddingApplied.current) return this
     val rail = LocalNavRailInset.current
     val endRail = LocalNavRailEndInset.current
     return if (rail > 0.dp || endRail > 0.dp) {
-        padding(start = if (rail > 0.dp) rail else safeStartInset(), end = if (endRail > 0.dp) endRail else safeEndInset())
-    } else horizontalSafePadding()
+        padding(start = if (rail > 0.dp) rail else safeStartInset(ignoreVisibility), end = if (endRail > 0.dp) endRail else safeEndInset(ignoreVisibility))
+    } else windowInsetsPadding(horizontalSafeInsets(ignoreVisibility))
 }
 
 /** 列表底部给悬浮底栏留的空：横屏导航在侧边，只留系统导航栏的高度 */
 @Composable
-fun bottomNavClearance(portrait: Dp): Dp =
+fun bottomNavClearance(portrait: Dp, ignoreVisibility: Boolean = false): Dp =
     LocalBottomNavigationInset.current ?: if (LocalNavRailInset.current > 0.dp || LocalNavRailEndInset.current > 0.dp) {
-        16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        16.dp + (if (ignoreVisibility) WindowInsets.navigationBarsIgnoringVisibility else WindowInsets.navigationBars)
+            .asPaddingValues().calculateBottomPadding()
     } else {
         portrait
     }

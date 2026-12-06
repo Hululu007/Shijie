@@ -82,7 +82,8 @@ object RfwFixtures {
     ): Map<String, Any?> = mapOf(
         "home" to RfwHomeData.build(
             state, "test", width, height, immersive, RfwSchemeColors.Baseline, art, tmdb, categoryOpen,
-            compiled?.let { RfwSkins.resolve(RfwSkins.of(it.runtime), skinId, immersive.colors) } ?: RfwSkins.Resolved.None,
+            compiled?.let { RfwSkins.resolve(RfwSkins.of(it.runtime), skinId, immersive.colors, landscape = width > height) }
+                ?: RfwSkins.Resolved.None,
         ),
     )
 

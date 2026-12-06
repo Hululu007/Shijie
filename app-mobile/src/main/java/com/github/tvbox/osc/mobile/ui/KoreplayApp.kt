@@ -1,22 +1,20 @@
 package com.github.tvbox.osc.mobile.ui
 
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.MainActivity
 import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerScreen
 import com.github.tvbox.osc.mobile.ui.settings.Disclaimer
 import com.github.tvbox.osc.mobile.ui.settings.DisclaimerGate
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
-import com.github.tvbox.osc.mobile.ui.theme.SystemBarIcons
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconApplier
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.theme.isDark
 
@@ -33,20 +31,21 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
         null
     }
     val pluginManagerVisible = pluginManagerVisibleState?.value == true
-    val lightIcons = SystemBarIcons.effective ?: dark
-
-    LaunchedEffect(lightIcons) {
-        val activity = context as? ComponentActivity ?: return@LaunchedEffect
-        // 透明底 + 图标亮度：浅色图标 = SystemBarStyle.dark
-        val style = if (lightIcons) {
-            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        } else {
-            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+    val window = (context as? ComponentActivity)?.window
+    val systemBarController = remember(window) {
+        window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+    }
+    SystemBarIconApplier(defaultLightIcons = dark) { lightStatusIcons, lightNavigationIcons ->
+        systemBarController?.let { controller ->
+            val darkStatusIcons = !lightStatusIcons
+            val darkNavigationIcons = !lightNavigationIcons
+            if (controller.isAppearanceLightStatusBars != darkStatusIcons) {
+                controller.isAppearanceLightStatusBars = darkStatusIcons
+            }
+            if (controller.isAppearanceLightNavigationBars != darkNavigationIcons) {
+                controller.isAppearanceLightNavigationBars = darkNavigationIcons
+            }
         }
-        activity.enableEdgeToEdge(
-            statusBarStyle = style,
-            navigationBarStyle = style,
-        )
     }
 
     KoreplayTheme(config) {

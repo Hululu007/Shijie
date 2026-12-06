@@ -1,8 +1,5 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -53,7 +50,6 @@ import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -75,7 +71,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -84,9 +79,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
 import com.github.tvbox.osc.mobile.ui.trailer.rememberPreviewTrailer
@@ -136,7 +128,6 @@ internal fun TmdbLandscapeLayout(
     onOpenSeason: (Int, Int) -> Unit,
     onOpenItem: (Int, Boolean) -> Unit,
 ) {
-    TmdbImmersiveSystemBars()
 
     // 英雄图优先用无字剧照：图里自带片名的海报和我们的字标会撞在一起
     val path = state.landscapeBackdropPath ?: state.backdropPath ?: state.posterPath
@@ -238,28 +229,6 @@ internal fun TmdbLandscapeLayout(
             modifier = Modifier.windowInsetsPadding(cutout),
         )
     }
-}
-
-/** 进页面隐藏系统栏（边缘滑动临时呼出），离开恢复 */
-@Composable
-internal fun TmdbImmersiveSystemBars() {
-    val context = LocalContext.current
-    DisposableEffect(context) {
-        val window = context.findHostActivity()?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
-    }
-}
-
-private fun Context.findHostActivity(): Activity? {
-    var c: Context? = this
-    while (c is ContextWrapper) {
-        if (c is Activity) return c
-        c = c.baseContext
-    }
-    return null
 }
 
 /**

@@ -103,7 +103,6 @@ internal fun TmdbStyle2Page(
 ) {
     val context = LocalContext.current
     val pageUrl = "$ORIGIN/${if (landscape) "tmdb-landscape" else "tmdb-portrait"}/index.html"
-    if (landscape) TmdbImmersiveSystemBars()
     val hasVod = vodRef != null
     val favoriteRef = vodRef?.takeIf { TmdbStore.inlinePlaybackActive && !it.sourceKey.isNullOrBlank() && it.vodId.isNotBlank() }
     var port by remember { mutableStateOf<WebMessagePort?>(null) }

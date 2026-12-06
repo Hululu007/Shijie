@@ -26,6 +26,7 @@ import coil3.request.crossfade
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconPriority
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -50,7 +51,11 @@ fun WallpaperBackground(
     }
 
     // 有壁纸时状态栏/导航栏图标深浅随文字模式
-    SystemBarIconClaim(lightIcons = state.useLightText)
+    SystemBarIconClaim(
+        lightStatusIcons = state.useLightText,
+        lightNavigationIcons = state.useLightText,
+        priority = SystemBarIconPriority.Wallpaper,
+    )
 
     Box(modifier) {
         // 加载中/图片缺失时的底色兜底

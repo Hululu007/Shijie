@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.github.tvbox.osc.mobile.ui.home
 
 import androidx.compose.ui.graphics.luminance
@@ -8,7 +10,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.background
@@ -255,7 +257,7 @@ fun HomeScreen(
     var showSites by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
     var showTopBar by remember { mutableStateOf(true) }
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     // 顶栏整块高度：展开是状态栏 + 56dp，收起只剩状态栏高度，和页签栏之间不留缝
     val topAreaHeight by animateDpAsState(
         targetValue = if (showTopBar) statusTop + TopBarHeight else statusTop,
@@ -268,7 +270,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(wallpaperSurface(scheme.surface))
             // 横屏让出左侧导航栏与挖孔，背景仍铺满
-            .tabContentPadding(),
+            .tabContentPadding(ignoreVisibility = true),
     ) {
         Box(
             Modifier
@@ -589,7 +591,7 @@ private fun PosterGrid(
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         // 现代首页外层不加左右边距，边距放进列表里，滚动时内容贴边更通透
-        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding)),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
@@ -634,7 +636,7 @@ private fun BannerGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding)),
+        contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
         horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 8.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 2.dp),
     ) {
@@ -672,7 +674,7 @@ private fun CardList(
             state = gridState,
             columns = GridCells.Fixed(columns),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding)),
+            contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->

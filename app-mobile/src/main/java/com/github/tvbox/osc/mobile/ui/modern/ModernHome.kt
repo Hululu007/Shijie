@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.github.tvbox.osc.mobile.ui.modern
 
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -13,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,7 +70,7 @@ fun ModernHomeScreen(
     var showCategories by remember { mutableStateOf(false) }
     var showHeader by remember { mutableStateOf(true) }
     var scrolled by remember { mutableStateOf(false) }
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val headerArea by animateDpAsState(
         if (showHeader) HeaderHeight else 0.dp,
         tween(240, easing = FastOutSlowInEasing),
@@ -80,7 +82,7 @@ fun ModernHomeScreen(
             .fillMaxSize()
             .background(palette.canvas)
             // 横屏让出左侧导航栏与挖孔
-            .tabContentPadding(),
+            .tabContentPadding(ignoreVisibility = true),
     ) {
         // 状态栏单独占位：头部收起时整块滑进这一条下面并淡出，不会和状态栏图标叠在一起
         Spacer(Modifier.fillMaxWidth().height(statusTop))

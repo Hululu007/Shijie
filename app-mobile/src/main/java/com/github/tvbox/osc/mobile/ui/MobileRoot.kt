@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.github.tvbox.osc.mobile.ui
 
 import com.github.tvbox.osc.mobile.ui.player.rememberFullscreenRotation
@@ -13,6 +15,7 @@ import com.github.tvbox.osc.mobile.ui.theme.MotionSpeed
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.UiStyle
 import com.github.tvbox.osc.mobile.ui.theme.WithUiStyle
+import com.github.tvbox.osc.mobile.ui.tmdb.TmdbNavigationOverlay
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +46,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -954,9 +960,10 @@ fun MobileRoot() {
                 val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible && !(homeSubPage && tab == Tab.Home)
                 val endRail = customNav && navigationConfig.railOnRight
                 val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
-                val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset() else 0.dp
-                val railEndInset = if (shellLandscape && showNav && endRail) railSize + safeEndInset() else 0.dp
-                val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset(ignoreVisibility = true) else 0.dp
+                val railEndInset = if (shellLandscape && showNav && endRail) railSize + safeEndInset(ignoreVisibility = true) else 0.dp
+                // 首页一直保留在详情下方，安全区不随覆盖层隐藏/显示系统栏而跳变。
+                val systemBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
                 val actualBarHeight = navigationBarHeight(navigationConfig)
                 val navigationBottomGap = if (navigationConfig.layout == NavLayout.DOCKED) 0.dp else navigationConfig.bottomGapDp.dp
                 val bottomInset = if (!customNav) null else if (!showNav || shellLandscape) {
@@ -1218,18 +1225,18 @@ fun MobileRoot() {
                         dockedInset = if (!shellLandscape && navigationConfig.layout == NavLayout.DOCKED) systemBottom else 0.dp,
                         // 贴底外形的宽屏侧栏：从屏幕顶到底贴边一整条，底色铺进状态栏、导航条和挖孔那一侧
                         dockedRail = if (shellLandscape && navigationConfig.layout == NavLayout.DOCKED) androidx.compose.foundation.layout.PaddingValues(
-                            start = if (!endRail) safeStartInset() else 0.dp,
-                            end = if (endRail) safeEndInset() else 0.dp,
-                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
+                            start = if (!endRail) safeStartInset(ignoreVisibility = true) else 0.dp,
+                            end = if (endRail) safeEndInset(ignoreVisibility = true) else 0.dp,
+                            top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
                             bottom = systemBottom,
                         ) else androidx.compose.foundation.layout.PaddingValues(0.dp),
                         modifier = if (shellLandscape && navigationConfig.layout == NavLayout.DOCKED) Modifier.fillMaxHeight()
                         else if (shellLandscape) Modifier
-                            .statusBarsPadding().navigationBarsPadding()
-                            .padding(start = if (!endRail) safeStartInset() else 0.dp, end = if (endRail) safeEndInset() else 0.dp)
+                            .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
+                            .padding(start = if (!endRail) safeStartInset(ignoreVisibility = true) else 0.dp, end = if (endRail) safeEndInset(ignoreVisibility = true) else 0.dp)
                             .padding(vertical = 8.dp)
                         else if (navigationConfig.layout == NavLayout.DOCKED) Modifier
-                        else Modifier.navigationBarsPadding().padding(bottom = navigationBottomGap),
+                        else Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = navigationBottomGap),
                     )
                     }
                 } else if (!customNav && showNav && shellLandscape) SideNavRail(
@@ -1250,9 +1257,9 @@ fun MobileRoot() {
                     com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
                         onPush = { showPush = true },
                         modifier = Modifier.padding(
-                            start = maxOf(railInset, safeStartInset()) + 6.dp,
-                            end = maxOf(railEndInset, safeEndInset()) + 6.dp,
-                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp,
+                            start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 6.dp,
+                            end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 6.dp,
+                            top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 64.dp,
                             bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
                         ),
                     )
@@ -1577,124 +1584,105 @@ fun MobileRoot() {
 
         // TMDB 全屏覆盖层：栈非空时盖在当前页上面（内层页面不 dispose，
         // 播放详情页进 TMDB 后返回，播放器原地继续播）
-        AnimatedContent(
-            targetState = tmdbStack.lastOrNull(),
-            transitionSpec = {
-                val forward = when {
-                    targetState == null -> false
-                    initialState == null -> true
-                    else -> navForward
-                }
-                if (forward) AppMotion.pageForward() else AppMotion.pageBackward()
-            },
-            label = "tmdbOverlay",
-        ) { top ->
-            if (top != null) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black),
-                ) {
-                    TmdbStackHost(
-                        top = top,
-                        hazeState = hazeState,
-                        onBack = popTmdb,
-                        onOpenPerson = { personId -> tmdbStack = tmdbStack + TmdbRoute.Person(personId) },
-                        onOpenSeason = { tvId, seasonNumber ->
-                            tmdbStack = tmdbStack + TmdbRoute.Season(tvId, seasonNumber, null)
-                        },
-                        onOpenItem = { id, isMovie ->
-                            // 猜你喜欢/人物作品：不带站源关联
-                            navForward = true
-                            tmdbStack = tmdbStack + TmdbRoute.Detail(id, isMovie, null)
-                        },
-                        onOpenEditMatch = { route -> tmdbEditMatchFor = route },
-                        onSkipTmdb = { ref ->
-                            // 元数据加载失败也能直接拉取站源详情，不再经过 TMDB 导航或播放流程。
-                            val item = VodItem(
-                                id = ref.vodId,
-                                name = ref.vodName.orEmpty(),
-                                pic = ref.pic.orEmpty(),
-                                note = "",
-                                year = 0,
-                                type = "",
-                                area = "",
-                                sourceKey = ref.sourceKey.orEmpty(),
-                                tag = "",
-                            )
-                            if (tmdbStack.lastOrNull() == top) {
-                                tmdbStack = emptyList()
-                                val resume = (top as? TmdbRoute.Detail)?.historyResume
-                                if (resume == null) openVodDetail(item) else openLibraryDetail(item, resume)
-                            }
-                        },
-                        onPlayVod = { vodRef, meta ->
-                            // 非内联模式：进 VOD 详情页
-                            scope.launch {
-                                val item = VodItem(
-                                    id = vodRef.vodId,
-                                    name = vodRef.vodName ?: meta.title,
-                                    pic = vodRef.pic ?: "",
-                                    note = "",
-                                    year = 0,
-                                    type = "",
-                                    area = "",
-                                    sourceKey = vodRef.sourceKey ?: "",
-                                    tag = "",
-                                    action = null,
-                                )
-                                detailVm.openWithTmdb(
-                                    item,
-                                    detailVm.sourceNameOf(item.sourceKey),
-                                    meta,
-                                    onReady = {},
-                                    onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
-                                )
-                                detailItem = item
-                                tmdbStack = emptyList()
-                                enterDetail()
-                            }
-                        },
-                        onOpenPersonSheet = { personId, name -> personSheet = personId to name },
-                        onPlayWithoutSource = { meta ->
-                            // 无关联站源：
-                            // 有绑定站源→只在该源快搜，1 个结果直接进 VOD 详情播放、多个弹窗选、
-                            // 0 个/失败跳多站源搜索自动搜；无绑定站源→直接跳搜索页自动搜
-                            val preferred = com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.preferredPlaySource()
-                            val boundKey = preferred?.sourceKey.orEmpty()
-                            val boundName = preferred?.sourceName.orEmpty()
-                            fun goSearch() {
-                                searchVm.onInput(meta.title)
-                                searchVm.search(meta.title)
-                                navForward = true
-                                tmdbStack = emptyList()
-                                page = Page.Search
-                            }
-                            if (boundKey.isNotEmpty() && com.github.tvbox.osc.api.ApiConfig.get().getSource(boundKey) != null) {
-                                Toast.makeText(context, "在 $boundName 搜索中…", Toast.LENGTH_SHORT).show()
-                                scope.launch {
-                                    val results = searchVm.quickSearch(meta.title, boundKey)
-                                    when {
-                                        results.isEmpty() -> {
-                                            Toast.makeText(context, "$boundName 未找到“${meta.title}”，跳转搜索", Toast.LENGTH_SHORT).show()
-                                            goSearch()
-                                        }
-                                        results.size == 1 -> playBoundResult(results.first(), meta)
-                                        else -> {
-                                            boundSearchTitle = meta.title
-                                            boundSearchSourceName = boundName
-                                            boundSearchMeta = meta
-                                            boundSearchResults = results
-                                        }
-                                    }
-                                }
-                            } else {
-                                goSearch()
-                            }
-                        },
+        TmdbNavigationOverlay(top = tmdbStack.lastOrNull(), forward = navForward) { top ->
+            TmdbStackHost(
+                top = top,
+                hazeState = hazeState,
+                onBack = popTmdb,
+                onOpenPerson = { personId -> tmdbStack = tmdbStack + TmdbRoute.Person(personId) },
+                onOpenSeason = { tvId, seasonNumber ->
+                    tmdbStack = tmdbStack + TmdbRoute.Season(tvId, seasonNumber, null)
+                },
+                onOpenItem = { id, isMovie ->
+                    // 猜你喜欢/人物作品：不带站源关联
+                    navForward = true
+                    tmdbStack = tmdbStack + TmdbRoute.Detail(id, isMovie, null)
+                },
+                onOpenEditMatch = { route -> tmdbEditMatchFor = route },
+                onSkipTmdb = { ref ->
+                    // 元数据加载失败也能直接拉取站源详情，不再经过 TMDB 导航或播放流程。
+                    val item = VodItem(
+                        id = ref.vodId,
+                        name = ref.vodName.orEmpty(),
+                        pic = ref.pic.orEmpty(),
+                        note = "",
+                        year = 0,
+                        type = "",
+                        area = "",
+                        sourceKey = ref.sourceKey.orEmpty(),
+                        tag = "",
                     )
-                }
-            }
+                    if (tmdbStack.lastOrNull() == top) {
+                        tmdbStack = emptyList()
+                        val resume = (top as? TmdbRoute.Detail)?.historyResume
+                        if (resume == null) openVodDetail(item) else openLibraryDetail(item, resume)
+                    }
+                },
+                onPlayVod = { vodRef, meta ->
+                    // 非内联模式：进 VOD 详情页
+                    scope.launch {
+                        val item = VodItem(
+                            id = vodRef.vodId,
+                            name = vodRef.vodName ?: meta.title,
+                            pic = vodRef.pic ?: "",
+                            note = "",
+                            year = 0,
+                            type = "",
+                            area = "",
+                            sourceKey = vodRef.sourceKey ?: "",
+                            tag = "",
+                            action = null,
+                        )
+                        detailVm.openWithTmdb(
+                            item,
+                            detailVm.sourceNameOf(item.sourceKey),
+                            meta,
+                            onReady = {},
+                            onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+                        )
+                        detailItem = item
+                        tmdbStack = emptyList()
+                        enterDetail()
+                    }
+                },
+                onOpenPersonSheet = { personId, name -> personSheet = personId to name },
+                onPlayWithoutSource = { meta ->
+                    // 无关联站源：
+                    // 有绑定站源→只在该源快搜，1 个结果直接进 VOD 详情播放、多个弹窗选、
+                    // 0 个/失败跳多站源搜索自动搜；无绑定站源→直接跳搜索页自动搜
+                    val preferred = com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.preferredPlaySource()
+                    val boundKey = preferred?.sourceKey.orEmpty()
+                    val boundName = preferred?.sourceName.orEmpty()
+                    fun goSearch() {
+                        searchVm.onInput(meta.title)
+                        searchVm.search(meta.title)
+                        navForward = true
+                        tmdbStack = emptyList()
+                        page = Page.Search
+                    }
+                    if (boundKey.isNotEmpty() && com.github.tvbox.osc.api.ApiConfig.get().getSource(boundKey) != null) {
+                        Toast.makeText(context, "在 $boundName 搜索中…", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            val results = searchVm.quickSearch(meta.title, boundKey)
+                            when {
+                                results.isEmpty() -> {
+                                    Toast.makeText(context, "$boundName 未找到“${meta.title}”，跳转搜索", Toast.LENGTH_SHORT).show()
+                                    goSearch()
+                                }
+                                results.size == 1 -> playBoundResult(results.first(), meta)
+                                else -> {
+                                    boundSearchTitle = meta.title
+                                    boundSearchSourceName = boundName
+                                    boundSearchMeta = meta
+                                    boundSearchResults = results
+                                }
+                            }
+                        }
+                    } else {
+                        goSearch()
+                    }
+                },
+            )
         }
 
         // 悬浮实时日志球：挂在这个根 Box 的最后一个子项，保证盖在任意页面和 TMDB 全屏层之上；
@@ -2581,7 +2569,7 @@ private fun BottomNavBar(
         tint = barTint,
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
             .padding(start = 32.dp, end = 32.dp, bottom = 10.dp)
             .height(52.dp)
             .shadow(
@@ -2674,7 +2662,7 @@ private fun ModernLiquidNavBar(
         light = glassLight,
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
             .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
             .height(if (showLabels) 60.dp else 52.dp)
             .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.22f)),
@@ -2755,10 +2743,9 @@ private fun SideNavRail(
     }
     val railModifier = modifier
         .windowInsetsPadding(
-            WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start),
+            WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility).only(WindowInsetsSides.Start),
         )
-        .statusBarsPadding()
-        .navigationBarsPadding()
+        .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
         .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
         .width(NavRailWidth - 18.dp)
         .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.2f))

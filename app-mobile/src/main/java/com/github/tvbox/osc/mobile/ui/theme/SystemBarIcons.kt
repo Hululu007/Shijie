@@ -1,29 +1,58 @@
 package com.github.tvbox.osc.mobile.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
-/**
- * 沉浸页系统栏图标亮度协调：
- * 按背景动态切图标的页面各自声明一份，KoreplayApp 取栈顶声明生效，页面退出时摘除
- * 自己的声明回落主题基调 —— 先开的后退、后开的前退，声明互不覆盖。
- */
+enum class SystemBarIconPriority { Wallpaper, Home, Page }
+
+/** 转场中保留的退出页面不再控制窗口图标，所有权立即交给目标页面。 */
+internal val LocalSystemBarIconClaimsEnabled = compositionLocalOf { true }
+
+/** Higher layers win even when a background is recreated during a page transition. */
 object SystemBarIcons {
+    data class Appearance(val lightStatusIcons: Boolean, val lightNavigationIcons: Boolean)
+
     class Claim(lightIcons: Boolean) {
-        var lightIcons by mutableStateOf(lightIcons)
+        internal var appearance by mutableStateOf(Appearance(lightIcons, lightIcons))
+        internal var priority by mutableStateOf(SystemBarIconPriority.Page)
     }
 
     val claims = mutableStateListOf<Claim>()
+    private val observers = mutableSetOf<() -> Unit>()
 
-    /** null = 没有沉浸页声明，跟随主题（KoreplayApp 兜底） */
-    val effective: Boolean? get() = claims.lastOrNull()?.lightIcons
+    /** Equal priorities retain the order in which their pages were mounted. */
+    val effective: Appearance?
+        get() = claims.asReversed().maxByOrNull { it.priority.ordinal }?.appearance
+
+    internal fun update(claim: Claim, appearance: Appearance, priority: SystemBarIconPriority) {
+        val changed = claim.appearance != appearance || claim.priority != priority || claim !in claims
+        claim.appearance = appearance
+        claim.priority = priority
+        if (claim !in claims) claims.add(claim)
+        if (changed) notifyObservers()
+    }
+
+    internal fun remove(claim: Claim) {
+        if (claims.remove(claim)) notifyObservers()
+    }
+
+    internal fun observe(observer: () -> Unit): () -> Unit {
+        observers.add(observer)
+        return { observers.remove(observer) }
+    }
+
+    private fun notifyObservers() {
+        observers.toList().forEach { it() }
+    }
 }
 
 /**
@@ -32,14 +61,47 @@ object SystemBarIcons {
  */
 @Composable
 fun SystemBarIconClaim(lightIcons: Boolean) {
-    val claim = remember { SystemBarIcons.Claim(lightIcons) }
+    SystemBarIconClaim(lightStatusIcons = lightIcons, lightNavigationIcons = lightIcons)
+}
+
+@Composable
+fun SystemBarIconClaim(
+    lightStatusIcons: Boolean,
+    lightNavigationIcons: Boolean,
+    priority: SystemBarIconPriority = SystemBarIconPriority.Page,
+) {
+    if (!LocalSystemBarIconClaimsEnabled.current) return
+    val claim = remember { SystemBarIcons.Claim(lightStatusIcons) }
     SideEffect {
-        claim.lightIcons = lightIcons
-        if (!SystemBarIcons.claims.contains(claim)) SystemBarIcons.claims.add(claim)
+        SystemBarIcons.update(claim, SystemBarIcons.Appearance(lightStatusIcons, lightNavigationIcons), priority)
     }
-    DisposableEffect(Unit) {
-        onDispose { SystemBarIcons.claims.remove(claim) }
+    DisposableEffect(claim) {
+        onDispose { SystemBarIcons.remove(claim) }
     }
+}
+
+/** Updates and removals apply before the next draw, including child effects in this composition. */
+@Composable
+internal fun SystemBarIconApplier(
+    defaultLightIcons: Boolean,
+    apply: (lightStatusIcons: Boolean, lightNavigationIcons: Boolean) -> Unit,
+) {
+    val currentDefault = rememberUpdatedState(defaultLightIcons)
+    val currentApply = rememberUpdatedState(apply)
+    val applyCurrent = remember {
+        {
+            val appearance = SystemBarIcons.effective
+            currentApply.value(
+                appearance?.lightStatusIcons ?: currentDefault.value,
+                appearance?.lightNavigationIcons ?: currentDefault.value,
+            )
+        }
+    }
+    DisposableEffect(applyCurrent) {
+        val stopObserving = SystemBarIcons.observe(applyCurrent)
+        onDispose { stopObserving() }
+    }
+    SideEffect { applyCurrent() }
 }
 
 /** 背景色明暗粗判：均亮 < 0.5 视为深色底（浅色图标） */
