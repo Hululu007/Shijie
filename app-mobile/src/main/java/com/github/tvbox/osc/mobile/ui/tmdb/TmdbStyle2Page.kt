@@ -1,6 +1,5 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
-import android.graphics.BitmapFactory
 import android.icu.text.CompactDecimalFormat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -76,7 +75,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -636,7 +634,7 @@ private fun Style2NavButton(icon: androidx.compose.ui.graphics.vector.ImageVecto
 }
 
 @Composable
-private fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: Boolean, compact: Boolean) {
+internal fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: Boolean, compact: Boolean) {
     if (items.length() == 0) {
         Row(Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 12.dp).height(16.dp),
             horizontalArrangement = if (landscape) Arrangement.Start else Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -645,8 +643,7 @@ private fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: Bo
         }
         return
     }
-    val assets = LocalContext.current.applicationContext.assets
-    val sprite = remember(assets) { assets.open("tmdb-rating-marks.png").use { BitmapFactory.decodeStream(it).asImageBitmap() } }
+    val sprite = rememberRatingMarks()
     val formatter = remember { CompactDecimalFormat.getInstance(Locale.US, CompactDecimalFormat.CompactStyle.SHORT).apply { maximumFractionDigits = 1 } }
     val tiles = remember { mapOf("imdb" to 0, "trakt" to 1, "tmdb" to 2, "letterboxd" to 3, "tomatoes" to 4, "popcorn" to 5) }
     Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
@@ -662,10 +659,16 @@ private fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: Bo
                 val votes = item.optLong("votes", -1)
                 Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.height(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                        tiles[source]?.let { tile -> Canvas(Modifier.padding(end = 3.dp).size(15.dp)) {
-                            drawImage(sprite, srcOffset = IntOffset(tile * sprite.height, 0), srcSize = IntSize(sprite.height, sprite.height),
-                                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
-                        } }
+                        val tile = tiles[source]
+                        if (sprite != null && tile != null) {
+                            Canvas(Modifier.padding(end = 3.dp).size(15.dp)) {
+                                drawImage(sprite, srcOffset = IntOffset(tile * sprite.height, 0), srcSize = IntSize(sprite.height, sprite.height),
+                                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+                            }
+                        } else {
+                            Text(source, color = Color.White.copy(alpha = .75f), fontSize = 9.sp,
+                                modifier = Modifier.padding(end = 3.dp), maxLines = 1)
+                        }
                         Text(buildAnnotatedString {
                             withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 13.sp)) { append(JSONObject.numberToString(value)) }
                             withStyle(SpanStyle(fontSize = 9.sp, color = Color.White.copy(alpha = .75f))) { append(suffix) }

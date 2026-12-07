@@ -1,6 +1,5 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,8 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -78,22 +75,18 @@ internal fun MdbRatingsRow(
     val formatter = remember { CompactDecimalFormat.getInstance(Locale.US, CompactDecimalFormat.CompactStyle.SHORT).apply { maximumFractionDigits = 1 } }
     val votes = remember(ratings) { ratings.map { rating -> rating.votes?.let { "${formatter.format(it)} 票" } } }
     val voteStyle = TextStyle(fontSize = 10.sp, color = color.copy(alpha = color.alpha * .72f))
-    // Release UI assets are mounted on the Application, not the Activity.
-    val assets = LocalContext.current.applicationContext.assets
-    val sprite = remember(assets) {
-        assets.open("tmdb-rating-marks.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
-    }
+    val sprite = rememberRatingMarks()
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = alignment) {
         val available = constraints.maxWidth
-        val fit = remember(ratings, available, density, measurer) {
+        val fit = remember(ratings, available, density, measurer, sprite) {
             sizes.firstOrNull { size ->
                 fun width(text: String) = measurer.measure(text, size.style, softWrap = false).size.width
                 with(density) {
                     val groupsWidth = ratings.indices.sumOf { index ->
                         val (mark, text) = ratings[index]
-                        val markWidth = if (mark.tile == null) width(mark.abbreviation) else size.icon.dp.roundToPx()
+                        val markWidth = if (mark.tile == null || sprite == null) width(mark.abbreviation) else size.icon.dp.roundToPx()
                         val scoreWidth = width(text)
                         val scoreGroup = if (size.stacked) maxOf(markWidth, scoreWidth) else markWidth + 3.dp.roundToPx() + scoreWidth
                         maxOf(scoreGroup, votes[index]?.let { measurer.measure(it, voteStyle, softWrap = false).size.width } ?: 0)
@@ -125,9 +118,9 @@ internal fun MdbRatingsRow(
 }
 
 @Composable
-private fun RatingMark(mark: Mark, sizing: RatingSize, style: TextStyle, sprite: ImageBitmap) {
+private fun RatingMark(mark: Mark, sizing: RatingSize, style: TextStyle, sprite: ImageBitmap?) {
     val tile = mark.tile
-    if (tile == null) {
+    if (tile == null || sprite == null) {
         BasicText(mark.abbreviation, style = style, maxLines = 1, softWrap = false)
     } else {
         Canvas(Modifier.size(sizing.icon.dp)) {
