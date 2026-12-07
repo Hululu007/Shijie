@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller
+import com.github.tvbox.osc.mobile.plugins.market.readMarketHostIdentity
 import java.io.File
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -33,6 +34,9 @@ internal data class PluginManagerState(
     val error: Boolean = false,
     val restartRequired: Boolean = false,
     val failures: Map<String, String> = CapabilityBootstrap.pluginFailures(),
+    val hostVersion: String = "",
+    val hostVersionKnown: Boolean = false,
+    val hostVersionLabel: String = "正在读取本体版本…",
 ) {
     val busy: Boolean get() = operation != PluginOperation.IDLE
 }
@@ -55,8 +59,10 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
         val version = refreshVersion.incrementAndGet()
         try {
             val installed = withContext(Dispatchers.IO) { PluginPackageInstaller.installedPlugins(context) }
+            val host = withContext(Dispatchers.IO) { readMarketHostIdentity(context) }
             rememberTitles(installed)
-            mutableState.update { if (version == refreshVersion.get()) it.copy(installed = installed, loading = false) else it }
+            mutableState.update { if (version == refreshVersion.get()) it.copy(installed = installed, loading = false,
+                hostVersion = host.version, hostVersionKnown = host.versionKnown, hostVersionLabel = host.label) else it }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             mutableState.update { it.copy(loading = false, message = "无法读取已安装插件，请重试", error = true) }
@@ -178,7 +184,7 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
 private fun installFailure(error: Exception): String = when (error) {
     is UnknownHostException -> "无法连接下载地址，请检查链接和网络"
     is SocketTimeoutException -> "下载超时，请重试"
-    is SSLHandshakeException -> "下载地址的证书校验失败"
+    is SSLHandshakeException -> com.github.tvbox.osc.mobile.plugins.market.marketNetworkFailure(error)
     is ZipException -> "文件不是有效的插件包，请检查文件或下载链接"
     else -> error.message ?: "操作失败，请重试"
 }

@@ -10,15 +10,22 @@ if (hasReleaseSigning) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 
-// versionCode 跟着本体组件版本走：只有本体内容变了 hostVersion 才加，离线包用户才不会白升一次
-def hostVersionCode() {
-    def path = project.findProperty('mobileReleaseVersionFile')
-    if (path == null || !file(path).isFile()) return 19
-    def hostVersion = new groovy.json.JsonSlurper().parse(file(path)).hostVersion as String
-    def parts = hostVersion.tokenize('.').collect { it as int }
-    while (parts.size() < 3) parts << 0
-    return parts[0] * 10000 + parts[1] * 100 + parts[2]
+// Match the sealing task's input exactly. Product versionName and the APK's legacy debug
+// versionCode are separate from the independently released host component identity.
+def hostComponentVersionsFile = rootProject.file(providers.gradleProperty('mobileReleaseVersionFile').getOrElse('tools/plugin-api/versions.json'))
+if (!hostComponentVersionsFile.isFile()) throw new GradleException('找不到本体组件版本文件：' + hostComponentVersionsFile)
+def hostComponentVersion = new groovy.json.JsonSlurper().parse(hostComponentVersionsFile).hostVersion
+if (!(hostComponentVersion instanceof String) || !(hostComponentVersion ==~ /(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)/)) {
+    throw new GradleException('hostVersion 必须是 major.minor.patch 格式的本体组件版本')
 }
+def hostComponentParts = hostComponentVersion.tokenize('.').collect { it.toBigInteger() }
+def hostComponentCodeValue = hostComponentParts[0] * 10000 + hostComponentParts[1] * 100 + hostComponentParts[2]
+if (hostComponentParts[1] > 99 || hostComponentParts[2] > 99 || hostComponentCodeValue <= 0 || hostComponentCodeValue > Integer.MAX_VALUE) {
+    throw new GradleException('hostVersion 无法转换为有效组件版本码（minor/patch 必须小于 100）')
+}
+def hostComponentVersionCode = hostComponentCodeValue.intValue()
+// Preserve existing local debug APK upgrade ordering; release builds with a supplied version file use the component code.
+def defaultHostPackageVersionCode = project.findProperty('mobileReleaseVersionFile') == null ? 19 : hostComponentVersionCode
 
 android {
     compileSdk 37
@@ -27,8 +34,10 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.koreplay.mobile'
         targetSdk 28
-        versionCode project.findProperty('mobileVersionCode')?.toInteger() ?: hostVersionCode()
+        versionCode project.findProperty('mobileVersionCode')?.toInteger() ?: defaultHostPackageVersionCode
         versionName '1.6.0'
+        buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
+        buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
         multiDexEnabled true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         // 外部回调链接 koreplay://（OAuthCallbackActivity）；debug 包用 koreplay-debug，和正式包同时安装不冲突

@@ -289,6 +289,7 @@ abstract class SealMobileApk extends DefaultTask {
         // Moving UI lambdas into the host would couple UI edits to host releases.
         // Installation must work before the optional business UI is installed.
         if (name.startsWith('com.github.tvbox.osc.mobile.plugins.manager.') ||
+            name.startsWith('com.github.tvbox.osc.mobile.plugins.market.') ||
             name.startsWith('com.github.tvbox.osc.mobile.ui.theme.')) return 'host'
         // Extension contract: the UI and every extension compile against it, so it must not move with either.
         if (name.startsWith('com.github.tvbox.osc.mobile.extension.')) return 'host'

@@ -16,9 +16,13 @@ import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.github.tvbox.osc.mobile.bootstrap.StartupFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.activity.ComponentActivity
@@ -29,10 +33,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerScreen
 import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerViewModel
+import com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice
+import com.github.tvbox.osc.mobile.plugins.market.MarketViewModel
+import com.github.tvbox.osc.mobile.plugins.market.PluginMarketScreen
 import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserScreen
 import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserViewModel
 import com.github.tvbox.osc.mobile.plugins.manager.files.BrowserFile
@@ -63,8 +78,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     private var uiPlugin: MobileUiPlugin? = null
     private var registeredWithAppManager = false
     private val pluginManager by viewModels<PluginManagerViewModel>()
+    private val pluginMarket by viewModels<MarketViewModel>()
     private val fileBrowser by viewModels<FileBrowserViewModel>()
     private var showingHostManager = false
+    private var homeUpdateUiRegistered = false
+    private var legacyHomeUpdateDialog: android.app.AlertDialog? = null
     /**
      * When the main UI plugin is mounted, the host manager is shown as a Compose
      * overlay so opening it does not replace MobileRoot and lose its navigation
@@ -73,6 +91,9 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     private val _pluginManagerVisible = MutableStateFlow(false)
     internal val pluginManagerVisible = _pluginManagerVisible.asStateFlow()
     internal val pluginManagerState get() = pluginManager.state
+    internal val pluginMarketState get() = pluginMarket.state
+    private val marketVisible = MutableStateFlow(false)
+    internal val pluginMarketVisible = marketVisible.asStateFlow()
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) fileBrowser.chooseTree(uri)
     }
@@ -205,8 +226,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             showStartupFailure(it)
             return
         }
+        // Every cold launch checks the user-configured source; foreground resumes are throttled.
+        pluginMarket.refresh()
+        observeLegacyHomeUpdates()
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
-            if (savedInstanceState?.getBoolean("host-manager") == true) showPluginManager() else showFileBrowser()
+            if (savedInstanceState?.getBoolean("host-manager") == true) showPluginManager(savedInstanceState.getBoolean("host-market")) else showFileBrowser()
             return
         }
         val importsScript = publishExternalScriptIntent(intent)
@@ -226,7 +250,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             .onFailure { android.util.Log.e("MainActivity", "ui plugin unavailable", it) }
             .getOrNull()
         if (savedInstanceState?.getBoolean("host-manager") == true) {
-            showPluginManager()
+            showPluginManager(savedInstanceState.getBoolean("host-market"))
         } else if (uiPlugin == null) {
             showFileBrowser()
         }
@@ -236,6 +260,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("host-manager", showingHostManager)
+        outState.putBoolean("host-market", marketVisible.value)
         super.onSaveInstanceState(outState)
     }
 
@@ -278,15 +303,19 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         }
     }
 
-    private fun showPluginManager() {
+    private fun showPluginManager(openMarket: Boolean = false) {
+        legacyHomeUpdateDialog?.dismiss()
+        legacyHomeUpdateDialog = null
         showingHostManager = true
+        marketVisible.value = openMarket
         pluginManager.refresh()
+        pluginMarket.refreshInstalled()
+        pluginMarket.refreshIfStale()
         if (uiPlugin != null) {
             _pluginManagerVisible.value = true
             return
         }
         setContent {
-            val state by pluginManager.state.collectAsStateWithLifecycle()
             val config by ThemeState.config.collectAsStateWithLifecycle()
             val dark = config.isDark()
             LaunchedEffect(dark) {
@@ -295,25 +324,17 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             KoreplayTheme(config) {
-                PluginManagerScreen(
-                    state = state,
-                    canReturn = true,
-                    onBack = { if (uiPlugin != null) closePluginManager() else showFileBrowser() },
-                    onChooseFile = { pluginPicker.launch(arrayOf("application/vnd.koreplay.plugin", "application/octet-stream", "*/*")) },
-                    onDownload = pluginManager::download,
-                    onCancel = pluginManager::cancelDownload,
-                    onRemove = pluginManager::remove,
-                    onDismissMessage = pluginManager::dismissMessage,
-                    onClose = { android.os.Process.killProcess(android.os.Process.myPid()) },
-                )
+                PluginToolsContent()
             }
         }
     }
 
     private fun showFileBrowser() {
         showingHostManager = false
+        marketVisible.value = false
         setContent {
             val state by fileBrowser.state.collectAsStateWithLifecycle()
+            val market by pluginMarket.state.collectAsStateWithLifecycle()
             val config by ThemeState.config.collectAsStateWithLifecycle()
             val dark = config.isDark()
             LaunchedEffect(dark) {
@@ -322,6 +343,16 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             KoreplayTheme(config) {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                if (market.homeUpdates.isNotEmpty()) {
+                    PluginUpdateNotice(
+                        names = market.homeUpdates.map { it.name }, onOpenMarket = ::openPluginMarket,
+                        onDismiss = ::dismissHomeUpdates, onIgnoreVersions = ::ignoreHomeUpdates,
+                        onDisableNotices = { setHomeUpdateNoticesEnabled(false) },
+                        modifier = Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                Box(Modifier.weight(1f)) {
                 FileBrowserScreen(
                     state = state,
                     onChooseFolder = { folderPicker.launch(null) },
@@ -331,9 +362,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                     onOpen = { file -> if (file.directory) fileBrowser.enter(file) else openLocalFile(file) },
                     onCreateFolder = fileBrowser::createFolder,
                     onDismissMessage = { fileBrowser.report(null) },
-                    onOpenExtensions = ::showPluginManager,
+                    onOpenExtensions = ::openPluginManager,
                     onExit = ::finishFromUserBack,
                 )
+                }
+                }
             }
         }
     }
@@ -365,7 +398,103 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         showPluginManager()
     }
 
+    internal fun openPluginMarket() {
+        if (pluginManager.state.value.busy) {
+            Toast.makeText(this, "请等待当前插件操作完成，或先取消下载", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pluginManager.dismissMessage()
+        showPluginManager(openMarket = true)
+    }
+
+    /** New UI plugins render a dismissible notice in their home. Older UI plugins use the host fallback. */
+    @androidx.annotation.Keep
+    internal fun registerHomeUpdateUi() {
+        homeUpdateUiRegistered = true
+        legacyHomeUpdateDialog?.dismiss()
+        legacyHomeUpdateDialog = null
+    }
+
+    internal fun dismissHomeUpdates() = pluginMarket.dismissHomeUpdates()
+    internal fun ignoreHomeUpdates() = pluginMarket.ignoreHomeUpdates()
+    internal fun setHomeUpdateNoticesEnabled(enabled: Boolean) = pluginMarket.setHomeUpdateNoticesEnabled(enabled)
+
+    private fun observeLegacyHomeUpdates() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                pluginMarket.state.collectLatest { market ->
+                    if (market.homeUpdates.isEmpty()) {
+                        legacyHomeUpdateDialog?.dismiss()
+                        legacyHomeUpdateDialog = null
+                        return@collectLatest
+                    }
+                    // Allow a newly mounted UI to register its own home notice before using the fallback.
+                    delay(750)
+                    if (homeUpdateUiRegistered || uiPlugin == null || showingHostManager || isFinishing || legacyHomeUpdateDialog != null) return@collectLatest
+                    legacyHomeUpdateDialog = android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("${market.homeUpdates.size} 项更新可用")
+                        .setMessage(market.homeUpdates.joinToString("\n") { "${it.name}  ${it.installedVersion} → ${it.latestVersion}" })
+                        .setPositiveButton("前往插件市场") { _, _ -> dismissHomeUpdates(); openPluginMarket() }
+                        .setNegativeButton("忽略这些版本") { _, _ -> ignoreHomeUpdates() }
+                        .setNeutralButton("不再在首页提示") { _, _ -> setHomeUpdateNoticesEnabled(false) }
+                        .setOnCancelListener { dismissHomeUpdates() }
+                        .create().also { it.show() }
+                }
+            }
+        }
+    }
+
+    /** Owned by the host so the market also works before a UI plugin is installed. */
+    @Composable
+    internal fun PluginToolsContent() {
+        val market by pluginMarket.state.collectAsStateWithLifecycle()
+        val manager by pluginManager.state.collectAsStateWithLifecycle()
+        val showMarket by marketVisible.collectAsStateWithLifecycle()
+        LaunchedEffect(market.operation, market.installedVersions) {
+            if (!market.busy) pluginManager.refresh()
+        }
+        LaunchedEffect(manager.operation, manager.installed) {
+            if (!manager.busy) pluginMarket.refreshInstalled()
+        }
+        if (showMarket) {
+            PluginMarketScreen(
+                state = market,
+                onBack = { marketVisible.value = false; pluginManager.refresh() },
+                onSaveSource = pluginMarket::saveSource,
+                onRefresh = pluginMarket::refresh,
+                onInstall = pluginMarket::install,
+                onCancel = pluginMarket::cancel,
+                onDismissMessage = pluginMarket::dismissMessage,
+                onResumeApkInstall = pluginMarket::resumeApkInstall,
+                onHomeUpdateNoticesChange = pluginMarket::setHomeUpdateNoticesEnabled,
+                onClose = ::closePluginManagerProcess,
+            )
+        } else {
+            val combined = manager.copy(
+                message = market.message ?: manager.message,
+                error = if (market.message != null) market.error else manager.error,
+                restartRequired = manager.restartRequired || market.restartRequired,
+            )
+            val managerState = if (market.busy) combined.copy(
+                operation = if (market.operation == com.github.tvbox.osc.mobile.plugins.market.MarketOperation.DOWNLOADING)
+                    com.github.tvbox.osc.mobile.plugins.manager.PluginOperation.DOWNLOADING
+                    else com.github.tvbox.osc.mobile.plugins.manager.PluginOperation.INSTALLING,
+                progress = if (market.operation == com.github.tvbox.osc.mobile.plugins.market.MarketOperation.DOWNLOADING)
+                    market.progress?.let { com.github.tvbox.osc.mobile.plugins.manager.PluginDownloadProgress(it.received, it.total) } else null,
+            ) else combined
+            PluginManagerScreen(
+                state = managerState, canReturn = true, onBack = ::closePluginManager,
+                onChooseFile = ::choosePluginFiles, onDownload = ::downloadPlugin,
+                onCancel = ::cancelPluginDownload, onRemove = ::removePlugin,
+                onDismissMessage = ::dismissPluginMessage, onClose = ::closePluginManagerProcess,
+                availableUpdates = market.updates.associate { it.entryId to it.latestVersion },
+                onOpenMarket = ::openPluginMarket,
+            )
+        }
+    }
+
     internal fun closePluginManager() {
+        marketVisible.value = false
         if (uiPlugin != null) {
             showingHostManager = false
             _pluginManagerVisible.value = false
@@ -380,11 +509,16 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     internal fun downloadPlugin(address: String) = pluginManager.download(address)
 
-    internal fun cancelPluginDownload() = pluginManager.cancelDownload()
+    internal fun cancelPluginDownload() {
+        if (pluginMarket.state.value.busy) pluginMarket.cancel() else pluginManager.cancelDownload()
+    }
 
     internal fun removePlugin(id: String) = pluginManager.remove(id)
 
-    internal fun dismissPluginMessage() = pluginManager.dismissMessage()
+    internal fun dismissPluginMessage() {
+        pluginManager.dismissMessage()
+        pluginMarket.dismissMessage()
+    }
 
     internal fun closePluginManagerProcess() {
         android.os.Process.killProcess(android.os.Process.myPid())
@@ -448,11 +582,22 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     }
 
     override fun onDestroy() {
+        legacyHomeUpdateDialog?.dismiss()
+        legacyHomeUpdateDialog = null
         onSpiderFinish = null
         uiPlugin?.unmount(this)
         uiPlugin = null
         if (registeredWithAppManager) AppManager.getInstance().finishActivity(this)
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ReleaseIntegrity.startupFailure == null) {
+            pluginMarket.refreshInstalled()
+            pluginMarket.refreshIfStale()
+            pluginManager.refresh()
+        }
     }
 
     /** 配置类 spider 会先关闭详情宿主，再在首页显示弹窗。 */

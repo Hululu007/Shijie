@@ -108,6 +108,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -255,6 +256,7 @@ fun MobileRoot() {
     val hazeState = rememberHazeState()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val marketState = (activity as? MainActivity)?.pluginMarketState?.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val backupActions = com.github.tvbox.osc.mobile.ui.settings.rememberBackupActions()
     val navigationConfig = LocalThemeConfig.current.navigation
@@ -1254,13 +1256,30 @@ fun MobileRoot() {
                 )
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
+                    val updates = marketState?.value?.homeUpdates.orEmpty()
+                    var updateNoticeHeight by remember { mutableStateOf(0.dp) }
+                    if (updates.isNotEmpty()) {
+                        com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice(
+                            names = updates.map { it.name },
+                            onOpenMarket = { (activity as? MainActivity)?.openPluginMarket() },
+                            onDismiss = { (activity as? MainActivity)?.dismissHomeUpdates() },
+                            onIgnoreVersions = { (activity as? MainActivity)?.ignoreHomeUpdates() },
+                            onDisableNotices = { (activity as? MainActivity)?.setHomeUpdateNoticesEnabled(false) },
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(
+                                start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 16.dp,
+                                end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 16.dp,
+                                bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
+                            ).onSizeChanged { updateNoticeHeight = with(density) { it.height.toDp() } },
+                        )
+                    }
                     com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
                         onPush = { showPush = true },
                         modifier = Modifier.padding(
                             start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 6.dp,
                             end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 6.dp,
                             top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 64.dp,
-                            bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
+                            bottom = (if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp)) +
+                                (if (updates.isNotEmpty()) updateNoticeHeight + 12.dp else 0.dp),
                         ),
                     )
                 }

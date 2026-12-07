@@ -54,6 +54,7 @@ object PluginPackageInstaller {
 
     fun installedIds(context: Context): Set<String> = installedPlugins(context).mapTo(mutableSetOf()) { it.id }
 
+    @Synchronized
     fun uninstall(context: Context, id: String): Boolean {
         require(id.matches(Regex("[a-z][a-z0-9-]{0,39}"))) { "插件编号无效" }
         val files = File(context.noBackupFilesDir, "plugins").listFiles { file ->
@@ -62,6 +63,7 @@ object PluginPackageInstaller {
         return files.all { it.delete() }
     }
 
+    @Synchronized
     fun install(context: Context, uri: Uri): InstalledPlugin {
         check(!BuildConfig.DEBUG) { "发行插件只能安装到官方发行版" }
         check(NativeIdentity.verify(context)) { "本体发行签名校验失败" }

@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -10,7 +11,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.MainActivity
-import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerScreen
 import com.github.tvbox.osc.mobile.ui.settings.Disclaimer
 import com.github.tvbox.osc.mobile.ui.settings.DisclaimerGate
 import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
@@ -25,6 +25,10 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
     val dark = config.isDark()
     val context = LocalContext.current
     val activity = context as? MainActivity
+    DisposableEffect(activity) {
+        activity?.registerHomeUpdateUi()
+        onDispose {}
+    }
     val pluginManagerVisibleState = if (activity != null) {
         activity.pluginManagerVisible.collectAsStateWithLifecycle()
     } else {
@@ -53,18 +57,7 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
         if (accepted) {
             MobileRoot()
             if (activity != null && pluginManagerVisible) {
-                val pluginManagerState by activity.pluginManagerState.collectAsStateWithLifecycle()
-                PluginManagerScreen(
-                    state = pluginManagerState,
-                    canReturn = true,
-                    onBack = activity::closePluginManager,
-                    onChooseFile = activity::choosePluginFiles,
-                    onDownload = activity::downloadPlugin,
-                    onCancel = activity::cancelPluginDownload,
-                    onRemove = activity::removePlugin,
-                    onDismissMessage = activity::dismissPluginMessage,
-                    onClose = activity::closePluginManagerProcess,
-                )
+                activity.PluginToolsContent()
             }
         } else {
             DisclaimerGate(
