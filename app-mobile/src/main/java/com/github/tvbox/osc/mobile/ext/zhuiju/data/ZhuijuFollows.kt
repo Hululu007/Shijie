@@ -225,6 +225,7 @@ object ZhuijuFollowStore {
 
     private const val TAG = "Zhuiju"
     private const val STORAGE_KEY = "zhuiju_follows"
+    private const val CANCELLED_KEY = "zhuiju_cancelled_follows"
 
     /** 已经删掉的老追更服务留下的数据 */
     private val LEGACY_KEYS = listOf("zhuiju_service_base", "zhuiju_saved_matches")
@@ -248,6 +249,7 @@ object ZhuijuFollowStore {
         LEGACY_KEYS.forEach { key -> runCatching { if (Hawk.contains(key)) Hawk.delete(key) } }
     }
 
+    @Synchronized
     fun all(): List<ZhuijuFollow> {
         cache?.let { return it }
         val loaded = try {
@@ -275,6 +277,53 @@ object ZhuijuFollowStore {
         cache = follows
         _follows.value = follows
         _revision.value = _revision.value + 1
+    }
+
+    /** 本机取消意图独立保存，断线、重启和远端旧日历都不能把它抹掉。只在 Store 锁内读写。 */
+    private fun loadCancelled(): Map<String, Long> = runCatching {
+        val obj = JSONObject(Hawk.get(CANCELLED_KEY, "{}"))
+        obj.keys().asSequence().associateWith { obj.optLong(it) }.filterValues { it > 0 }
+    }.getOrDefault(emptyMap())
+
+    private fun saveCancelled(cancelled: Map<String, Long>) {
+        if (cancelled.isEmpty()) Hawk.delete(CANCELLED_KEY)
+        else Hawk.put(CANCELLED_KEY, JSONObject().apply { cancelled.forEach { (key, at) -> put(key, at) } }.toString())
+    }
+
+    private fun identityKeys(follow: ZhuijuFollow): Set<String> =
+        setOfNotNull(follow.key, follow.tmdbId?.takeIf { it.isNotBlank() }?.let { "tmdb:$it" })
+
+    /** 同步导入只能由晚于本机取消的显式待看添加恢复；普通日历没有这个权限。 */
+    @Synchronized
+    internal fun importFollow(follow: ZhuijuFollow, listedAt: Long? = null): Boolean {
+        val cancelled = loadCancelled()
+        val keys = identityKeys(follow)
+        if (keys.any(TraktSync::hasPendingUnfollow)) return false
+        val cancelledAt = keys.mapNotNull(cancelled::get).maxOrNull()
+        if (cancelledAt != null) {
+            if (listedAt == null || listedAt <= cancelledAt) return false
+            saveCancelled(cancelled - keys)
+        }
+        upsert(follow, fromSync = true)
+        return true
+    }
+
+    /** 隐藏完成后确认取消时间，同时把旧标题身份下的取消记录补到已解析的 TMDB 身份。 */
+    @Synchronized
+    internal fun confirmUnfollow(key: String, tmdbId: Int?, at: Long) {
+        val cancelled = loadCancelled()
+        val cancelledAt = cancelled[key] ?: return
+        val canonical = tmdbId?.takeIf { it > 0 }?.let { "tmdb:$it" } ?: key
+        if (all().any { it.key == canonical || (tmdbId != null && it.tmdbInt == tmdbId) }) return
+        val confirmedAt = maxOf(cancelledAt, cancelled[canonical] ?: 0L, at)
+        saveCancelled(cancelled + (key to confirmedAt) + (canonical to confirmedAt))
+    }
+
+    /** 检查与删除共用 Store 锁，旧待看快照不能删除刚重新追更的条目。 */
+    @Synchronized
+    internal fun removeImported(key: String) {
+        if (TraktSync.hasPendingFollow(key)) return
+        remove(key, fromSync = true)
     }
 
     fun byKey(key: String): ZhuijuFollow? = all().firstOrNull { it.key == key }
@@ -318,6 +367,10 @@ object ZhuijuFollowStore {
      */
     @Synchronized
     fun upsert(follow: ZhuijuFollow, fromSync: Boolean = false): ZhuijuFollow {
+        val cancelled = loadCancelled()
+        val keys = identityKeys(follow)
+        if (fromSync && keys.any { it in cancelled }) return byKey(follow.key) ?: follow
+        if (!fromSync && keys.any { it in cancelled }) saveCancelled(cancelled - keys)
         val list = all().toMutableList()
         val now = System.currentTimeMillis()
         val next = follow.copy(updatedAt = now)
@@ -364,7 +417,13 @@ object ZhuijuFollowStore {
     @Synchronized
     fun remove(key: String, fromSync: Boolean = false) {
         val list = all()
-        val removed = list.firstOrNull { it.key == key } ?: return
+        val removed = list.firstOrNull { it.key == key }
+        if (!fromSync) {
+            val now = System.currentTimeMillis()
+            val keys = removed?.let(::identityKeys) ?: setOf(key)
+            saveCancelled(loadCancelled() + keys.associateWith { now })
+        }
+        if (removed == null) return
         saveAll(list.filterNot { it.key == key })
         if (!fromSync) TraktSync.onLocalUnfollow(removed)
     }

@@ -18,10 +18,12 @@ internal object TraktApi {
         while (true) {
             val response = TraktHttp.require("GET", "/sync/watchlist?page=$page&limit=250")
             response.array().objects().forEach { item ->
-                when (item.optString("type")) {
-                    "show" -> TraktMedia.fromJson(item.optJSONObject("show"), isMovie = false)?.let(result::add)
-                    "movie" -> TraktMedia.fromJson(item.optJSONObject("movie"), isMovie = true)?.let(result::add)
+                val media = when (item.optString("type")) {
+                    "show" -> TraktMedia.fromJson(item.optJSONObject("show"), isMovie = false)
+                    "movie" -> TraktMedia.fromJson(item.optJSONObject("movie"), isMovie = true)
+                    else -> null
                 }
+                media?.copy(listedAt = parseInstant(item.optString("listed_at")))?.let(result::add)
             }
             val pages = response.pageCount ?: 1
             if (page >= pages || page >= 20) break

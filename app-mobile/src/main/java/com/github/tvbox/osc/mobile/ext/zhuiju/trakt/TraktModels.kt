@@ -38,6 +38,8 @@ data class TraktMedia(
     val title: String,
     val year: Int?,
     val ids: TraktIds,
+    /** 待看列表中这次添加的时间；日历和搜索结果没有此值。 */
+    val listedAt: Long? = null,
 ) {
     /** 和本地追更条目同一套身份键（zhuijuFollowKey 里 tmdb 优先） */
     val followKey: String? get() = ids.tmdb?.let { "tmdb:$it" }

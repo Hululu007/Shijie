@@ -21,7 +21,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,7 +69,7 @@ data class TraktSyncStatus(
  * 推送：本地每次操作先生效，再进待同步队列（持久化），联网后按序推：
  *   追更 = 加进待看 + 解除日历隐藏；取消 = 移出待看 + 从日历隐藏（看过的剧不再出现在 Trakt 日历）；
  *   标记看过 / 取消看过 = /sync/history（/remove）。
- *   同一部剧「加→删」、同一集「看过→取消」未推出去就互相抵消。420（账号上限）不自动重试，等用户处理。
+ *   同一部剧保留最后一次追更意图；旧请求在途时也必须补发反向操作。420（账号上限）不自动重试，等用户处理。
  * 拉取：先比 /sync/last_activities，变了才取对应数据：
  *   待看变了 → 待看列表（Trakt 新加的剧加到本机，Trakt 删掉的同步删掉）；
  *   看过变了 → 每部剧的 progress/watched（已看集、已播集数、下一集）；
@@ -94,6 +96,7 @@ object TraktSync {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+    private val outboxLock = Any()
     /** 还没开始的同步（防抖用，可以取消）；已经在跑的同步不取消，跑完再补一次 */
     private var pendingJob: Job? = null
     @Volatile private var again = false
@@ -109,7 +112,7 @@ object TraktSync {
         if (stale.isNotEmpty()) {
             stale.forEach { markUntracked(it.key) }
             val keys = stale.map { it.key }.toSet()
-            saveOutbox(ops.filterNot { it.key in keys })
+            mutateOutbox { current -> current.filterNot { it.key in keys } }
         }
         // 未收录的剧不留在追更里：没有 Trakt 就拿不到可靠的播出排期，本地追没有意义
         loadUntracked().keys.forEach { ZhuijuFollowStore.remove(it, fromSync = true) }
@@ -167,7 +170,7 @@ object TraktSync {
             markUntracked(it)
             availabilityCache[it] = TraktAvailability.Missing
         }
-        saveOutbox(loadOutbox().filterNot { it.key in set })
+        mutateOutbox { ops -> ops.filterNot { it.key in set } }
         set.forEach { ZhuijuFollowStore.remove(it, fromSync = true) }
     }
 
@@ -203,7 +206,7 @@ object TraktSync {
         if (isUntracked(follow.key)) {
             // Trakt 上本来就没有：不用推，顺手把排着的操作清掉
             clearUntracked(follow.key)
-            saveOutbox(loadOutbox().filterNot { it.key == follow.key })
+            mutateOutbox { ops -> ops.filterNot { it.key == follow.key } }
             return
         }
         enqueue(Op.UNFOLLOW, follow)
@@ -215,61 +218,57 @@ object TraktSync {
         if (isUntracked(follow.key)) return
         val action = if (watched) Op.WATCH else Op.UNWATCH
         val opposite = if (watched) Op.UNWATCH else Op.WATCH
-        val ops = loadOutbox().toMutableList()
-        var remaining = episodes.toSet()
-        // 未推出去的反向操作：重叠的集互相抵消
-        ops.replaceAll { op ->
-            if (op.key == follow.key && op.action == opposite && op.season == season && op.episodes.any { it in remaining }) {
-                val overlap = op.episodes.filter { it in remaining }.toSet()
-                remaining = remaining - overlap
-                op.copy(episodes = op.episodes - overlap)
-            } else op
-        }
-        ops.removeAll { it.action in WATCH_OPS && it.episodes.isEmpty() }
-        if (remaining.isNotEmpty()) {
-            val same = ops.indexOfFirst { it.key == follow.key && it.action == action && it.season == season && !it.blocked }
-            if (same >= 0) {
-                ops[same] = ops[same].copy(episodes = (ops[same].episodes + remaining).distinct().sorted(), at = at)
-            } else {
-                ops += Op(
-                    id = UUID.randomUUID().toString(),
-                    action = action,
-                    key = follow.key,
-                    tmdbId = follow.tmdbId?.toIntOrNull(),
-                    isMovie = false,
-                    title = follow.title,
-                    year = follow.year,
-                    at = at,
-                    season = season,
-                    episodes = remaining.sorted(),
-                )
+        mutateOutbox { current ->
+            val ops = current.toMutableList()
+            var remaining = episodes.toSet()
+            // 未推出去的反向操作：重叠的集互相抵消
+            ops.replaceAll { op ->
+                if (op.key == follow.key && op.action == opposite && op.season == season && op.episodes.any { it in remaining }) {
+                    val overlap = op.episodes.filter { it in remaining }.toSet()
+                    remaining = remaining - overlap
+                    op.copy(episodes = op.episodes - overlap)
+                } else op
             }
+            ops.removeAll { it.action in WATCH_OPS && it.episodes.isEmpty() }
+            if (remaining.isNotEmpty()) {
+                val same = ops.indexOfFirst { it.key == follow.key && it.action == action && it.season == season && !it.blocked }
+                if (same >= 0) {
+                    ops[same] = ops[same].copy(episodes = (ops[same].episodes + remaining).distinct().sorted(), at = at)
+                } else {
+                    ops += Op(
+                        id = UUID.randomUUID().toString(),
+                        action = action,
+                        key = follow.key,
+                        tmdbId = follow.tmdbId?.toIntOrNull(),
+                        isMovie = false,
+                        title = follow.title,
+                        year = follow.year,
+                        at = at,
+                        season = season,
+                        episodes = remaining.sorted(),
+                    )
+                }
+            }
+            ops
         }
-        saveOutbox(ops)
         requestSync(force = true, delayMs = 1500)
     }
 
     private fun enqueue(action: String, follow: ZhuijuFollow) {
-        val ops = loadOutbox().toMutableList()
-        val opposite = if (action == Op.FOLLOW) Op.UNFOLLOW else Op.FOLLOW
-        val cancelled = ops.indexOfLast { it.key == follow.key && it.action == opposite }
-        if (cancelled >= 0) {
-            // 还没推出去的反向操作：两个一起作废
-            ops.removeAt(cancelled)
-        } else {
-            ops.removeAll { it.key == follow.key && it.action == action }
-            ops += Op(
+        mutateOutbox { ops ->
+            // 旧操作可能已经发出，不能只把正反操作抵消。用新 ID 保留最终意图，
+            // 旧请求完成时只能清理自己的 ID，不能删掉用户刚做的更改。
+            ops.filterNot { it.key == follow.key && it.action in FOLLOW_OPS } + Op(
                 id = UUID.randomUUID().toString(),
                 action = action,
                 key = follow.key,
-                tmdbId = follow.tmdbId?.toIntOrNull(),
+                tmdbId = follow.tmdbId?.toIntOrNull() ?: ops.lastOrNull { it.key == follow.key }?.tmdbId,
                 isMovie = follow.isMovie,
                 title = follow.title,
                 year = follow.year,
                 at = System.currentTimeMillis(),
             )
         }
-        saveOutbox(ops)
         requestSync(force = true, delayMs = 800)
     }
 
@@ -293,13 +292,13 @@ object TraktSync {
 
     /** 重试卡住的操作（用户在 Trakt 上腾出空间后） */
     fun retryBlocked() {
-        saveOutbox(loadOutbox().map { it.copy(blocked = false, error = null) })
+        mutateOutbox { ops -> ops.map { it.copy(blocked = false, error = null) } }
         requestSync(force = true)
     }
 
     /** 丢掉卡住的操作，本机保留 */
     fun discardBlocked() {
-        saveOutbox(loadOutbox().filterNot { it.blocked })
+        mutateOutbox { ops -> ops.filterNot { it.blocked } }
     }
 
     // ------------------------------------------------------------ 触发
@@ -323,6 +322,7 @@ object TraktSync {
     /**
      * 请求同步：进周历、开账号页、App 启动时调用。[force] = false 时 5 分钟内同步过且队列为空就跳过。
      */
+    @Synchronized
     fun requestSync(force: Boolean = false, delayMs: Long = 0) {
         if (!TraktAuth.isConnected) return
         if (!force && loadOutbox().isEmpty()) {
@@ -336,15 +336,33 @@ object TraktSync {
         pendingJob?.cancel()
         pendingJob = scope.launch {
             if (delayMs > 0) delay(delayMs)
+            val context = currentCoroutineContext()
+            synchronized(this@TraktSync) {
+                context.ensureActive()
+                // 防抖只能取消尚未开始的任务，不能在网络请求发出后撤掉同步。
+                pendingJob = null
+            }
             do {
                 again = false
-                runCatching { sync(force) }.onFailure { if (it !is CancellationException) Log.w(TAG, "同步失败: ${it.message}") }
+                try {
+                    sync(force)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "同步失败: ${e.message}")
+                }
             } while (again && TraktAuth.isConnected)
         }
     }
 
     /** 立即同步并等待结果；失败返回错误文案 */
-    suspend fun syncNow(): String? = runCatching { sync(force = true); _status.value.error }.getOrElse { it.message }
+    suspend fun syncNow(): String? {
+        do {
+            again = false
+            sync(force = true)
+        } while (again && TraktAuth.isConnected)
+        return _status.value.error
+    }
 
     private suspend fun sync(force: Boolean) = mutex.withLock {
         if (!TraktAuth.isConnected) return@withLock
@@ -380,13 +398,15 @@ object TraktSync {
         val watchedKeys = HashSet<String>()
         val untracked = loadUntracked().keys
         for (op in loadOutbox()) {
-            if (op.blocked) continue
+            if (op.blocked || !isCurrentOp(op)) continue
             if (op.key in untracked && op.action in WATCH_OPS) {
                 removeOp(op.id)
                 continue
             }
             try {
                 val ids = resolveIds(op)
+                if (ids?.tmdb != null && op.action in FOLLOW_OPS) rememberResolvedTmdb(op.key, ids.tmdb)
+                if (!isCurrentOp(op)) continue
                 if (ids == null) {
                     if (op.action == Op.UNFOLLOW || op.action == Op.UNWATCH) {
                         // 不知道是哪部，Trakt 上也就不可能有：直接丢掉
@@ -406,14 +426,22 @@ object TraktSync {
                             continue
                         }
                         clearUntracked(key)
-                        if (!op.isMovie) runCatching { TraktApi.unhideFromCalendar(ids) }
+                        if (!op.isMovie) TraktApi.unhideFromCalendar(ids)
+                        // 旧标题身份的追更可能在请求途中被取消，后续取消操作也要
+                        // 认得刚解析出的身份，不能让日历换个 key 把同一部剧加回来。
+                        rememberResolvedTmdb(op.key, ids.tmdb)
+                        ZhuijuFollowStore.confirmUnfollow(op.key, ids.tmdb, System.currentTimeMillis())
                         // 本机用标题当 key 的条目，换成 tmdb key，免得下次拉取时当成新剧再加一份
                         if (op.key != key) ZhuijuFollowStore.rekey(op.key, key, ids.tmdb.toString())
                         saveRemote(loadRemote() + key)
                     }
                     Op.UNFOLLOW -> {
+                        ZhuijuFollowStore.confirmUnfollow(op.key, ids.tmdb, op.at)
                         TraktApi.removeFromWatchlist(ids, op.isMovie)
-                        if (!op.isMovie) runCatching { TraktApi.hideFromCalendar(ids) }
+                        // 隐藏失败时保留整条取消操作，下次重试；否则有观看记录的剧
+                        // 仍会出现在远端日历，不能把移出待看当作取消已同步。
+                        if (!op.isMovie) TraktApi.hideFromCalendar(ids)
+                        ZhuijuFollowStore.confirmUnfollow(op.key, ids.tmdb, System.currentTimeMillis())
                         saveRemote(loadRemote() - key - op.key)
                         saveKeys(KEY_CALENDAR_KEYS, loadKeys(KEY_CALENDAR_KEYS) - key - op.key)
                     }
@@ -497,20 +525,16 @@ object TraktSync {
         val calendarDay = Instant.ofEpochMilli(calendarAt).atZone(zone).toLocalDate()
         val calendarStale = listsChanged || System.currentTimeMillis() - calendarAt > CALENDAR_TTL || calendarDay != today
 
-        val queued = loadOutbox()
-        val pendingUnfollow = queued.filter { it.action == Op.UNFOLLOW }.map { it.key }.toSet()
-        val pendingFollow = queued.filter { it.action == Op.FOLLOW }.map { it.key }.toSet()
-
         if (listsChanged) {
             val watchlist = TraktApi.watchlist()
             Hawk.put(KEY_WATCHLIST_COUNT, watchlist.size)
             val remoteNow = watchlist.mapNotNull { it.followKey }.toSet()
             val known = loadRemote()
             // Trakt 上删掉了：上次还在待看里、这次不在、本机也没有待推的添加
-            known.filter { it !in remoteNow && it !in pendingFollow }.forEach { key ->
-                ZhuijuFollowStore.remove(key, fromSync = true)
+            known.filter { it !in remoteNow && !hasPendingFollow(it) }.forEach { key ->
+                ZhuijuFollowStore.removeImported(key)
             }
-            addMissing(watchlist.filter { it.followKey !in pendingUnfollow })
+            addMissing(watchlist)
             rememberTraktIds(watchlist)
             saveRemote(remoteNow)
             Hawk.put(KEY_ACTIVITIES, fingerprint)
@@ -525,7 +549,7 @@ object TraktSync {
                     TraktApi.myCalendar(start.plusDays(33).format(DateTimeFormatter.ISO_LOCAL_DATE), 33)
                 ).distinctBy { "${it.show.ids.tmdb ?: it.show.ids.trakt}:${it.season}:${it.number}" }
             // 日历里有、本机还没有的剧（Trakt 上看过、还在播）：也算追更
-            val shows = items.map { it.show }.distinctBy { it.ids.tmdb }.filter { it.followKey != null && it.followKey !in pendingUnfollow }
+            val shows = items.map { it.show }.distinctBy { it.ids.tmdb }.filter { it.followKey != null }
             addMissing(shows)
             rememberTraktIds(shows)
             saveKeys(KEY_CALENDAR_KEYS, loadKeys(KEY_CALENDAR_KEYS) + shows.mapNotNull { it.followKey })
@@ -535,7 +559,7 @@ object TraktSync {
 
         if (watchedChanged) {
             val onTrakt = loadRemote() + loadKeys(KEY_CALENDAR_KEYS)
-            val candidates = ZhuijuFollowStore.all().filter { !it.isMovie && it.tmdbInt != null && it.key in onTrakt && it.key !in pendingFollow }
+            val candidates = ZhuijuFollowStore.all().filter { !it.isMovie && it.tmdbInt != null && it.key in onTrakt && !hasPendingFollow(it.key) }
             // 只是自己刚推了几集：只刷这几部；否则（别处有改动 / 手动同步）全刷
             val targets = if (!force && !firstPull && pushedWatchKeys.isNotEmpty() && watchedStamp.isNotEmpty() && Hawk.contains(KEY_WATCHED_ACTIVITY)) {
                 candidates.filter { it.key in pushedWatchKeys }
@@ -618,9 +642,11 @@ object TraktSync {
         if (missing.isEmpty()) return
         val gate = Semaphore(4)
         val built = coroutineScope {
-            missing.map { item -> async { gate.withPermit { buildFollow(item) } } }.awaitAll()
+            missing.map { item -> async { gate.withPermit { buildFollow(item) to item.listedAt } } }.awaitAll()
         }
-        built.forEach { ZhuijuFollowStore.upsert(it, fromSync = true) }
+        // 元数据请求期间也可能取消追更。提交时在 Store 的同一把锁内检查
+        // 持久化取消记录，旧待看/日历结果不能重新创建用户刚删掉的条目。
+        built.forEach { (follow, listedAt) -> ZhuijuFollowStore.importFollow(follow, listedAt) }
     }
 
     private suspend fun buildFollow(item: TraktMedia): ZhuijuFollow {
@@ -746,20 +772,42 @@ object TraktSync {
     }
 
     private val WATCH_OPS = setOf(Op.WATCH, Op.UNWATCH)
+    private val FOLLOW_OPS = setOf(Op.FOLLOW, Op.UNFOLLOW)
 
-    @Synchronized
-    private fun loadOutbox(): List<Op> = runCatching {
+    private fun loadOutbox(): List<Op> = synchronized(outboxLock) { readOutbox() }
+
+    private fun readOutbox(): List<Op> = runCatching {
         JSONArray(Hawk.get(KEY_OUTBOX, "[]")).objects().map(Op::fromJson).filter { it.id.isNotEmpty() }
     }.getOrDefault(emptyList())
 
-    @Synchronized
-    private fun saveOutbox(ops: List<Op>) {
-        if (ops.isEmpty()) Hawk.delete(KEY_OUTBOX) else Hawk.put(KEY_OUTBOX, JSONArray().apply { ops.forEach { put(it.toJson()) } }.toString())
-        publish()
+    private fun mutateOutbox(transform: (List<Op>) -> List<Op>) {
+        val changed = synchronized(outboxLock) {
+            val current = readOutbox()
+            val ops = transform(current)
+            if (ops == current) return@synchronized false
+            if (ops.isEmpty()) Hawk.delete(KEY_OUTBOX)
+            else Hawk.put(KEY_OUTBOX, JSONArray().apply { ops.forEach { put(it.toJson()) } }.toString())
+            true
+        }
+        // Store 的写操作会入队；发布状态要放在队列锁外，避免和 Store 反向拿锁。
+        if (changed) publish()
     }
 
-    private fun updateOp(op: Op) = saveOutbox(loadOutbox().map { if (it.id == op.id) op else it })
-    private fun removeOp(id: String) = saveOutbox(loadOutbox().filterNot { it.id == id })
+    private fun updateOp(op: Op) = mutateOutbox { ops ->
+        ops.map { if (it.id == op.id) it.copy(attempts = op.attempts, error = op.error, blocked = op.blocked) else it }
+    }
+    private fun removeOp(id: String) = mutateOutbox { ops -> ops.filterNot { it.id == id } }
+    private fun isCurrentOp(op: Op): Boolean = loadOutbox().any { it.id == op.id }
+    internal fun hasPendingFollow(key: String): Boolean = loadOutbox().any {
+        it.action == Op.FOLLOW && (it.key == key || it.tmdbId?.let { id -> "tmdb:$id" } == key)
+    }
+    internal fun hasPendingUnfollow(key: String): Boolean = loadOutbox().any {
+        it.action == Op.UNFOLLOW && (it.key == key || it.tmdbId?.let { id -> "tmdb:$id" } == key)
+    }
+    private fun rememberResolvedTmdb(key: String, tmdbId: Int?) {
+        if (tmdbId == null) return
+        mutateOutbox { ops -> ops.map { if (it.key == key && it.tmdbId == null) it.copy(tmdbId = tmdbId) else it } }
+    }
 
     private fun loadRemote(): Set<String> = loadKeys(KEY_REMOTE)
     private fun saveRemote(keys: Set<String>) = saveKeys(KEY_REMOTE, keys)
