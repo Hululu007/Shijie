@@ -1,6 +1,5 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
-import android.icu.text.CompactDecimalFormat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -10,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -85,7 +83,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -95,14 +92,11 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.asFlow
@@ -143,7 +137,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 private val Style2Bg = Color(0xFF10151A)
 private val Style2White = Color(0xFFF5F7F8)
@@ -630,55 +623,6 @@ private fun Style2NavButton(icon: androidx.compose.ui.graphics.vector.ImageVecto
     Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = .14f))
         .border(1.dp, Color.White.copy(alpha = .32f), CircleShape).clickable(onClick = onClick), Alignment.Center) {
         Icon(icon, label, tint = Color.White, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-internal fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: Boolean, compact: Boolean) {
-    if (items.length() == 0) {
-        Row(Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 12.dp).height(16.dp),
-            horizontalArrangement = if (landscape) Arrangement.Start else Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text("TMDB", color = Color(0xFF74C9BD), fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-.35).sp)
-            Text(tmdbVote?.takeIf { it > 0 }?.let { "${(it * 10).roundToInt()}%" } ?: "暂无评分", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
-        }
-        return
-    }
-    val sprite = rememberRatingMarks()
-    val formatter = remember { CompactDecimalFormat.getInstance(Locale.US, CompactDecimalFormat.CompactStyle.SHORT).apply { maximumFractionDigits = 1 } }
-    val tiles = remember { mapOf("imdb" to 0, "trakt" to 1, "tmdb" to 2, "letterboxd" to 3, "tomatoes" to 4, "popcorn" to 5) }
-    Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        layout(placeable.width, (placeable.height - if (landscape) 0 else 11.dp.roundToPx()).coerceAtLeast(0)) { placeable.placeRelative(0, 0) }
-    }.padding(top = if (compact) 6.dp else 8.dp), if (landscape) Alignment.CenterStart else Alignment.Center) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).height(31.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            repeat(items.length()) { index ->
-                val item = items.optJSONObject(index) ?: return@repeat
-                val source = item.optString("source")
-                val value = item.opt("value") as? Number ?: return@repeat
-                val suffix = if (item.optBoolean("normalized")) "%" else when (source) { "imdb", "tmdb", "letterboxd" -> ""; else -> "%" }
-                val votes = item.optLong("votes", -1)
-                Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(Modifier.height(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val tile = tiles[source]
-                        if (sprite != null && tile != null) {
-                            Canvas(Modifier.padding(end = 3.dp).size(15.dp)) {
-                                drawImage(sprite, srcOffset = IntOffset(tile * sprite.height, 0), srcSize = IntSize(sprite.height, sprite.height),
-                                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
-                            }
-                        } else {
-                            Text(source, color = Color.White.copy(alpha = .75f), fontSize = 9.sp,
-                                modifier = Modifier.padding(end = 3.dp), maxLines = 1)
-                        }
-                        Text(buildAnnotatedString {
-                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 13.sp)) { append(JSONObject.numberToString(value)) }
-                            withStyle(SpanStyle(fontSize = 9.sp, color = Color.White.copy(alpha = .75f))) { append(suffix) }
-                        }, color = Color.White, lineHeight = 17.sp, maxLines = 1)
-                    }
-                    Text(if (votes >= 0) "${formatter.format(votes)} ${if (votes == 1L) "vote" else "votes"}" else "",
-                        color = Color.White.copy(alpha = .72f), fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp).height(11.dp))
-                }
-            }
-        }
     }
 }
 
