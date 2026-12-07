@@ -33,6 +33,8 @@ final class FrameSprite {
 
     // 录制结果
     boolean recorded;
+    /** 缓存预算/分配失败时，仍可在当前帧直接绘制的安全尺寸条目。 */
+    boolean drawUncached;
     Object node;
     Bitmap bitmap;
     int contentWidth;

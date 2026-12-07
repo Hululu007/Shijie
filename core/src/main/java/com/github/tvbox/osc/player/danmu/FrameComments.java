@@ -27,6 +27,11 @@ final class FrameComments {
     /** 原始序号：配色和特效按它取稳定的种子 */
     final int[] index;
     final FrameSpecial[] special;
+    /** 高级弹幕按出现时间索引，并以累计最晚结束时间跳过已过期区间。 */
+    int[] specialIndices = new int[0];
+    private long[] specialMaxEnd = new long[0];
+    int maxScrollTextLength;
+    float maxScrollFontSize = 25f;
 
     private FrameComments(int size) {
         this.size = size;
@@ -63,6 +68,16 @@ final class FrameComments {
         return lo;
     }
 
+    int firstUnexpiredSpecial(double ms) {
+        int lo = 0, hi = specialMaxEnd.length;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (specialMaxEnd[mid] <= ms) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
     /** 后台线程调用：把 XML 解出的原始条目转成按时间排序的列存数据 */
     static FrameComments build(List<Danmu.Data> data, Parser.CancelChecker cancel) {
         int n = data == null ? 0 : data.size();
@@ -87,8 +102,11 @@ final class FrameComments {
                         && mode != TYPE_REVERSE && mode != TYPE_SPECIAL) {
                     mode = TYPE_SCROLL;
                 }
-                long ms = (long) (Float.parseFloat(values[0]) * 1000);
+                double seconds = Double.parseDouble(values[0]);
+                if (Double.isNaN(seconds) || Double.isInfinite(seconds)) continue;
+                long ms = (long) (seconds * 1000d);
                 if (ms < 0) ms = 0;
+                if (ms > (Long.MAX_VALUE >>> 22)) continue;
                 String sizeValue = values[2].trim();
                 String colorValue = values[3].trim();
                 // 部分源是 p=时间,模式,颜色,用户... ；B 站是 p=时间,模式,字号,颜色,...
@@ -123,6 +141,7 @@ final class FrameComments {
         long[] sorted = Arrays.copyOf(keys, count);
         Arrays.sort(sorted);
         FrameComments out = new FrameComments(count);
+        int specialCount = 0;
         for (int k = 0; k < count; k++) {
             int src = (int) (sorted[k] & 0x1FFFFF);
             out.time[k] = rawTime[src];
@@ -132,6 +151,22 @@ final class FrameComments {
             out.text[k] = rawText[src];
             out.special[k] = rawSpecial[src];
             out.index[k] = src;
+            if (out.special[k] != null) specialCount++;
+            if (out.type[k] == TYPE_SCROLL || out.type[k] == TYPE_REVERSE) {
+                out.maxScrollTextLength = Math.max(out.maxScrollTextLength, out.text[k].length());
+                out.maxScrollFontSize = Math.max(out.maxScrollFontSize, out.fontSize[k]);
+            }
+        }
+        out.specialIndices = new int[specialCount];
+        out.specialMaxEnd = new long[specialCount];
+        int j = 0;
+        long end = 0L;
+        for (int k = 0; k < count; k++) {
+            if (out.special[k] == null) continue;
+            out.specialIndices[j] = k;
+            long duration = out.special[k].durationMs;
+            long itemEnd = duration > Long.MAX_VALUE - out.time[k] ? Long.MAX_VALUE : out.time[k] + duration;
+            out.specialMaxEnd[j++] = end = Math.max(end, itemEnd);
         }
         return out;
     }

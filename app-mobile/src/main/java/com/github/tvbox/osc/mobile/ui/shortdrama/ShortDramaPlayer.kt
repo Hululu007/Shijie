@@ -570,6 +570,7 @@ fun ShortDramaPlayer(
         if (!feedMode && decoder != null) ShortDramaDanmaku(
             items = danmaku, options = options,
             position = { decoder.position }, playing = { decoder.playing && activeNow },
+            speed = { decoder.playbackSpeed }, seekGeneration = { decoder.seekGeneration },
             // Keep the first lane below the title even while the controls are hidden.
             modifier = Modifier.fillMaxSize()
                 .windowInsetsPadding(if (fullscreen) WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Top) else WindowInsets.statusBars)

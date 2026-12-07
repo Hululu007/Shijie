@@ -76,13 +76,6 @@ public class EffectCacheStuffer extends StyledCacheStuffer {
             return super.drawCache(danmaku, canvas, left, top, alphaPaint, paint);
         }
         long tick = SystemClock.uptimeMillis();
-        float pulse = effect.pulseScale(tick);
-        int save = -1;
-        if (pulse != 1f) {
-            save = canvas.save();
-            canvas.scale(pulse, pulse,
-                    left + danmaku.paintWidth / 2f, top + danmaku.paintHeight / 2f);
-        }
         boolean drawn = super.drawCache(danmaku, canvas, left, top, alphaPaint, paint);
         if (drawn) {
             float fontSize = DanmuEffect.fontSizeOf(danmaku);
@@ -93,10 +86,9 @@ public class EffectCacheStuffer extends StyledCacheStuffer {
             paint.setAlpha(alphaPaint == null ? 255 : alphaPaint.getAlpha());
             effect.drawOverlay(canvas, paint, layout, left, top,
                     danmaku.paintWidth, danmaku.paintHeight, tick, danmaku.index,
-                    paint.getAlpha());
+                    paint.getAlpha(), DanmuEffect.overlayStateOf(danmaku));
             resetPaint(paint);
         }
-        if (save >= 0) canvas.restoreToCount(save);
         return drawn;
     }
 

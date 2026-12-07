@@ -24,10 +24,18 @@ public enum DanmuEffect {
     static final int TAG_EFFECT = 0x7F0A0001;
     /** measure 时的最终字号；逐帧阶段拿不到这个弹幕的 paint，只能存下来 */
     static final int TAG_FONT_SIZE = 0x7F0A0002;
+    static final int TAG_OVERLAY_STATE = 0x7F0A0003;
 
-    private static final Path PATH = new Path();
-    private static final RectF RECT = new RectF();
-    private static final RectF TMP = new RectF();
+    // 缓存构建线程和逐帧线程会同时画特效；临时几何和 Shader 不能跨线程共享。
+    private static final ThreadLocal<DrawingState> DRAWING =
+            ThreadLocal.withInitial(DrawingState::new);
+
+    private static final class DrawingState {
+        final Path path = new Path();
+        final RectF rect = new RectF();
+        final RectF tmp = new RectF();
+        final OverlayState[] overlays = new OverlayState[values().length];
+    }
 
     /** 一条特效的排版：measure 撑尺寸、draw 摆位置都按它来，两边不会错位 */
     static final class Layout {
@@ -87,6 +95,7 @@ public enum DanmuEffect {
 
     static void detach(BaseDanmaku danmaku) {
         danmaku.setTag(TAG_EFFECT, null);
+        danmaku.setTag(TAG_OVERLAY_STATE, null);
         if (danmaku.tag instanceof DanmuEffect || danmaku.tag instanceof DanmuAvatarPool.Actor) {
             danmaku.tag = null;
         }
@@ -99,6 +108,14 @@ public enum DanmuEffect {
     static float fontSizeOf(BaseDanmaku danmaku) {
         Object value = danmaku.getTag(TAG_FONT_SIZE);
         return value instanceof Float ? (Float) value : 0f;
+    }
+
+    static OverlayState overlayStateOf(BaseDanmaku danmaku) {
+        Object value = danmaku.getTag(TAG_OVERLAY_STATE);
+        if (value instanceof OverlayState) return (OverlayState) value;
+        OverlayState state = new OverlayState();
+        danmaku.setTag(TAG_OVERLAY_STATE, state);
+        return state;
     }
 
     Layout layout(Paint paint, float fontSize, int index) {
@@ -145,38 +162,39 @@ public enum DanmuEffect {
     /** 底板画进引擎的绘制缓存，这里只能是静态外观 */
     void drawFrame(Canvas canvas, TextPaint paint, Layout l, float left, float top,
                    float width, float height, int alpha) {
+        RectF rect = DRAWING.get().rect;
         float radius = height / 2f;
-        RECT.set(left, top, left + width, top + height);
+        rect.set(left, top, left + width, top + height);
         switch (this) {
             case HEART:
-                capsule(canvas, paint, RECT, radius, new int[]{0xF07F1D3A, 0xE6E11D48, 0xF09F1239}, alpha);
-                innerGlow(canvas, paint, RECT, radius, alpha);
-                outline(canvas, paint, RECT, radius, 0xFFFDA4AF, 1.6f, alpha);
+                capsule(canvas, paint, rect, radius, new int[]{0xF07F1D3A, 0xE6E11D48, 0xF09F1239}, alpha);
+                innerGlow(canvas, paint, rect, radius, alpha);
+                outline(canvas, paint, rect, radius, 0xFFFDA4AF, 1.6f, alpha);
                 plate(canvas, paint, left + l.padLeft + l.lead / 2f, top + height / 2f,
                         l.lead * 0.46f, 0x33FFE4EC, 0x4DFFB1C4, alpha);
                 break;
             case BADGE:
-                capsule(canvas, paint, RECT, radius, new int[]{0xF22D160A, 0xF2492415, 0xF22D160A}, alpha);
-                innerGlow(canvas, paint, RECT, radius, alpha);
-                outline(canvas, paint, RECT, radius, 0xFFFBBF24, 1.6f, alpha);
+                capsule(canvas, paint, rect, radius, new int[]{0xF22D160A, 0xF2492415, 0xF22D160A}, alpha);
+                innerGlow(canvas, paint, rect, radius, alpha);
+                outline(canvas, paint, rect, radius, 0xFFFBBF24, 1.6f, alpha);
                 plate(canvas, paint, left + l.padLeft + l.lead / 2f, top + height / 2f,
                         l.lead * 0.5f, 0x33FFE0A8, 0x66FBBF24, alpha);
                 chip(canvas, paint, l, left, top, height, alpha);
                 break;
             case BLOSSOM:
-                capsule(canvas, paint, RECT, radius, new int[]{0xCCE0508A, 0xC2F472B6, 0xCCE0508A}, alpha);
-                innerGlow(canvas, paint, RECT, radius, alpha);
-                outline(canvas, paint, RECT, radius, 0xE6FBCFE8, 1.6f, alpha);
+                capsule(canvas, paint, rect, radius, new int[]{0xCCE0508A, 0xC2F472B6, 0xCCE0508A}, alpha);
+                innerGlow(canvas, paint, rect, radius, alpha);
+                outline(canvas, paint, rect, radius, 0xE6FBCFE8, 1.6f, alpha);
                 break;
             case AURORA:
-                capsule(canvas, paint, RECT, radius, new int[]{0xCC131C2E, 0xD90F1728, 0xCC131C2E}, alpha);
-                auroraGlow(canvas, paint, RECT, radius, alpha);
-                outline(canvas, paint, RECT, radius, 0xB3F472B6, 1.6f, alpha);
+                capsule(canvas, paint, rect, radius, new int[]{0xCC131C2E, 0xD90F1728, 0xCC131C2E}, alpha);
+                auroraGlow(canvas, paint, rect, radius, alpha);
+                outline(canvas, paint, rect, radius, 0xB3F472B6, 1.6f, alpha);
                 break;
             case CANDY:
-                capsule(canvas, paint, RECT, radius, new int[]{0xF2D81B60, 0xF2F06292, 0xF2D81B60}, alpha);
-                innerGlow(canvas, paint, RECT, radius, alpha);
-                outline(canvas, paint, RECT, radius, 0xFFFFE1F0, 1.8f, alpha);
+                capsule(canvas, paint, rect, radius, new int[]{0xF2D81B60, 0xF2F06292, 0xF2D81B60}, alpha);
+                innerGlow(canvas, paint, rect, radius, alpha);
+                outline(canvas, paint, rect, radius, 0xFFFFE1F0, 1.8f, alpha);
                 break;
             case SWORD:
                 swordFrame(canvas, paint, left, top, width, height, alpha);
@@ -219,6 +237,12 @@ public enum DanmuEffect {
 
     void drawOverlay(Canvas canvas, TextPaint paint, Layout l, float left, float top,
                      float width, float height, long tick, int index, int alpha, OverlayState state) {
+        if (state == null) {
+            // 旧引擎没有逐条状态，至少按线程和皮肤复用动画 Shader。
+            OverlayState[] states = DRAWING.get().overlays;
+            state = states[ordinal()];
+            if (state == null) states[ordinal()] = state = new OverlayState();
+        }
         switch (this) {
             case HEART:
                 heartLead(canvas, paint, l, left, top, height, tick, alpha);
@@ -281,10 +305,11 @@ public enum DanmuEffect {
 
     /** 顶部一层冷光，让纯色底看起来有厚度 */
     private static void innerGlow(Canvas canvas, TextPaint paint, RectF rect, float radius, int alpha) {
+        Path path = DRAWING.get().path;
         int save = canvas.save();
-        PATH.reset();
-        PATH.addRoundRect(rect, radius, radius, Path.Direction.CW);
-        canvas.clipPath(PATH);
+        path.reset();
+        path.addRoundRect(rect, radius, radius, Path.Direction.CW);
+        canvas.clipPath(path);
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(new LinearGradient(rect.left, rect.top, rect.left, rect.centerY(),
                 new int[]{0x33FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
@@ -296,10 +321,11 @@ public enum DanmuEffect {
 
     /** 臻彩流光：左右两端透出极光色，中间保持够暗好读字 */
     private static void auroraGlow(Canvas canvas, TextPaint paint, RectF rect, float radius, int alpha) {
+        Path path = DRAWING.get().path;
         int save = canvas.save();
-        PATH.reset();
-        PATH.addRoundRect(rect, radius, radius, Path.Direction.CW);
-        canvas.clipPath(PATH);
+        path.reset();
+        path.addRoundRect(rect, radius, radius, Path.Direction.CW);
+        canvas.clipPath(path);
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.top,
                 new int[]{0x66FF5F9E, 0x1A8C7BFF, 0x335DE4FF}, null, Shader.TileMode.CLAMP));
@@ -326,11 +352,11 @@ public enum DanmuEffect {
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(null);
         paint.setColor(fill);
-        paint.setAlpha(alpha);
+        paint.setAlpha(((fill >>> 24) * alpha + 127) / 255);
         canvas.drawCircle(cx, cy, radius, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(ring);
-        paint.setAlpha((int) (alpha * 0.8f));
+        paint.setAlpha(Math.round((ring >>> 24) * (alpha / 255f) * 0.8f));
         paint.setStrokeWidth(Math.max(1f, radius * 0.09f));
         canvas.drawCircle(cx, cy, radius, paint);
         paint.setStyle(Paint.Style.FILL);
@@ -339,14 +365,15 @@ public enum DanmuEffect {
     /** 主演名字胶囊：金渐变底 + 深棕粗体字 */
     private void chip(Canvas canvas, TextPaint paint, Layout l, float left, float top,
                       float height, int alpha) {
+        RectF tmp = DRAWING.get().tmp;
         float chipTop = top + (height - l.chipHeight) / 2f;
-        TMP.set(left + l.chipLeft, chipTop,
+        tmp.set(left + l.chipLeft, chipTop,
                 left + l.chipLeft + l.chipWidth, chipTop + l.chipHeight);
         paint.setStyle(Paint.Style.FILL);
-        paint.setShader(new LinearGradient(TMP.left, TMP.top, TMP.right, TMP.bottom,
+        paint.setShader(new LinearGradient(tmp.left, tmp.top, tmp.right, tmp.bottom,
                 new int[]{0xFFFDE68A, 0xFFF9BE55}, null, Shader.TileMode.CLAMP));
         paint.setAlpha(alpha);
-        canvas.drawRoundRect(TMP, l.chipHeight / 2f, l.chipHeight / 2f, paint);
+        canvas.drawRoundRect(tmp, l.chipHeight / 2f, l.chipHeight / 2f, paint);
         paint.setShader(null);
 
         boolean wasBold = paint.isFakeBoldText();
@@ -356,8 +383,8 @@ public enum DanmuEffect {
         paint.setColor(0xFF3F2503);
         paint.setAlpha(alpha);
         paint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText(l.chipText, TMP.centerX(),
-                TMP.centerY() - (paint.ascent() + paint.descent()) / 2f, paint);
+        canvas.drawText(l.chipText, tmp.centerX(),
+                tmp.centerY() - (paint.ascent() + paint.descent()) / 2f, paint);
         paint.setTextAlign(Paint.Align.LEFT);
         paint.setFakeBoldText(wasBold);
         paint.setTextSize(wasSize);
@@ -365,29 +392,30 @@ public enum DanmuEffect {
 
     private static void swordFrame(Canvas canvas, TextPaint paint, float left, float top,
                                    float width, float height, int alpha) {
+        Path path = DRAWING.get().path;
         float tip = Math.min(height * 0.4f, width * 0.16f);
         float cy = top + height / 2f;
-        PATH.reset();
-        PATH.moveTo(left + tip, top);
-        PATH.lineTo(left + width - tip, top);
-        PATH.lineTo(left + width, cy);
-        PATH.lineTo(left + width - tip, top + height);
-        PATH.lineTo(left + tip, top + height);
-        PATH.lineTo(left, cy);
-        PATH.close();
+        path.reset();
+        path.moveTo(left + tip, top);
+        path.lineTo(left + width - tip, top);
+        path.lineTo(left + width, cy);
+        path.lineTo(left + width - tip, top + height);
+        path.lineTo(left + tip, top + height);
+        path.lineTo(left, cy);
+        path.close();
 
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(new LinearGradient(left, top, left + width, top,
                 new int[]{0xF20B262D, 0xF2164E56, 0xF20B262D}, null, Shader.TileMode.CLAMP));
         paint.setAlpha(alpha);
-        canvas.drawPath(PATH, paint);
+        canvas.drawPath(path, paint);
         paint.setShader(null);
 
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(0xFF5EEAD4);
         paint.setAlpha(alpha);
         paint.setStrokeWidth(Math.max(1.2f, height * 0.028f));
-        canvas.drawPath(PATH, paint);
+        canvas.drawPath(path, paint);
 
         paint.setColor(0xFFFBBF24);
         paint.setStrokeWidth(Math.max(1.6f, height * 0.045f));
@@ -409,6 +437,7 @@ public enum DanmuEffect {
     /** 爱心图标：二段式扑通跳动 + 扩散圈 */
     private void heartLead(Canvas canvas, TextPaint paint, Layout l, float left, float top,
                            float height, long tick, int alpha) {
+        Path path = DRAWING.get().path;
         float cx = left + l.padLeft + l.lead / 2f;
         float cy = top + height / 2f;
         float r = l.lead * 0.3f;
@@ -423,24 +452,27 @@ public enum DanmuEffect {
         canvas.drawCircle(cx, cy, r * (0.95f + phase * 1.5f), paint);
 
         paint.setStyle(Paint.Style.FILL);
-        heartPath(PATH, cx, cy, r * beat * 1.35f);
+        heartPath(path, cx, cy, r * beat * 1.35f);
         paint.setColor(0x55FB7185);
         paint.setAlpha((int) (alpha * 0.55f));
-        canvas.drawPath(PATH, paint);
+        canvas.drawPath(path, paint);
 
-        heartPath(PATH, cx, cy, r * beat);
+        heartPath(path, cx, cy, r * beat);
         paint.setColor(0xFFFF5C7A);
         paint.setAlpha(alpha);
-        canvas.drawPath(PATH, paint);
+        canvas.drawPath(path, paint);
 
-        heartPath(PATH, cx - r * 0.16f * beat, cy - r * 0.14f * beat, r * beat * 0.45f);
+        heartPath(path, cx - r * 0.16f * beat, cy - r * 0.14f * beat, r * beat * 0.45f);
         paint.setColor(0xCCFFD9E2);
-        canvas.drawPath(PATH, paint);
+        canvas.drawPath(path, paint);
     }
 
     /** 演员头像：有图用图，没图用金色首字，外层一圈金环 + 偶尔闪一下 */
     private void avatar(Canvas canvas, TextPaint paint, Layout l, float left, float top,
                         float height, long tick, int index, int alpha, OverlayState state) {
+        DrawingState drawing = DRAWING.get();
+        Path path = drawing.path;
+        RectF tmp = drawing.tmp;
         float r = l.lead * 0.5f;
         float cx = left + l.padLeft + r;
         float cy = top + height / 2f;
@@ -454,15 +486,15 @@ public enum DanmuEffect {
         }
 
         int save = canvas.save();
-        PATH.reset();
-        PATH.addCircle(cx, cy, r, Path.Direction.CW);
-        canvas.clipPath(PATH);
+        path.reset();
+        path.addCircle(cx, cy, r, Path.Direction.CW);
+        canvas.clipPath(path);
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(null);
         paint.setAlpha(alpha);
         if (bitmap != null && !bitmap.isRecycled()) {
-            TMP.set(cx - r, cy - r, cx + r, cy + r);
-            canvas.drawBitmap(bitmap, null, TMP, paint);
+            tmp.set(cx - r, cy - r, cx + r, cy + r);
+            canvas.drawBitmap(bitmap, null, tmp, paint);
         } else {
             if (state != null) {
                 state.matrix.setTranslate(cx, cy);
@@ -515,18 +547,19 @@ public enum DanmuEffect {
 
     /** 四角星光 */
     private static void glowStar(Canvas canvas, TextPaint paint, float cx, float cy, float size, int alpha) {
+        Path path = DRAWING.get().path;
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(null);
         paint.setColor(0xFFFFF3C4);
         paint.setAlpha(alpha);
-        PATH.reset();
-        PATH.moveTo(cx, cy - size);
-        PATH.quadTo(cx + size * 0.16f, cy - size * 0.16f, cx + size, cy);
-        PATH.quadTo(cx + size * 0.16f, cy + size * 0.16f, cx, cy + size);
-        PATH.quadTo(cx - size * 0.16f, cy + size * 0.16f, cx - size, cy);
-        PATH.quadTo(cx - size * 0.16f, cy - size * 0.16f, cx, cy - size);
-        PATH.close();
-        canvas.drawPath(PATH, paint);
+        path.reset();
+        path.moveTo(cx, cy - size);
+        path.quadTo(cx + size * 0.16f, cy - size * 0.16f, cx + size, cy);
+        path.quadTo(cx + size * 0.16f, cy + size * 0.16f, cx, cy + size);
+        path.quadTo(cx - size * 0.16f, cy + size * 0.16f, cx - size, cy);
+        path.quadTo(cx - size * 0.16f, cy - size * 0.16f, cx, cy - size);
+        path.close();
+        canvas.drawPath(path, paint);
     }
 
     /** 框体上方持续冒泡的小心心 */
@@ -552,14 +585,17 @@ public enum DanmuEffect {
     /** 扫光：一条斜向高光从底板左侧掠过 */
     private static void shine(Canvas canvas, TextPaint paint, float left, float top, float width,
                               float height, long tick, int alpha, int color, OverlayState state) {
+        DrawingState drawing = DRAWING.get();
+        Path path = drawing.path;
+        RectF tmp = drawing.tmp;
         float phase = (tick % 2600L) / 2600f;
         float band = width * 0.4f;
         float x = left - band + phase * (width + band * 2f);
         int save = canvas.save();
-        TMP.set(left, top, left + width, top + height);
-        PATH.reset();
-        PATH.addRoundRect(TMP, height / 2f, height / 2f, Path.Direction.CW);
-        canvas.clipPath(PATH);
+        tmp.set(left, top, left + width, top + height);
+        path.reset();
+        path.addRoundRect(tmp, height / 2f, height / 2f, Path.Direction.CW);
+        canvas.clipPath(path);
         paint.setStyle(Paint.Style.FILL);
         if (state != null) {
             if (state.shine == null || state.shineColor != color
@@ -586,6 +622,7 @@ public enum DanmuEffect {
     /** 花瓣：从上往下穿过底板飘落，落在底板上也能看见 */
     private static void petals(Canvas canvas, TextPaint paint, float left, float top, float width,
                                float height, long tick, int alpha) {
+        RectF tmp = DRAWING.get().tmp;
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(null);
         for (int i = 0; i < 5; i++) {
@@ -599,8 +636,8 @@ public enum DanmuEffect {
             paint.setAlpha(fade);
             int save = canvas.save();
             canvas.rotate((phase * 240f + i * 37f) % 360f, x, y);
-            TMP.set(x - size, y - size * 0.55f, x + size, y + size * 0.55f);
-            canvas.drawOval(TMP, paint);
+            tmp.set(x - size, y - size * 0.55f, x + size, y + size * 0.55f);
+            canvas.drawOval(tmp, paint);
             canvas.restoreToCount(save);
         }
     }

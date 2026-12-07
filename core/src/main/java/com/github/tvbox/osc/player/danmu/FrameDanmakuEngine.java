@@ -30,7 +30,9 @@ final class FrameDanmakuEngine {
     static final long NEXT_VSYNC = 0L;
 
     /** 在播状态下位置这么久没动，认为在缓冲 */
-    private static final long STALL_NS = 320_000_000L;
+    // 部分播放器位置读数按250ms媒体时间量化，0.5x时可连续500ms不变。
+    // 真正缓冲由宿主playing=false立即暂停，这里只兜底未报告缓冲的播放器。
+    private static final long STALL_NS = 750_000_000L;
     private static final double FIXED_DURATION_MS = 3800d;
     /** 晚于出现时间这么多仍按原时间入场；再晚就从屏幕边缘进 */
     private static final double ON_TIME_MS = 120d;
@@ -46,15 +48,19 @@ final class FrameDanmakuEngine {
     /** 等待队列满了以后，特效还能再多排这么多条 */
     private static final int EFFECT_EXTRA_WAITING = 32;
     private static final double PREFETCH_MS = 600d;
-    private static final long PREFETCH_BUDGET_NS = 2_000_000L;
+    private static final long MAX_WORK_NS = 1_500_000L;
+    private static final int MAX_PREPARED = 64;
+    private static final int MAX_PREFETCH_PER_FRAME = 8;
+    private static final int MAX_ADMISSIONS_PER_FRAME = 24;
+    private static final int MAX_ACTIVE = 192;
     /** 拖动后补画的弹幕上限，太密时只取最近的 */
-    private static final int MAX_CATCH_UP = 1500;
+    private static final int MAX_CATCH_UP = 256;
     private static final int MAX_WAITING = 96;
     private static final int MAX_LIVE_QUEUE = 200;
     private static final int MAX_POOL = 256;
     private static final long STATS_WINDOW_NS = 5_000_000_000L;
-    /** 拖动后短时间内，离目标太远的采样当作播放器还没切过去，不采用 */
-    private static final long SEEK_GUARD_NS = 600_000_000L;
+    /** 播放器位置采样的量化与取整容差。 */
+    private static final long SEEK_POSITION_TOLERANCE_MS = 120L;
 
     private static final int PLACED = 0;
     private static final int NO_LANE = 1;
@@ -64,8 +70,17 @@ final class FrameDanmakuEngine {
     private final FrameLanes lanes = new FrameLanes();
     private final FrameEffectShare effectShare = new FrameEffectShare();
     private final FrameSpriteRecorder recorder;
+    private final float textSizeFactor;
     private final ArrayList<FrameSprite> active = new ArrayList<>(256);
     private final ArrayList<FrameSprite> waiting = new ArrayList<>(MAX_WAITING);
+    private final ArrayList<FrameSprite> staged = new ArrayList<>(MAX_ACTIVE);
+    /** 对应 staged 中原弹幕轨迹的寿命终点；准备缓存期间原轨迹仍继续前进。 */
+    private final ArrayList<Double> stagingExpiry = new ArrayList<>(MAX_ACTIVE);
+    private boolean staging;
+    private boolean stagingGeometry;
+    private int stagingCursor;
+    private int stagingWidth;
+    private long stagingPixels;
     private final ArrayDeque<FrameSprite> liveQueue = new ArrayDeque<>();
     private final ArrayDeque<FrameSprite> pool = new ArrayDeque<>();
     private final TextPaint overlayPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -75,22 +90,37 @@ final class FrameDanmakuEngine {
     private FrameConfig config;
     private FrameComments comments;
     private FrameSprite[] prepared;
+    private int preparedFrom;
+    private int prefetchCursor;
+    private int preparedCount;
     private int cursor;
     private boolean liveMode;
     private boolean visible = true;
     private int width;
     private int height;
     private boolean relayoutPending = true;
+    private boolean rebuilding;
+    private int rebuildCursor;
+    private int rebuildFrom;
+    private int rebuildTo;
+    private int rebuildSpecial;
+    private boolean clockNeedsSample = true;
+    private boolean reflowPending;
     private boolean lookPending;
     private boolean bitmapFallbackPending;
     private boolean dirty;
     private long frameNs;
     private double scrollDuration = 9000d;
+    private double scrollVelocity = 0.2d;
+    private int layoutWidth;
+    private long workDeadlineNs;
 
     private long lastSamplePos = Long.MIN_VALUE;
     private long lastPosChangeNs;
     private long seekTarget;
-    private long seekGuardUntilNs;
+    private long seekFrom;
+    private long seekStartedNs;
+    private boolean seekUnconfirmed;
     /** 主线程读：起步阶段加密采样 */
     volatile boolean waitingForStart;
     /** 主线程读：当前弹幕时间 */
@@ -112,6 +142,7 @@ final class FrameDanmakuEngine {
 
     FrameDanmakuEngine(float density, FrameConfig config) {
         recorder = new FrameSpriteRecorder(density);
+        textSizeFactor = Math.max(1f, density - 0.6f);
         this.config = config;
     }
 
@@ -131,7 +162,7 @@ final class FrameDanmakuEngine {
         if (w == width && h == height) return;
         width = w;
         height = h;
-        relayoutPending = true;
+        reflowPending = true;
         requestFrame();
     }
 
@@ -139,14 +170,17 @@ final class FrameDanmakuEngine {
         if (visible == value) return;
         visible = value;
         // 隐藏期间没有入场，重新显示时按当前时间补齐
-        if (value) relayoutPending = true;
+        if (value) {
+            if (liveMode) reflowPending = true;
+            else relayoutPending = true;
+        }
         dirty = true;
         requestFrame();
     }
 
     /** 换了画布（新 Surface 或换了宿主）：录好的内容作废，按当前时间重建 */
     void resetSurface() {
-        relayoutPending = true;
+        lookPending = true;
         dirty = true;
         requestFrame();
     }
@@ -156,10 +190,10 @@ final class FrameDanmakuEngine {
         FrameConfig old = config;
         config = next;
         if (!next.sameLayout(old)) {
-            relayoutPending = true;
+            reflowPending = true;
         } else if (!next.sameLook(old)) {
             lookPending = true;
-        } else {
+        } else if (old != null && next.alpha == old.alpha) {
             return;
         }
         requestFrame();
@@ -169,6 +203,7 @@ final class FrameDanmakuEngine {
         clearContent();
         comments = data;
         prepared = new FrameSprite[data == null ? 0 : data.size];
+        preparedFrom = prefetchCursor = preparedCount = 0;
         relayoutPending = true;
         requestFrame();
     }
@@ -195,6 +230,7 @@ final class FrameDanmakuEngine {
     }
 
     void clearContent() {
+        cancelStaging();
         recycleAll(active);
         recycleAll(waiting);
         while (!liveQueue.isEmpty()) recycle(liveQueue.pollFirst());
@@ -204,6 +240,11 @@ final class FrameDanmakuEngine {
         cursor = 0;
         liveMode = false;
         waitingForStart = false;
+        seekUnconfirmed = false;
+        seekStartedNs = 0L;
+        clockNeedsSample = true;
+        rebuilding = false;
+        lastSamplePos = Long.MIN_VALUE;
         dirty = true;
         requestFrame();
     }
@@ -214,11 +255,16 @@ final class FrameDanmakuEngine {
     }
 
     void onSeek(long positionMs, long ns) {
+        // Keep the last confirmed media position across consecutive seeks; lastSamplePos is set to
+        // the requested target below and must not become evidence that a stale read is new.
+        if (!seekUnconfirmed) seekFrom = lastSamplePos == Long.MIN_VALUE ? publishedTimeMs : lastSamplePos;
+        seekStartedNs = ns;
+        seekUnconfirmed = true;
+        clockNeedsSample = false;
         clock.seek(positionMs, ns, false);
         lastSamplePos = positionMs;
         lastPosChangeNs = ns;
         seekTarget = positionMs;
-        seekGuardUntilNs = ns + SEEK_GUARD_NS;
         publishedTimeMs = positionMs;
         relayoutPending = true;
         requestFrame();
@@ -237,10 +283,12 @@ final class FrameDanmakuEngine {
     /** 一次播放器采样；ns 是主线程读位置的时刻 */
     void onSample(long pos, boolean playing, float speed, long ns) {
         if (!hasContent()) return;
-        if (ns < seekGuardUntilNs && Math.abs(pos - seekTarget) > FrameClock.DISCONTINUITY_MS) {
+        if (ns < seekStartedNs) return;
+        if (seekUnconfirmed && !matchesSeek(pos)) {
             waitingForStart = playing;
             return;
         }
+        seekUnconfirmed = false;
         boolean moved = pos != lastSamplePos;
         if (moved) {
             lastSamplePos = pos;
@@ -257,7 +305,15 @@ final class FrameDanmakuEngine {
             advancing = moved;
         }
         double before = clock.isRunning() ? clock.predict(ns) : Double.NaN;
-        boolean jump = clock.onSample(pos, ns, advancing, speed);
+        boolean jump;
+        if (clockNeedsSample) {
+            clockNeedsSample = false;
+            clock.setSpeed(speed, ns);
+            clock.seek(pos, ns, advancing);
+            jump = true;
+        } else {
+            jump = clock.onSample(pos, ns, advancing, speed);
+        }
         if (statsEnabled && !Double.isNaN(before) && Math.abs(pos - before) > 120d) {
             statsResets++;
             LOG.i(String.format(Locale.US, "frame-danmaku sync err=%.0fms speed=%.2f jump=%b",
@@ -266,6 +322,17 @@ final class FrameDanmakuEngine {
         if (jump) relayoutPending = true;
         waitingForStart = playing && !clock.isRunning();
         if (clock.isRunning() || jump) requestFrame();
+    }
+
+    private boolean matchesSeek(long pos) {
+        // 不随等待时长放宽范围：播放器缓冲时即使一直回报冻结的旧位置，也不能确认 seek。
+        // 向前 seek 要等读数到达目标附近；向后 seek 要等读数到达目标附近，或
+        // 明确跳离 seek 前的位置。正向播放不会自然产生这种向后跳变。
+        if (seekTarget >= seekFrom) {
+            return pos + SEEK_POSITION_TOLERANCE_MS >= seekTarget;
+        }
+        return pos <= seekTarget + SEEK_POSITION_TOLERANCE_MS
+                || pos + SEEK_POSITION_TOLERANCE_MS < seekFrom;
     }
 
     // ------------------------------------------------------------------ 逐帧
@@ -277,7 +344,10 @@ final class FrameDanmakuEngine {
     /** 宿主每帧调用一次，返回下一次何时再来 */
     long frame(long ns) {
         if (!canRender()) return IDLE;
+        if (clockNeedsSample) return IDLE;
         frameNs = ns;
+        long workBudget = Math.min(MAX_WORK_NS, (long) (1e9d / Math.max(30f, refreshRate) * 0.12d));
+        workDeadlineNs = System.nanoTime() + workBudget;
         double t = clock.frameTime(ns);
         publishedTimeMs = (long) t;
         if (statsEnabled) recordFrameStats(ns, t);
@@ -288,14 +358,19 @@ final class FrameDanmakuEngine {
         }
         if (relayoutPending) {
             relayout(t);
-        } else if (lookPending) {
-            rerecordAll();
+        } else if (reflowPending || lookPending) {
+            if (rebuilding) relayout(t);
+            else stageActive(reflowPending || (staging && stagingGeometry));
         }
         lookPending = false;
-        admitLive(t);
-        admitWaiting(t);
-        admitComments(t);
-        prefetch(t);
+        if (rebuilding) rebuildSome(t);
+        if (staging) recordStaged(t);
+        if (!rebuilding && !staging) {
+            admitWaiting(t);
+            admitLive(t);
+            admitComments(t);
+            prefetch(t);
+        }
         layoutActive(t);
         dirty = true;
         return scheduleNext(t);
@@ -317,6 +392,7 @@ final class FrameDanmakuEngine {
     }
 
     private long scheduleNext(double t) {
+        if (rebuilding || staging) return NEXT_VSYNC;
         if (!clock.isRunning()) return IDLE;
         if (!active.isEmpty() || !waiting.isEmpty() || !liveQueue.isEmpty()) return NEXT_VSYNC;
         if (comments == null || cursor >= comments.size) return IDLE;
@@ -326,58 +402,189 @@ final class FrameDanmakuEngine {
     }
 
     private void relayout(double t) {
+        cancelStaging();
         relayoutPending = false;
+        reflowPending = false;
         effectShare.reset();
         recycleAll(active);
         recycleAll(waiting);
         releasePrepared();
-        lanes.configure(width, height, recorder.baseLineHeight(config), config.margin, config.maxLines);
+        configureLanes();
+        rebuilding = false;
+        if (comments == null) return;
+        double maxWidth = Math.min(8192d, comments.maxScrollTextLength * (double) comments.maxScrollFontSize
+                * textSizeFactor * config.sizeScale * 1.5d + 512d);
+        double window = Math.max((width + maxWidth) / scrollVelocity, FIXED_DURATION_MS);
+        int to = comments.upperBound(t);
+        int from = Math.max(comments.lowerBound(t - window), to - MAX_CATCH_UP);
+        rebuildCursor = rebuildFrom = from;
+        rebuildTo = to;
+        rebuildSpecial = comments.firstUnexpiredSpecial(t);
+        rebuilding = true;
+        cursor = to;
+        preparedFrom = prefetchCursor = cursor;
+    }
+
+    /** 拖动后的补画分摊到多个 vsync，暂停时也会把待恢复内容做完。 */
+    private void rebuildSome(double t) {
+        int processed = 0;
+        while (rebuildCursor < rebuildTo && active.size() < MAX_ACTIVE) {
+            if (processed >= MAX_ADMISSIONS_PER_FRAME || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
+            processed++;
+            int i = rebuildCursor++;
+            FrameSprite s = spriteFor(i);
+            recorder.measure(s, config);
+            if (place(s, comments.time[i], t) == PLACED) admit(s);
+            else recycle(s);
+        }
+        // 高级弹幕有独立时长，不能用普通滚动窗口截断。
+        int[] specials = comments.specialIndices;
+        while (rebuildSpecial < specials.length && active.size() < MAX_ACTIVE) {
+            if (processed >= MAX_ADMISSIONS_PER_FRAME || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
+            processed++;
+            int i = specials[rebuildSpecial++];
+            if (i >= rebuildTo) break;
+            if (i >= rebuildFrom || t - comments.time[i] >= comments.special[i].durationMs) continue;
+            FrameSprite s = spriteFor(i);
+            recorder.measure(s, config);
+            if (place(s, comments.time[i], t) == PLACED) admit(s);
+            else recycle(s);
+        }
+        rebuilding = false;
+    }
+
+    private void configureLanes() {
+        float lineHeight = recorder.baseLineHeight(config);
+        lanes.configure(width, height, lineHeight, config.margin, config.maxLines);
         double base = 3800d * width / 682d;
         if (base < 4000d) base = 4000d;
         if (base > 9000d) base = 9000d;
         scrollDuration = base * config.speedFactor;
-        if (comments == null) return;
-        double window = Math.max(scrollDuration, FIXED_DURATION_MS);
-        int to = comments.upperBound(t);
-        int from = Math.max(comments.lowerBound(t - window), to - MAX_CATCH_UP);
-        for (int i = from; i < to; i++) {
-            FrameSprite s = spriteFor(i);
-            recorder.measure(s, config);
-            if (place(s, comments.time[i], t) == PLACED && ensureRecorded(s)) {
-                admit(s);
-            } else {
-                recycle(s);
-            }
-        }
-        cursor = to;
+        // 同向弹幕同速，阅读时不再出现长句追赶、短句被挤压的视觉扰动。
+        double referenceWidth = Math.min(width * 0.2d, lineHeight * 10d);
+        scrollVelocity = (width + referenceWidth) / scrollDuration;
+        layoutWidth = width;
     }
 
-    /** 外观变了：屏上的原地重画，起点不变 */
-    private void rerecordAll() {
+    /** 新缓存分帧准备，准备完成前旧缓存继续沿原轨迹滚动。 */
+    private void stageActive(boolean geometry) {
+        cancelStaging();
+        reflowPending = false;
         releasePrepared();
-        for (int i = 0; i < active.size(); ) {
-            FrameSprite s = active.get(i);
-            recorder.measure(s, config);
-            if (s.isScroll()) s.speed = (width + s.width) / scrollDuration;
-            if (recorder.record(s, config)) {
-                i++;
+        staging = true;
+        stagingGeometry = geometry;
+        stagingWidth = Math.max(1, layoutWidth);
+        stagingCursor = 0;
+        stagingPixels = 0L;
+        for (FrameSprite old : active) {
+            FrameSprite s = obtain();
+            s.storeIndex = old.storeIndex;
+            s.type = old.type;
+            s.text = old.text;
+            s.lines = old.lines;
+            s.color = old.color;
+            s.rawSize = old.rawSize;
+            s.index = old.index;
+            s.special = old.special;
+            s.time = old.time;
+            s.start = old.start;
+            s.speed = old.speed;
+            s.duration = old.duration;
+            s.lane = old.lane;
+            s.span = old.span;
+            s.x = old.x;
+            s.y = old.y;
+            s.alpha = old.alpha;
+            s.rotation = old.rotation;
+            if (!geometry) {
+                s.measured = old.measured;
+                s.textSize = old.textSize;
+                s.ascent = old.ascent;
+                s.descent = old.descent;
+                s.lineHeight = old.lineHeight;
+                s.width = old.width;
+                s.height = old.height;
+                s.pad = old.pad;
+                s.effect = old.effect;
+                s.layout = old.layout;
+                s.overlay = old.overlay;
+            }
+            staged.add(s);
+            stagingExpiry.add(expiryOnCurrentTrajectory(old));
+        }
+    }
+
+    /**
+     * 按旧画布和旧弹幕尺寸计算原轨迹的结束时刻。设置重排可以改变新尺寸和轨道，
+     * 但不应让已经离屏或到期的旧弹幕因新尺寸变大而重新出现。
+     */
+    private double expiryOnCurrentTrajectory(FrameSprite s) {
+        double expiry = s.start + s.duration;
+        if (s.isScroll() && s.speed > 0d) {
+            double leaveViewport;
+            // 两个方向都要等整条弹幕离开画面后才结束。
+            leaveViewport = s.start + (layoutWidth + s.width) / s.speed;
+            expiry = Math.min(expiry, leaveViewport);
+        }
+        return expiry;
+    }
+
+    private void recordStaged(double t) {
+        int processed = 0;
+        while (stagingCursor < staged.size()) {
+            if (processed >= MAX_ADMISSIONS_PER_FRAME || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
+            processed++;
+            FrameSprite s = staged.get(stagingCursor++);
+            if (stagingGeometry) recorder.measure(s, config);
+            if (recorder.recordReplacement(s, config, stagingPixels)) {
+                stagingPixels += recorder.pixelCost(s);
             } else {
-                recycle(active.remove(i));
+                recorder.allowUncachedDraw(s);
             }
         }
+        // 同一帧切换整套几何，避免新旧字号在相邻轨道暂时互相覆盖。
+        recycleAll(active);
+        if (stagingGeometry) configureLanes();
+        for (int i = 0; i < staged.size(); i++) {
+            FrameSprite s = staged.get(i);
+            if ((!s.recorded && !s.drawUncached) || t < s.start || t >= stagingExpiry.get(i)) { recycle(s); continue; }
+            if (stagingGeometry) {
+                double start = s.start;
+                if (s.isScroll()) {
+                    double travelled = s.speed * Math.max(0d, t - start) * width / stagingWidth;
+                    start = t - travelled / scrollVelocity;
+                }
+                if (place(s, start, t) != PLACED) { recycle(s); continue; }
+            }
+            active.add(s);
+        }
+        staged.clear();
+        stagingExpiry.clear();
+        staging = false;
+        stagingPixels = 0L;
         for (FrameSprite s : waiting) {
             recorder.release(s);
-            s.measured = false;
+            if (stagingGeometry) s.measured = false;
         }
+    }
+
+    private void cancelStaging() {
+        recycleAll(staged);
+        stagingExpiry.clear();
+        staging = false;
+        stagingCursor = 0;
+        stagingPixels = 0L;
     }
 
     private void admitLive(double t) {
-        while (!liveQueue.isEmpty()) {
+        int processed = 0;
+        while (!liveQueue.isEmpty() && active.size() < MAX_ACTIVE && processed < MAX_ADMISSIONS_PER_FRAME) {
+            if (processed++ > 0 && System.nanoTime() >= workDeadlineNs) break;
             FrameSprite s = liveQueue.pollFirst();
             if (Double.isNaN(s.time)) s.time = t;
             recorder.measure(s, config);
             int result = place(s, t, t);
-            if (result == PLACED && ensureRecorded(s)) {
+            if (result == PLACED) {
                 admit(s);
             } else if (result == NO_LANE && canWait(s)) {
                 waiting.add(s);
@@ -394,17 +601,15 @@ final class FrameDanmakuEngine {
     private void admitWaiting(double t) {
         lanes.clearReservations();
         if (waiting.isEmpty()) return;
-        for (int k = 0; k < waiting.size(); k++) {
-            FrameSprite s = waiting.get(k);
-            if (!s.measured) recorder.measure(s, config);
-        }
         // 只有实际特效占比低于设置时才预留，一次只预留一组：特效够了就不再挤普通弹幕
-        boolean behind = effectShare.behind(DanmuStyle.current().effectStep);
+        boolean behind = effectShare.behind(config.style.effectStep);
         boolean reservedOne = false;
+        int processed = 0;
         for (int pass = 0; pass < 2; pass++) {
             boolean effects = pass == 0;
             for (int k = 0; k < waiting.size(); ) {
                 FrameSprite s = waiting.get(k);
+                if (!s.measured) recorder.measure(s, config);
                 if ((s.effect != null) != effects) {
                     k++;
                     continue;
@@ -413,15 +618,22 @@ final class FrameDanmakuEngine {
                     recycle(waiting.remove(k));
                     continue;
                 }
-                if (place(s, t, t) == PLACED) {
+                if (active.size() >= MAX_ACTIVE || processed >= MAX_ADMISSIONS_PER_FRAME
+                        || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
+                processed++;
+                int result = place(s, t, t);
+                if (result == PLACED) {
                     waiting.remove(k);
-                    if (ensureRecorded(s)) admit(s);
-                    else recycle(s);
+                    admit(s);
+                    continue;
+                }
+                if (result == EXPIRED) {
+                    recycle(waiting.remove(k));
                     continue;
                 }
                 if (effects && behind && !reservedOne && s.isScroll() && s.type != FrameComments.TYPE_REVERSE) {
                     int span = lanes.spanOf(s.height);
-                    reservedOne = lanes.reserveSoonest((width + s.width) / scrollDuration, span, span) >= 0;
+                    reservedOne = lanes.reserveSoonest(scrollVelocity, span, span) >= 0;
                 }
                 k++;
             }
@@ -443,7 +655,23 @@ final class FrameDanmakuEngine {
         FrameComments data = comments;
         if (data == null) return;
         int n = data.size;
-        while (cursor < n && data.time[cursor] <= t) {
+        // 长卡顿后直接二分跳过过期区间，不能每帧只丢24条而积压数秒。
+        if (cursor < n && data.time[cursor] < t - MAX_LATE_MS) {
+            int next = data.lowerBound(t - MAX_LATE_MS);
+            int end = Math.min(next, prefetchCursor);
+            while (prepared != null && preparedFrom < end) {
+                FrameSprite stale = prepared[preparedFrom];
+                prepared[preparedFrom++] = null;
+                if (stale != null) { preparedCount--; recycle(stale); }
+            }
+            cursor = next;
+            prefetchCursor = Math.max(prefetchCursor, cursor);
+            if (preparedCount == 0) preparedFrom = prefetchCursor;
+        }
+        int processed = 0;
+        while (cursor < n && data.time[cursor] <= t && active.size() < MAX_ACTIVE
+                && processed < MAX_ADMISSIONS_PER_FRAME) {
+            if (processed++ > 0 && System.nanoTime() >= workDeadlineNs) break;
             int i = cursor++;
             double late = t - data.time[i];
             FrameSprite s = takePrepared(i);
@@ -456,7 +684,7 @@ final class FrameDanmakuEngine {
             boolean special = s.type == FrameComments.TYPE_SPECIAL;
             double start = special || late <= ON_TIME_MS ? data.time[i] : t;
             int result = place(s, start, t);
-            if (result == PLACED && ensureRecorded(s)) {
+            if (result == PLACED) {
                 admit(s);
             } else if (result == NO_LANE && canWait(s)) {
                 waiting.add(s);
@@ -470,16 +698,21 @@ final class FrameDanmakuEngine {
     private void prefetch(double t) {
         FrameComments data = comments;
         if (data == null || prepared == null) return;
-        long deadline = System.nanoTime() + PREFETCH_BUDGET_NS;
+        if (preparedCount >= MAX_PREPARED || System.nanoTime() >= workDeadlineNs) return;
         double limit = t + PREFETCH_MS * Math.max(1d, clock.speed());
         int n = data.size;
-        for (int i = cursor; i < n && data.time[i] <= limit; i++) {
-            if (prepared[i] != null) continue;
+        prefetchCursor = Math.max(cursor, prefetchCursor);
+        if (preparedCount == 0) preparedFrom = prefetchCursor;
+        int count = 0;
+        while (prefetchCursor < n && data.time[prefetchCursor] <= limit && preparedCount < MAX_PREPARED
+                && count++ < MAX_PREFETCH_PER_FRAME && System.nanoTime() < workDeadlineNs) {
+            int i = prefetchCursor++;
             FrameSprite s = spriteFor(i);
             recorder.measure(s, config);
-            recorder.record(s, config);
-            prepared[i] = s;
-            if (System.nanoTime() > deadline) break;
+            if (recorder.record(s, config)) {
+                prepared[i] = s;
+                preparedCount++;
+            } else recycle(s);
         }
     }
 
@@ -487,24 +720,30 @@ final class FrameDanmakuEngine {
         double elapsed = t - start;
         int lane;
         if (s.isScroll()) {
-            s.duration = scrollDuration;
+            s.speed = scrollVelocity;
+            s.duration = (width + s.width) / s.speed;
             if (elapsed >= s.duration) return EXPIRED;
-            s.speed = (width + s.width) / scrollDuration;
             s.span = lanes.spanOf(s.height);
-            lane = lanes.placeScroll(s.type == FrameComments.TYPE_REVERSE, start, s.speed, s.width, s.span);
+            boolean reverse = s.type == FrameComments.TYPE_REVERSE;
+            lane = lanes.findScroll(reverse, start, s.speed, s.span);
             if (lane < 0) return NO_LANE;
+            if (!ensureRecorded(s)) return EXPIRED;
+            lanes.occupyScroll(reverse, lane, start, s.speed, s.width, s.span);
             s.y = lanes.topOf(lane, s.span, s.height);
         } else if (s.isFixed()) {
             s.duration = FIXED_DURATION_MS;
             if (elapsed >= s.duration) return EXPIRED;
             s.span = lanes.spanOf(s.height);
             boolean bottom = s.type == FrameComments.TYPE_BOTTOM;
-            lane = lanes.placeFixed(bottom, start, s.duration, s.span);
+            lane = lanes.findFixed(bottom, start, s.span);
             if (lane < 0) return NO_LANE;
+            if (!ensureRecorded(s)) return EXPIRED;
+            lanes.occupyFixed(bottom, lane, start, s.duration, s.span);
             s.y = bottom ? lanes.bottomTopOf(lane, s.span, s.height) : lanes.topOf(lane, s.span, s.height);
         } else if (s.special != null) {
             s.duration = s.special.durationMs;
             if (elapsed >= s.duration) return EXPIRED;
+            if (!ensureRecorded(s)) return EXPIRED;
             lane = 0;
         } else {
             return EXPIRED;
@@ -515,7 +754,7 @@ final class FrameDanmakuEngine {
     }
 
     private boolean ensureRecorded(FrameSprite s) {
-        return s.recorded || recorder.record(s, config);
+        return s.recorded || s.drawUncached || recorder.record(s, config);
     }
 
     private void layoutActive(double t) {
@@ -524,20 +763,20 @@ final class FrameDanmakuEngine {
         for (int i = 0; i < n; i++) {
             FrameSprite s = active.get(i);
             double elapsed = t - s.start;
-            boolean alive = elapsed < s.duration;
+            boolean alive = elapsed >= 0d && elapsed < s.duration;
             if (alive) {
                 switch (s.type) {
                     case FrameComments.TYPE_SCROLL:
-                        s.x = (float) (width - s.speed * elapsed);
+                        s.x = (float) (layoutWidth - s.speed * elapsed);
                         alive = s.x + s.width > 0f;
                         break;
                     case FrameComments.TYPE_REVERSE:
                         s.x = (float) (s.speed * elapsed - s.width);
-                        alive = s.x < width;
+                        alive = s.x < layoutWidth;
                         break;
                     case FrameComments.TYPE_TOP:
                     case FrameComments.TYPE_BOTTOM:
-                        s.x = (width - s.width) / 2f;
+                        s.x = (layoutWidth - s.width) / 2f;
                         break;
                     default:
                         FrameSpecial sp = s.special;
@@ -565,6 +804,7 @@ final class FrameDanmakuEngine {
 
     /** 把当前帧画到 canvas 上；hardware 为 false 时（软件画布）改用位图录制 */
     void draw(Canvas canvas, boolean hardware) {
+        if (!visible || !hasContent()) return;
         int n = active.size();
         if (n == 0) return;
         boolean nodes = recorder.usesNodes();
@@ -578,19 +818,17 @@ final class FrameDanmakuEngine {
         int alpha = config.alpha;
         for (int i = 0; i < n; i++) {
             FrameSprite s = active.get(i);
-            if (!s.recorded || s.alpha <= 0f) continue;
-            if (nodes ? s.node == null : s.bitmap == null) continue;
+            if ((!s.recorded && !s.drawUncached) || s.alpha <= 0f) continue;
+            if (s.recorded && (nodes ? s.node == null : s.bitmap == null)) continue;
             int save = canvas.save();
             canvas.translate(s.x - s.pad, s.y - s.pad);
             if (s.rotation != 0f) canvas.rotate(s.rotation, s.pad, s.pad);
-            if (s.effect != null) {
-                float pulse = s.effect.pulseScale(tick);
-                if (pulse != 1f) canvas.scale(pulse, pulse, s.pad + s.width / 2f, s.pad + s.height / 2f);
-            }
-            if (nodes) {
-                FrameSpriteRecorder.drawNode(canvas, s.node, s.alpha);
+            if (s.drawUncached) {
+                recorder.drawUncached(canvas, s, config, Math.round(alpha * s.alpha));
+            } else if (nodes) {
+                FrameSpriteRecorder.drawNode(canvas, s.node, s.alpha * alpha / 255f);
             } else {
-                bitmapPaint.setAlpha(Math.round(255f * s.alpha));
+                bitmapPaint.setAlpha(Math.round(alpha * s.alpha));
                 canvas.drawBitmap(s.bitmap, 0f, 0f, bitmapPaint);
             }
             if (s.effect != null) {
@@ -631,17 +869,21 @@ final class FrameDanmakuEngine {
         if (prepared == null || i < 0 || i >= prepared.length) return null;
         FrameSprite s = prepared[i];
         prepared[i] = null;
+        if (s != null) preparedCount--;
+        while (preparedFrom < prefetchCursor && prepared[preparedFrom] == null) preparedFrom++;
         return s;
     }
 
     private void releasePrepared() {
         if (prepared == null) return;
-        for (int i = 0; i < prepared.length; i++) {
+        for (int i = preparedFrom; i < Math.min(prefetchCursor, prepared.length); i++) {
             if (prepared[i] != null) {
                 recycle(prepared[i]);
                 prepared[i] = null;
             }
         }
+        preparedCount = 0;
+        preparedFrom = prefetchCursor = cursor;
     }
 
     private FrameSprite obtain() {

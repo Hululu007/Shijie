@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RecordingCanvas;
+import android.graphics.Rect;
 import android.graphics.RenderNode;
 import android.os.Build;
 import android.text.TextPaint;
@@ -15,16 +16,27 @@ import androidx.annotation.RequiresApi;
  * 测量并录制弹幕：一条弹幕的字、描边、配色和特效底板画一次，存成 RenderNode（Android 10+，
  * 合成层由 GPU 按亚像素平移）或开了过滤的位图（更低版本）。
  *
- * 只在主线程使用。
+ * 只在当前宿主的引擎线程使用。
  */
 final class FrameSpriteRecorder {
     /** 超过它的弹幕不建合成层（GPU 纹理尺寸上限） */
     private static final int MAX_LAYER_SIZE = 4096;
+    private static final long MAX_SPRITE_PIXELS = 2L * 1024L * 1024L;
+    /** uncached 透明度分组层的上限为1MiB ARGB，避免长弹幕放大瞬时显存。 */
+    private static final long MAX_UNCACHED_ALPHA_LAYER_PIXELS = 256L * 1024L;
 
     private final TextPaint fill = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final TextPaint stroke = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint.FontMetrics metrics = new Paint.FontMetrics();
+    private final Rect glyphBounds = new Rect();
     private final float sizeFactor;
+    // ARGB 等效预算：至多 32 MiB，也不超过当前进程最大堆的 1/8。
+    private final long maxRecordedPixels = Math.max(256L * 1024L,
+            Math.min(8L * 1024L * 1024L, Runtime.getRuntime().maxMemory() / 32L));
+    /** 设置/字体变化时分帧双缓冲；总峰值仍限制在64MiB或最大堆1/4。 */
+    private final long maxReplacementPixels = Math.max(maxRecordedPixels,
+            Math.min(16L * 1024L * 1024L, Runtime.getRuntime().maxMemory() / 16L));
+    private long recordedPixels;
     private boolean useNodes;
 
     FrameSpriteRecorder(float density) {
@@ -56,20 +68,25 @@ final class FrameSpriteRecorder {
         s.textSize = size;
         s.ascent = metrics.ascent;
         s.descent = metrics.descent;
-        s.lineHeight = metrics.descent - metrics.ascent + metrics.leading;
         float textWidth = 0f;
-        if (s.lines == null) {
-            textWidth = fill.measureText(s.text);
-        } else {
-            for (String line : s.lines) {
-                if (line.length() > 0) textWidth = Math.max(textWidth, fill.measureText(line));
-            }
+        float leftOverhang = 0f;
+        int lineCount = s.lines == null ? 1 : s.lines.length;
+        for (int i = 0; i < lineCount; i++) {
+            String line = s.lines == null ? s.text : s.lines[i];
+            if (line.isEmpty()) continue;
+            fill.getTextBounds(line, 0, line.length(), glyphBounds);
+            // 自定义字体的斜体、重音和 fallback emoji 可能伸出 advance 或默认字体行框。
+            textWidth = Math.max(textWidth, Math.max(fill.measureText(line), glyphBounds.right));
+            leftOverhang = Math.max(leftOverhang, -glyphBounds.left);
+            s.ascent = Math.min(s.ascent, glyphBounds.top);
+            s.descent = Math.max(s.descent, glyphBounds.bottom);
         }
+        s.lineHeight = s.descent - s.ascent + metrics.leading;
         s.effect = null;
         s.layout = null;
         s.overlay = null;
         if (s.type == FrameComments.TYPE_SCROLL && s.lines == null && s.special == null) {
-            s.effect = DanmuEffectPlanner.decide(true, false, s.index, s.text);
+            s.effect = DanmuEffectPlanner.decide(true, false, s.index, s.text, config.style);
         }
         float extra = config.strokeExtra();
         if (s.effect != null) {
@@ -81,37 +98,89 @@ final class FrameSpriteRecorder {
             s.width = textWidth + extra;
             s.height = s.lineHeight * (s.lines == null ? 1 : s.lines.length);
         }
-        s.pad = (float) Math.ceil(extra) + 2f;
+        s.pad = (float) Math.ceil(Math.max(extra, leftOverhang)) + 2f;
         s.measured = true;
     }
 
     /** 录制；尺寸异常时返回 false，调用方丢弃这条 */
     boolean record(FrameSprite s, FrameConfig config) {
+        return record(s, config, maxRecordedPixels);
+    }
+
+    boolean recordReplacement(FrameSprite s, FrameConfig config, long currentReplacementPixels) {
+        long estimateWidth = (long) Math.ceil(s.width + s.pad * 2f);
+        long estimateHeight = (long) Math.ceil(s.height + s.pad * 2f);
+        long estimate = estimateWidth > Long.MAX_VALUE / Math.max(1L, estimateHeight)
+                ? Long.MAX_VALUE : estimateWidth * estimateHeight;
+        if (currentReplacementPixels > maxRecordedPixels
+                || estimate > maxRecordedPixels - currentReplacementPixels) return false;
+        long limit = Math.min(maxReplacementPixels, maxRecordedPixels * 2L);
+        return record(s, config, limit);
+    }
+
+    /**
+     * 为缓存预算不足的替换条目准备直接绘制。保持与合成层相同的单条尺寸上限，避免极端文本
+     * 在每帧绕过资源限制；面积只限制缓存，直接绘制不分配整条文字位图。
+     */
+    boolean allowUncachedDraw(FrameSprite s) {
+        long width = (long) Math.ceil(s.width + s.pad * 2f);
+        long height = (long) Math.ceil(s.height + s.pad * 2f);
+        if (width <= 0 || height <= 0 || width > MAX_LAYER_SIZE * 2L
+                || height > MAX_LAYER_SIZE) return false;
+        s.contentWidth = (int) width;
+        s.contentHeight = (int) height;
+        s.drawUncached = true;
+        return true;
+    }
+
+    /** 低频降级路径：按缓存时的画布坐标直接绘制，并在需要时对整条弹幕统一应用透明度。 */
+    void drawUncached(Canvas canvas, FrameSprite s, FrameConfig config, int alpha) {
+        int save = canvas.save();
+        try {
+            long pixels = (long) s.contentWidth * s.contentHeight;
+            boolean groupedAlpha = alpha < 255 && pixels <= MAX_UNCACHED_ALPHA_LAYER_PIXELS;
+            if (groupedAlpha) {
+                canvas.saveLayerAlpha(0f, 0f, s.contentWidth, s.contentHeight,
+                        Math.max(0, alpha));
+            }
+            canvas.translate(s.pad, s.pad);
+            drawContent(canvas, s, config, groupedAlpha ? 255 : alpha);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+    }
+
+    private boolean record(FrameSprite s, FrameConfig config, long budget) {
         release(s);
         int w = (int) Math.ceil(s.width + s.pad * 2f);
         int h = (int) Math.ceil(s.height + s.pad * 2f);
         if (w <= 0 || h <= 0 || w > MAX_LAYER_SIZE * 2 || h > MAX_LAYER_SIZE) return false;
+        long pixels = (long) w * h;
+        if (pixels > MAX_SPRITE_PIXELS || pixels > budget - recordedPixels) return false;
         s.contentWidth = w;
         s.contentHeight = h;
-        if (useNodes) {
-            s.node = Api29.record(this, s, config, w, h, w <= MAX_LAYER_SIZE);
-        } else {
-            Bitmap bitmap;
-            try {
-                bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            } catch (Throwable oom) {
-                return false;
+        try {
+            if (useNodes) {
+                s.node = Api29.record(this, s, config, w, h, w <= MAX_LAYER_SIZE);
+            } else {
+                s.bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                // 录制尺寸已经是画布像素，避免宿主 density 不同时 drawBitmap 再缩放一次。
+                s.bitmap.setDensity(Bitmap.DENSITY_NONE);
+                Canvas canvas = new Canvas(s.bitmap);
+                canvas.translate(s.pad, s.pad);
+                drawContent(canvas, s, config);
             }
-            Canvas canvas = new Canvas(bitmap);
-            canvas.translate(s.pad, s.pad);
-            drawContent(canvas, s, config);
-            s.bitmap = bitmap;
+        } catch (RuntimeException | OutOfMemoryError failure) {
+            release(s);
+            return false;
         }
         s.recorded = true;
+        recordedPixels += pixels;
         return true;
     }
 
     void release(FrameSprite s) {
+        if (s.recorded) recordedPixels -= pixelCost(s);
         if (s.node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Api29.discard(s.node);
         }
@@ -121,10 +190,20 @@ final class FrameSpriteRecorder {
             s.bitmap = null;
         }
         s.recorded = false;
+        s.drawUncached = false;
+        s.contentWidth = s.contentHeight = 0;
+    }
+
+    long pixelCost(FrameSprite s) {
+        return (long) s.contentWidth * s.contentHeight;
     }
 
     void drawContent(Canvas canvas, FrameSprite s, FrameConfig config) {
-        int alpha = s.special != null ? 255 : config.alpha;
+        drawContent(canvas, s, config, 255);
+    }
+
+    private void drawContent(Canvas canvas, FrameSprite s, FrameConfig config, int alpha) {
+        // 透明度留到合成阶段，调节透明度不再使整屏文字重新录制。
         applyFont(fill, s.textSize, config);
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
@@ -198,7 +277,7 @@ final class FrameSpriteRecorder {
             fill.setColor(s.effect.textColor());
         }
         fill.setAlpha(alpha);
-        canvas.drawText(s.text, layout.textLeft, layout.padTop - fill.ascent(), fill);
+        canvas.drawText(s.text, layout.textLeft, layout.padTop - s.ascent, fill);
         fill.setShader(null);
     }
 
@@ -229,16 +308,23 @@ final class FrameSpriteRecorder {
             RenderNode node = new RenderNode("danmaku");
             node.setPosition(0, 0, w, h);
             node.setClipToBounds(false);
-            // 合成层：内容只栅格化一次，之后每帧按亚像素位置贴纹理，描边字也不再逐帧重画
+            // 保持文字栅格稳定；平移仍用浮点，避免每帧重新栅格造成字边缘跳变。
+            // 此 API 的 Paint 只承诺 alpha/blend/colorFilter；不借 FILTER_BITMAP_FLAG 假设采样方式。
             if (layer) node.setUseCompositingLayer(true, null);
-            RecordingCanvas canvas = node.beginRecording(w, h);
+            boolean recorded = false;
             try {
-                canvas.translate(s.pad, s.pad);
-                recorder.drawContent(canvas, s, config);
+                RecordingCanvas canvas = node.beginRecording(w, h);
+                try {
+                    canvas.translate(s.pad, s.pad);
+                    recorder.drawContent(canvas, s, config);
+                } finally {
+                    node.endRecording();
+                }
+                recorded = true;
+                return node;
             } finally {
-                node.endRecording();
+                if (!recorded) node.discardDisplayList();
             }
-            return node;
         }
 
         static void draw(Canvas canvas, Object node, float alpha) {

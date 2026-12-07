@@ -23,20 +23,19 @@ class WsDanmakuService(
     private val context: Context,
     private val onDanmaku: (content: String, mode: Int, color: Int, fontSize: Float) -> Unit,
     private val isActive: () -> Boolean = { true },
+    private val socketFactory: WebSocket.Factory = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build(),
 ) {
     /** 一条解码后的实时弹幕，包含四个字段 */
     private data class LiveItem(val content: String, val mode: Int, val color: Int, val fontSize: Float)
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // WS 长连接不读超时
-        .build()
-
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var webSocket: WebSocket? = null
+    @Volatile private var webSocket: WebSocket? = null
     private var currentUrl: String? = null
-    private var closedManually = false
+    @Volatile private var generation = 0L
 
     val isConnected: Boolean get() = webSocket != null
 
@@ -72,52 +71,62 @@ class WsDanmakuService(
         if (currentUrl == wsUrl && webSocket != null) return
 
         close()
-        closedManually = false
+        val connectionGeneration = generation
         currentUrl = wsUrl
 
         val request = Request.Builder().url(wsUrl).build()
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        webSocket = socketFactory.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (!isActive()) {
+                if (generation != connectionGeneration || !isActive()) {
                     webSocket.close(1000, null)
                     return
                 }
                 if (heartbeatMessage != null) {
                     runCatching { webSocket.send(heartbeatMessage) }
                 }
-                if (showToast) toast("WS弹幕已连接")
+                if (showToast) toast("WS弹幕已连接", connectionGeneration)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (!isActive()) return
-                for (item in collectDanmakuItems(text)) {
-                    if (!isActive()) return
-                    mainHandler.post { onDanmaku(item.content, item.mode, item.color, item.fontSize) }
+                if (generation != connectionGeneration || !isActive()) return
+                val items = collectDanmakuItems(text)
+                // Batch delivery and validate again after switching sources.
+                mainHandler.post {
+                    for (item in items) {
+                        if (generation != connectionGeneration || !isActive()) break
+                        onDanmaku(item.content, item.mode, item.color, item.fontSize)
+                    }
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                this@WsDanmakuService.webSocket = null
-                if (!closedManually) toast("WS弹幕连接异常: ${t.message ?: t.javaClass.simpleName}")
+                mainHandler.post {
+                    if (generation != connectionGeneration || this@WsDanmakuService.webSocket !== webSocket) return@post
+                    this@WsDanmakuService.webSocket = null
+                    if (showToast) toast("WS弹幕连接异常: ${t.message ?: t.javaClass.simpleName}", connectionGeneration)
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                this@WsDanmakuService.webSocket = null
-                if (!closedManually) toast("WS弹幕连接已关闭")
+                mainHandler.post {
+                    if (generation != connectionGeneration || this@WsDanmakuService.webSocket !== webSocket) return@post
+                    this@WsDanmakuService.webSocket = null
+                    if (showToast) toast("WS弹幕连接已关闭", connectionGeneration)
+                }
             }
         })
     }
 
     fun close() {
-        closedManually = true
+        generation++
         runCatching { webSocket?.close(1000, null) }
         webSocket = null
         currentUrl = null
     }
 
-    private fun toast(text: String) {
+    private fun toast(text: String, connectionGeneration: Long = generation) {
         mainHandler.post {
-            if (isActive()) DanmakuToast.show(context, text)
+            if (generation == connectionGeneration && isActive()) DanmakuToast.show(context, text)
         }
     }
 
@@ -126,13 +135,17 @@ class WsDanmakuService(
     private fun collectDanmakuItems(raw: String): List<LiveItem> {
         val parsed = normalizeMessage(raw) ?: return emptyList()
         val results = ArrayList<LiveItem>()
-        collect(parsed, results, directTextExtracted = false)
+        collect(parsed, results, depth = 0)
         return results
     }
 
     private fun normalizeMessage(raw: String): Any? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
+        // JSONTokener accepts unquoted tokens but stops at whitespace. Plain
+        // messages must retain the full comment, including numbers and spaces.
+        val first = trimmed[0]
+        if (first != '{' && first != '[' && first != '"' && first != '\'') return trimmed
         return try {
             JSONTokener(trimmed).nextValue()
         } catch (_: Throwable) {
@@ -140,10 +153,14 @@ class WsDanmakuService(
         }
     }
 
-    private fun collect(source: Any?, output: MutableList<LiveItem>, directTextExtracted: Boolean) {
+    private fun collect(source: Any?, output: MutableList<LiveItem>, depth: Int) {
+        if (depth > 16 || output.size >= 512) return
         when (source) {
             null -> return
-            is JSONArray -> for (i in 0 until source.length()) collect(source.opt(i), output, false)
+            is JSONArray -> for (i in 0 until source.length()) {
+                if (output.size >= 512) break
+                collect(source.opt(i), output, depth + 1)
+            }
             is String -> {
                 val text = source.trim()
                 if (text.isNotEmpty()) output.add(LiveItem(text, 1, 16777215, 25f))
@@ -161,7 +178,7 @@ class WsDanmakuService(
                     val child = source.opt(key)
                     // 当前 map 已用该字符串字段当弹幕正文时不再重复递归同一字段
                     if (direct != null && key in directTextKeys && child is String) continue
-                    collect(child, output, direct != null)
+                    collect(child, output, depth + 1)
                 }
             }
         }
@@ -173,7 +190,8 @@ class WsDanmakuService(
         val mode = readInt(map, arrayOf("mode", "type", "position")) ?: 1
         val color = readColor(map, arrayOf("color", "colour", "textColor")) ?: 16777215
         val fontSize = readDouble(map, arrayOf("fontSize", "fontsize", "size")) ?: 25.0
-        return LiveItem(content, normalizeMode(mode), color, fontSize.toFloat())
+        val size = fontSize.takeIf { it.isFinite() && it > 0 }?.coerceAtMost(96.0)?.toFloat() ?: 25f
+        return LiveItem(content, normalizeMode(mode), color, size)
     }
 
     private fun extractText(map: JSONObject): String? {
@@ -230,7 +248,7 @@ class WsDanmakuService(
         return null
     }
 
-    /** 模式归一化：只认 4 底部/5 顶部/7 特殊，其余归 1 滚动 */
+    /** 模式归一化：保留固定、反向和特殊模式，其余归普通滚动 */
     private fun normalizeMode(mode: Int): Int =
-        if (mode == 4 || mode == 5 || mode == 7) mode else 1
+        if (mode == 4 || mode == 5 || mode == 6 || mode == 7) mode else 1
 }

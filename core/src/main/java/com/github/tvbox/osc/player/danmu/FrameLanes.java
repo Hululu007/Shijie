@@ -47,7 +47,7 @@ final class FrameLanes {
         this.height = height;
         this.laneHeight = Math.max(1f, laneHeight);
         this.stride = this.laneHeight + margin;
-        this.gap = this.laneHeight * 0.3f;
+        this.gap = this.laneHeight * 0.75f;
         int fit = (int) Math.floor((height + margin) / stride);
         count = Math.max(1, Math.min(Math.min(maxLines, fit), MAX_LANES));
         reset();
@@ -76,17 +76,24 @@ final class FrameLanes {
     /** 占用的轨道区间内居中 */
     float topOf(int lane, int span, float itemHeight) {
         float box = span * stride - (stride - laneHeight);
-        return lane * stride + (box - itemHeight) / 2f;
+        return Math.max(0f, lane * stride + (box - itemHeight) / 2f);
     }
 
     float bottomTopOf(int lane, int span, float itemHeight) {
         float box = span * stride - (stride - laneHeight);
         float boxTop = height - lane * stride - box;
-        return boxTop + (box - itemHeight) / 2f;
+        return Math.max(0f, Math.min(height - itemHeight, boxTop + (box - itemHeight) / 2f));
     }
 
     /** 找能放下的第一组轨道并占用，放不下返回 -1 */
     int placeScroll(boolean reverseDirection, double start, double speed, float itemWidth, int span) {
+        int first = findScroll(reverseDirection, start, speed, span);
+        if (first >= 0) occupyScroll(reverseDirection, first, start, speed, itemWidth, span);
+        return first;
+    }
+
+    /** 检查和提交分开：录制成功之前不占轨，失败不会留下看不见的阻塞。 */
+    int findScroll(boolean reverseDirection, double start, double speed, int span) {
         Lane[] lanes = reverseDirection ? reverse : scroll;
         for (int first = 0; first + span <= count; first++) {
             boolean ok = true;
@@ -98,17 +105,21 @@ final class FrameLanes {
                 }
             }
             if (ok) {
-                for (int k = first; k < first + span; k++) {
-                    Lane lane = lanes[k];
-                    lane.used = true;
-                    lane.start = start;
-                    lane.speed = speed;
-                    lane.width = itemWidth;
-                }
                 return first;
             }
         }
         return -1;
+    }
+
+    void occupyScroll(boolean reverseDirection, int first, double start, double speed, float itemWidth, int span) {
+        Lane[] lanes = reverseDirection ? reverse : scroll;
+        for (int k = first; k < first + span; k++) {
+            Lane lane = lanes[k];
+            lane.used = true;
+            lane.start = start;
+            lane.speed = speed;
+            lane.width = itemWidth;
+        }
     }
 
     // ------------------------------------------------------------ 特效预留
@@ -174,6 +185,12 @@ final class FrameLanes {
     }
 
     int placeFixed(boolean bottom, double start, double duration, int span) {
+        int first = findFixed(bottom, start, span);
+        if (first >= 0) occupyFixed(bottom, first, start, duration, span);
+        return first;
+    }
+
+    int findFixed(boolean bottom, double start, int span) {
         double[] busy = bottom ? bottomBusy : topBusy;
         for (int first = 0; first + span <= count; first++) {
             boolean ok = true;
@@ -185,10 +202,14 @@ final class FrameLanes {
                 }
             }
             if (ok) {
-                for (int k = first; k < first + span; k++) busy[k] = start + duration;
                 return first;
             }
         }
         return -1;
+    }
+
+    void occupyFixed(boolean bottom, int first, double start, double duration, int span) {
+        double[] busy = bottom ? bottomBusy : topBusy;
+        for (int k = first; k < first + span; k++) busy[k] = start + duration;
     }
 }

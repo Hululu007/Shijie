@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.player.danmu;
 
 import android.text.TextUtils;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 
 import com.github.tvbox.osc.api.DanmakuApi;
@@ -39,8 +41,6 @@ public class DanmuLoadController implements DanmuController {
     private final DanmakuView danmuView;
     private final DanmakuContext danmakuContext;
     private final AtomicInteger loadSeq = new AtomicInteger();
-    /** 引擎时钟与视频进度的容差，超过才对齐 */
-    private static final long CLOCK_TOLERANCE_MS = 800L;
     /** 时钟同步阈值，引擎要求不小于 1000ms，太小会频繁重排同屏弹幕 */
     private static final long CLOCK_SYNC_THRESHOLD_MS = 1000L;
     private ExecutorService executor;
@@ -59,6 +59,11 @@ public class DanmuLoadController implements DanmuController {
     public volatile int liveDanmakuCount;
     /** WS 实时弹幕模式：danmaku 地址是 ws:// 或 danmaku: 前缀时置位 */
     private volatile boolean liveMode;
+    private final DanmuPlaybackClock playbackClock = new DanmuPlaybackClock();
+    private final Handler playbackHandler = new Handler(Looper.getMainLooper());
+    private final Runnable playbackSample = this::samplePlayback;
+    private boolean samplingPlayback;
+    private int sampledClockGeneration;
 
     public DanmuLoadController(MyVideoView videoView, DanmuStateListener controller, DanmakuView danmuView) {
         this.videoView = videoView;
@@ -70,6 +75,21 @@ public class DanmuLoadController implements DanmuController {
         if (this.videoView != null) {
             this.videoView.setDanmuView(this.danmuView);
             this.videoView.setDanmuSeekListener(this::onDanmuSeek);
+            this.videoView.setDanmuPlaybackListener(new MyVideoView.DanmuPlaybackListener() {
+                @Override public void onDanmuPlay() { samplePlaybackSoon(); }
+                @Override public void onDanmuPause() {
+                    playbackClock.pause(System.nanoTime());
+                    samplePlaybackSoon();
+                }
+                @Override public void onDanmuSpeed(float speed) {
+                    playbackClock.setSpeed(speed, System.nanoTime());
+                    samplePlaybackSoon();
+                }
+                @Override public void onDanmuRelease() {
+                    playbackClock.pause(System.nanoTime());
+                    stopPlaybackSampling();
+                }
+            });
         }
         if (danmuView instanceof DanmakuFlagsHook) {
             ((DanmakuFlagsHook) danmuView).setFlagsApplier(this::applyEngineParams);
@@ -77,24 +97,26 @@ public class DanmuLoadController implements DanmuController {
         applySettings(false);
     }
 
-    /**
-     * 弹幕时钟跟随视频进度。引擎自带时钟按真实时间走，1.25x 以上倍速、长按快进、缓冲
-     * 之后都会落在视频后面；之前靠 seekTo 追进度会把同屏弹幕全部清掉再重新滚入，
-     * 走引擎的 sync 通道只重排运行中条目的时间轴，画面不中断。
-     */
+    /** 宿主支持时直接提供逐帧媒体时间，其余引擎保留原同步通道。 */
     private void bindClockSync() {
+        if (danmuView instanceof DanmakuPlaybackHook) {
+            ((DanmakuPlaybackHook) danmuView).setPlaybackClock(playbackClock::timeMs);
+            // This host supplies the timer itself. DFM's requestSync also shifts
+            // active items' timestamps, which would cancel the media-speed motion.
+            danmakuContext.setDanmakuSync(null);
+            return;
+        }
         danmakuContext.setDanmakuSync(new AbsDanmakuSync() {
             @Override
             public long getUptimeMillis() {
                 // 没起播时返回引擎自己的时间，等于不参与同步
                 if (videoView == null || danmuView == null) return 0;
-                long position = videoView.getDanmuClockPosition();
-                return position > 0 ? position : danmuView.getCurrentTime();
+                return playbackClock.timeMs();
             }
 
             @Override
             public int getSyncState() {
-                return SYNC_STATE_PLAYING;
+                return playbackClock.isRunning() ? SYNC_STATE_PLAYING : SYNC_STATE_HALT;
             }
 
             @Override
@@ -204,6 +226,8 @@ public class DanmuLoadController implements DanmuController {
         liveMode = isWsDanmakuUrl(danmuText);
         liveDanmakuCount = 0;
         releaseView();
+        playbackClock.reset();
+        sampledClockGeneration = playbackClock.generation();
         // 设置页里改过外观的话，新弹幕源加载时补上
         if (danmakuContext != null) applyStyle();
         boolean hasDanmu = !TextUtils.isEmpty(danmuText);
@@ -213,6 +237,7 @@ public class DanmuLoadController implements DanmuController {
             return;
         }
         if (danmuView != null) danmuView.setVisibility(View.VISIBLE);
+        samplePlaybackSoon();
         // WS 实时弹幕：没有可解析的数据体，用一个空 parser 把弹幕引擎 prepare 起来
         // （引擎 prepared 后 addDanmaku 才会绘制），等播放器就绪后收流
         if (liveMode) {
@@ -282,6 +307,7 @@ public class DanmuLoadController implements DanmuController {
             switch (mode) {
                 case 4: type = BaseDanmaku.TYPE_FIX_BOTTOM; break;
                 case 5: type = BaseDanmaku.TYPE_FIX_TOP; break;
+                case 6: type = BaseDanmaku.TYPE_SCROLL_LR; break;
                 case 7: type = BaseDanmaku.TYPE_SPECIAL; break;
                 default: type = BaseDanmaku.TYPE_SCROLL_RL; break;
             }
@@ -290,6 +316,8 @@ public class DanmuLoadController implements DanmuController {
             if (item == null) return;
             float density = danmuView.getResources().getDisplayMetrics().density;
             item.setTime(danmuView.getCurrentTime());
+            // DFM only removes expired live entries from its retained timeline.
+            item.isLive = true;
             item.textSize = (fontSize > 0 ? fontSize : 25f) * Math.max(1.0f, density - 0.6f);
             // 原色入库，随机/渐变配色在绘制时套用（StyledCacheStuffer）
             item.textColor = (int) ((0x00000000ff000000L | (long) (color == 0 ? 16777215 : color)) & 0x00000000ffffffffL);
@@ -307,6 +335,7 @@ public class DanmuLoadController implements DanmuController {
     }
 
     public void startIfReady() {
+        samplePlaybackSoon();
         if (pendingPrepare && !TextUtils.isEmpty(danmuText) && DanmuHelper.isOpen()
                 && videoView != null && videoView.isPlaying()) {
             pendingPrepare = false;
@@ -376,7 +405,13 @@ public class DanmuLoadController implements DanmuController {
 
     public void destroy() {
         reset();
-        if (videoView != null) videoView.setDanmuSeekListener(null);
+        if (videoView != null) {
+            videoView.setDanmuSeekListener(null);
+            videoView.setDanmuPlaybackListener(null);
+        }
+        if (danmuView instanceof DanmakuPlaybackHook) {
+            ((DanmakuPlaybackHook) danmuView).setPlaybackClock(null);
+        }
         if (executor != null) {
             executor.shutdownNow();
             executor = null;
@@ -470,9 +505,18 @@ public class DanmuLoadController implements DanmuController {
 
     private void onDanmuSeek(long position) {
         long targetPosition = Math.max(0, position);
+        playbackClock.seek(targetPosition, System.nanoTime());
+        sampledClockGeneration = playbackClock.generation();
+        samplePlaybackSoon();
         // WS 实时弹幕只管"现在"，seek 后无需重载任何数据，也不能置 pendingPrepare
         if (liveMode) {
             pendingSeekPosition = targetPosition;
+            if (danmuView != null && danmuView.isPrepared()) {
+                danmuView.removeAllDanmakus(true);
+                danmuView.seekTo(targetPosition);
+                if (videoView != null && !videoView.isPlaying()) danmuView.pause();
+                startedSeq = loadSeq.get();
+            }
             return;
         }
         if (!DanmuHelper.isOpen() || TextUtils.isEmpty(danmuText)) return;
@@ -484,7 +528,9 @@ public class DanmuLoadController implements DanmuController {
             pendingSeekPosition = targetPosition;
             startedSeq = -1;
             danmuView.seekTo(targetPosition);
-            if (!danmuView.isPaused()) danmuView.start(targetPosition);
+            // DFM seekTo resumes internally. Keep a paused video paused after seek.
+            if (videoView != null && !videoView.isPlaying()) danmuView.pause();
+            startedSeq = loadSeq.get();
             return;
         }
 
@@ -512,7 +558,6 @@ public class DanmuLoadController implements DanmuController {
         if (seq != loadSeq.get()
                 || seq == startedSeq
                 || videoView == null
-                || !videoView.isPlaying()
                 || danmuView == null
                 || !danmuView.isPrepared()
                 || !DanmuHelper.isOpen()) {
@@ -521,16 +566,47 @@ public class DanmuLoadController implements DanmuController {
         long position = videoView.getCurrentPosition();
         if (position <= 0) position = Math.max(0, videoView.getPlaybackPosition());
         danmuView.setVisibility(View.VISIBLE);
-        // 时钟只往前对：往回拽会把已经滚出屏幕的弹幕重新画到右边
-        long engineTime = danmuView.getCurrentTime();
-        if (engineTime > 0 && position - engineTime <= CLOCK_TOLERANCE_MS) {
-            startedSeq = seq;
-            return;
-        }
+        // seekTo starts DFM even when paused; enqueue pause afterward if needed.
+        playbackClock.seek(position, System.nanoTime());
+        sampledClockGeneration = playbackClock.generation();
         danmuView.seekTo(position);
-        if (danmuView.isPaused()) danmuView.start(position);
+        if (!videoView.isPlaying()) danmuView.pause();
         startedSeq = seq;
         LOG.i("echo-danmu start at: " + position);
+    }
+
+    private void samplePlaybackSoon() {
+        if (videoView == null || TextUtils.isEmpty(danmuText) || !DanmuHelper.isOpen()) return;
+        samplingPlayback = true;
+        playbackHandler.removeCallbacks(playbackSample);
+        playbackHandler.post(playbackSample);
+    }
+
+    private void stopPlaybackSampling() {
+        samplingPlayback = false;
+        playbackHandler.removeCallbacks(playbackSample);
+    }
+
+    private void samplePlayback() {
+        if (!samplingPlayback || videoView == null || TextUtils.isEmpty(danmuText) || !DanmuHelper.isOpen()) return;
+        long position = Math.max(0L, videoView.getCurrentPosition());
+        boolean playing = videoView.isPlaying() && videoView.getCurrentPlayState() != VideoView.STATE_BUFFERING;
+        int generation = playbackClock.sample(position, playing, videoView.getSpeed(), System.nanoTime());
+        if (danmuView != null && danmuView.isPrepared()) {
+            if (startedSeq != loadSeq.get()) {
+                startIfReady(loadSeq.get());
+                generation = playbackClock.generation();
+            } else if (generation != sampledClockGeneration) {
+                danmuView.seekTo(position);
+                if (!playing) danmuView.pause();
+            } else if (playing && danmuView.isPaused()) {
+                danmuView.resume();
+            } else if (!playing && !danmuView.isPaused()) {
+                danmuView.pause();
+            }
+        }
+        sampledClockGeneration = generation;
+        if (samplingPlayback) playbackHandler.postDelayed(playbackSample, 100L);
     }
 
     private boolean isVideoReady() {
@@ -542,6 +618,7 @@ public class DanmuLoadController implements DanmuController {
     }
 
     private void releaseView() {
+        stopPlaybackSampling();
         if (danmuView == null) return;
         try {
             danmuView.release();

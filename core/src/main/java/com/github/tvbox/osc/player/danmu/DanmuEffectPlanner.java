@@ -24,8 +24,11 @@ public final class DanmuEffectPlanner {
 
     /** 不依赖弹幕引擎的入口：只有单行、从右往左滚的弹幕才带皮肤 */
     static DanmuEffect decide(boolean scrollRightToLeft, boolean multiLine, int index, CharSequence text) {
+        return decide(scrollRightToLeft, multiLine, index, text, DanmuStyle.current());
+    }
+
+    static DanmuEffect decide(boolean scrollRightToLeft, boolean multiLine, int index, CharSequence text, DanmuStyle style) {
         if (!scrollRightToLeft || multiLine) return null;
-        DanmuStyle style = DanmuStyle.current();
         if (!style.effectEnabled) return null;
         if (text == null || text.length() == 0) return null;
         int step = style.effectStep;

@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.SurfaceTexture;
+import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -22,15 +23,14 @@ import androidx.annotation.Nullable;
 
 import com.github.tvbox.osc.util.LOG;
 
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
 
 /**
  * 逐帧弹幕层。逻辑都在 {@link FrameDanmakuEngine}，这里只管把它放到哪条线程、画到哪块画布：
  *
- * - 视频走 SurfaceView 时：透明 TextureView 将弹幕合成到播放器窗口中，保留视频四周的黑底，
- *   弹幕仍在独立线程上按 vsync 绘制。
- * - 视频走 TextureView 时：直接在窗口画布上绘制，跟主线程出帧。
+ * 默认直接在播放器窗口中按 vsync 绘制，SurfaceView/TextureView 视频共用同一条合成路径。
+ * 独立线程的透明 TextureView 保留为显式兼容选项。
  *
  * 对外方法都在主线程调用，内部转到引擎所在线程。
  */
@@ -51,8 +51,8 @@ public final class FrameDanmakuView extends FrameLayout {
         /** 在引擎线程上执行 */
         void run(Runnable task);
 
-        /** 停掉并等引擎线程放手 */
-        void dispose();
+        /** 引擎线程放手后在主线程回调，不以超时冒充交接完成。 */
+        void dispose(Runnable complete);
     }
 
     private static final long SAMPLE_INTERVAL_MS = 250L;
@@ -60,10 +60,23 @@ public final class FrameDanmakuView extends FrameLayout {
     private static final long START_SAMPLE_INTERVAL_MS = 40L;
 
     private final FrameDanmakuEngine engine;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final DisplayManager displayManager;
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int displayId) { updateRefreshRate(); }
+        @Override public void onDisplayRemoved(int displayId) { updateRefreshRate(); }
+        @Override public void onDisplayChanged(int displayId) { updateRefreshRate(); }
+    };
+    // 固定键覆盖旧状态，交接期间最多十种状态；实时弹幕另限 200 条。
+    private final LinkedHashMap<String, Runnable> deferredState = new LinkedHashMap<>();
+    private final ArrayDeque<Runnable> deferredLive = new ArrayDeque<>();
     private final Runnable sampleTask = this::sampleAndReschedule;
     private PlaybackSource source;
     private Layer layer;
-    private boolean surfaceMode = true;
+    private boolean threadedRendering;
+    private boolean changingLayer;
+    private boolean released;
+    private int liveIndex;
     private boolean suppressed;
     private boolean hasContent;
     private boolean sampling;
@@ -75,6 +88,7 @@ public final class FrameDanmakuView extends FrameLayout {
 
     public FrameDanmakuView(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
+        displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         engine = new FrameDanmakuEngine(getResources().getDisplayMetrics().density, FrameConfig.fromSettings());
         installLayer();
     }
@@ -82,12 +96,17 @@ public final class FrameDanmakuView extends FrameLayout {
     // ------------------------------------------------------------------ 对外接口
 
     /**
-     * 视频画面是否走 SurfaceView。是：弹幕用独立渲染线程；否：直接在窗口画布上绘制。
-     * 切换时屏上弹幕按当前时间重建。
+     * 兼容播放器汇报视频的渲染方式；两种视频都由窗口 View 正常叠加弹幕。
+     * 不再随视频类型增加另一条 TextureView BufferQueue。
      */
     public void setSurfaceMode(boolean surface) {
-        if (surfaceMode == surface && layer != null) return;
-        surfaceMode = surface;
+        if (layer == null && !changingLayer && !released) installLayer();
+    }
+
+    /** 显式兼容选项；默认窗口绘制以减少跨线程纹理交接。 */
+    public void setThreadedRendering(boolean enabled) {
+        if (threadedRendering == enabled || released) return;
+        threadedRendering = enabled;
         installLayer();
     }
 
@@ -97,17 +116,20 @@ public final class FrameDanmakuView extends FrameLayout {
         suppressed = value;
         if (layer != null) layer.view().setVisibility(value ? INVISIBLE : VISIBLE);
         updateEngineVisibility();
+        if (value) stopSampling();
+        else sampleSoon();
     }
 
     public void setPlaybackSource(PlaybackSource source) {
         this.source = source;
-        sampleSoon();
+        if (source == null) stopSampling();
+        else sampleSoon();
     }
 
     /** 开发调试：每 5 秒在日志里输出一次帧节奏统计 */
     public void setStatsEnabled(boolean enabled) {
         statsEnabled = enabled;
-        run(() -> engine.setStatsEnabled(enabled));
+        run("stats", () -> engine.setStatsEnabled(enabled));
     }
 
     public long currentTimeMs() {
@@ -115,35 +137,44 @@ public final class FrameDanmakuView extends FrameLayout {
     }
 
     void setConfig(FrameConfig next) {
-        run(() -> engine.setConfig(next));
+        run("config", () -> engine.setConfig(next));
     }
 
     void setComments(FrameComments data) {
         hasContent = true;
-        run(() -> engine.setComments(data));
+        deferredLive.clear();
+        run("content", () -> engine.setComments(data));
         sampleSoon();
     }
 
     void setLiveMode() {
         hasContent = true;
-        run(engine::setLiveMode);
+        deferredLive.clear();
+        run("content", engine::setLiveMode);
         sampleSoon();
     }
 
     void addLive(String text, int type, int color, float fontSize) {
-        int index = (int) (System.currentTimeMillis() & 0x7fffffff);
-        run(() -> engine.addLive(text, type, color, fontSize, index));
+        int index = liveIndex++ & 0x7fffffff;
+        Runnable task = () -> engine.addLive(text, type, color, fontSize, index);
+        if (released) return;
+        if (layer != null) layer.run(task);
+        else {
+            if (deferredLive.size() >= 200) deferredLive.removeFirst();
+            deferredLive.addLast(task);
+        }
     }
 
     void clearContent() {
         hasContent = false;
         stopSampling();
-        run(engine::clearContent);
+        deferredLive.clear();
+        run("content", engine::clearContent);
     }
 
     void notifySeek(long positionMs) {
         long ns = System.nanoTime();
-        run(() -> engine.onSeek(positionMs, ns));
+        run("seek", () -> engine.onSeek(positionMs, ns));
         sampleSoon();
     }
 
@@ -153,24 +184,34 @@ public final class FrameDanmakuView extends FrameLayout {
 
     void notifyPause() {
         long ns = System.nanoTime();
-        run(() -> engine.onPause(ns));
+        run("pause", () -> engine.onPause(ns));
         sampleSoon();
     }
 
     void notifySpeed(float speed) {
         long ns = System.nanoTime();
-        run(() -> engine.onSpeed(speed, ns));
+        run("speed", () -> engine.onSpeed(speed, ns));
     }
 
     void release() {
+        if (released) return;
+        released = true;
         hasContent = false;
         stopSampling();
+        if (displayManager != null) displayManager.unregisterDisplayListener(displayListener);
+        deferredState.clear();
+        deferredLive.clear();
         if (layer != null) {
             Layer old = layer;
-            old.run(engine::release);
-            old.dispose();
-            removeView(old.view());
             layer = null;
+            changingLayer = true;
+            old.dispose(() -> {
+                removeView(old.view());
+                changingLayer = false;
+                engine.release();
+            });
+        } else if (!changingLayer) {
+            engine.release();
         }
     }
 
@@ -179,15 +220,19 @@ public final class FrameDanmakuView extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (layer == null) installLayer();
-        Display display = getDisplay();
-        if (display != null) engine.refreshRate = display.getRefreshRate();
+        if (released) return;
+        if (layer == null && !changingLayer) installLayer();
+        if (displayManager != null) displayManager.registerDisplayListener(displayListener, main);
+        updateRefreshRate();
+        updateEngineVisibility();
         sampleSoon();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         stopSampling();
+        if (displayManager != null) displayManager.unregisterDisplayListener(displayListener);
+        run("visibility", () -> engine.setVisible(false));
         super.onDetachedFromWindow();
     }
 
@@ -196,39 +241,67 @@ public final class FrameDanmakuView extends FrameLayout {
         super.onVisibilityAggregated(isVisible);
         updateEngineVisibility();
         if (isVisible) sampleSoon();
+        else stopSampling();
     }
 
     private void updateEngineVisibility() {
-        boolean visible = isShown() && getWindowVisibility() == VISIBLE && !suppressed;
-        run(() -> engine.setVisible(visible));
+        boolean visible = isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE && !suppressed;
+        run("visibility", () -> engine.setVisible(visible));
+    }
+
+    private void updateRefreshRate() {
+        if (released) return;
+        Display display = getDisplay();
+        if (display != null) engine.refreshRate = display.getRefreshRate();
     }
 
     private void installLayer() {
+        if (changingLayer || released) return;
         Layer old = layer;
         if (old != null) {
-            old.dispose();
-            removeView(old.view());
+            layer = null;
+            changingLayer = true;
+            old.dispose(() -> {
+                removeView(old.view());
+                changingLayer = false;
+                if (released) engine.release();
+                else createLayer();
+            });
+            return;
         }
-        layer = surfaceMode ? new ThreadedLayer(getContext()) : new WindowLayer(getContext());
+        createLayer();
+    }
+
+    private void createLayer() {
+        layer = threadedRendering ? new ThreadedLayer(getContext()) : new WindowLayer(getContext());
         View view = layer.view();
         view.setVisibility(suppressed ? INVISIBLE : VISIBLE);
         addView(view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        for (Runnable task : deferredState.values()) layer.run(task);
+        deferredState.clear();
+        while (!deferredLive.isEmpty()) layer.run(deferredLive.removeFirst());
         updateEngineVisibility();
         boolean stats = statsEnabled;
-        run(() -> {
+        run("host", () -> {
             engine.setStatsEnabled(stats);
             engine.resetSurface();
         });
     }
 
-    private void run(Runnable task) {
-        if (layer != null) layer.run(task);
+    private void run(String key, Runnable task) {
+        if (released) return;
+        if (layer != null) {
+            layer.run(task);
+        } else {
+            deferredState.remove(key);
+            deferredState.put(key, task);
+        }
     }
 
     // ------------------------------------------------------------------ 采样（主线程读播放器）
 
     private void sampleSoon() {
-        if (!isAttachedToWindow() || !hasContent) return;
+        if (released || !isAttachedToWindow() || !isShown() || suppressed || !hasContent || source == null) return;
         sampling = true;
         removeCallbacks(sampleTask);
         post(sampleTask);
@@ -240,7 +313,7 @@ public final class FrameDanmakuView extends FrameLayout {
     }
 
     private void sampleAndReschedule() {
-        if (!sampling || !isAttachedToWindow() || !hasContent) {
+        if (!sampling || released || !isAttachedToWindow() || !isShown() || suppressed || !hasContent) {
             sampling = false;
             return;
         }
@@ -251,7 +324,7 @@ public final class FrameDanmakuView extends FrameLayout {
                 boolean playing = src.isPlaying();
                 float speed = src.speed();
                 long ns = System.nanoTime();
-                run(() -> engine.onSample(pos, playing, speed, ns));
+                run("sample", () -> engine.onSample(pos, playing, speed, ns));
             } catch (Throwable ignored) {
             }
         }
@@ -285,11 +358,13 @@ public final class FrameDanmakuView extends FrameLayout {
         }
 
         @Override
-        public void dispose() {
+        public void dispose(Runnable complete) {
             disposed = true;
             Choreographer.getInstance().removeFrameCallback(callback);
             removeCallbacks(wake);
             scheduled = false;
+            engine.setHost(null, "");
+            complete.run();
         }
 
         @Override
@@ -318,7 +393,7 @@ public final class FrameDanmakuView extends FrameLayout {
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            engine.setSize(w, h);
+            if (!disposed) engine.setSize(w, h);
         }
 
         @Override
@@ -339,6 +414,7 @@ public final class FrameDanmakuView extends FrameLayout {
         /** 仅渲染线程读写 */
         private Surface surface;
         private boolean scheduled;
+        private volatile boolean disposing;
         private volatile boolean disposed;
 
         ThreadedLayer(Context context) {
@@ -362,46 +438,29 @@ public final class FrameDanmakuView extends FrameLayout {
 
         @Override
         public void run(Runnable task) {
-            if (disposed) return;
+            if (disposing || disposed) return;
             if (Looper.myLooper() == thread.getLooper()) task.run();
             else handler.post(task);
         }
 
         @Override
-        public void dispose() {
-            setSurfaceTextureListener(null);
-            // 排在已投递的任务之后：先把交代下去的事（比如 release）做完再停
-            runBlocking(() -> {
+        public void dispose(Runnable complete) {
+            disposing = true;
+            // 排在已投递的绘制之后。新宿主只在此任务完成后启动，没有超时抢占引擎。
+            // 等待期间保留 listener：外层窗口可能先 detach，仍须拦住 TextureView 的立即回收。
+            handler.post(() -> {
                 disposed = true;
                 if (choreographer != null) choreographer.removeFrameCallback(callback);
                 handler.removeCallbacks(wake);
                 releaseSurface();
                 scheduled = false;
                 engine.setHost(null, "");
+                thread.quitSafely();
+                main.post(() -> {
+                    setSurfaceTextureListener(null);
+                    complete.run();
+                });
             });
-            disposed = true;
-            thread.quitSafely();
-        }
-
-        private void runBlocking(Runnable task) {
-            if (Looper.myLooper() == thread.getLooper()) {
-                task.run();
-                return;
-            }
-            CountDownLatch latch = new CountDownLatch(1);
-            Runnable wrapped = () -> {
-                try {
-                    task.run();
-                } finally {
-                    latch.countDown();
-                }
-            };
-            if (!handler.post(wrapped)) return;
-            try {
-                latch.await(500, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
         }
 
         @Override
@@ -475,13 +534,15 @@ public final class FrameDanmakuView extends FrameLayout {
 
         @Override
         public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture texture) {
+            if (disposed) return true;
             // 排在已投递的绘制之后释放，避免主线程提前回收正在使用的纹理。
-            run(() -> {
+            boolean posted = handler.post(() -> {
                 releaseSurface();
                 texture.release();
-                engine.setSize(0, 0);
+                // dispose 后可能已把引擎交给窗口线程；只回收此层的纹理。
+                if (!disposing && !disposed) engine.setSize(0, 0);
             });
-            return false;
+            return !posted;
         }
 
         @Override

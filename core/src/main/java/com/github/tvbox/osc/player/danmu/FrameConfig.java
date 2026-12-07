@@ -21,10 +21,10 @@ final class FrameConfig {
 
     private FrameConfig(int maxLines, float speedFactor, float alpha, float sizeScale,
                         int stroke, int margin, DanmuStyle style) {
-        this.maxLines = Math.max(1, maxLines);
-        this.speedFactor = speedFactor > 0.05f ? speedFactor : 1f;
+        this.maxLines = Math.max(1, Math.min(FrameLanes.MAX_LANES, maxLines));
+        this.speedFactor = !Float.isNaN(speedFactor) && !Float.isInfinite(speedFactor) && speedFactor > 0.05f ? speedFactor : 1f;
         this.alpha = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
-        this.sizeScale = sizeScale > 0.05f ? sizeScale : 1f;
+        this.sizeScale = !Float.isNaN(sizeScale) && !Float.isInfinite(sizeScale) && sizeScale > 0.05f ? sizeScale : 1f;
         this.strokeWidth = Math.max(0, stroke);
         this.strokeStyle = style.strokeStyle;
         this.margin = Math.max(0, margin);
@@ -62,13 +62,22 @@ final class FrameConfig {
                 && speedFactor == other.speedFactor
                 && sizeScale == other.sizeScale
                 && margin == other.margin
-                && typeface == other.typeface;
+                && typeface == other.typeface
+                && strokeWidth == other.strokeWidth
+                && strokeStyle == other.strokeStyle
+                && sameEffects(style, other.style);
     }
 
-    /** 透明度、描边、配色、特效：只需要把屏上弹幕重画一遍 */
+    private static boolean sameEffects(DanmuStyle a, DanmuStyle b) {
+        return a == b || (a.effectEnabled == b.effectEnabled && a.effectStep == b.effectStep
+                && a.effectHeart == b.effectHeart && a.effectBlossom == b.effectBlossom
+                && a.effectBadge == b.effectBadge && a.effectAurora == b.effectAurora
+                && a.effectCandy == b.effectCandy && a.effectSword == b.effectSword);
+    }
+
+    /** 配色变更需要重录；透明度在最终合成时应用。 */
     boolean sameLook(FrameConfig other) {
         return other != null
-                && alpha == other.alpha
                 && strokeWidth == other.strokeWidth
                 && strokeStyle == other.strokeStyle
                 && style == other.style;

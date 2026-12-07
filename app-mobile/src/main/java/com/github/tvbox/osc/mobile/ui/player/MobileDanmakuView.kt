@@ -2,27 +2,58 @@ package com.github.tvbox.osc.mobile.ui.player
 
 import android.content.Context
 import com.github.tvbox.osc.player.danmu.DanmakuFlagsHook
+import com.github.tvbox.osc.player.danmu.DanmakuPlaybackHook
+import master.flame.danmaku.controller.DrawHandler
+import master.flame.danmaku.danmaku.model.BaseDanmaku
+import master.flame.danmaku.danmaku.model.DanmakuTimer
 import master.flame.danmaku.danmaku.model.android.DanmakuContext
 import master.flame.danmaku.danmaku.parser.BaseDanmakuParser
 import master.flame.danmaku.ui.widget.DanmakuView
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * DFM 0.9.25 的默认 Choreographer 更新每帧至少推进 16 ms，在 90/120 Hz 屏幕上
- * 会让弹幕时钟超前。最后一条滚出后，空屏分支又将时钟拉回实际时间，旧弹幕随即重现。
- * 使用引擎自带的 Handler 更新（会补足帧间隔），使时间推进不再由屏幕刷新率决定。
- *
- * 另外弹幕层重建（关掉再打开、seek、重新 prepare）后，绘制前把显示参数补发一遍。
- */
-internal class MobileDanmakuView(context: Context) : DanmakuView(context), DanmakuFlagsHook {
+/** DFM retains its cache/layout, while each vsync uses the sampled media clock. */
+internal class MobileDanmakuView(context: Context) : DanmakuView(context), DanmakuFlagsHook, DanmakuPlaybackHook {
     private var flagsApplier: Runnable? = null
     private val flagsDirty = AtomicBoolean(false)
+    @Volatile private var playbackClock: DanmakuPlaybackHook.Clock? = null
+    @Volatile private var callback: DrawHandler.Callback? = null
+    private val clockCallback = object : DrawHandler.Callback {
+        override fun prepared() { callback?.prepared() }
+        override fun updateTimer(timer: DanmakuTimer) {
+            callback?.updateTimer(timer)
+            playbackClock?.let { timer.update(it.timeMs()) }
+        }
+        override fun danmakuShown(danmaku: BaseDanmaku) { callback?.danmakuShown(danmaku) }
+        override fun drawingFinished() { callback?.drawingFinished() }
+    }
+
+    override fun setPlaybackClock(clock: DanmakuPlaybackHook.Clock?) {
+        playbackClock = clock
+        super.setCallback(if (clock != null) clockCallback else callback)
+    }
+
+    override fun setCallback(callback: DrawHandler.Callback?) {
+        this.callback = callback
+        super.setCallback(if (playbackClock != null) clockCallback else callback)
+    }
 
     override fun prepare(parser: BaseDanmakuParser, config: DanmakuContext) {
-        // 每次加载都在 DrawHandler.prepare() 前配置，普通 XML 和实时弹幕共用此入口。
-        config.updateMethod = UPDATE_IN_HANDLER
+        // Non-block mode bypasses DFM's >=16ms timer step. Its empty-screen
+        // sleep uses wall time, so the host pauses media-clock rendering instead.
+        config.updateMethod = if (playbackClock != null) UPDATE_IN_VSYNC else UPDATE_IN_HANDLER
         flagsDirty.set(true)
         super.prepare(parser, config)
+        handler?.let { drawHandler ->
+            drawHandler.post {
+                drawHandler.enableNonBlockMode(playbackClock != null)
+                drawHandler.setIdleSleep(playbackClock == null)
+            }
+        }
+    }
+
+    override fun getCurrentTime(): Long {
+        val clock = playbackClock
+        return if (isPrepared && clock != null) clock.timeMs() else super.getCurrentTime()
     }
 
     override fun seekTo(ms: Long?) {
@@ -36,13 +67,13 @@ internal class MobileDanmakuView(context: Context) : DanmakuView(context), Danma
     }
 
     override fun drawDanmakus(): Long {
-        // 绘制跑在引擎自己的线程上，参数在这里补发不会跟绘制抢过滤器
+        // Apply pending parameters before the worker hands drawing to UI.
         if (flagsDirty.compareAndSet(true, false)) flagsApplier?.run()
         return super.drawDanmakus()
     }
 
     private companion object {
-        // DanmakuContext.updateMethod：0 = Choreographer，1 = 独立线程，2 = Handler。
+        const val UPDATE_IN_VSYNC: Byte = 0
         const val UPDATE_IN_HANDLER: Byte = 2
     }
 }

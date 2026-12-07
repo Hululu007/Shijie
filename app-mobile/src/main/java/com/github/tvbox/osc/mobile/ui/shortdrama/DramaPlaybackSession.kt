@@ -86,6 +86,9 @@ internal class DramaDecoder(
     private var handoffMuted = false
     private var available = false
     private var speed = 1f
+    val playbackSpeed: Float get() = speed
+    var seekGeneration by mutableIntStateOf(0)
+        private set
     private var activationAt = 0L
     private var bufferingStarted = 0L
     private var bufferingCycles = 0
@@ -216,7 +219,11 @@ internal class DramaDecoder(
     }
     fun changeSpeed(value: Float) { if (!released) { speed = value; view.setSpeed(value) } }
     fun toggle() { pausedByUser = !pausedByUser; activate(available) }
-    fun seek(ms: Long) { if (!released) { position = ms.coerceAtLeast(0L); view.seekTo(position) } }
+    fun seek(ms: Long) { if (!released) {
+        position = ms.coerceAtLeast(0L)
+        seekGeneration++
+        view.seekTo(position)
+    } }
     fun release() {
         if (released) return
         readProgress()
