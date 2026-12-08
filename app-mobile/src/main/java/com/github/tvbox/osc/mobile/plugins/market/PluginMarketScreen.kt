@@ -1,37 +1,31 @@
 package com.github.tvbox.osc.mobile.plugins.market
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -41,10 +35,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.github.tvbox.osc.mobile.ui.theme.themedShape
-import java.util.Locale
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.github.tvbox.osc.mobile.plugins.*
+import com.github.tvbox.osc.mobile.ui.theme.themedShape
+import java.util.Locale
 
 private val marketCategories = listOf("全部", "可更新", "本体", "界面", "运行环境", "播放引擎", "扩展功能")
 
@@ -69,9 +64,12 @@ internal fun PluginMarketScreen(
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var showSource by rememberSaveable { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<Pair<MarketEntry, MarketVersion>?>(null) }
+
     val entries = state.catalog?.entries.orEmpty()
     val selected = entries.firstOrNull { it.id == selectedId }
-    val architectures = remember(entries) { listOf("全部架构") + entries.flatMap { it.versions.map { v -> v.abi } }.distinct() }
+    val architectures = remember(entries) {
+        listOf("全部架构") + entries.flatMap { it.versions.map { v -> v.abi } }.distinct()
+    }
     val visible = remember(entries, query, category, architecture, state.updates) {
         entries.filter { entry ->
             (category == "全部" || (category == "可更新" && state.updateFor(entry) != null) || marketCategory(entry) == category) &&
@@ -81,74 +79,149 @@ internal fun PluginMarketScreen(
     }
     val install: (MarketEntry, MarketVersion) -> Unit = { entry, version ->
         val installed = state.installedVersion(entry)
-        if (installed != null && compareMarketVersions(version.version, installed) < 0) confirmation = entry to version
-        else onInstall(entry, version)
+        if (installed != null && compareMarketVersions(version.version, installed) < 0) {
+            confirmation = entry to version
+        } else {
+            onInstall(entry, version)
+        }
     }
 
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
-            val listWidth = (maxWidth * 0.39f).coerceIn(270.dp, 380.dp)
+            val listWidth = (maxWidth * 0.41f).coerceIn(280.dp, 400.dp)
             val detailEntry = visible.firstOrNull { it.id == selectedId } ?: visible.firstOrNull()
-            BackHandler { if (!landscape && selectedId != null) selectedId = null else onBack() }
+            BackHandler {
+                if (!landscape && selectedId != null) selectedId = null else onBack()
+            }
+
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().height(if (landscape) 56.dp else 72.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回插件管理", Modifier.size(23.dp)) }
-                    Column(if (landscape) Modifier.width(172.dp) else Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("插件市场", fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
-                        Row(Modifier.clickable { showSource = true }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                state.catalog?.name?.let { if (state.cached) "$it · 缓存" else it } ?: "尚未连接市场 · 配置来源",
-                                fontSize = 11.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                PluginPageHeader(
+                    title = "插件市场",
+                    subtitle = state.catalog?.name?.let { if (state.cached) "$it · 缓存" else it } ?: "未连接市场 · 点击配置",
+                    onBack = onBack,
+                    compact = landscape,
+                    onSubtitleClick = { showSource = true },
+                    middle = if (landscape && state.catalog != null) {
+                        {
+                            MarketSearchBar(
+                                query = query,
+                                onChange = { query = it },
+                                modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
+                                compact = true,
                             )
-                            Icon(Icons.Rounded.ExpandMore, null, Modifier.padding(start = 3.dp).size(13.dp), tint = colors.onSurfaceVariant)
                         }
-                    }
-                    if (landscape) MarketSearch(query, onChange = { query = it }, modifier = Modifier.weight(1f).padding(start = 10.dp, end = 12.dp), compact = true)
-                    IconButton(onClick = onRefresh, enabled = state.sourceUrl.isNotBlank() && !state.loading) {
-                        if (state.loading) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp) else Icon(Icons.Rounded.Refresh, "刷新市场", Modifier.size(22.dp))
-                    }
-                    IconButton(onClick = { showSource = true }) { Icon(Icons.Rounded.Tune, "市场源与下载线路", Modifier.size(22.dp)) }
+                    } else null,
+                ) {
+                    PluginIconAction(
+                        icon = Icons.Rounded.Refresh,
+                        description = "刷新市场",
+                        onClick = onRefresh,
+                        enabled = state.sourceUrl.isNotBlank() && !state.loading,
+                        loading = state.loading,
+                    )
+                    PluginIconAction(
+                        icon = Icons.Rounded.Tune,
+                        description = "市场源与下载线路",
+                        onClick = { showSource = true },
+                    )
                 }
+
                 if (state.busy) MarketTransfer(state, onCancel)
-                state.message?.let { MarketNotice(it, state.error, onDismissMessage, state.restartRequired, onClose) }
-                if (state.pendingApk && !state.busy) {
-                    Surface(color = colors.primaryContainer, shape = themedShape(12.dp), modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.InstallMobile, null, Modifier.size(19.dp), tint = colors.onPrimaryContainer)
-                            Text("本体已下载，继续系统安装", Modifier.weight(1f).padding(horizontal = 9.dp), style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = onResumeApkInstall) { Text("安装") }
-                        }
-                    }
+                state.message?.let { message ->
+                    MarketNotice(message, state.error, onDismissMessage, state.restartRequired, onClose)
                 }
+                if (state.pendingApk && !state.busy) {
+                    PluginBanner(
+                        message = "本体安装包已下载完成，可继续系统安装",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        tone = PluginTone.Accent,
+                        icon = Icons.Rounded.InstallMobile,
+                        actionText = "安装",
+                        onAction = onResumeApkInstall,
+                    )
+                }
+
                 if (state.catalog == null) {
                     MarketEmpty(state, Modifier.weight(1f), onSource = { showSource = true }, onRefresh = onRefresh)
                 } else {
-                    if (!landscape) MarketSearch(query, onChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp))
-                    MarketCategoryTabs(category, state.updates.size, onSelect = { category = it; selectedId = null }, compact = landscape)
-                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.45f))
+                    if (!landscape) {
+                        MarketSearchBar(
+                            query = query,
+                            onChange = { query = it },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                        )
+                    }
+                    MarketCategoryStrip(
+                        selected = category,
+                        updateCount = state.updates.size,
+                        onSelect = { category = it; selectedId = null },
+                        compact = landscape,
+                    )
                     if (landscape) {
-                        Row(Modifier.weight(1f).fillMaxWidth().padding(start = 10.dp, end = 16.dp, bottom = 12.dp, top = 8.dp)) {
+                        Row(
+                            Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
                             Column(Modifier.width(listWidth).fillMaxHeight()) {
                                 MarketListMeta(visible.size, architecture, architectures, onArchitecture = { architecture = it; selectedId = null })
-                                MarketEntries(visible, state, Modifier.weight(1f), selectedId = detailEntry?.id, onDetails = { selectedId = it.id }, onInstall = install)
+                                MarketEntries(
+                                    entries = visible,
+                                    state = state,
+                                    modifier = Modifier.weight(1f),
+                                    selectedId = detailEntry?.id,
+                                    compact = true,
+                                    onDetails = { selectedId = it.id },
+                                    onInstall = install,
+                                )
                             }
-                            VerticalDivider(Modifier.fillMaxHeight().padding(horizontal = 10.dp), color = colors.outlineVariant.copy(alpha = 0.4f))
-                            Surface(Modifier.weight(1f).fillMaxHeight(), shape = themedShape(14.dp), color = colors.surface) {
-                                if (detailEntry != null) MarketDetailPanel(detailEntry, state, install, onBack = {}, embedded = true)
-                                else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("选择组件，查看版本详情", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            PluginCard(Modifier.weight(1f).fillMaxHeight(), radius = 20.dp) {
+                                if (detailEntry != null) {
+                                    MarketDetailPanel(detailEntry, state, install, onBack = {}, embedded = true)
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        PluginEmptyState(
+                                            icon = Icons.Rounded.TouchApp,
+                                            title = "选择一个组件",
+                                            message = "在左侧列表中点选任意插件或本体，即可查看详情与历史版本",
+                                        )
+                                    }
                                 }
                             }
                         }
                     } else {
-                        MarketListMeta(visible.size, architecture, architectures, onArchitecture = { architecture = it; selectedId = null })
-                        MarketEntries(visible, state, Modifier.weight(1f).padding(horizontal = 8.dp), onDetails = { selectedId = it.id }, onInstall = install)
+                        MarketListMeta(
+                            count = visible.size,
+                            architecture = architecture,
+                            architectures = architectures,
+                            onArchitecture = { architecture = it; selectedId = null },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        MarketEntries(
+                            entries = visible,
+                            state = state,
+                            modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                            onDetails = { selectedId = it.id },
+                            onInstall = install,
+                        )
                         if (selected != null) {
-                            Dialog(onDismissRequest = { selectedId = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-                                Surface(Modifier.widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight(0.94f).padding(horizontal = 10.dp), shape = themedShape(20.dp), color = colors.surface) {
-                                    MarketDetailPanel(selected, state, install, onBack = { selectedId = null })
+                            Dialog(
+                                onDismissRequest = { selectedId = null },
+                                properties = DialogProperties(usePlatformDefaultWidth = false),
+                            ) {
+                                Box(
+                                    Modifier.fillMaxSize().safeDrawingPadding().imePadding()
+                                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Surface(
+                                        Modifier.widthIn(max = 560.dp).fillMaxWidth().fillMaxHeight(0.92f),
+                                        shape = themedShape(26.dp),
+                                        color = colors.surfaceContainer,
+                                        shadowElevation = 16.dp,
+                                    ) {
+                                        MarketDetailPanel(selected, state, install, onBack = { selectedId = null })
+                                    }
                                 }
                             }
                         }
@@ -157,128 +230,274 @@ internal fun PluginMarketScreen(
             }
         }
     }
-    if (showSource) MarketSourceDialog(state, onDismiss = { showSource = false }, onSave = { address, prefix -> onSaveSource(address, prefix); showSource = false }, onHomeUpdateNoticesChange = onHomeUpdateNoticesChange)
+
+    if (showSource) {
+        MarketSourceDialog(
+            state = state,
+            onDismiss = { showSource = false },
+            onSave = { address, prefix ->
+                onSaveSource(address, prefix)
+                showSource = false
+            },
+            onHomeUpdateNoticesChange = onHomeUpdateNoticesChange,
+        )
+    }
+
     confirmation?.let { (entry, version) ->
-        AlertDialog(
-            onDismissRequest = { confirmation = null }, icon = { Icon(Icons.Rounded.History, null) }, title = { Text("安装历史版本？") },
-            text = { Text("将${entry.name}从 ${state.installedVersion(entry)} 切换至 ${version.version}。" + if (entry.kind == "host") " Android 可能拒绝覆盖安装较低版本，安装前请留意系统提示。" else " 插件仍会经过签名和依赖检查，安装后重新打开应用生效。") },
-            confirmButton = { TextButton(onClick = { confirmation = null; onInstall(entry, version) }) { Text("下载并安装") } },
-            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
+        PluginDialog(
+            onDismiss = { confirmation = null },
+            title = "安装历史版本？",
+            icon = Icons.Rounded.History,
+            tone = PluginTone.Warning,
+            message = "将 ${entry.name} 从 v${state.installedVersion(entry)} 切换至 v${version.version}。" +
+                if (entry.kind == "host") " Android 系统可能会拦截覆盖安装较低版本，安装前请留意系统提示。"
+                else " 插件仍会经过官方签名与依赖校验，安装后重新打开应用生效。",
+            confirmText = "下载并安装",
+            onConfirm = {
+                confirmation = null
+                onInstall(entry, version)
+            },
+            dismissText = "取消",
         )
     }
 }
 
 @Composable
-private fun MarketCategoryTabs(selected: String, updateCount: Int, onSelect: (String) -> Unit, compact: Boolean = false) {
-    val colors = MaterialTheme.colorScheme
+private fun MarketSearchBar(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
+    PluginTextField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = "搜索插件名称、标识或功能",
+        modifier = modifier,
+        leading = Icons.Rounded.Search,
+        minHeight = if (compact) 40.dp else 44.dp,
+        surfaceFill = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        trailing = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = { onChange("") }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Close, "清除搜索", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else null,
+    )
+}
+
+@Composable
+private fun MarketCategoryStrip(selected: String, updateCount: Int, onSelect: (String) -> Unit, compact: Boolean = false) {
     LazyRow(
-        modifier = Modifier.fillMaxWidth().height(if (compact) 40.dp else 49.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 10.dp, bottom = 4.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(marketCategories) { category ->
-            val active = category == selected
-            Box(Modifier.height(if (compact) 40.dp else 49.dp).clickable { onSelect(category) }.padding(bottom = 7.dp)) {
-                Row(Modifier.align(Alignment.Center).padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(category, fontSize = 13.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = if (active) colors.primary else colors.onSurfaceVariant)
-                    if (category == "可更新" && updateCount > 0) Text(updateCount.toString(), fontSize = 10.sp, lineHeight = 14.sp,
-                        color = colors.primary, modifier = Modifier.padding(start = 5.dp).clip(CircleShape).background(colors.primary.copy(alpha = 0.1f)).padding(horizontal = 5.dp, vertical = 1.dp))
-                }
-                if (active) Box(Modifier.align(Alignment.BottomCenter).width(22.dp).height(3.dp).clip(CircleShape).background(colors.primary))
-            }
+            PluginFilterPill(
+                label = category,
+                selected = category == selected,
+                onClick = { onSelect(category) },
+                count = if (category == "可更新") updateCount else null,
+                highlight = category == "可更新",
+            )
         }
     }
 }
 
 @Composable
-private fun MarketSearch(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val colors = MaterialTheme.colorScheme
-    Row(modifier.height(if (compact) 44.dp else 50.dp).clip(themedShape(12.dp)).background(colors.surfaceVariant.copy(alpha = 0.68f)).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
-        BasicTextField(
-            value = query, onValueChange = onChange, singleLine = true, cursorBrush = SolidColor(colors.primary),
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, color = colors.onSurface),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.weight(1f).padding(start = 10.dp),
-            decorationBox = { field -> Box { if (query.isEmpty()) Text("搜索插件名称或功能", fontSize = 13.sp, color = colors.onSurfaceVariant); field() } },
+private fun MarketListMeta(
+    count: Int,
+    architecture: String,
+    architectures: List<String>,
+    onArchitecture: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "共 $count 个组件",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f).padding(start = 4.dp),
         )
-        if (query.isNotEmpty()) IconButton(onClick = { onChange("") }, modifier = Modifier.size(32.dp)) { Icon(Icons.Rounded.Close, "清除搜索", Modifier.size(17.dp)) }
-    }
-}
-
-@Composable
-private fun MarketListMeta(count: Int, architecture: String, architectures: List<String>, onArchitecture: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("$count 个组件", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         ArchitecturePicker(architecture, architectures, onChange = onArchitecture)
     }
 }
 
 @Composable
 private fun ArchitecturePicker(value: String, choices: List<String>, onChange: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 3.dp), modifier = Modifier.height(34.dp)) {
-            Text(value, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Icon(Icons.Rounded.ExpandMore, null, Modifier.padding(start = 3.dp).size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(
+            onClick = { expanded = true },
+            shape = CircleShape,
+            color = colors.surfaceContainer,
+        ) {
+            Row(Modifier.padding(start = 11.dp, end = 7.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Memory, null, Modifier.size(14.dp), tint = colors.primary)
+                Spacer(Modifier.width(5.dp))
+                Text(value, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
+                Icon(Icons.Rounded.ExpandMore, null, Modifier.padding(start = 2.dp).size(16.dp), tint = colors.onSurfaceVariant)
+            }
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            choices.forEach { choice -> DropdownMenuItem(text = { Text(choice) }, onClick = { expanded = false; onChange(choice) }, trailingIcon = if (choice == value) ({ Icon(Icons.Rounded.Check, null) }) else null) }
+            choices.forEach { choice ->
+                DropdownMenuItem(
+                    text = { Text(choice, fontWeight = if (choice == value) FontWeight.SemiBold else FontWeight.Normal) },
+                    onClick = { expanded = false; onChange(choice) },
+                    trailingIcon = if (choice == value) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = colors.primary) }) else null,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun MarketEntries(entries: List<MarketEntry>, state: PluginMarketState, modifier: Modifier, selectedId: String? = null, onDetails: (MarketEntry) -> Unit, onInstall: (MarketEntry, MarketVersion) -> Unit) {
+private fun MarketEntries(
+    entries: List<MarketEntry>,
+    state: PluginMarketState,
+    modifier: Modifier,
+    selectedId: String? = null,
+    compact: Boolean = false,
+    onDetails: (MarketEntry) -> Unit,
+    onInstall: (MarketEntry, MarketVersion) -> Unit,
+) {
     if (entries.isEmpty()) {
-        Column(modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(Icons.Rounded.ManageSearch, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(10.dp)); Text("没有找到组件", style = MaterialTheme.typography.titleSmall)
-            Text("试试其他名称、分类或架构", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            PluginCard(Modifier.fillMaxWidth().padding(vertical = 8.dp), radius = 18.dp) {
+                PluginEmptyState(
+                    icon = Icons.Rounded.ManageSearch,
+                    title = "没有找到匹配的组件",
+                    message = "试试切换其他分类、架构筛选或调整搜索关键词",
+                )
+            }
         }
-    } else LazyColumn(modifier, contentPadding = PaddingValues(bottom = 20.dp)) {
-        itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
-            MarketEntryRow(entry, state, entry.id == selectedId, onDetails = { onDetails(entry) }, onInstall = onInstall)
-            if (index != entries.lastIndex) HorizontalDivider(Modifier.padding(start = 68.dp, end = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), thickness = 0.5.dp)
+    } else {
+        LazyColumn(
+            modifier = modifier,
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(entries, key = { it.id }) { entry ->
+                MarketEntryCard(
+                    entry = entry,
+                    state = state,
+                    selected = entry.id == selectedId,
+                    compact = compact,
+                    onDetails = { onDetails(entry) },
+                    onInstall = onInstall,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun MarketEntryRow(entry: MarketEntry, state: PluginMarketState, selected: Boolean, onDetails: () -> Unit, onInstall: (MarketEntry, MarketVersion) -> Unit) {
+private fun MarketEntryCard(
+    entry: MarketEntry,
+    state: PluginMarketState,
+    selected: Boolean,
+    compact: Boolean = false,
+    onDetails: () -> Unit,
+    onInstall: (MarketEntry, MarketVersion) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val update = state.updateFor(entry)
     val installed = state.installedVersion(entry)
-    val recommended = if (update != null) entry.versions.firstOrNull { it.version == update.latestVersion && state.compatibility(it) == null }
-        else entry.versions.firstOrNull { state.compatibility(it) == null }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 108.dp).clip(themedShape(10.dp))
-            .background(if (selected) colors.primary.copy(alpha = 0.055f) else Color.Transparent)
-            .clickable(onClick = onDetails).padding(horizontal = 12.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val recommended = if (update != null) {
+        entry.versions.firstOrNull { it.version == update.latestVersion && state.compatibility(it) == null }
+    } else {
+        entry.versions.firstOrNull { state.compatibility(it) == null }
+    }
+    val versionCount = remember(entry.versions) { entry.versions.map { it.version }.distinct().size }
+    val latestVersion = entry.versions.firstOrNull()?.version.orEmpty()
+    val containerColor = if (selected) colors.primary.copy(alpha = if (pluginUiDark()) 0.16f else 0.06f) else colors.surfaceContainer
+
+    PluginCard(
+        modifier = Modifier.fillMaxWidth(),
+        radius = 18.dp,
+        color = containerColor,
+        selected = selected,
+        onClick = onDetails,
     ) {
-        MarketIcon(entry, Modifier.size(44.dp), state.proxyPrefix)
-        Column(Modifier.weight(1f).padding(start = 12.dp, end = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(entry.name, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(entry.description, fontSize = 12.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(when {
-                update != null -> "$installed → ${update.latestVersion}"
-                installed != null -> "已安装 v$installed"
-                else -> "${entry.versions.map { it.version }.distinct().size} 个版本 · v${entry.versions.firstOrNull()?.version.orEmpty()}"
-            }, fontSize = 11.sp, lineHeight = 15.sp, color = if (update != null) colors.primary else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            when {
-                recommended != null && (installed == null || update != null) -> FilledTonalButton(
-                    onClick = { onInstall(entry, recommended) }, enabled = !state.busy, modifier = Modifier.height(34.dp).defaultMinSize(minWidth = 62.dp, minHeight = 34.dp),
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 5.dp), shape = themedShape(10.dp),
-                ) { Text(if (update != null) "更新" else "获取", fontSize = 12.sp, lineHeight = 16.sp) }
-                update != null -> FilledTonalButton(onClick = onDetails, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp), shape = themedShape(10.dp)) {
-                    Text("查看要求", fontSize = 11.sp, lineHeight = 16.sp)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MarketIcon(entry, Modifier.size(48.dp), state.proxyPrefix)
+            Column(
+                Modifier.weight(1f).padding(start = 13.dp, end = if (compact) 4.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        entry.name,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (entry.kind == "host") PluginChip("本体", tone = PluginTone.Accent)
                 }
-                else -> Icon(Icons.Rounded.ChevronRight, null, Modifier.padding(end = 5.dp).height(30.dp).width(24.dp), tint = colors.onSurfaceVariant)
+                if (entry.description.isNotBlank()) {
+                    Text(
+                        entry.description,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    Modifier.padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    when {
+                        update != null -> PluginChip("v$installed → v${update.latestVersion}", tone = PluginTone.Accent)
+                        installed != null -> PluginChip("已安装 v$installed", tone = PluginTone.Success)
+                        else -> PluginChip("v$latestVersion", tone = PluginTone.Neutral)
+                    }
+                    if (versionCount > 1) {
+                        Text("$versionCount 个版本", fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                    }
+                }
             }
-            TextButton(onClick = onDetails, modifier = Modifier.height(24.dp), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp)) {
-                Text("所有版本", fontSize = 10.sp, lineHeight = 14.sp, color = colors.onSurfaceVariant)
+            if (!compact) {
+                when {
+                    recommended != null && update != null -> PluginButton(
+                        text = "更新",
+                        onClick = { onInstall(entry, recommended) },
+                        style = PluginButtonStyle.Primary,
+                        enabled = !state.busy,
+                        height = 34.dp,
+                    )
+                    recommended != null && installed == null -> PluginButton(
+                        text = "获取",
+                        onClick = { onInstall(entry, recommended) },
+                        style = PluginButtonStyle.Tonal,
+                        enabled = !state.busy,
+                        height = 34.dp,
+                    )
+                    update != null -> PluginButton(
+                        text = "查看",
+                        onClick = onDetails,
+                        style = PluginButtonStyle.Soft,
+                        height = 34.dp,
+                    )
+                    else -> PluginButton(
+                        text = "详情",
+                        onClick = onDetails,
+                        style = PluginButtonStyle.Soft,
+                        height = 34.dp,
+                    )
+                }
             }
         }
     }
@@ -286,42 +505,56 @@ private fun MarketEntryRow(entry: MarketEntry, state: PluginMarketState, selecte
 
 @Composable
 internal fun MarketIcon(entry: MarketEntry, modifier: Modifier = Modifier, proxyPrefix: String = "") {
-    val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val address = remember(entry.icon, proxyPrefix) {
         entry.icon.takeIf { it.isNotBlank() }?.let { runCatching { marketDownloadAddress(it, proxyPrefix) }.getOrNull() }
     }
     var loaded by remember(address) { mutableStateOf(false) }
-    val request = remember(context, address) { address?.let {
-        ImageRequest.Builder(context).data(it).size(192).memoryCacheKey(it).diskCacheKey(it).build()
-    } }
-    val dark = colors.background.luminance() < 0.4f
-    val base = when {
-        entry.kind == "host" -> Color(0xFF5576BC)
-        entry.id == "ui" -> Color(0xFF7764BA)
-        entry.id in setOf("media3", "ijk") -> Color(0xFF168C9D)
-        entry.id in setOf("node", "nodeprojects") -> Color(0xFF4F8A60)
-        entry.id in setOf("java", "python", "quickjs") -> Color(0xFFB48935)
-        entry.id in setOf("webpages", "web", "webview") -> Color(0xFF4E85BB)
-        entry.id == "ssh" -> Color(0xFF607D91)
-        entry.id == "zhuiju" -> Color(0xFFB76C89)
-        else -> Color(0xFF708B9A)
+    val request = remember(context, address) {
+        address?.let {
+            ImageRequest.Builder(context).data(it).size(192).memoryCacheKey(it).diskCacheKey(it).build()
+        }
     }
-    Box(modifier.clip(themedShape(12.dp)).background(base.copy(alpha = if (dark) 0.18f else 0.10f)), contentAlignment = Alignment.Center) {
-        if (!loaded) Icon(marketIcon(entry), null, Modifier.size(24.dp), tint = if (dark) lerp(base, Color.White, 0.3f) else base)
-        if (request != null) AsyncImage(
-            model = request, contentDescription = "${entry.name}图标", contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().alpha(if (loaded) 1f else 0f),
-            onSuccess = { loaded = true }, onError = { loaded = false },
-        )
+    val base = pluginAccent(entry.id, entry.kind)
+    val top = lerp(base, Color.White, 0.14f)
+    val bottom = lerp(base, Color.Black, 0.08f)
+    Box(
+        modifier
+            .clip(themedShape(13.dp))
+            .background(
+                if (loaded) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
+                else Color.Transparent,
+            )
+            .then(
+                if (!loaded) Modifier.background(Brush.linearGradient(listOf(top, bottom)))
+                else Modifier,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!loaded) {
+            Icon(
+                pluginIcon(entry.id, entry.kind),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(0.54f),
+                tint = Color.White,
+            )
+        }
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = "${entry.name}图标",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().alpha(if (loaded) 1f else 0f),
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
+            )
+        }
     }
 }
 
 @Composable
 internal fun MarketTag(label: String, accent: Boolean = false) {
-    val colors = MaterialTheme.colorScheme
-    Text(label, fontSize = 10.sp, color = if (accent) colors.primary else colors.onSurfaceVariant,
-        modifier = Modifier.clip(CircleShape).background(if (accent) colors.primary.copy(alpha = 0.1f) else colors.surfaceVariant).padding(horizontal = 7.dp, vertical = 3.dp))
+    PluginChip(label, tone = if (accent) PluginTone.Accent else PluginTone.Neutral)
 }
 
 internal fun marketCategory(entry: MarketEntry): String = when {
@@ -332,22 +565,6 @@ internal fun marketCategory(entry: MarketEntry): String = when {
     else -> "扩展功能"
 }
 
-private fun marketIcon(entry: MarketEntry): ImageVector = when {
-    entry.kind == "host" -> Icons.Rounded.InstallMobile
-    entry.id == "ui" -> Icons.Rounded.Dashboard
-    entry.id == "java" -> Icons.Rounded.Coffee
-    entry.id == "python" -> Icons.Rounded.Terminal
-    entry.id == "node" -> Icons.Rounded.Dns
-    entry.id == "quickjs" -> Icons.Rounded.Javascript
-    entry.id in setOf("media3", "ijk") -> Icons.Rounded.PlayCircle
-    entry.id in setOf("webpages", "web", "webview") -> Icons.Rounded.Language
-    entry.id == "ssh" -> Icons.Rounded.Terminal
-    entry.id == "nodeprojects" -> Icons.Rounded.FolderOpen
-    entry.id == "demo" -> Icons.Rounded.Calculate
-    entry.id == "zhuiju" -> Icons.Rounded.CalendarMonth
-    else -> Icons.Rounded.Extension
-}
-
 internal fun marketBytes(value: Long): String = when {
     value < 0 -> "大小未知"
     value < 1024 -> "$value B"
@@ -355,30 +572,79 @@ internal fun marketBytes(value: Long): String = when {
     else -> String.format(Locale.ROOT, "%.1f MB", value / (1024.0 * 1024.0))
 }
 
-
 @Composable
 private fun MarketEmpty(state: PluginMarketState, modifier: Modifier, onSource: () -> Unit, onRefresh: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(96.dp).clip(themedShape(30.dp)).background(Brush.linearGradient(listOf(colors.primaryContainer, colors.primary.copy(alpha = 0.08f)))), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Storefront, null, Modifier.size(48.dp), tint = colors.primary)
+    Box(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        PluginCard(Modifier.widthIn(max = 440.dp).fillMaxWidth(), radius = 24.dp) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .pluginAmbientGlow(colors.primary, strength = if (pluginUiDark()) 0.14f else 0.13f)
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (state.loading) {
+                    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(34.dp), strokeWidth = 3.dp)
+                    }
+                } else {
+                    PluginGlyph(Icons.Rounded.Storefront, colors.primary, size = 64.dp, radius = 20.dp)
+                }
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    if (state.loading) "正在连接插件市场…" else "连接你的插件市场",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "添加 JSON 市场源后，即可浏览本体与全部插件，按需选择架构与历史版本并一键安装。",
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PluginChip("自建 JSON 源", tone = PluginTone.Neutral)
+                    PluginChip("多版本切换", tone = PluginTone.Neutral)
+                    PluginChip("加速线路", tone = PluginTone.Neutral)
+                }
+                Spacer(Modifier.height(24.dp))
+                PluginButton(
+                    text = if (state.sourceUrl.isBlank()) "添加 JSON 市场源" else "编辑市场源与线路",
+                    onClick = onSource,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = PluginButtonStyle.Primary,
+                    icon = Icons.Rounded.AddLink,
+                    height = 46.dp,
+                )
+                if (state.sourceUrl.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    PluginButton(
+                        text = "重新连接",
+                        onClick = onRefresh,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = PluginButtonStyle.Soft,
+                        icon = Icons.Rounded.Refresh,
+                        enabled = !state.loading,
+                        loading = state.loading,
+                        height = 44.dp,
+                    )
+                }
+            }
         }
-        Spacer(Modifier.height(24.dp))
-        Text(if (state.loading) "正在连接你的市场" else "连接一个插件市场", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(12.dp))
-        Text("添加一个 JSON 市场源，就能在这里浏览本体和插件，选择架构、历史版本并直接安装。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 420.dp))
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onSource, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp), shape = themedShape(15.dp)) {
-            Icon(Icons.Rounded.AddLink, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if (state.sourceUrl.isBlank()) "添加 JSON 市场源" else "编辑市场源与线路")
-        }
-        if (state.sourceUrl.isNotBlank()) TextButton(onClick = onRefresh, enabled = !state.loading) { Text("重新连接") }
-        Spacer(Modifier.height(18.dp)); Text("支持自建市场 · 加速线路可选", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun MarketTransfer(state: PluginMarketState, onCancel: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
     val progress = state.progress
     val name = state.catalog?.entries?.firstOrNull { it.id == progress?.entryId }?.name ?: "安装包"
     val phase = when (state.operation) {
@@ -387,81 +653,153 @@ private fun MarketTransfer(state: PluginMarketState, onCancel: () -> Unit) {
         MarketOperation.INSTALLING -> "正在安装"
         else -> "准备中"
     }
-    Surface(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), color = colors.primaryContainer.copy(alpha = 0.6f), shape = themedShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Downloading, null, Modifier.size(21.dp), tint = colors.primary)
-                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text("$phase · $name ${progress?.version.orEmpty()}", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (progress != null && state.operation == MarketOperation.DOWNLOADING) Text("${marketBytes(progress.received)}${progress.total?.let { " / ${marketBytes(it)}" }.orEmpty()}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
-                if (state.operation == MarketOperation.DOWNLOADING) TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("取消") }
-            }
-            val total = progress?.total
-            if (total != null && total > 0 && state.operation == MarketOperation.DOWNLOADING) {
-                LinearProgressIndicator(progress = { (progress.received.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            } else LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-    }
+    val total = progress?.total
+    val fraction = if (total != null && total > 0 && state.operation == MarketOperation.DOWNLOADING) {
+        (progress.received.toFloat() / total).coerceIn(0f, 1f)
+    } else null
+    val subtitle = if (progress != null && state.operation == MarketOperation.DOWNLOADING) {
+        "${marketBytes(progress.received)}${total?.let { " / ${marketBytes(it)}" }.orEmpty()}"
+    } else null
+
+    PluginTransferCard(
+        title = "$phase · $name ${progress?.version.orEmpty()}".trim(),
+        subtitle = subtitle,
+        fraction = fraction,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        icon = if (state.operation == MarketOperation.VERIFYING) Icons.Rounded.VerifiedUser else Icons.Rounded.Downloading,
+        onCancel = if (state.operation == MarketOperation.DOWNLOADING) onCancel else null,
+    )
 }
 
 @Composable
 private fun MarketNotice(message: String, error: Boolean, onDismiss: () -> Unit, restart: Boolean, onClose: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), color = if (error) colors.errorContainer else colors.surfaceVariant, shape = themedShape(14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (error) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircleOutline, null, Modifier.size(20.dp), tint = if (error) colors.onErrorContainer else colors.primary)
-            Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).heightIn(max = 100.dp).verticalScroll(rememberScrollState()).padding(horizontal = 9.dp, vertical = 12.dp), color = if (error) colors.onErrorContainer else colors.onSurface)
-            if (restart && !error) TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 7.dp)) { Text("关闭应用", style = MaterialTheme.typography.labelMedium) }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, "关闭提示", Modifier.size(17.dp)) }
-        }
-    }
+    PluginBanner(
+        message = message,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        tone = if (error) PluginTone.Danger else PluginTone.Success,
+        icon = if (error) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircleOutline,
+        actionText = if (restart && !error) "关闭应用" else null,
+        onAction = onClose,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
-private fun MarketSourceDialog(state: PluginMarketState, onDismiss: () -> Unit, onSave: (String, String) -> Unit, onHomeUpdateNoticesChange: (Boolean) -> Unit) {
+private fun MarketSourceDialog(
+    state: PluginMarketState,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+    onHomeUpdateNoticesChange: (Boolean) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     var address by rememberSaveable { mutableStateOf(state.sourceUrl) }
     var prefix by rememberSaveable { mutableStateOf(state.proxyPrefix) }
-    val colors = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss, icon = { Icon(Icons.Rounded.AddLink, null) }, title = { Text("市场源与下载线路") },
-        text = {
-            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("首页更新提醒", style = MaterialTheme.typography.labelLarge)
-                        Text("关闭后仍可在市场和插件管理查看更新", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+
+    fun readClipboard(): String? {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        return clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+            ?.coerceToText(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    PluginDialog(
+        onDismiss = onDismiss,
+        title = "市场源与下载线路",
+        icon = Icons.Rounded.Tune,
+        tone = PluginTone.Accent,
+        confirmText = "保存并连接",
+        onConfirm = { onSave(address.trim(), prefix.trim()) },
+        confirmEnabled = address.isNotBlank() && !state.busy,
+        dismissText = "取消",
+        maxWidth = 480.dp,
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = themedShape(16.dp),
+                color = colors.onSurface.copy(alpha = if (pluginUiDark()) 0.08f else 0.045f),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("首页更新提醒", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                        Text("关闭后仍可在市场和插件管理中查看更新", fontSize = 11.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant)
                     }
                     Switch(checked = state.homeUpdateNoticesEnabled, onCheckedChange = onHomeUpdateNoticesChange)
                 }
-                HorizontalDivider(color = colors.outlineVariant)
-                Text("填写你信任的 JSON 市场地址。目录、版本说明和安装包链接都由这个市场源提供。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                OutlinedTextField(address, { address = it }, modifier = Modifier.fillMaxWidth(), label = { Text("JSON 市场地址") }, placeholder = { Text("粘贴 HTTP / HTTPS 地址") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), minLines = 2, maxLines = 4, shape = themedShape(12.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("下载线路（可选）", style = MaterialTheme.typography.labelLarge)
-                    Text("默认直接连接。需要加速时可选择市场提供的线路，或填写自己的前缀；该前缀同时用于目录和安装包。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                }
-                Surface(onClick = { prefix = "" }, shape = themedShape(12.dp), border = BorderStroke(1.dp, if (prefix.isBlank()) colors.primary else colors.outlineVariant)) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Public, null, Modifier.size(19.dp), tint = colors.primary)
-                        Text("直连，不使用加速", Modifier.weight(1f).padding(start = 9.dp), style = MaterialTheme.typography.bodySmall)
-                        if (prefix.isBlank()) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = colors.primary)
-                    }
-                }
-                state.catalog?.mirrors.orEmpty().forEach { mirror ->
-                    Surface(onClick = { prefix = mirror.prefix }, shape = themedShape(12.dp), border = BorderStroke(1.dp, if (prefix == mirror.prefix) colors.primary else colors.outlineVariant)) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Speed, null, Modifier.size(19.dp), tint = colors.primary)
-                            Text(mirror.name, Modifier.weight(1f).padding(start = 9.dp), style = MaterialTheme.typography.bodySmall)
-                            if (prefix == mirror.prefix) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = colors.primary)
+            }
+
+            PluginTextField(
+                value = address,
+                onValueChange = { address = it },
+                label = "JSON 市场地址",
+                placeholder = "粘贴 HTTP / HTTPS 市场 catalog.json 地址",
+                leading = Icons.Rounded.Link,
+                singleLine = false,
+                minHeight = 56.dp,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (address.isNotEmpty()) {
+                            IconButton(onClick = { address = "" }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Close, "清空地址", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+                            }
+                        }
+                        IconButton(onClick = { readClipboard()?.let { address = it } }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.ContentPaste, "粘贴市场地址", Modifier.size(18.dp), tint = colors.primary)
                         }
                     }
+                },
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("下载线路", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, modifier = Modifier.padding(start = 2.dp))
+                PluginOptionRow(
+                    title = "直连（推荐）",
+                    subtitle = "不使用加速前缀，直接连接源站",
+                    icon = Icons.Rounded.Public,
+                    selected = prefix.isBlank(),
+                    onClick = { prefix = "" },
+                )
+                state.catalog?.mirrors.orEmpty().forEach { mirror ->
+                    PluginOptionRow(
+                        title = mirror.name,
+                        subtitle = mirror.prefix,
+                        icon = Icons.Rounded.Speed,
+                        selected = prefix == mirror.prefix,
+                        onClick = { prefix = mirror.prefix },
+                    )
                 }
-                OutlinedTextField(prefix, { prefix = it }, modifier = Modifier.fillMaxWidth(), label = { Text("自定义加速前缀") }, placeholder = { Text("留空使用直连") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), maxLines = 3, shape = themedShape(12.dp))
-                Text("首次连接前也可手动填写加速前缀；连接成功后会显示市场提供的更多线路。", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
-        },
-        confirmButton = { TextButton(onClick = { onSave(address.trim(), prefix.trim()) }, enabled = address.isNotBlank() && !state.busy) { Text("保存并连接") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+
+            PluginTextField(
+                value = prefix,
+                onValueChange = { prefix = it },
+                label = "自定义加速前缀（可选）",
+                placeholder = "留空使用直连，同时用于目录与安装包",
+                leading = Icons.Rounded.Bolt,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (prefix.isNotEmpty()) {
+                            IconButton(onClick = { prefix = "" }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Close, "清空前缀", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+                            }
+                        }
+                        IconButton(onClick = { readClipboard()?.let { prefix = it } }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.ContentPaste, "粘贴前缀", Modifier.size(18.dp), tint = colors.primary)
+                        }
+                    }
+                },
+            )
+            Text(
+                "连接成功后将自动加载该市场提供的更多加速线路。",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
 }

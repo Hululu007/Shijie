@@ -1,18 +1,18 @@
 package com.github.tvbox.osc.mobile.plugins.market
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -20,9 +20,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.plugins.*
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
+import kotlinx.coroutines.delay
 
-/** A compact master/detail companion; the action stays visible while release information scrolls. */
+/** Master/detail companion with per-component ambient glow and pinned install bar. */
 @Composable
 internal fun MarketDetailPanel(
     entry: MarketEntry,
@@ -32,6 +34,7 @@ internal fun MarketDetailPanel(
     embedded: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val accent = pluginAccent(entry.id, entry.kind)
     val installed = state.installedVersion(entry)
     val updateVersion = state.updateFor(entry)?.latestVersion
     val recommended = entry.versions.firstOrNull { it.version == updateVersion && state.compatibility(it) == null }
@@ -39,16 +42,20 @@ internal fun MarketDetailPanel(
         ?: entry.versions.firstOrNull { it.version == updateVersion }
         ?: entry.versions.firstOrNull { state.compatibility(it) == null }
         ?: entry.versions.firstOrNull()
+
     var selectedName by rememberSaveable(entry.id) { mutableStateOf(recommended?.version.orEmpty()) }
     var selectedAbi by rememberSaveable(entry.id) { mutableStateOf(recommended?.abi.orEmpty()) }
     var versionMenu by remember { mutableStateOf(false) }
     var architectureMenu by remember { mutableStateOf(false) }
+    var copied by remember(entry.id, selectedName, selectedAbi) { mutableStateOf(false) }
+
     val releases = entry.versions.filter { it.version == selectedName }
     val version = releases.firstOrNull { it.abi == selectedAbi } ?: releases.firstOrNull()
     val incompatibility = version?.let(state::compatibility)
     val names = entry.versions.map { it.version }.distinct()
     val clipboard = LocalClipboardManager.current
     val scroll = rememberScrollState()
+
     LaunchedEffect(entry.id) {
         versionMenu = false
         architectureMenu = false
@@ -59,169 +66,318 @@ internal fun MarketDetailPanel(
             selectedName = recommended?.version.orEmpty()
             selectedAbi = recommended?.abi.orEmpty()
         } else if (releases.none { it.abi == selectedAbi }) {
-            selectedAbi = releases.firstOrNull { state.compatibility(it) == null }?.abi ?: releases.firstOrNull()?.abi.orEmpty()
+            selectedAbi = releases.firstOrNull { state.compatibility(it) == null }?.abi
+                ?: releases.firstOrNull()?.abi.orEmpty()
+        }
+    }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800)
+            copied = false
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().pluginAmbientGlow(accent, strength = if (pluginUiDark()) 0.12f else 0.10f)) {
+        // Header bar
         Row(
-            Modifier.fillMaxWidth().height(if (embedded) 30.dp else 46.dp)
-                .padding(start = if (embedded) 18.dp else 4.dp, end = 18.dp),
+            Modifier.fillMaxWidth()
+                .padding(start = 18.dp, end = if (embedded) 18.dp else 10.dp, top = if (embedded) 14.dp else 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!embedded) IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回市场列表", Modifier.size(21.dp))
+            Text(
+                "组件详情",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            PluginChip(marketCategory(entry), tone = PluginTone.Neutral)
+            if (!embedded) {
+                Spacer(Modifier.width(6.dp))
+                PluginIconAction(
+                    icon = Icons.Rounded.Close,
+                    description = "关闭详情",
+                    onClick = onBack,
+                    filled = true,
+                )
             }
-            Text("插件详情", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Text(marketCategory(entry), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
-        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.4f))
+
+        // Scrollable body
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
-                .padding(start = 18.dp, end = 18.dp, top = if (embedded) 12.dp else 17.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(if (embedded) 12.dp else 17.dp),
+                .padding(horizontal = 18.dp, vertical = if (embedded) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Hero row
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MarketIcon(entry, Modifier.size(44.dp), state.proxyPrefix)
-                Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(entry.name, style = MaterialTheme.typography.titleLarge, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (entry.kind == "host" && !state.hostVersionKnown) state.hostVersionLabel else installed?.let { "已安装 $it" } ?: "尚未安装", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                }
-            }
-            if (!embedded && entry.description.isNotBlank()) Text(entry.description, fontSize = 13.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant)
-
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (!embedded) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("版本与架构", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text("${names.size} 个历史版本", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1.1f)) {
-                        OutlinedButton(
-                            onClick = { versionMenu = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-                            shape = themedShape(10.dp), border = BorderStroke(1.dp, colors.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        ) {
-                            Icon(Icons.Rounded.History, null, Modifier.size(17.dp))
-                            Text(selectedName, Modifier.weight(1f).padding(horizontal = 7.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(17.dp))
+                MarketIcon(entry, Modifier.size(if (embedded) 52.dp else 58.dp), state.proxyPrefix)
+                Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        entry.name,
+                        fontSize = if (embedded) 18.sp else 20.sp,
+                        lineHeight = if (embedded) 24.sp else 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        when {
+                            entry.kind == "host" && !state.hostVersionKnown -> PluginChip(state.hostVersionLabel, tone = PluginTone.Neutral)
+                            updateVersion != null -> PluginChip("可更新至 v$updateVersion", tone = PluginTone.Accent, icon = Icons.Rounded.SystemUpdateAlt)
+                            installed != null -> PluginChip("已安装 v$installed", tone = PluginTone.Success, icon = Icons.Rounded.CheckCircleOutline)
+                            else -> PluginChip("尚未安装", tone = PluginTone.Neutral)
                         }
-                        DropdownMenu(versionMenu, onDismissRequest = { versionMenu = false }, modifier = Modifier.heightIn(max = 300.dp)) {
-                            names.forEach { name ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text(name, style = MaterialTheme.typography.bodyMedium)
-                                            if (name == installed) Text("当前安装", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                                        }
-                                    },
-                                    onClick = {
-                                        selectedName = name
-                                        val variants = entry.versions.filter { it.version == name }
-                                        selectedAbi = variants.firstOrNull { it.abi == selectedAbi }?.abi
-                                            ?: variants.firstOrNull { state.compatibility(it) == null }?.abi
-                                            ?: variants.firstOrNull()?.abi.orEmpty()
-                                        versionMenu = false
-                                    },
-                                    trailingIcon = if (name == selectedName) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
-                                )
-                            }
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { architectureMenu = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-                            shape = themedShape(10.dp), border = BorderStroke(1.dp, colors.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 8.dp),
-                        ) {
-                            Text(version?.abi.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(17.dp))
-                        }
-                        DropdownMenu(architectureMenu, onDismissRequest = { architectureMenu = false }) {
-                            releases.map { it.abi }.distinct().forEach { abi ->
-                                DropdownMenuItem(text = { Text(abi) }, onClick = { selectedAbi = abi; architectureMenu = false },
-                                    trailingIcon = if (abi == version?.abi) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null)
-                            }
-                        }
-                    }
-                }
-                if (incompatibility != null) {
-                    Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
-                        Icon(Icons.Rounded.Info, null, Modifier.padding(top = 1.dp).size(16.dp), tint = colors.error)
-                        Text(incompatibility, fontSize = 12.sp, lineHeight = 18.sp, color = colors.error)
                     }
                 }
             }
-            if (embedded && entry.description.isNotBlank()) Text(entry.description, fontSize = 13.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant)
 
+            if (entry.description.isNotBlank()) {
+                Text(
+                    entry.description,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+
+            // Version & architecture selector block
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = themedShape(16.dp),
+                color = colors.onSurface.copy(alpha = if (pluginUiDark()) 0.08f else 0.045f),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("版本与架构", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, modifier = Modifier.weight(1f))
+                        Text("${names.size} 个可用版本", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.weight(1.1f)) {
+                            DetailSelectorButton(
+                                icon = Icons.Rounded.History,
+                                value = if (selectedName.isNotBlank()) "v$selectedName" else "选择版本",
+                                onClick = { versionMenu = true },
+                            )
+                            DropdownMenu(versionMenu, onDismissRequest = { versionMenu = false }, modifier = Modifier.heightIn(max = 300.dp)) {
+                                names.forEach { name ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("v$name", fontWeight = if (name == selectedName) FontWeight.SemiBold else FontWeight.Normal)
+                                                if (name == installed) PluginChip("当前", tone = PluginTone.Success)
+                                            }
+                                        },
+                                        onClick = {
+                                            selectedName = name
+                                            val variants = entry.versions.filter { it.version == name }
+                                            selectedAbi = variants.firstOrNull { it.abi == selectedAbi }?.abi
+                                                ?: variants.firstOrNull { state.compatibility(it) == null }?.abi
+                                                ?: variants.firstOrNull()?.abi.orEmpty()
+                                            versionMenu = false
+                                        },
+                                        trailingIcon = if (name == selectedName) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = colors.primary) }) else null,
+                                    )
+                                }
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            DetailSelectorButton(
+                                icon = Icons.Rounded.Memory,
+                                value = version?.abi.orEmpty().ifBlank { "架构" },
+                                onClick = { architectureMenu = true },
+                            )
+                            DropdownMenu(architectureMenu, onDismissRequest = { architectureMenu = false }) {
+                                releases.map { it.abi }.distinct().forEach { abi ->
+                                    DropdownMenuItem(
+                                        text = { Text(abi, fontWeight = if (abi == version?.abi) FontWeight.SemiBold else FontWeight.Normal) },
+                                        onClick = { selectedAbi = abi; architectureMenu = false },
+                                        trailingIcon = if (abi == version?.abi) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = colors.primary) }) else null,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (incompatibility != null) {
+                        PluginBanner(
+                            message = incompatibility,
+                            tone = PluginTone.Danger,
+                            icon = Icons.Rounded.WarningAmber,
+                        )
+                    }
+                }
+            }
+
+            // Specs grid
             version?.let { release ->
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VersionValue("当前安装", if (entry.kind == "host" && !state.hostVersionKnown) "组件版本未标记" else installed ?: "未安装", Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
-                    VersionValue("所选版本", release.version, Modifier.weight(1f), selected = true)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    VersionValue("下载大小", marketBytes(release.size), Modifier.weight(1f))
-                    VersionValue("发布时间", release.publishedAt.take(10).ifBlank { "未提供" }, Modifier.weight(1f))
-                }
-                if (release.minHostVersion != null || release.maxHostVersion != null) {
-                    val requirement = buildString {
-                        release.minHostVersion?.let { append("≥ ").append(it) }
-                        release.maxHostVersion?.let { if (isNotEmpty()) append(" · "); append("≤ ").append(it) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DetailMetricTile(
+                            label = "当前安装",
+                            value = if (entry.kind == "host" && !state.hostVersionKnown) "未标记" else installed?.let { "v$it" } ?: "未安装",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DetailMetricTile(
+                            label = "所选版本",
+                            value = "v${release.version}",
+                            modifier = Modifier.weight(1f),
+                            highlight = true,
+                        )
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("本体要求", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                        Text(requirement, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DetailMetricTile(
+                            label = "安装包大小",
+                            value = marketBytes(release.size),
+                            modifier = Modifier.weight(1f),
+                        )
+                        DetailMetricTile(
+                            label = "发布日期",
+                            value = release.publishedAt.take(10).ifBlank { "未提供" },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (release.minHostVersion != null || release.maxHostVersion != null) {
+                        val requirement = buildString {
+                            release.minHostVersion?.let { append("≥ v").append(it) }
+                            release.maxHostVersion?.let { if (isNotEmpty()) append(" · "); append("≤ v").append(it) }
+                        }
+                        Surface(
+                            Modifier.fillMaxWidth(),
+                            shape = themedShape(14.dp),
+                            color = colors.onSurface.copy(alpha = if (pluginUiDark()) 0.08f else 0.045f),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("本体版本要求", fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                Text(requirement, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                            }
+                        }
                     }
                 }
+
+                // Release notes
                 if (release.notes.isNotBlank()) {
-                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
-                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text("版本说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text(release.notes, fontSize = 13.sp, lineHeight = 21.sp, color = colors.onSurfaceVariant)
+                    Surface(
+                        Modifier.fillMaxWidth(),
+                        shape = themedShape(16.dp),
+                        color = colors.onSurface.copy(alpha = if (pluginUiDark()) 0.08f else 0.045f),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.Notes, null, Modifier.size(16.dp), tint = colors.primary)
+                                Text("版本说明", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                            }
+                            Text(release.notes, fontSize = 13.sp, lineHeight = 21.sp, color = colors.onSurfaceVariant)
+                        }
                     }
                 }
-                TextButton(onClick = { clipboard.setText(AnnotatedString(release.url)) }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)) {
-                    Icon(Icons.Rounded.Link, null, Modifier.size(17.dp))
-                    Text("复制原始下载链接", Modifier.padding(start = 7.dp), style = MaterialTheme.typography.labelMedium)
+
+                // Copy raw link
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                    PluginButton(
+                        text = if (copied) "已复制下载链接" else "复制原始下载链接",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(release.url))
+                            copied = true
+                        },
+                        style = if (copied) PluginButtonStyle.Tonal else PluginButtonStyle.Soft,
+                        icon = if (copied) Icons.Rounded.Check else Icons.Rounded.Link,
+                        height = 36.dp,
+                    )
                 }
             }
         }
-        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (embedded) 8.dp else 11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(
-                onClick = { version?.let { onInstall(entry, it) } }, enabled = version != null && incompatibility == null && !state.busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), shape = themedShape(11.dp),
-            ) {
-                Icon(if (entry.kind == "host") Icons.Rounded.InstallMobile else Icons.Rounded.Download, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(when {
-                    state.busy -> "正在处理下载与安装"
-                    incompatibility != null -> "此版本暂不兼容"
-                    installed == version?.version -> "重新下载并安装"
-                    installed != null && version != null && compareMarketVersions(version.version, installed) < 0 -> "下载并安装历史版本"
-                    else -> "下载并安装 ${version?.version.orEmpty()}"
-                }, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+        // Pinned bottom install bar
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = if (embedded) 12.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val actionLabel = when {
+                state.busy -> "正在处理下载与安装…"
+                incompatibility != null -> "此版本暂不兼容"
+                installed == version?.version -> "重新下载并安装"
+                installed != null && version != null && compareMarketVersions(version.version, installed) < 0 -> "下载并安装历史版本"
+                installed != null && version != null -> "升级至 v${version.version}"
+                else -> "下载并安装 v${version?.version.orEmpty()}"
             }
-            if (!embedded) Text(
-                if (entry.kind == "host") "下载完成后打开 Android 系统安装器" else "校验后自动安装 · 重新打开应用后生效",
-                Modifier.fillMaxWidth(), fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center,
-                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            PluginButton(
+                text = actionLabel,
+                onClick = { version?.let { onInstall(entry, it) } },
+                modifier = Modifier.fillMaxWidth(),
+                style = PluginButtonStyle.Primary,
+                icon = if (entry.kind == "host") Icons.Rounded.InstallMobile else Icons.Rounded.Download,
+                enabled = version != null && incompatibility == null && !state.busy,
+                loading = state.busy,
+                height = 46.dp,
             )
+            if (!embedded) {
+                Text(
+                    if (entry.kind == "host") "下载完成后自动调起 Android 系统安装器"
+                    else "官方签名校验后自动安装 · 重新打开应用生效",
+                    modifier = Modifier.fillMaxWidth(),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    textAlign = TextAlign.Center,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun VersionValue(label: String, value: String, modifier: Modifier = Modifier, selected: Boolean = false) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun DetailSelectorButton(icon: ImageVector, value: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(40.dp),
+        shape = themedShape(12.dp),
+        color = colors.surfaceContainer,
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(16.dp), tint = colors.primary)
+            Text(
+                value,
+                modifier = Modifier.weight(1f).padding(horizontal = 7.dp),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun DetailMetricTile(label: String, value: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val dark = pluginUiDark()
+    Column(
+        modifier.clip(themedShape(14.dp))
+            .background(
+                if (highlight) colors.primary.copy(alpha = if (dark) 0.20f else 0.10f)
+                else colors.onSurface.copy(alpha = if (dark) 0.08f else 0.045f),
+            )
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(label, fontSize = 11.sp, color = colors.onSurfaceVariant)
+        Text(
+            value,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (highlight) colors.primary else colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
