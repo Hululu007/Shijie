@@ -1,4 +1,5 @@
 import { ABIS, formatDate, h, icon, registerPlugins } from "./themes/kit.js";
+import { createStarDock } from "./themes/stars.js";
 
 const THEMES = [
   { id: "studio", name: "工作室", desc: "明亮克制的默认风格", scheme: "light", swatch: ["#f3f4f6", "#0f1626", "#f39a1e"] },
@@ -469,7 +470,8 @@ async function boot() {
     [theme] = await Promise.all([loadTheme(id), manifestReady]);
   }
   mount(id, theme);
-  document.body.append(hintLayer, dock);
+  const starDock = createStarDock();
+  document.body.append(hintLayer, starDock, dock);
   maybeHint();
   // Warm the cache for the other themes once the page is idle.
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
