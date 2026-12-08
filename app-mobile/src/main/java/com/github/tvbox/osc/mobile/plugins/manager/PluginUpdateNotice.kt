@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,6 +29,8 @@ internal fun PluginUpdateNotice(
     if (names.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     val dark = pluginUiDark()
+    val context = LocalContext.current
+    val starState = rememberOpenSourceStarState()
     var menu by remember { mutableStateOf(false) }
 
     Surface(
@@ -42,8 +45,12 @@ internal fun PluginUpdateNotice(
         ) {
             val wide = maxWidth >= 460.dp
             if (wide) {
-                Row(
+                Column(
                     Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                Row(
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PluginGlyph(Icons.Rounded.SystemUpdateAlt, colors.primary, size = 40.dp, radius = 12.dp)
@@ -82,6 +89,12 @@ internal fun PluginUpdateNotice(
                     IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Rounded.Close, "本次关闭更新提醒", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
                     }
+                }
+                OpenSourceStarUpdateStrip(
+                    state = starState,
+                    onStar = { openOpenSourceStarRepo(context) },
+                    modifier = Modifier.padding(end = 6.dp),
+                )
                 }
             } else {
                 Column(
@@ -138,6 +151,11 @@ internal fun PluginUpdateNotice(
                             height = 38.dp,
                         )
                     }
+                    OpenSourceStarUpdateStrip(
+                        state = starState,
+                        onStar = { openOpenSourceStarRepo(context) },
+                        modifier = Modifier.padding(end = 5.dp),
+                    )
                 }
             }
         }

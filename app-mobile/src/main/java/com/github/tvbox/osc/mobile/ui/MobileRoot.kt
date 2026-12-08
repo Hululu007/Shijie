@@ -1256,11 +1256,29 @@ fun MobileRoot() {
                 )
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
+                    val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
+                    com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
+                        state = starState,
+                        onStar = {
+                            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
+                            com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(context)
+                        },
+                        onDismissOnce = {
+                            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
+                        },
+                        onNeverRemind = {
+                            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(context)
+                        },
+                    )
                     val updates = marketState?.value?.homeUpdates.orEmpty()
+                    val previewUpdateNames = if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG &&
+                        activity?.intent?.getBooleanExtra("debug_preview_update_notice", false) == true &&
+                        updates.isEmpty()
+                    ) listOf("Koreplay 本体", "界面插件") else updates.map { it.name }
                     var updateNoticeHeight by remember { mutableStateOf(0.dp) }
-                    if (updates.isNotEmpty()) {
+                    if (previewUpdateNames.isNotEmpty()) {
                         com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice(
-                            names = updates.map { it.name },
+                            names = previewUpdateNames,
                             onOpenMarket = { (activity as? MainActivity)?.openPluginMarket() },
                             onDismiss = { (activity as? MainActivity)?.dismissHomeUpdates() },
                             onIgnoreVersions = { (activity as? MainActivity)?.ignoreHomeUpdates() },
