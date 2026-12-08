@@ -46,7 +46,7 @@ android {
         applicationId 'com.koreplay.mobile'
         targetSdk 28
         versionCode project.findProperty('mobileVersionCode')?.toInteger() ?: defaultHostPackageVersionCode
-        versionName productVersionName
+        versionName '1.6.0'
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
         multiDexEnabled true
