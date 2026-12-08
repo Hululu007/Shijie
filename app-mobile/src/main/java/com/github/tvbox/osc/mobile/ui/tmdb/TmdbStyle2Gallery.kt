@@ -86,8 +86,10 @@ internal fun TmdbStyle2Gallery(
     logoPreviewRequest: Pair<Int, String>? = null,
     onLogoPreviewConsumed: () -> Unit = {},
 ) {
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val side = if (isLandscape) (screenWidth * .04375f).coerceIn(24.dp, 56.dp) else 16.dp
+    val config = LocalConfiguration.current
+    val screenWidth = config.screenWidthDp.dp
+    val screenHeight = config.screenHeightDp.dp
+    val side = tmdbStyle2LayoutMetrics(screenWidth, screenHeight, isLandscape).bodySidePadding
     val images = remember(state.images) {
         val source = state.images
         val logos = source?.logos.orEmpty()
@@ -309,7 +311,7 @@ private fun TmdbStyle2GalleryLightbox(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             val maxFrameHeight = maxHeight * imageFrameFraction
-            val contentMaxWidth = if (isLandscape) 960.dp else 430.dp
+            val contentMaxWidth = tmdbStyle2LayoutMetrics(maxWidth, maxHeight, isLandscape).lightboxMaxWidth
             Column(
                 Modifier
                     .align(Alignment.Center)

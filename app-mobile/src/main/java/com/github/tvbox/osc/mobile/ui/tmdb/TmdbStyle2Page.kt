@@ -182,6 +182,7 @@ internal fun TmdbStyle2Page(
     val layoutDirection = LocalLayoutDirection.current
     val screenWidth = config.screenWidthDp.dp
     val screenHeight = config.screenHeightDp.dp
+    val metrics = tmdbStyle2LayoutMetrics(screenWidth, screenHeight, landscape)
     val contentInsets = tmdbStyle2ContentInsets(landscape)
     val state by vm.state.collectAsStateWithLifecycle()
     val bottoms by vm.bottomColors.collectAsStateWithLifecycle()
@@ -296,8 +297,8 @@ internal fun TmdbStyle2Page(
     } }
     val slide = slides.getOrNull(heroIndex)
     val heroUrl = slide?.let { TmdbApi.getImageUrl(it.path, if (it.poster) "w780" else "w1280") }.orEmpty()
-    val heroHeight = if (landscape) tmdbStyle2LandscapeHeroHeight(screenHeight) else minOf(screenWidth, 430.dp) * .75f
-    val viewportWidth = minOf(screenWidth, if (landscape) screenWidth else 430.dp)
+    val heroHeight = if (landscape) tmdbStyle2LandscapeHeroHeight(screenHeight) else metrics.portraitHeroTopPadding
+    val viewportWidth = metrics.contentLimit
     val measuredHeroHeight = with(density) { heroViewportHeightPx.toDp() }.takeIf { it > 0.dp } ?: (heroHeight + if (landscape) 0.dp else 280.dp)
     val backdropBleed = if (landscape) (screenHeight * .20f).coerceIn(96.dp, 144.dp) else 0.dp
     val backdropHeight = measuredHeroHeight + backdropBleed
@@ -307,7 +308,7 @@ internal fun TmdbStyle2Page(
         else image.aspectRatio?.takeIf { it > 0 }?.let { (1 / it).toFloat() }
     } ?: if (slide?.poster == true) 1.5f else 9f / 16f
     val visibleImageFraction = (backdropHeight / (viewportWidth * imageHeightRatio)).coerceAtMost(1f)
-    val visibleFraction = (if (landscape || slide?.poster == true) (1f + visibleImageFraction) / 2f else visibleImageFraction).coerceIn(.15f, .98f)
+    val visibleFraction = (if (landscape || (slide?.poster == true && !metrics.widePortrait)) (1f + visibleImageFraction) / 2f else visibleImageFraction).coerceIn(.15f, .98f)
     val bucket = (visibleFraction * 20).toInt() / 20f
     val heroSeam = bottoms["$heroUrl|$bucket"]
     val heroLoaded = heroUrl in loadedHeroUrls
@@ -320,7 +321,7 @@ internal fun TmdbStyle2Page(
     }
     val logoPath = lockedLogo ?: defaultLogoPath ?: state.logoPath
     val logoUrl = TmdbApi.getImageUrl(logoPath, "w500")
-    val contentLimit = if (landscape) screenWidth else 430.dp
+    val contentLimit = metrics.contentLimit
     val previewTrailer = rememberPreviewTrailer(trailers, previewEnabled)
     val genres = state.movie?.genres ?: state.tv?.genres.orEmpty()
     val certification = rawMedia?.let { certificationText(it, isMovie) }.orEmpty()
@@ -422,7 +423,7 @@ internal fun TmdbStyle2Page(
                         val imageRequest = remember(originalRequest) { originalRequest?.newBuilder()?.allowHardware(false)?.build() }
                         Box(Modifier.width(width).fillParentMaxHeight()) {
                             AsyncImage(model = imageRequest, contentDescription = null, contentScale = ContentScale.Crop,
-                                alignment = if (landscape || item.poster) Alignment.Center else Alignment.TopCenter, modifier = Modifier.fillMaxSize(),
+                                alignment = if (landscape || (item.poster && !metrics.widePortrait)) Alignment.Center else Alignment.TopCenter, modifier = Modifier.fillMaxSize(),
                                 onSuccess = { result ->
                                     loadedHeroUrls = loadedHeroUrls + imageUrl
                                     vm.artworkLoaded(imageUrl, result.result.image)
@@ -446,7 +447,7 @@ internal fun TmdbStyle2Page(
             }
         }
 
-        val outerColor = if (landscape) pageColor else Color(pageColor.red * .5f, pageColor.green * .5f, pageColor.blue * .5f)
+        val outerColor = pageColor
         Box(Modifier.fillMaxSize().background(outerColor).onGloballyPositioned {
             val position = it.positionInWindow()
             pageOrigin = IntOffset(position.x.roundToInt(), position.y.roundToInt())
@@ -480,7 +481,7 @@ internal fun TmdbStyle2Page(
                         Box(Modifier.matchParentSize()) {
                             if (!landscape) heroBackdrop(Modifier.fillMaxSize(), width)
                             Column(Modifier.align(if (landscape) Alignment.CenterEnd else Alignment.TopEnd)
-                                .padding(end = if (landscape) gutter + safeRight else width * .0725f, top = if (landscape) 0.dp else width * .60f),
+                                .padding(end = if (landscape) gutter + safeRight else metrics.portraitIndicatorEndPadding, top = if (landscape) 0.dp else metrics.portraitIndicatorTopPadding),
                                 verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (slides.size > 1) Column(Modifier.width(22.dp).heightIn(min = 38.dp).clip(RoundedCornerShape(12.dp))
                                     .background(Color.White.copy(alpha = .14f)).border(1.dp, Color.White.copy(alpha = .32f), RoundedCornerShape(12.dp))
@@ -496,16 +497,18 @@ internal fun TmdbStyle2Page(
                                 }
                             }
                         }
+                        val portraitInfoWidth = minOf(width, metrics.portraitHeroInfoMaxWidth)
                         val infoModifier = if (landscape) Modifier.align(Alignment.BottomStart)
                             .padding(start = gutter + safeLeft, end = gutter + safeRight, top = (if (compact) 64.dp else 76.dp) + safeTop + Style2LandscapeHeroOffset,
                                 bottom = if (compact) 16.dp else (screenHeight * .025f).coerceIn(16.dp, 24.dp)).width(infoWidth)
-                            else Modifier.fillMaxWidth().padding(top = width * .75f).padding(horizontal = 12.dp)
+                            else Modifier.align(Alignment.TopCenter).widthIn(max = metrics.portraitHeroInfoMaxWidth).fillMaxWidth()
+                                .padding(top = metrics.portraitHeroTopPadding).padding(horizontal = if (metrics.widePortrait) metrics.bodySidePadding else 12.dp)
                         Column(infoModifier, horizontalAlignment = infoAlignment) {
                             val logoHeight = if (compact) 60.dp else 84.dp
                             Box(Modifier.fillMaxWidth().height(logoHeight), if (landscape) Alignment.BottomStart else Alignment.BottomCenter) {
                                 if (logoUrl.isNotBlank()) AsyncImage(model = rememberPicModel(logoUrl), contentDescription = "查看" + state.title + "标题标志",
                                     contentScale = ContentScale.Fit, alignment = if (landscape) Alignment.BottomStart else Alignment.BottomCenter,
-                                    modifier = Modifier.width(if (landscape) minOf(infoWidth * .78f, 300.dp) else minOf(width * .59f, 246.dp)).height(logoHeight)
+                                    modifier = Modifier.width(if (landscape) minOf(infoWidth * .78f, 300.dp) else metrics.portraitLogoMaxWidth(portraitInfoWidth)).height(logoHeight)
                                         .clickable { logoPath?.let { logoPreviewRequest = tmdbId to it } })
                                 else Text(state.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.5.sp,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = infoTextAlignment, modifier = Modifier.fillMaxWidth().clickable { synopsisOpen = true })
@@ -541,7 +544,7 @@ internal fun TmdbStyle2Page(
 
                     Style2DetailBody(
                         state = state.copy(images = pageImages), media = rawMedia, isMovie = isMovie, landscape = landscape,
-                        screenWidth = screenWidth, contentLimit = contentLimit, parentalGuide = parentalGuide,
+                        screenWidth = screenWidth, metrics = metrics, parentalGuide = parentalGuide,
                         trailers = trailers, preview = preview, tmdbId = tmdbId, lockedLogo = lockedLogo,
                         onSelectSeason = vm::selectSeason, onOpenPerson = { personOpen = it },
                         onOpenItem = onOpenItem, onTrailer = onTrailer,
@@ -559,7 +562,7 @@ internal fun TmdbStyle2Page(
                     )
                 }
             }
-            val navGutter = if (landscape) (screenWidth * .04375f).coerceIn(24.dp, 56.dp) else 20.dp
+            val navGutter = metrics.navGutter
             val navSafeInsets = contentInsets
             val navSafeWidth = with(density) { (navSafeInsets.getLeft(density, layoutDirection) + navSafeInsets.getRight(density, layoutDirection)).toDp() }
             val backMaxWidth = ((minOf(screenWidth, contentLimit) - navGutter * 2 - navSafeWidth) * .68f).coerceAtLeast(40.dp)
@@ -655,15 +658,16 @@ private val style2GuideSeverities = mapOf(
 @Composable
 private fun Style2DetailBody(
     state: TmdbDetailUiState, media: JSONObject?, isMovie: Boolean, landscape: Boolean,
-    screenWidth: Dp, contentLimit: Dp, parentalGuide: JSONArray, trailers: List<ImdbTrailer>, lockedLogo: String?,
+    screenWidth: Dp, metrics: Style2LayoutMetrics, parentalGuide: JSONArray, trailers: List<ImdbTrailer>, lockedLogo: String?,
     preview: TmdbPreviewPlayback?, tmdbId: Int, onSelectSeason: (Int) -> Unit,
     onOpenPerson: (Int) -> Unit, onOpenItem: (Int, Boolean) -> Unit, onTrailer: (ImdbTrailer) -> Unit,
     onSetArtwork: (String, Boolean) -> Unit, onToggleLogoLock: (String, Boolean) -> Unit,
     onOverlayChange: (Boolean) -> Unit, logoPreviewRequest: Pair<Int, String>?, onLogoPreviewConsumed: () -> Unit,
     pickerKind: String?, onPickerChange: (Style2PickerRequest?) -> Unit,
 ) {
-    val side = if (landscape) (screenWidth * .04375f).coerceIn(24.dp, 56.dp) else 16.dp
-    if (!isMovie) Style2SeasonEpisodes(state, preview, landscape, screenWidth, contentLimit, onSelectSeason, pickerKind, onPickerChange)
+    val contentLimit = metrics.contentLimit
+    val side = metrics.bodySidePadding
+    if (!isMovie) Style2SeasonEpisodes(state, preview, landscape, metrics, onSelectSeason, pickerKind, onPickerChange)
     val people = remember(media, state.credits, isMovie) { style2People(media, state, isMovie) }
     val guide = remember(parentalGuide) {
         val known = linkedMapOf<String, JSONObject>()
@@ -807,10 +811,11 @@ private fun Style2PickerMenu(request: Style2PickerRequest, hazeState: HazeState,
 
 @Composable
 private fun Style2SeasonEpisodes(
-    state: TmdbDetailUiState, preview: TmdbPreviewPlayback?, landscape: Boolean, screenWidth: Dp,
-    contentLimit: Dp, onSelectSeason: (Int) -> Unit,
+    state: TmdbDetailUiState, preview: TmdbPreviewPlayback?, landscape: Boolean,
+    metrics: Style2LayoutMetrics, onSelectSeason: (Int) -> Unit,
     pickerKind: String?, onPickerChange: (Style2PickerRequest?) -> Unit,
 ) {
+    val contentLimit = metrics.contentLimit
     val seasons = state.tv?.seasons.orEmpty().filter { it.seasonNumber > 0 }.ifEmpty { state.tv?.seasons.orEmpty() }
     if (seasons.isEmpty()) return
     val season = state.featuredSeason
@@ -826,9 +831,9 @@ private fun Style2SeasonEpisodes(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.widthIn(max = contentLimit).fillMaxWidth().padding(top = if (landscape) 12.dp else 21.dp)) {
-        val side = if (landscape) (screenWidth * .04375f).coerceIn(24.dp, 56.dp) else 12.dp
-        val cardWidth = if (landscape) (screenWidth * .24f).coerceIn(200.dp, 288.dp) else maxWidth * .42f
-        val gap = if (landscape) (screenWidth * .02f).coerceIn(16.dp, 24.dp) else maxWidth * .065f
+        val side = metrics.episodeSidePadding
+        val cardWidth = metrics.episodeCardWidth(maxWidth, landscape)
+        val gap = metrics.episodeCardGap(maxWidth, landscape)
         val headingWidth = maxWidth - side * 2
         val centerOffset = with(density) { -((maxWidth - cardWidth) / 2).roundToPx() }
         LaunchedEffect(seasonNumber, episodes, playingIndex) {
@@ -862,7 +867,7 @@ private fun Style2SeasonEpisodes(
                                 onPickerChange(null)
                                 if (item.seasonNumber != seasonNumber) onSelectSeason(item.seasonNumber)
                             }
-                        }, maxWidth = contentLimit - 24.dp))
+                        }, maxWidth = minOf(contentLimit - 24.dp, 360.dp)))
                     }.height(28.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (seasonNumber == 0) "特别篇" else "第${seasonNumber}季", color = Color.White, fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

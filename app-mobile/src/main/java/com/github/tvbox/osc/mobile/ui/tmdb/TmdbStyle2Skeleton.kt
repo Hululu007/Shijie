@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val Style2SkeletonBackground = Color(0xFF191A1C)
-private val Style2SkeletonOuter = Color(0xFF101113)
 private val Style2SkeletonLine = Color.White.copy(alpha = 20f / 255f)
 private val Style2SkeletonArtwork = Color.White.copy(alpha = 18f / 255f)
 
@@ -76,7 +75,8 @@ internal fun TmdbStyle2Skeleton(
     onBack: (() -> Unit)? = null,
     title: String? = null,
 ) {
-    val contentLimit = if (landscape) screenWidth else 430.dp
+    val metrics = tmdbStyle2LayoutMetrics(screenWidth, screenHeight, landscape)
+    val contentLimit = metrics.contentLimit
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val insets = tmdbStyle2ContentInsets(landscape)
@@ -84,7 +84,7 @@ internal fun TmdbStyle2Skeleton(
     val safeLeft = with(density) { insets.getLeft(density, direction).toDp() }
     val safeRight = with(density) { insets.getRight(density, direction).toDp() }
     val compact = landscape && screenHeight < 420.dp
-    val gutter = if (landscape) (screenWidth * .04375f).coerceIn(24.dp, 56.dp) else 12.dp
+    val gutter = metrics.episodeSidePadding
     val pulse = rememberInfiniteTransition(label = "style2LoadingPulse").animateFloat(
         initialValue = .68f,
         targetValue = 1f,
@@ -94,7 +94,7 @@ internal fun TmdbStyle2Skeleton(
 
     Box(
         Modifier.fillMaxSize()
-            .background(if (landscape) Style2SkeletonBackground else Style2SkeletonOuter)
+            .background(Style2SkeletonBackground)
             .testTag("tmdb-style2-loading")
             .semantics { contentDescription = "正在加载详情" },
     ) {
@@ -117,13 +117,16 @@ internal fun TmdbStyle2Skeleton(
                         )
                         .width(infoWidth)
                 } else {
-                    Modifier.fillMaxWidth().padding(top = shellWidth * .75f).padding(horizontal = 12.dp)
+                    Modifier.align(Alignment.TopCenter).widthIn(max = metrics.portraitHeroInfoMaxWidth).fillMaxWidth()
+                        .padding(top = metrics.portraitHeroTopPadding)
+                        .padding(horizontal = if (metrics.widePortrait) metrics.bodySidePadding else 12.dp)
                 }
                 Style2SkeletonHeroInfo(infoModifier, landscape, compact, secondaryActionCount, title, pulse)
             }
             if (showEpisodes) {
                 Style2SkeletonEpisodes(
                     landscape = landscape,
+                    metrics = metrics,
                     shellWidth = minOf(screenWidth, contentLimit),
                     sideStart = gutter + if (landscape) safeLeft else 0.dp,
                     sideEnd = gutter + if (landscape) safeRight else 0.dp,
@@ -133,7 +136,7 @@ internal fun TmdbStyle2Skeleton(
             Spacer(Modifier.height(if (landscape) 64.dp else 96.dp))
         }
 
-        val navGutter = if (landscape) gutter else 20.dp
+        val navGutter = metrics.navGutter
         Row(
             Modifier.align(Alignment.TopCenter).widthIn(max = contentLimit).fillMaxWidth()
                 .windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -251,9 +254,9 @@ private fun Style2SkeletonActions(count: Int, landscape: Boolean, compact: Boole
 }
 
 @Composable
-private fun Style2SkeletonEpisodes(landscape: Boolean, shellWidth: Dp, sideStart: Dp, sideEnd: Dp, pulse: State<Float>) {
-    val cardWidth = if (landscape) (shellWidth * .24f).coerceIn(200.dp, 288.dp) else shellWidth * .42f
-    val gap = if (landscape) (shellWidth * .02f).coerceIn(16.dp, 24.dp) else shellWidth * .065f
+private fun Style2SkeletonEpisodes(landscape: Boolean, metrics: Style2LayoutMetrics, shellWidth: Dp, sideStart: Dp, sideEnd: Dp, pulse: State<Float>) {
+    val cardWidth = metrics.episodeCardWidth(shellWidth, landscape)
+    val gap = metrics.episodeCardGap(shellWidth, landscape)
     Column(Modifier.fillMaxWidth().padding(top = if (landscape) 12.dp else 21.dp).testTag("tmdb-style2-loading-episodes")) {
         // The initial season label is invisible until TMDB supplies the season list.
         Spacer(Modifier.height(28.dp))
@@ -265,13 +268,14 @@ private fun Style2SkeletonEpisodes(landscape: Boolean, shellWidth: Dp, sideStart
                 Style2SkeletonBlock(Modifier.size(52.dp, 28.dp), pulse, radius = 14.dp, color = Style2SkeletonArtwork)
             }
         }
+        val placeholderCount = kotlin.math.ceil((shellWidth - sideStart - sideEnd + gap) / (cardWidth + gap)).toInt().coerceIn(2, 5)
         LazyRow(
             Modifier.fillMaxWidth().padding(top = 8.dp),
             contentPadding = PaddingValues(start = sideStart, end = sideEnd, top = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(gap),
             userScrollEnabled = false,
         ) {
-            items(2) {
+            items(placeholderCount) {
                 Column(Modifier.width(cardWidth)) {
                     Style2SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(16f / 9f), pulse,
                         radius = 10.dp, color = Style2SkeletonArtwork)

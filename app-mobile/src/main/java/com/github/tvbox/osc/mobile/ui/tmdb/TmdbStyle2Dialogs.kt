@@ -93,7 +93,8 @@ private fun Style2DialogFrame(
     content: @Composable (Modifier) -> Unit,
 ) {
     val config = LocalConfiguration.current
-    val centered = isLandscape || config.screenWidthDp >= 640
+    val metrics = tmdbStyle2LayoutMetrics(config.screenWidthDp.dp, config.screenHeightDp.dp, isLandscape)
+    val centered = isLandscape || config.screenWidthDp >= 600
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
@@ -105,7 +106,7 @@ private fun Style2DialogFrame(
             contentAlignment = if (centered) Alignment.Center else Alignment.BottomCenter,
         ) {
             Surface(
-                modifier = Modifier.widthIn(max = if (isLandscape) 720.dp else 430.dp).fillMaxWidth()
+                modifier = Modifier.widthIn(max = metrics.dialogMaxWidth).fillMaxWidth()
                     .heightIn(max = maxHeight * if (isLandscape) .94f else .82f)
                     .pointerInput(Unit) { detectTapGestures {} },
                 shape = if (centered) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
