@@ -25,11 +25,23 @@ import kotlinx.coroutines.withContext
 
 internal enum class PluginOperation { IDLE, DOWNLOADING, INSTALLING, REMOVING }
 
+internal enum class PluginResultKind { SUCCESS, PARTIAL, ERROR, REMOVED }
+
+internal data class PluginManagerResult(
+    val id: Long,
+    val kind: PluginResultKind,
+    val title: String,
+    val message: String,
+    val restartRequired: Boolean = false,
+    val retryUrl: String? = null,
+)
+
 internal data class PluginManagerState(
     val installed: List<PluginPackageInstaller.InstalledPlugin> = emptyList(),
     val loading: Boolean = true,
     val operation: PluginOperation = PluginOperation.IDLE,
     val progress: PluginDownloadProgress? = null,
+    val result: PluginManagerResult? = null,
     val message: String? = null,
     val error: Boolean = false,
     val restartRequired: Boolean = false,
@@ -48,6 +60,7 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
     val state = mutableState.asStateFlow()
     private var operationJob: Job? = null
     private val refreshVersion = AtomicInteger()
+    private var resultSequence = 0L
 
     init { refresh() }
 
@@ -105,21 +118,43 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
                 pending = failed.keys.toList()
             }
             mutableState.update {
+                val installedNames = done.distinct().joinToString("、") { id -> pluginTitle(id) }
                 val summary = buildString {
-                    if (done.isNotEmpty()) append("已安装 ").append(done.distinct().joinToString("、") { id -> pluginTitle(id) })
+                    if (done.isNotEmpty()) append("已安装 ").append(installedNames)
                     if (errors.isNotEmpty()) {
-                        if (isNotEmpty()) append("；")
+                        if (isNotEmpty()) append("\n")
                         append(errors.size).append(" 个未安装：").append(errors.values.distinct().joinToString("；"))
                     }
-                    if (done.isNotEmpty()) append("。重新打开应用后生效")
+                    if (done.isNotEmpty()) append("\n重新打开应用后生效。")
                 }
-                it.copy(message = summary, error = done.isEmpty(), restartRequired = it.restartRequired || done.isNotEmpty())
+                val kind = when {
+                    done.isEmpty() -> PluginResultKind.ERROR
+                    errors.isNotEmpty() -> PluginResultKind.PARTIAL
+                    else -> PluginResultKind.SUCCESS
+                }
+                val title = when (kind) {
+                    PluginResultKind.SUCCESS -> "批量安装成功"
+                    PluginResultKind.PARTIAL -> "部分插件安装完成"
+                    else -> "插件安装失败"
+                }
+                it.copy(
+                    result = PluginManagerResult(
+                        id = ++resultSequence,
+                        kind = kind,
+                        title = title,
+                        message = summary,
+                        restartRequired = done.isNotEmpty(),
+                    ),
+                    message = null,
+                    error = false,
+                    restartRequired = it.restartRequired || done.isNotEmpty(),
+                )
             }
             refreshInstalled()
         }
     }
 
-    fun download(address: String) = perform(PluginOperation.DOWNLOADING) {
+    fun download(address: String) = perform(PluginOperation.DOWNLOADING, retryUrl = address) {
         var file: File? = null
         try {
             file = downloader.download(address, File(context.cacheDir, "plugin-downloads")) { progress ->
@@ -134,18 +169,31 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
     }
 
     fun dismissMessage() {
-        mutableState.update { it.copy(message = null, error = false) }
+        mutableState.update { it.copy(message = null, error = false, result = null) }
     }
 
     fun cancelDownload() {
         if (mutableState.value.operation == PluginOperation.DOWNLOADING) operationJob?.cancel()
     }
 
-    fun remove(id: String) = perform(PluginOperation.REMOVING) {
+    fun remove(id: String) = perform(PluginOperation.REMOVING, failureTitle = "移除失败") {
         val removed = withContext(Dispatchers.IO) { PluginPackageInstaller.uninstall(context, id) }
         check(removed) { "无法移除插件文件，请重试" }
+        val text = "${pluginTitle(id)}已移除，重新打开应用后生效。"
         mutableState.update {
-            it.copy(message = "${pluginTitle(id)}已移除，重新打开应用后生效", restartRequired = true, failures = it.failures - id)
+            it.copy(
+                result = PluginManagerResult(
+                    id = ++resultSequence,
+                    kind = PluginResultKind.REMOVED,
+                    title = "插件已移除",
+                    message = text,
+                    restartRequired = true,
+                ),
+                message = null,
+                error = false,
+                restartRequired = true,
+                failures = it.failures - id,
+            )
         }
         refreshInstalled()
     }
@@ -153,9 +201,18 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
     private suspend fun installPackage(uri: Uri) {
         val installed = withContext(Dispatchers.IO) { PluginPackageInstaller.install(context, uri) }
         rememberTitles(listOf(installed))
+        val versionSuffix = installed.version.takeIf { it.isNotBlank() }?.let { " v$it" }.orEmpty()
         mutableState.update {
             it.copy(
-                message = "${pluginTitle(installed.id)}已安装，重新打开应用后生效",
+                result = PluginManagerResult(
+                    id = ++resultSequence,
+                    kind = PluginResultKind.SUCCESS,
+                    title = "安装成功",
+                    message = "${pluginTitle(installed.id)}$versionSuffix 已安装完成，重新打开应用后生效。",
+                    restartRequired = true,
+                ),
+                message = null,
+                error = false,
                 restartRequired = true,
                 failures = it.failures - installed.id,
             )
@@ -163,17 +220,35 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
         refreshInstalled()
     }
 
-    private fun perform(operation: PluginOperation, work: suspend () -> Unit) {
+    private fun perform(
+        operation: PluginOperation,
+        retryUrl: String? = null,
+        failureTitle: String = "安装失败",
+        work: suspend () -> Unit,
+    ) {
         if (mutableState.value.busy) return
-        mutableState.update { it.copy(operation = operation, progress = null, message = null, error = false) }
+        mutableState.update { it.copy(operation = operation, progress = null, result = null, message = null, error = false) }
         operationJob = viewModelScope.launch {
             try {
                 work()
             } catch (cancelled: CancellationException) {
-                mutableState.update { it.copy(message = "已取消下载", error = false) }
+                mutableState.update { it.copy(message = "已取消下载", error = false, result = null) }
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.update { it.copy(message = installFailure(error), error = true) }
+                val reason = installFailure(error)
+                mutableState.update {
+                    it.copy(
+                        result = PluginManagerResult(
+                            id = ++resultSequence,
+                            kind = PluginResultKind.ERROR,
+                            title = if (retryUrl != null && it.operation == PluginOperation.DOWNLOADING) "下载失败" else failureTitle,
+                            message = reason,
+                            retryUrl = retryUrl,
+                        ),
+                        message = null,
+                        error = false,
+                    )
+                }
             } finally {
                 mutableState.update { it.copy(operation = PluginOperation.IDLE, progress = null) }
             }

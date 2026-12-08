@@ -484,11 +484,11 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 onResumeApkInstall = pluginMarket::resumeApkInstall,
                 onHomeUpdateNoticesChange = pluginMarket::setHomeUpdateNoticesEnabled,
                 onClose = ::closePluginManagerProcess,
+                onDismissResult = pluginMarket::dismissInstallResult,
+                onRetryInstall = pluginMarket::retryLastInstall,
             )
         } else {
             val combined = manager.copy(
-                message = market.message ?: manager.message,
-                error = if (market.message != null) market.error else manager.error,
                 restartRequired = manager.restartRequired || market.restartRequired,
             )
             val managerState = if (market.busy) combined.copy(

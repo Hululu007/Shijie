@@ -74,9 +74,22 @@ object PluginCompatibility {
                 val line = reader.readLine() ?: break
                 total += line.length + 1
                 require(total <= 64L * 1024 * 1024 && result.size < 1_000_000) { "插件接口信息过大" }
-                if (line.isNotEmpty()) result.add(line)
+                if (line.isNotEmpty()) result.add(canonicalSymbol(line))
             }
         }
         return result
+    }
+
+    /**
+     * ACC_FINAL (0x10) on static methods (ACC_STATIC = 0x08) has no invoke-static binary compatibility
+     * impact; R8 may clear or preserve it on static facades (such as Kotlin stdlib StringsKt) between host builds.
+     */
+    private fun canonicalSymbol(symbol: String): String {
+        if (!symbol.startsWith("M|")) return symbol
+        val lastSep = symbol.lastIndexOf('|')
+        if (lastSep <= 1) return symbol
+        val flags = symbol.substring(lastSep + 1).toIntOrNull() ?: return symbol
+        if ((flags and 0x08) == 0 || (flags and 0x10) == 0) return symbol
+        return symbol.substring(0, lastSep + 1) + (flags and 0x10.inv())
     }
 }

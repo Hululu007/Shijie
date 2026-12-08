@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.plugins.market
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -32,6 +33,10 @@ internal fun MarketDetailPanel(
     onInstall: (MarketEntry, MarketVersion) -> Unit,
     onBack: () -> Unit,
     embedded: Boolean = false,
+    onCancel: () -> Unit = {},
+    onDismissResult: () -> Unit = {},
+    onResumeApkInstall: () -> Unit = {},
+    onCloseApp: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val accent = pluginAccent(entry.id, entry.kind)
@@ -291,45 +296,230 @@ internal fun MarketDetailPanel(
             }
         }
 
-        // Pinned bottom install bar
+        // Pinned bottom install / progress / result bar
         HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.55f))
+        val activeProgress = state.progress?.takeIf { state.busy && it.entryId == entry.id }
+        val otherProgress = state.progress?.takeIf { state.busy && it.entryId != entry.id }
+        val entryResult = state.installResult?.takeIf { !state.busy && it.entryId == entry.id }
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = if (embedded) 12.dp else 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val actionLabel = when {
-                state.busy -> "正在处理下载与安装…"
-                incompatibility != null -> "此版本暂不兼容"
-                installed == version?.version -> "重新下载并安装"
-                installed != null && version != null && compareMarketVersions(version.version, installed) < 0 -> "下载并安装历史版本"
-                installed != null && version != null -> "升级至 v${version.version}"
-                else -> "下载并安装 v${version?.version.orEmpty()}"
-            }
-            PluginButton(
-                text = actionLabel,
-                onClick = { version?.let { onInstall(entry, it) } },
-                modifier = Modifier.fillMaxWidth(),
-                style = PluginButtonStyle.Primary,
-                icon = if (entry.kind == "host") Icons.Rounded.InstallMobile else Icons.Rounded.Download,
-                enabled = version != null && incompatibility == null && !state.busy,
-                loading = state.busy,
-                height = 46.dp,
-            )
-            if (!embedded) {
-                Text(
-                    if (entry.kind == "host") "下载完成后自动调起 Android 系统安装器"
-                    else "官方签名校验后自动安装 · 重新打开应用生效",
-                    modifier = Modifier.fillMaxWidth(),
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    textAlign = TextAlign.Center,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (activeProgress != null) {
+                MarketDetailTransferBar(
+                    operation = state.operation,
+                    progress = activeProgress,
+                    onCancel = if (state.operation == MarketOperation.DOWNLOADING || state.operation == MarketOperation.VERIFYING) onCancel else null,
                 )
+            } else {
+                if (otherProgress != null) {
+                    val otherName = state.catalog?.entries?.firstOrNull { it.id == otherProgress.entryId }?.name ?: "其他组件"
+                    val pct = otherProgress.total?.takeIf { it > 0 && state.operation == MarketOperation.DOWNLOADING }
+                        ?.let { " ${(otherProgress.received * 100 / it).coerceIn(0, 100)}%" }
+                        .orEmpty()
+                    PluginBanner(
+                        message = "正在处理 $otherName v${otherProgress.version}$pct",
+                        tone = PluginTone.Accent,
+                        icon = Icons.Rounded.Downloading,
+                        actionText = if (state.operation == MarketOperation.DOWNLOADING) "取消" else null,
+                        onAction = onCancel,
+                    )
+                }
+
+                if (entryResult != null) {
+                    MarketDetailResultCard(
+                        result = entryResult,
+                        onDismiss = onDismissResult,
+                        onCloseApp = onCloseApp,
+                        showInlineRestart = version != null && version.version != entryResult.version,
+                    )
+                } else if (state.restartRequired && !state.busy) {
+                    PluginBanner(
+                        message = "已有插件变更待生效",
+                        tone = PluginTone.Accent,
+                        icon = Icons.Rounded.RestartAlt,
+                        actionText = "关闭应用",
+                        onAction = onCloseApp,
+                    )
+                }
+
+                val showingCurrentSuccess = entryResult?.status == MarketResultStatus.SUCCESS &&
+                    entryResult.restartRequired && (version == null || version.version == entryResult.version)
+                val showingApkReady = (entryResult?.status == MarketResultStatus.APK_LAUNCHED ||
+                    entryResult?.status == MarketResultStatus.APK_PERMISSION) && state.pendingApk
+
+                when {
+                    showingCurrentSuccess -> {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (!embedded) {
+                                PluginButton(
+                                    text = "继续浏览",
+                                    onClick = onBack,
+                                    modifier = Modifier.weight(1f),
+                                    style = PluginButtonStyle.Soft,
+                                    height = 46.dp,
+                                )
+                            }
+                            PluginButton(
+                                text = "关闭应用生效",
+                                onClick = onCloseApp,
+                                modifier = Modifier.weight(if (embedded) 1f else 1.35f),
+                                style = PluginButtonStyle.Primary,
+                                icon = Icons.Rounded.RestartAlt,
+                                height = 46.dp,
+                            )
+                        }
+                    }
+                    showingApkReady -> {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PluginButton(
+                                text = "重新下载",
+                                onClick = { version?.let { onInstall(entry, it) } },
+                                modifier = Modifier.weight(1f),
+                                style = PluginButtonStyle.Soft,
+                                enabled = version != null && incompatibility == null && !state.busy,
+                                height = 46.dp,
+                            )
+                            PluginButton(
+                                text = if (entryResult.status == MarketResultStatus.APK_PERMISSION) "继续安装本体" else "重新调起安装器",
+                                onClick = onResumeApkInstall,
+                                modifier = Modifier.weight(1.45f),
+                                style = PluginButtonStyle.Primary,
+                                icon = Icons.Rounded.InstallMobile,
+                                height = 46.dp,
+                            )
+                        }
+                    }
+                    else -> {
+                        val actionLabel = when {
+                            state.busy -> "正在处理其他任务…"
+                            incompatibility != null -> "此版本暂不兼容"
+                            entryResult?.status == MarketResultStatus.ERROR && version != null -> "重试下载并安装 v${version.version}"
+                            installed == version?.version -> "重新下载并安装"
+                            installed != null && version != null && compareMarketVersions(version.version, installed) < 0 -> "下载并安装历史版本"
+                            installed != null && version != null -> "升级至 v${version.version}"
+                            else -> "下载并安装 v${version?.version.orEmpty()}"
+                        }
+                        PluginButton(
+                            text = actionLabel,
+                            onClick = { version?.let { onInstall(entry, it) } },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = PluginButtonStyle.Primary,
+                            icon = if (entry.kind == "host") Icons.Rounded.InstallMobile else Icons.Rounded.Download,
+                            enabled = version != null && incompatibility == null && !state.busy,
+                            loading = state.busy,
+                            height = 46.dp,
+                        )
+                        if (!embedded && entryResult == null) {
+                            Text(
+                                if (entry.kind == "host") "下载完成后自动调起 Android 系统安装器"
+                                else "官方签名校验后自动安装 · 重新打开应用生效",
+                                modifier = Modifier.fillMaxWidth(),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                textAlign = TextAlign.Center,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun MarketDetailTransferBar(
+    operation: MarketOperation,
+    progress: MarketProgress,
+    onCancel: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = pluginUiDark()
+    val phaseTitle = when (operation) {
+        MarketOperation.DOWNLOADING -> "正在下载 v${progress.version}"
+        MarketOperation.VERIFYING -> "正在校验安装包完整性…"
+        MarketOperation.INSTALLING -> "正在安装 v${progress.version}…"
+        MarketOperation.IDLE -> "准备中…"
+    }
+    val total = progress.total
+    val fraction = if (total != null && total > 0 && operation == MarketOperation.DOWNLOADING) {
+        (progress.received.toFloat() / total).coerceIn(0f, 1f)
+    } else null
+    val subtitle = when (operation) {
+        MarketOperation.DOWNLOADING -> "${marketBytes(progress.received)}${total?.let { " / ${marketBytes(it)}" }.orEmpty()}"
+        MarketOperation.VERIFYING -> "核对 SHA-256 校验值与官方签名"
+        MarketOperation.INSTALLING -> "请稍候，完成后将立即提示结果"
+        MarketOperation.IDLE -> null
+    }
+    val icon = when (operation) {
+        MarketOperation.VERIFYING -> Icons.Rounded.VerifiedUser
+        MarketOperation.INSTALLING -> Icons.Rounded.SystemUpdateAlt
+        else -> Icons.Rounded.Downloading
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(themedShape(16.dp))
+            .background(colors.primary.copy(alpha = if (dark) 0.16f else 0.08f))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PluginGlyph(icon, colors.primary, size = 34.dp, radius = 10.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(phaseTitle, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) {
+                    Text(subtitle, fontSize = 11.5.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (fraction != null) {
+                Text(
+                    "${(fraction * 100).toInt()}%",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    modifier = Modifier.padding(end = if (onCancel != null) 8.dp else 0.dp),
+                )
+            }
+            if (onCancel != null) {
+                PluginButton("取消", onCancel, height = 32.dp, style = PluginButtonStyle.Soft)
+            }
+        }
+        val track = colors.primary.copy(alpha = if (dark) 0.24f else 0.15f)
+        if (fraction == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), trackColor = track, gapSize = 0.dp)
+        } else {
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), trackColor = track, gapSize = 0.dp, drawStopIndicator = {})
+        }
+    }
+}
+
+@Composable
+private fun MarketDetailResultCard(
+    result: MarketInstallResult,
+    onDismiss: () -> Unit,
+    onCloseApp: () -> Unit,
+    showInlineRestart: Boolean,
+) {
+    val (tone, icon, title) = when (result.status) {
+        MarketResultStatus.SUCCESS -> Triple(PluginTone.Success, Icons.Rounded.CheckCircleOutline, "安装成功 · v${result.version}")
+        MarketResultStatus.ERROR -> Triple(PluginTone.Danger, Icons.Rounded.ErrorOutline, "安装失败")
+        MarketResultStatus.APK_LAUNCHED -> Triple(PluginTone.Accent, Icons.Rounded.InstallMobile, "已调起系统安装器 · v${result.version}")
+        MarketResultStatus.APK_PERMISSION -> Triple(PluginTone.Warning, Icons.Rounded.Security, "需要允许安装权限")
+        MarketResultStatus.CANCELLED -> Triple(PluginTone.Neutral, Icons.Rounded.Info, "已取消下载")
+    }
+    PluginBanner(
+        title = title,
+        message = result.message,
+        tone = tone,
+        icon = icon,
+        actionText = if (result.status == MarketResultStatus.SUCCESS && result.restartRequired && showInlineRestart) "关闭应用" else null,
+        onAction = onCloseApp,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

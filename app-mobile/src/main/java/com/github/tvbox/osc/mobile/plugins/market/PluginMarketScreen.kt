@@ -56,6 +56,8 @@ internal fun PluginMarketScreen(
     onResumeApkInstall: () -> Unit,
     onClose: () -> Unit = {},
     onHomeUpdateNoticesChange: (Boolean) -> Unit = {},
+    onDismissResult: () -> Unit = onDismissMessage,
+    onRetryInstall: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -93,6 +95,14 @@ internal fun PluginMarketScreen(
             val landscape = maxWidth > maxHeight && maxWidth >= 600.dp
             val listWidth = (maxWidth * 0.41f).coerceIn(280.dp, 400.dp)
             val detailEntry = visible.firstOrNull { it.id == selectedId } ?: visible.firstOrNull()
+            val detailHandlesProgress = state.busy && (
+                (landscape && detailEntry != null && detailEntry.id == state.progress?.entryId) ||
+                    (!landscape && selected != null && selected.id == state.progress?.entryId)
+            )
+            val detailHandlesResult = state.installResult != null && (
+                (landscape && detailEntry != null && detailEntry.id == state.installResult.entryId) ||
+                    (!landscape && selected != null && selected.id == state.installResult.entryId)
+            )
             BackHandler {
                 if (!landscape && selectedId != null) selectedId = null else onBack()
             }
@@ -135,11 +145,32 @@ internal fun PluginMarketScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = if (landscape) 4.dp else 6.dp),
                 )
 
-                if (state.busy) MarketTransfer(state, onCancel)
+                if (state.busy && !detailHandlesProgress) MarketTransfer(state, onCancel)
                 state.message?.let { message ->
                     MarketNotice(message, state.error, onDismissMessage, state.restartRequired, onClose)
                 }
-                if (state.pendingApk && !state.busy) {
+                if (state.installResult?.status == MarketResultStatus.CANCELLED && !detailHandlesResult) {
+                    PluginBanner(
+                        message = state.installResult.message,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        tone = PluginTone.Neutral,
+                        icon = Icons.Rounded.Info,
+                        onDismiss = onDismissResult,
+                    )
+                }
+                if (state.restartRequired && !state.busy && state.message == null && state.installResult?.status != MarketResultStatus.SUCCESS) {
+                    PluginBanner(
+                        message = "插件变更将在重新打开应用后生效",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        tone = PluginTone.Accent,
+                        icon = Icons.Rounded.RestartAlt,
+                        actionText = "关闭应用",
+                        onAction = onClose,
+                    )
+                }
+                if (state.pendingApk && !state.busy && !detailHandlesResult &&
+                    state.installResult?.status != MarketResultStatus.APK_LAUNCHED &&
+                    state.installResult?.status != MarketResultStatus.APK_PERMISSION) {
                     PluginBanner(
                         message = "本体安装包已下载完成，可继续系统安装",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -185,7 +216,17 @@ internal fun PluginMarketScreen(
                             }
                             PluginCard(Modifier.weight(1f).fillMaxHeight(), radius = 20.dp) {
                                 if (detailEntry != null) {
-                                    MarketDetailPanel(detailEntry, state, install, onBack = {}, embedded = true)
+                                    MarketDetailPanel(
+                                        entry = detailEntry,
+                                        state = state,
+                                        onInstall = install,
+                                        onBack = {},
+                                        embedded = true,
+                                        onCancel = onCancel,
+                                        onDismissResult = onDismissResult,
+                                        onResumeApkInstall = onResumeApkInstall,
+                                        onCloseApp = onClose,
+                                    )
                                 } else {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         PluginEmptyState(
@@ -228,13 +269,39 @@ internal fun PluginMarketScreen(
                                         color = colors.surfaceContainer,
                                         shadowElevation = 16.dp,
                                     ) {
-                                        MarketDetailPanel(selected, state, install, onBack = { selectedId = null })
+                                        MarketDetailPanel(
+                                            entry = selected,
+                                            state = state,
+                                            onInstall = install,
+                                            onBack = { selectedId = null },
+                                            onCancel = onCancel,
+                                            onDismissResult = onDismissResult,
+                                            onResumeApkInstall = onResumeApkInstall,
+                                            onCloseApp = onClose,
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            // Prominent modal result feedback when install completes outside an open detail dialog
+            val popupResult = state.installResult?.takeIf {
+                !state.busy && !detailHandlesResult && it.status != MarketResultStatus.CANCELLED
+            }
+            if (popupResult != null) {
+                MarketInstallResultDialog(
+                    result = popupResult,
+                    onDismiss = onDismissResult,
+                    onCloseApp = onClose,
+                    onResumeApkInstall = onResumeApkInstall,
+                    onRetry = {
+                        onDismissResult()
+                        onRetryInstall()
+                    },
+                )
             }
         }
     }
@@ -252,14 +319,19 @@ internal fun PluginMarketScreen(
     }
 
     confirmation?.let { (entry, version) ->
+        val androidMayBlockDowngrade = entry.kind == "host" && version.versionCode != null &&
+            state.hostVersionCode > 0 && version.versionCode < state.hostVersionCode
         PluginDialog(
             onDismiss = { confirmation = null },
             title = "安装历史版本？",
             icon = Icons.Rounded.History,
             tone = PluginTone.Warning,
             message = "将 ${entry.name} 从 v${state.installedVersion(entry)} 切换至 v${version.version}。" +
-                if (entry.kind == "host") " Android 系统可能会拦截覆盖安装较低版本，安装前请留意系统提示。"
-                else " 插件仍会经过官方签名与依赖校验，安装后重新打开应用生效。",
+                when {
+                    androidMayBlockDowngrade -> " 该旧版安装包版本码低于当前已装本体，Android 系统可能会拦截直接覆盖安装，如提示无法降级需先卸载旧包。"
+                    entry.kind == "host" -> " 下载完成后将调起 Android 系统安装器覆盖安装。"
+                    else -> " 插件仍会经过官方签名与依赖校验，安装后重新打开应用生效。"
+                },
             confirmText = "下载并安装",
             onConfirm = {
                 confirmation = null
@@ -267,6 +339,49 @@ internal fun PluginMarketScreen(
             },
             dismissText = "取消",
         )
+    }
+}
+
+@Composable
+private fun MarketInstallResultDialog(
+    result: MarketInstallResult,
+    onDismiss: () -> Unit,
+    onCloseApp: () -> Unit,
+    onResumeApkInstall: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    when (result.status) {
+        MarketResultStatus.SUCCESS -> PluginDialog(
+            onDismiss = onDismiss,
+            title = "安装成功",
+            icon = Icons.Rounded.CheckCircleOutline,
+            tone = PluginTone.Success,
+            message = result.message,
+            confirmText = if (result.restartRequired) "关闭应用" else "确定",
+            onConfirm = if (result.restartRequired) onCloseApp else onDismiss,
+            dismissText = if (result.restartRequired) "稍后重启" else null,
+        )
+        MarketResultStatus.ERROR -> PluginDialog(
+            onDismiss = onDismiss,
+            title = "${result.entryName} 安装失败",
+            icon = Icons.Rounded.ErrorOutline,
+            tone = PluginTone.Danger,
+            message = result.message,
+            confirmText = "重试",
+            onConfirm = onRetry,
+            dismissText = "关闭",
+        )
+        MarketResultStatus.APK_LAUNCHED, MarketResultStatus.APK_PERMISSION -> PluginDialog(
+            onDismiss = onDismiss,
+            title = if (result.status == MarketResultStatus.APK_PERMISSION) "需要允许安装权限" else "本体安装包已就绪",
+            icon = Icons.Rounded.InstallMobile,
+            tone = if (result.status == MarketResultStatus.APK_PERMISSION) PluginTone.Warning else PluginTone.Accent,
+            message = result.message,
+            confirmText = if (result.status == MarketResultStatus.APK_PERMISSION) "继续安装本体" else "重新调起安装器",
+            onConfirm = onResumeApkInstall,
+            dismissText = "关闭",
+        )
+        MarketResultStatus.CANCELLED -> Unit
     }
 }
 

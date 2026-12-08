@@ -54,6 +54,22 @@ def match_plugin_catalog(plugin, catalog):
         check_plugin_compatibility(plugin, catalog)
 
 
+def canonical_symbol(symbol):
+    if not symbol.startswith("M|"):
+        return symbol
+    last_sep = symbol.rfind("|")
+    if last_sep <= 1:
+        return symbol
+    try:
+        flags = int(symbol[last_sep + 1:])
+    except ValueError:
+        return symbol
+    # ACC_FINAL (0x10) on static methods (ACC_STATIC = 0x08) does not affect invoke-static compatibility.
+    if (flags & 0x08) == 0 or (flags & 0x10) == 0:
+        return symbol
+    return symbol[:last_sep + 1] + str(flags & ~0x10)
+
+
 def interface_symbols(encoded):
     if not encoded or len(encoded) > 8 * 1024 * 1024:
         raise ValueError("Invalid binary interface data")
@@ -62,7 +78,7 @@ def interface_symbols(encoded):
         data = stream.read(64 * 1024 * 1024 + 1)
     if len(data) > 64 * 1024 * 1024:
         raise ValueError("Oversized binary interface data")
-    return set(data.decode("utf-8").splitlines())
+    return {canonical_symbol(line) for line in data.decode("utf-8").splitlines() if line}
 
 
 def require_symbols(required, provided):

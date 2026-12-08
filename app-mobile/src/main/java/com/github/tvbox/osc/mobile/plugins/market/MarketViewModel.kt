@@ -30,6 +30,9 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
     private var lastAttemptAt = 0L
     private var lastRefreshFailed = false
     private var pendingApk: File? = null
+    private var pendingApkTarget: Triple<String, String, String>? = null
+    private var lastInstallRequest: Pair<MarketEntry, MarketVersion>? = null
+    private var resultSequence = 0L
 
     init {
         viewModelScope.launch {
@@ -121,14 +124,18 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
     fun install(entry: MarketEntry, version: MarketVersion) {
         val current = mutableState.value
         if (current.busy) return
+        lastInstallRequest = entry to version
         if (current.catalog?.entries?.none { it == entry && version in it.versions } != false) {
-            mutableState.update { it.copy(message = "市场已变更，请重新选择版本", error = true) }; return
+            emitResult(entry, version, MarketResultStatus.ERROR, "市场已变更，请重新选择版本")
+            return
         }
         current.compatibility(version)?.let { reason ->
-            mutableState.update { it.copy(message = reason, error = true) }; return
+            emitResult(entry, version, MarketResultStatus.ERROR, reason)
+            return
         }
         mutableState.update { it.copy(operation = MarketOperation.DOWNLOADING,
-            progress = MarketProgress(entry.id, version.version, 0, version.size), message = null, error = false) }
+            progress = MarketProgress(entry.id, version.version, 0, version.size),
+            installResult = null, message = null, error = false) }
         operationJob = viewModelScope.launch {
             var temporary: File? = null
             try {
@@ -143,18 +150,25 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
                 mutableState.update { it.copy(operation = MarketOperation.INSTALLING) }
                 if (entry.kind == "host") {
                     pendingApk = withContext(Dispatchers.IO) { repository.prepareApk(downloaded, version) }
+                    pendingApkTarget = Triple(entry.id, entry.name, version.version)
                     mutableState.update { it.copy(pendingApk = true) }
                     launchPendingApk()
                 } else {
                     withContext(Dispatchers.IO) { repository.installPlugin(downloaded, entry, version) }
                     refreshInstalledNow()
-                    mutableState.update { it.copy(message = "${entry.name} ${version.version} 已安装，重新打开应用后生效", restartRequired = true) }
+                    emitResult(
+                        entry,
+                        version,
+                        MarketResultStatus.SUCCESS,
+                        "${entry.name} v${version.version} 已安装完成，重新打开应用后生效。",
+                        restartRequired = true,
+                    )
                 }
             } catch (cancelled: CancellationException) {
-                mutableState.update { it.copy(message = "已取消下载", error = false) }
+                emitResult(entry, version, MarketResultStatus.CANCELLED, "已取消下载 ${entry.name} v${version.version}")
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.update { it.copy(message = marketNetworkFailure(error), error = true) }
+                emitResult(entry, version, MarketResultStatus.ERROR, marketNetworkFailure(error))
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { temporary?.delete() }
                 mutableState.update { it.copy(operation = MarketOperation.IDLE, progress = null) }
@@ -162,12 +176,19 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
         }
     }
 
+    fun retryLastInstall() {
+        val (entry, version) = lastInstallRequest ?: return
+        install(entry, version)
+    }
+
     fun cancel() {
         if (mutableState.value.operation == MarketOperation.DOWNLOADING || mutableState.value.operation == MarketOperation.VERIFYING)
             operationJob?.cancel()
     }
 
-    fun dismissMessage() { mutableState.update { it.copy(message = null, error = false) } }
+    fun dismissMessage() { mutableState.update { it.copy(message = null, error = false, installResult = null) } }
+
+    fun dismissInstallResult() { mutableState.update { it.copy(installResult = null) } }
 
     fun dismissHomeUpdates() { mutableState.update { it.copy(homeUpdatesDismissed = true) } }
 
@@ -185,13 +206,75 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
     fun resumeApkInstall() {
         if (mutableState.value.busy || pendingApk == null) return
         try { launchPendingApk() }
-        catch (error: Exception) { mutableState.update { it.copy(message = marketNetworkFailure(error), error = true) } }
+        catch (error: Exception) {
+            val target = pendingApkTarget
+            if (target != null) {
+                mutableState.update {
+                    it.copy(
+                        installResult = MarketInstallResult(
+                            id = ++resultSequence,
+                            entryId = target.first,
+                            entryName = target.second,
+                            kind = "host",
+                            version = target.third,
+                            status = MarketResultStatus.ERROR,
+                            message = marketNetworkFailure(error),
+                        ),
+                    )
+                }
+            } else {
+                mutableState.update { it.copy(message = marketNetworkFailure(error), error = true) }
+            }
+        }
     }
 
     private fun launchPendingApk() {
         val file = pendingApk ?: return
         val launched = repository.launchApkInstaller(file)
-        mutableState.update { it.copy(message = if (launched) "已打开系统安装界面，请按系统提示完成安装。旧版本能否安装由系统决定。"
-            else "请允许本应用安装 APK，返回后点击「继续安装本体」", error = false) }
+        val target = pendingApkTarget ?: Triple("host", "Koreplay 本体", "")
+        val status = if (launched) MarketResultStatus.APK_LAUNCHED else MarketResultStatus.APK_PERMISSION
+        val text = if (launched) "已打开 Android 系统安装界面，请按系统提示完成安装。"
+        else "请先在系统设置中允许本应用安装安装包，返回后点击「继续安装本体」。"
+        mutableState.update {
+            it.copy(
+                installResult = MarketInstallResult(
+                    id = ++resultSequence,
+                    entryId = target.first,
+                    entryName = target.second,
+                    kind = "host",
+                    version = target.third,
+                    status = status,
+                    message = text,
+                ),
+                message = null,
+                error = false,
+            )
+        }
+    }
+
+    private fun emitResult(
+        entry: MarketEntry,
+        version: MarketVersion,
+        status: MarketResultStatus,
+        text: String,
+        restartRequired: Boolean = false,
+    ) {
+        mutableState.update {
+            it.copy(
+                installResult = MarketInstallResult(
+                    id = ++resultSequence,
+                    entryId = entry.id,
+                    entryName = entry.name,
+                    kind = entry.kind,
+                    version = version.version,
+                    status = status,
+                    message = text,
+                    restartRequired = restartRequired,
+                ),
+                message = null,
+                error = false,
+                restartRequired = it.restartRequired || restartRequired,
+            )
+        }
     }
 }
