@@ -83,7 +83,9 @@ object LocalBackupManager {
         operationLock.withLock {
             withWorkspace(context) { workspace ->
                 val archive = copyDocument(context, uri, workspace)
-                restoreFile(BackupStore.create(context), archive)
+                restoreFile(BackupStore.create(context), archive).also {
+                    runCatching { WebDavAutoBackup.onBackupRestored(context) }
+                }
             }
         }
     }

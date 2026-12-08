@@ -5,6 +5,7 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("c756c58c", "2026-12-08", "修复追更取消确认、观看进度同步和备份恢复对齐"),
         Entry("7910a1d6", "2026-12-08", "适配 TMDB 详情页样式二平板竖屏全宽响应式布局"),
         Entry("016b6948", "2026-12-08", "重构插件管理、插件市场、详情弹窗与首页更新提醒界面"),
         Entry("46fc8b00", "2026-12-07", "新增插件市场与更新提醒"),

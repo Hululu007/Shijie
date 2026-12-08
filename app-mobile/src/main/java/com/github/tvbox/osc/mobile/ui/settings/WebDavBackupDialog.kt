@@ -20,7 +20,10 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,11 +43,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.data.backup.BackupSummary
 import com.github.tvbox.osc.mobile.data.backup.LocalBackupManager
+import com.github.tvbox.osc.mobile.data.backup.WebDavAutoBackup
 import com.github.tvbox.osc.mobile.data.backup.WebDavBackupClient
+import com.github.tvbox.osc.mobile.data.backup.WebDavBackupRunner
 import com.orhanobut.hawk.Hawk
 import java.io.File
 import java.text.SimpleDateFormat
@@ -57,6 +63,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class WebDavStage { Edit, ConfirmUpload, Busy, Preview, Restored }
+internal enum class BackupIntervalUnit(val label: String, val minutes: Long) {
+    Minutes("分钟", 1), Hours("小时", 60), Days("天", 1440);
+
+    companion object {
+        fun forMinutes(minutes: Long): BackupIntervalUnit = when {
+            minutes % Days.minutes == 0L -> Days
+            minutes % Hours.minutes == 0L -> Hours
+            else -> Minutes
+        }
+    }
+}
+
 internal data class WebDavUiState(
     val stage: WebDavStage = WebDavStage.Edit,
     val message: String = "",
@@ -71,6 +89,9 @@ class WebDavBackupViewModel(application: Application) : AndroidViewModel(applica
     // 和地址/用户名一样存在本机 Hawk 里——这个项目本来就用 Hawk 存 TMDB/Trakt 的 token，
     // 没有额外加密层，WebDAV 密码存在这里安全级别是一致的，没必要让用户每次都重新输一遍。
     var password by mutableStateOf(Hawk.get("webdav_backup_password", ""))
+    var automaticBackup by mutableStateOf(WebDavAutoBackup.enabled)
+    internal var intervalUnit by mutableStateOf(BackupIntervalUnit.forMinutes(WebDavAutoBackup.intervalMinutes))
+    var intervalAmount by mutableStateOf((WebDavAutoBackup.intervalMinutes / intervalUnit.minutes).toString())
     internal var state by mutableStateOf(WebDavUiState())
         private set
     private val client = WebDavBackupClient()
@@ -82,6 +103,9 @@ class WebDavBackupViewModel(application: Application) : AndroidViewModel(applica
         operation?.cancel()
         clearPreview()
         state = WebDavUiState()
+        automaticBackup = WebDavAutoBackup.enabled
+        intervalUnit = BackupIntervalUnit.forMinutes(WebDavAutoBackup.intervalMinutes)
+        intervalAmount = (WebDavAutoBackup.intervalMinutes / intervalUnit.minutes).toString()
         return true
     }
 
@@ -106,16 +130,31 @@ class WebDavBackupViewModel(application: Application) : AndroidViewModel(applica
         if (state.stage != WebDavStage.ConfirmUpload) return
         val connection = connection() ?: return
         execute("正在生成并上传备份…") {
-            val context = getApplication<Application>()
-            val archive = File.createTempFile("webdav-upload-", ".korebackup", context.cacheDir)
-            try {
-                LocalBackupManager.export(context, Uri.fromFile(archive))
-                client.upload(connection, archive)
-                BackupSyncStatus.recordWebDavSync()
-                WebDavUiState(message = "已上传。其他设备填写同一目录后，选择“下载恢复”即可导入。")
-            } finally {
-                archive.delete()
-            }
+            WebDavBackupRunner.upload(getApplication(), connection)
+            WebDavUiState(message = "已上传。其他设备填写同一目录后，选择“下载恢复”即可导入。")
+        }
+    }
+
+    fun saveAutomaticBackup() {
+        if (operation?.isActive == true) return
+        val amount = intervalAmount.toLongOrNull()
+        val minutes = amount?.takeIf { it > 0 && it <= WebDavAutoBackup.MAX_INTERVAL_MINUTES / intervalUnit.minutes }
+            ?.times(intervalUnit.minutes)
+        if (automaticBackup && (minutes == null || minutes < WebDavAutoBackup.MIN_INTERVAL_MINUTES)) {
+            state = WebDavUiState(message = "请输入 15 分钟至 365 天之间的备份间隔", messageIsError = true)
+            return
+        }
+        if (automaticBackup && connection() == null) return
+        try {
+            WebDavAutoBackup.configure(
+                getApplication(), automaticBackup,
+                if (automaticBackup) requireNotNull(minutes) else WebDavAutoBackup.intervalMinutes,
+            )
+            state = WebDavUiState(message = if (automaticBackup) {
+                "已开启自动备份，每 $intervalAmount ${intervalUnit.label}上传一次。系统可能根据网络和省电状态延后执行。"
+            } else "已关闭自动备份，仍可手动上传。")
+        } catch (error: Exception) {
+            state = WebDavUiState(message = error.message ?: "无法保存自动备份设置，请稍后重试", messageIsError = true)
         }
     }
 
@@ -151,12 +190,10 @@ class WebDavBackupViewModel(application: Application) : AndroidViewModel(applica
 
     private fun connection(): WebDavBackupClient.Connection? = try {
         WebDavBackupClient.Connection(address, username, password).also {
-            Hawk.put("webdav_backup_directory", address.trim())
-            Hawk.put("webdav_backup_username", username)
-            Hawk.put("webdav_backup_password", password)
+            WebDavAutoBackup.saveConnection(getApplication(), it)
             BackupSyncStatus.setWebDavAddress(address.trim())
         }
-    } catch (error: IllegalArgumentException) {
+    } catch (error: Exception) {
         state = WebDavUiState(message = error.message.orEmpty(), messageIsError = true)
         null
     }
@@ -206,6 +243,7 @@ class WebDavBackupViewModel(application: Application) : AndroidViewModel(applica
 fun WebDavBackupDialog(onDismiss: () -> Unit) {
     val model: WebDavBackupViewModel = viewModel()
     val state = model.state
+    val automaticStatus by WebDavAutoBackup.status.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, model) {
         val observer = LifecycleEventObserver { _, event ->
@@ -268,7 +306,7 @@ fun WebDavBackupDialog(onDismiss: () -> Unit) {
                 SettingsFormHint(
                     state.message,
                     icon = if (state.messageIsError) Icons.Rounded.ErrorOutline else Icons.Rounded.CloudDone,
-                    tags = listOf(if (state.messageIsError) "连接失败" else "连接成功"),
+                    tags = listOf(if (state.messageIsError) "操作失败" else "操作成功"),
                 )
             }
 
@@ -287,11 +325,60 @@ fun WebDavBackupDialog(onDismiss: () -> Unit) {
             }
 
             Text(
-                "目录和用户名会保存在本机，密码只在这次打开中使用，关闭后需要重新输入。",
+                "目录、用户名和密码保存在本机，用于手动上传及自动备份。",
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            SettingsSwitchRow(
+                title = "自动备份",
+                checked = model.automaticBackup,
+                onCheckedChange = { model.automaticBackup = it },
+                subtitle = "按间隔将本机数据上传到此目录",
+                divider = false,
+            )
+            if (model.automaticBackup) {
+                SettingsFormField(
+                    label = "备份间隔",
+                    value = model.intervalAmount,
+                    onValueChange = { model.intervalAmount = it },
+                    placeholder = "例如：1",
+                    supporting = "最短 15 分钟，最长 365 天",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BackupIntervalUnit.entries.forEach { unit ->
+                        FilterChip(
+                            selected = model.intervalUnit == unit,
+                            onClick = { model.intervalUnit = unit },
+                            label = { Text(unit.label) },
+                        )
+                    }
+                }
+                Text(
+                    "保存并启用后会自动覆盖目录中的同名云端备份。建议只让一台设备自动上传，其它设备按需下载恢复。网络不可用时等待连接，实际执行时间由系统安排。",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            SettingsSecondaryButton(
+                text = "保存自动备份设置",
+                icon = Icons.Rounded.Schedule,
+                onClick = model::saveAutomaticBackup,
+            )
+            automaticStatus.lastSuccessAt?.let { at ->
+                Text(
+                    "上次自动备份：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(at))}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            automaticStatus.lastError?.let { error ->
+                SettingsFormHint("上次自动备份失败：$error", icon = Icons.Rounded.ErrorOutline)
+            }
         }
 
         WebDavStage.ConfirmUpload -> SettingsFormDialog(
@@ -344,7 +431,7 @@ fun WebDavBackupDialog(onDismiss: () -> Unit) {
             ) {
                 BackupSummaryCard(summary)
                 SettingsFormHint(
-                    "将覆盖本机接口、收藏、历史与设置，且无法撤销。恢复完成后会自动重启应用。",
+                    "将覆盖本机接口、收藏、历史与设置，且无法撤销。恢复完成后会自动重启应用，自动备份需在本机重新开启。",
                     icon = Icons.Rounded.ErrorOutline,
                     tags = listOf("即将覆盖"),
                 )

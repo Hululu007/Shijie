@@ -107,6 +107,7 @@ class MobileApp : App() {
                 }
                 .build()
         }
+        com.github.tvbox.osc.mobile.bootstrap.WebDavBackupJobService.reschedule(this)
     }
 
     override fun onPreferencesReady() {

@@ -18,6 +18,7 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import com.github.tvbox.osc.mobile.MainActivity
+import com.github.tvbox.osc.mobile.ui.live.LivePlayer
 
 internal class BackgroundPlaybackService : Service() {
     private lateinit var mediaSession: MediaSessionCompat
@@ -85,7 +86,7 @@ internal class BackgroundPlaybackService : Service() {
         val actions = PlaybackStateCompat.ACTION_PLAY or
             PlaybackStateCompat.ACTION_PAUSE or
             PlaybackStateCompat.ACTION_PLAY_PAUSE or
-            PlaybackStateCompat.ACTION_SEEK_TO or
+            (if (player.duration > 0) PlaybackStateCompat.ACTION_SEEK_TO else 0L) or
             PlaybackStateCompat.ACTION_STOP or
             (if (previousEpisode != null) PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS else 0L) or
             (if (nextEpisode != null) PlaybackStateCompat.ACTION_SKIP_TO_NEXT else 0L)
@@ -118,7 +119,7 @@ internal class BackgroundPlaybackService : Service() {
     private fun stopPlayback() {
         activePlayer()?.let {
             it.pause()
-            it.updateBackgroundPlayback(false)
+            it.disableBackground()
         }
         stopSelf()
     }
@@ -136,13 +137,13 @@ internal class BackgroundPlaybackService : Service() {
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setOnlyAlertOnce(true)
             .setOngoing(playing)
-            .addAction(android.R.drawable.ic_media_previous, "上一集", actionIntent(ACTION_PREVIOUS, 1))
+            .addAction(android.R.drawable.ic_media_previous, if (player?.live == true) "上一台" else "上一集", actionIntent(ACTION_PREVIOUS, 1))
             .addAction(
                 if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 if (playing) "暂停" else "播放",
                 actionIntent(ACTION_TOGGLE, 2),
             )
-            .addAction(android.R.drawable.ic_media_next, "下一集", actionIntent(ACTION_NEXT, 3))
+            .addAction(android.R.drawable.ic_media_next, if (player?.live == true) "下一台" else "下一集", actionIntent(ACTION_NEXT, 3))
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setMediaSession(mediaSession.sessionToken)
@@ -172,6 +173,25 @@ internal class BackgroundPlaybackService : Service() {
     }
 
     companion object {
+        private class Target(
+            val owner: Any,
+            val currentTitle: () -> String,
+            val isPlaying: () -> Boolean,
+            val currentDuration: () -> Long,
+            val currentPosition: () -> Long,
+            val play: () -> Unit,
+            val pause: () -> Unit,
+            val seekTo: (Long) -> Unit,
+            val disableBackground: () -> Unit,
+            val live: Boolean = false,
+        ) {
+            val title get() = currentTitle()
+            val playing get() = isPlaying()
+            val duration get() = currentDuration()
+            val position get() = currentPosition()
+            fun togglePlay() { if (playing) pause() else play() }
+        }
+
         private const val CHANNEL_ID = "background_playback"
         private const val NOTIFICATION_ID = 2101
         private const val ACTION_START = "com.koreplay.mobile.playback.START"
@@ -182,11 +202,47 @@ internal class BackgroundPlaybackService : Service() {
 
         @Volatile private var service: BackgroundPlaybackService? = null
         @Volatile private var player: PlayerSession? = null
+        @Volatile private var target: Target? = null
         @Volatile private var previousEpisode: (() -> Unit)? = null
         @Volatile private var nextEpisode: (() -> Unit)? = null
 
         fun enable(context: Context, session: PlayerSession, previous: () -> Unit, next: () -> Unit) {
             player = session
+            target = Target(
+                owner = session,
+                currentTitle = { session.title },
+                isPlaying = { session.playing },
+                currentDuration = { session.duration },
+                currentPosition = { session.position },
+                play = session::play,
+                pause = session::pause,
+                seekTo = session::seekTo,
+                disableBackground = { session.updateBackgroundPlayback(false) },
+            )
+            start(context, previous, next)
+        }
+
+        fun enable(context: Context, session: LivePlayer, title: () -> String, previous: () -> Unit, next: () -> Unit) {
+            player = null
+            target = Target(
+                owner = session,
+                currentTitle = title,
+                isPlaying = { session.playing },
+                currentDuration = { session.duration },
+                currentPosition = { session.position },
+                play = session::resume,
+                pause = session::pause,
+                seekTo = session::seekTo,
+                disableBackground = {
+                    PlaybackPrefs.backgroundPlay = false
+                    disable(context, session)
+                },
+                live = true,
+            )
+            start(context, previous, next)
+        }
+
+        private fun start(context: Context, previous: () -> Unit, next: () -> Unit) {
             previousEpisode = previous
             nextEpisode = next
             ContextCompat.startForegroundService(
@@ -196,13 +252,22 @@ internal class BackgroundPlaybackService : Service() {
         }
 
         fun disable(context: Context, session: PlayerSession) {
-            if (player !== session) return
+            disableOwner(context, session)
+        }
+
+        fun disable(context: Context, session: LivePlayer) {
+            disableOwner(context, session)
+        }
+
+        private fun disableOwner(context: Context, owner: Any) {
+            if (target?.owner !== owner) return
             player = null
+            target = null
             previousEpisode = null
             nextEpisode = null
             context.stopService(Intent(context, BackgroundPlaybackService::class.java))
         }
 
-        private fun activePlayer(): PlayerSession? = player
+        private fun activePlayer(): Target? = target
     }
 }

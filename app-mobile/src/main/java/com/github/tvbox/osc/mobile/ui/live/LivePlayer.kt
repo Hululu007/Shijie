@@ -65,6 +65,9 @@ class LivePlayer(context: Context) {
     private var released = false
     /** 当前地址已经出过画面 */
     private var started = false
+    private var pausedByBackground = false
+    private var backgroundBlocked = false
+    private var mutedByBackground = false
 
     val hasSource: Boolean get() = url.isNotBlank()
 
@@ -110,6 +113,15 @@ class LivePlayer(context: Context) {
                 playing = state == VideoView.STATE_PLAYING ||
                     (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
                 main.removeCallbacks(stall)
+                if (backgroundBlocked) {
+                    if (state in listOf(VideoView.STATE_PREPARED, VideoView.STATE_PLAYING, VideoView.STATE_BUFFERED)) {
+                        pausedByBackground = true
+                        enforceBackgroundPause()
+                        // Some engines start just after their prepared callback returns.
+                        main.post { enforceBackgroundPause() }
+                    }
+                    return
+                }
                 when (state) {
                     VideoView.STATE_PREPARED -> syncSize()
                     VideoView.STATE_BUFFERED, VideoView.STATE_PLAYING -> {
@@ -132,6 +144,7 @@ class LivePlayer(context: Context) {
     /** 同内核且播放器已建立时只换地址重播（exo 保留上一帧，切台不黑屏） */
     fun play(url: String, headers: Map<String, String>) {
         if (released) return
+        pausedByBackground = false
         this.url = url
         this.headers = headers
         started = false
@@ -184,19 +197,51 @@ class LivePlayer(context: Context) {
     }
 
     fun togglePlay() {
+        pausedByBackground = false
         if (videoView.isPlaying) videoView.pause() else videoView.start()
     }
 
     fun pause() {
+        pausedByBackground = false
         if (videoView.isPlaying) videoView.pause()
     }
 
     fun resume() {
+        pausedByBackground = false
         if (!videoView.isPlaying && videoView.currentPlayState != VideoView.STATE_IDLE) videoView.start()
+    }
+
+    /** 只恢复由生命周期暂停的播放，保留用户手动暂停的意图。 */
+    fun onBackground(keepPlaying: Boolean) {
+        backgroundBlocked = !keepPlaying
+        if (!backgroundBlocked) return
+        if (videoView.isPlaying || playState in listOf(VideoView.STATE_PREPARING, VideoView.STATE_PREPARED, VideoView.STATE_BUFFERING)) {
+            pausedByBackground = true
+        }
+        enforceBackgroundPause()
+    }
+
+    fun onForeground() {
+        backgroundBlocked = false
+        if (mutedByBackground) {
+            mutedByBackground = false
+            videoView.setMute(false)
+        }
+        if (pausedByBackground) resume()
+    }
+
+    private fun enforceBackgroundPause() {
+        if (!backgroundBlocked || released) return
+        if (!videoView.isMute) {
+            mutedByBackground = true
+            videoView.setMute(true)
+        }
+        if (videoView.isPlaying) videoView.pause()
     }
 
     /** 换源时彻底停掉，旧画面和声音都不留 */
     fun stop() {
+        pausedByBackground = false
         main.removeCallbacks(stall)
         url = ""
         headers = emptyMap()

@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.player
 
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 
@@ -113,9 +114,13 @@ object PlaybackPrefs {
         set(value) { Hawk.put(KEY_PIP_HIDE_DANMAKU, value) }
 
     /** 与播放器「更多设置 → 后台播放」是同一个开关 */
+    private val backgroundPlayState = mutableStateOf(Hawk.get(KEY_BG_PLAY, false))
     var backgroundPlay: Boolean
-        get() = Hawk.get(KEY_BG_PLAY, false)
-        set(value) { Hawk.put(KEY_BG_PLAY, value) }
+        get() = backgroundPlayState.value
+        set(value) {
+            backgroundPlayState.value = value
+            Hawk.put(KEY_BG_PLAY, value)
+        }
 
     var audioFocus: Boolean
         get() = Hawk.get(KEY_AUDIO_FOCUS, true)
@@ -200,6 +205,7 @@ object PlaybackPrefs {
             KEY_AUTO_FULLSCREEN, KEY_FULLSCREEN_ORIENTATION, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
         ).forEach { Hawk.delete(it) }
+        backgroundPlayState.value = false
         controlStyle = STYLE_CLASSIC
         render = 1
         engine = 2

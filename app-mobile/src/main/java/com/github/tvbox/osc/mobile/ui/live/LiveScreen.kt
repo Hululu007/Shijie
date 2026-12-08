@@ -104,6 +104,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
 import com.github.tvbox.osc.mobile.data.live.LiveViewModel
+import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
+import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
@@ -112,6 +114,8 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 
 private enum class LiveSheet { None, Lines, Configs, Settings }
 
@@ -146,6 +150,7 @@ fun LiveScreen(
         player.onStarted = { vm.onPlaybackStarted() }
         onDispose {
             Hawk.put(HawkConfig.PLAYER_IS_LIVE, false)
+            BackgroundPlaybackService.disable(context, player)
             player.release()
         }
     }
@@ -156,26 +161,49 @@ fun LiveScreen(
         player.applyConfig()
         if (pb != null && player.hasSource && !pb.switchDecoder) player.play(pb.url, pb.headers)
     }
-    LaunchedEffect(state.playback?.token) {
-        val pb = state.playback
-        if (pb == null) {
-            player.stop()
-            return@LaunchedEffect
-        }
-        if (pb.switchDecoder) {
-            if (!player.switchDecoderAndReplay()) vm.onPlaybackStalled()
-        } else {
-            player.play(pb.url, pb.headers)
+    // 直接收集播放请求，确保 Activity 停止重组后通知切台及断线重连仍会应用到播放器。
+    LaunchedEffect(player, vm) {
+        vm.state.map { it.playback }.distinctUntilChangedBy { it?.token }.collect { pb ->
+            if (pb == null) {
+                player.stop()
+            } else if (pb.switchDecoder) {
+                if (!player.switchDecoderAndReplay()) vm.onPlaybackStalled()
+            } else {
+                player.play(pb.url, pb.headers)
+            }
         }
     }
 
-    // 切到后台暂停，回来继续；小窗时照常播
+    val backgroundPlayback = PlaybackPrefs.backgroundPlay
+    DisposableEffect(player, backgroundPlayback, state.playback != null) {
+        if (backgroundPlayback && state.playback != null) {
+            BackgroundPlaybackService.enable(
+                context,
+                player,
+                title = {
+                    val current = vm.state.value
+                    listOfNotNull(current.channel?.name, current.currentProgram()?.title)
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                },
+                previous = vm::previousChannel,
+                next = vm::nextChannel,
+            )
+        } else {
+            BackgroundPlaybackService.disable(context, player)
+        }
+        onDispose { BackgroundPlaybackService.disable(context, player) }
+    }
+
+    // 后台播放和小窗共用同一开关策略；仅恢复生命周期主动暂停的播放。
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, player, activity) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> if (activity?.isInPictureInPictureMode != true) player.pause()
-                Lifecycle.Event.ON_START -> player.resume()
+                Lifecycle.Event.ON_STOP -> player.onBackground(
+                    keepPlaying = PlaybackPrefs.backgroundPlay || activity?.isInPictureInPictureMode == true ||
+                        com.github.tvbox.osc.mobile.ui.player.PipController.inPip,
+                )
+                Lifecycle.Event.ON_START -> player.onForeground()
                 else -> Unit
             }
         }

@@ -393,7 +393,7 @@ private fun BackupOperationsGroup(
             subtitle = if (configured) {
                 webDavAddress + (webDavSyncAt?.let { " · 上次同步 ${relativeTime(it)}" } ?: "")
             } else {
-                "设置连接、测试目录、上传或下载恢复"
+                "设置连接、手动或自动备份、下载恢复"
             },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -413,7 +413,8 @@ private fun BackupOperationsGroup(
     }
     SettingsFootnote(
         "本地备份保存为 .korebackup 文件，只存在这台设备上，恢复前会先显示备份内容。WebDAV 备份存在你填写的目录里，" +
-            "一台上传、其它设备下载即可同步接口、收藏、历史与设置，操作前都会二次确认；请只在信任的网络和设备之间分享。",
+            "可手动上传或按自定义间隔自动备份接口、收藏、历史与设置。自动备份会覆盖同名云端文件，" +
+            "建议只让一台设备自动上传；恢复数据后需在本机重新开启自动备份。",
     )
 }
 

@@ -721,7 +721,7 @@ class PlayerSession(context: Context) {
 
     fun updateBackgroundPlayback(enabled: Boolean) {
         backgroundPlayback = enabled
-        Hawk.put("mobile_bg_play", enabled)
+        PlaybackPrefs.backgroundPlay = enabled
         if (!enabled) BackgroundPlaybackService.disable(appContext, this)
     }
 
