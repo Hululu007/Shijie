@@ -288,16 +288,19 @@ abstract class SealMobileApk extends DefaultTask {
         // Stable binary names let synthetics follow their owning component.
         // Moving UI lambdas into the host would couple UI edits to host releases.
         // Installation must work before the optional business UI is installed.
-        if (name.startsWith('com.github.tvbox.osc.mobile.plugins.manager.') ||
-            name.startsWith('com.github.tvbox.osc.mobile.plugins.market.') ||
-            name.startsWith('com.github.tvbox.osc.mobile.ui.theme.')) return 'host'
+        // BuiltinMobileUiPlugin is the optional in-process business UI. Other
+        // plugins.* classes implement the host's installer, market, and shared
+        // Compose helpers, so they must stay in the host even when the UI plugin
+        // is missing or rejected.
+        if (name.startsWith('com.github.tvbox.osc.mobile.plugins.BuiltinMobileUiPlugin')) return 'ui'
+        if (name.startsWith('com.github.tvbox.osc.mobile.plugins.')) return 'host'
+        if (name.startsWith('com.github.tvbox.osc.mobile.ui.theme.')) return 'host'
         // Extension contract: the UI and every extension compile against it, so it must not move with either.
         if (name.startsWith('com.github.tvbox.osc.mobile.extension.')) return 'host'
         if (name.startsWith('com.github.tvbox.osc.mobile.node.projects.api.')) return 'host'
         if (name.startsWith('com.github.tvbox.osc.mobile.security.') || name.startsWith('com.github.tvbox.osc.mobile.bootstrap.') ||
             name.startsWith('com.github.tvbox.osc.mobile.MainActivity') || name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
-            name.startsWith('com.github.tvbox.osc.mobile.plugins.MobileUiPlugin') ||
-            name.startsWith('com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller') || name.startsWith('com.github.tvbox.osc.mobile.BuildConfig')) return 'host'
+            name.startsWith('com.github.tvbox.osc.mobile.BuildConfig')) return 'host'
         if (name.startsWith('com.github.tvbox.osc.mobile.node.NodeJsSpiderService') ||
             name.startsWith('com.github.tvbox.osc.mobile.node.NodePlugin') ||
             name.startsWith('com.github.tvbox.osc.mobile.node.NodeServiceState') ||
@@ -1131,6 +1134,39 @@ tasks.register('testIndependentPluginBoundary') {
                 new ImmutableMethodImplementation(1, instructions, [], []))
             new ImmutableClassDef(name, 1, 'Ljava/lang/Object;', [], null, [], [], [method])
         }
+        // The installer must start even when the optional UI plugin is absent or rejected.
+        // Model the startup call and the manager/market's shared Compose helpers together:
+        // moving only the repository would still crash when the installer renders its screen.
+        def mobileType = { String name -> 'Lcom/github/tvbox/osc/mobile/' + name + ';' }
+        def installer = mobileType('MainActivity')
+        def uiEntry = mobileType('plugins/BuiltinMobileUiPlugin')
+        def uiScreen = mobileType('ui/KoreplayAppKt')
+        def installerHelpers = [
+            'plugins/OpenSourceStarRepository', 'plugins/OpenSourceStarRepositoryKt',
+            'plugins/OpenSourceStarRepository$refreshIfStale$2', 'plugins/OpenSourceStarState',
+            'plugins/OpenSourceStarComponentsKt', 'plugins/ComposableSingletons$OpenSourceStarComponentsKt',
+            'plugins/OpenSourceStarComponentsKt$OpenSourceStarStartupDialog$1',
+            'plugins/PluginUiKitKt', 'plugins/PluginUiKitKt$WhenMappings',
+            'plugins/ComposableSingletons$PluginUiKitKt', 'plugins/PluginTone', 'plugins/PluginButtonStyle',
+            'plugins/PluginUiKitKt$PluginCard$1', 'plugins/MobileUiPlugin', 'plugins/MobileUiPlugins',
+            'plugins/PluginPackageInstaller', 'plugins/manager/PluginUpdateNoticeKt',
+            'plugins/manager/PluginManagerViewModel', 'plugins/market/PluginMarketScreenKt',
+            'plugins/market/MarketViewModel', 'plugins/manager/files/FileBrowserScreenKt',
+        ].collect { mobileType(it) }
+        def installerTypes = ([fixture(installer, installerHelpers), fixture(uiEntry, [uiScreen, installerHelpers[0]]),
+            fixture(uiEntry.replace(';', '$mount$1;'), [uiScreen]), fixture(uiScreen, [])] +
+            installerHelpers.collect { fixture(it, []) }).collectEntries { [(it.type): it] }
+        def installerScopes = installerTypes.collectEntries { name, type -> [(name): SealMobileApk.classCapability(name, [:])] }
+        def installerContracts = SealMobileApk.binaryContracts(installerTypes, installerScopes, [:])
+        assert !(installerContracts.imports.host ?: [:]).containsKey('ui') :
+            'Host startup and plugin management must not require optional UI helpers: ' + installerContracts.imports.host?.ui
+        assert installerHelpers.every { installerScopes[it] == 'host' } : 'Installer helpers belong to the host'
+        assert installerScopes[uiEntry] == 'ui' && installerScopes[uiEntry.replace(';', '$mount$1;')] == 'ui' &&
+            installerScopes[uiScreen] == 'ui' : 'The business UI and its entry-point closures must remain optional'
+        assert installerContracts.imports.ui.containsKey('host') : 'The UI plugin must reuse the host helpers'
+        assert SealMobileApk.classCapability('La/b;', ['a.b': 'com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository']) == 'host' :
+            'Ownership must also follow the original class name after R8 renaming'
+
         def first = 'Lplayer/Downloader$$ExternalSyntheticLambda1;'
         def second = 'Lplayer/Downloader$$ExternalSyntheticLambda2;'
         def unused = 'Lui/Screen$$ExternalSyntheticLambda0;'
@@ -1189,6 +1225,7 @@ tasks.register('testIndependentPluginBoundary') {
 androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
     def capitalized = variant.name.capitalize()
     def sealTask = tasks.register('seal' + capitalized + 'Capabilities', SealMobileApk) {
+        dependsOn 'testIndependentPluginBoundary'
         applicationId.set(variant.applicationId)
         variantName.set(variant.name)
         expectedCertificate.set(mobileReleaseCertificate)
