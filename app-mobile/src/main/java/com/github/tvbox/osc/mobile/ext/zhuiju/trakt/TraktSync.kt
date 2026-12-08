@@ -39,6 +39,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** Trakt 有没有收录这部剧：Missing 不能追更；Unknown（连不上 Trakt、没配 Client ID）不拦 */
@@ -88,6 +89,7 @@ object TraktSync {
     private const val KEY_LAST_SYNC = "trakt_last_sync"
     private const val KEY_CALENDAR_AT = "trakt_calendar_at"
     private const val KEY_WATCHLIST_COUNT = "trakt_watchlist_count"
+    private const val KEY_RECONCILE_AFTER_RESTORE = "trakt_reconcile_after_restore"
     /** Trakt 未收录的剧：key → 上次确认的时间。Trakt 会陆续从 TMDB 补剧，过 [UNTRACKED_RECHECK] 再查一次 */
     private const val KEY_UNTRACKED = "trakt_untracked"
     private const val UNTRACKED_RECHECK = 3 * 24 * 3600_000L
@@ -106,6 +108,10 @@ object TraktSync {
 
     /** 插件注册时调用：读回上次的同步状态 */
     fun init() {
+        if (Hawk.get(KEY_RECONCILE_AFTER_RESTORE, false)) {
+            clearSyncCheckpoints()
+            Hawk.delete(KEY_RECONCILE_AFTER_RESTORE)
+        }
         // 旧版把「Trakt 上没有」记成卡住的操作，界面一直显示同步失败：记为「未收录」并移出追更
         val ops = loadOutbox()
         val stale = ops.filter { it.blocked && it.error?.startsWith("Trakt 上没有") == true }
@@ -240,6 +246,7 @@ object TraktSync {
                         action = action,
                         key = follow.key,
                         tmdbId = follow.tmdbId?.toIntOrNull(),
+                        traktId = follow.traktId,
                         isMovie = false,
                         title = follow.title,
                         year = follow.year,
@@ -256,13 +263,15 @@ object TraktSync {
 
     private fun enqueue(action: String, follow: ZhuijuFollow) {
         mutateOutbox { ops ->
+            val previous = ops.lastOrNull { it.key == follow.key }
             // 旧操作可能已经发出，不能只把正反操作抵消。用新 ID 保留最终意图，
             // 旧请求完成时只能清理自己的 ID，不能删掉用户刚做的更改。
             ops.filterNot { it.key == follow.key && it.action in FOLLOW_OPS } + Op(
                 id = UUID.randomUUID().toString(),
                 action = action,
                 key = follow.key,
-                tmdbId = follow.tmdbId?.toIntOrNull() ?: ops.lastOrNull { it.key == follow.key }?.tmdbId,
+                tmdbId = follow.tmdbId?.toIntOrNull() ?: previous?.tmdbId,
+                traktId = follow.traktId ?: previous?.traktId,
                 isMovie = follow.isMovie,
                 title = follow.title,
                 year = follow.year,
@@ -308,6 +317,16 @@ object TraktSync {
         Hawk.delete(KEY_WATCHED_ACTIVITY)
         Hawk.delete(KEY_CALENDAR_AT)
         requestSync(force = true)
+    }
+
+    /** 备份复制了另一台设备的同步水位；恢复后必须重新对齐远端数据。 */
+    fun markBackupRestoreForReconciliation() {
+        Hawk.put(KEY_RECONCILE_AFTER_RESTORE, true)
+    }
+
+    private fun clearSyncCheckpoints() {
+        listOf(KEY_LAST_SYNC, KEY_ACTIVITIES, KEY_WATCHED_ACTIVITY, KEY_CALENDAR_AT, KEY_WATCHLIST_COUNT)
+            .forEach(Hawk::delete)
     }
 
     internal fun onDisconnected() {
@@ -408,15 +427,12 @@ object TraktSync {
                 if (ids?.tmdb != null && op.action in FOLLOW_OPS) rememberResolvedTmdb(op.key, ids.tmdb)
                 if (!isCurrentOp(op)) continue
                 if (ids == null) {
-                    if (op.action == Op.UNFOLLOW || op.action == Op.UNWATCH) {
-                        // 不知道是哪部，Trakt 上也就不可能有：直接丢掉
-                        removeOp(op.id)
-                    } else {
-                        updateOp(op.copy(blocked = true, error = "没在 TMDB 找到「${op.title}」，无法同步到 Trakt"))
-                    }
+                    // Missing local metadata does not prove the remote item is absent. Keep the
+                    // intent visible until an ID can be resolved instead of reporting success.
+                    updateOp(op.copy(blocked = true, error = "无法识别「${op.title}」的 Trakt 条目，操作未同步；补全匹配后重试"))
                     continue
                 }
-                val key = "tmdb:${ids.tmdb}"
+                val key = ids.tmdb?.let { "tmdb:$it" } ?: op.key
                 when (op.action) {
                     Op.FOLLOW -> {
                         val missing = TraktApi.addToWatchlist(ids, op.isMovie)
@@ -488,8 +504,10 @@ object TraktSync {
 
     /** tmdb id 不知道时用 TMDB 按「片名 + 年份」查一次 */
     private suspend fun resolveIds(op: Op): TraktIds? {
-        op.tmdbId?.let { return TraktIds(tmdb = it) }
-        ZhuijuFollowStore.byKey(op.key)?.tmdbInt?.let { return TraktIds(tmdb = it) }
+        val follow = ZhuijuFollowStore.byKey(op.key)
+        val tmdbId = op.tmdbId ?: follow?.tmdbInt
+        val traktId = op.traktId ?: follow?.traktId
+        if (tmdbId != null || traktId != null) return TraktIds(tmdb = tmdbId, trakt = traktId)
         if (!TmdbApi.isConfigured || op.title.isBlank()) return null
         val name = zhuijuCleanTitle(op.title)
         val wanted = zhuijuNormalizeTitle(name)
@@ -502,7 +520,7 @@ object TraktSync {
             val title = item.name ?: item.title ?: ""
             zhuijuNormalizeTitle(title) == wanted && (year.isEmpty() || yearOf(item.firstAirDate ?: item.releaseDate) == year)
         } ?: results.firstOrNull { item -> year.isNotEmpty() && yearOf(item.firstAirDate ?: item.releaseDate) == year && zhuijuNormalizeTitle(item.name ?: item.title ?: "").contains(wanted) }
-        return match?.let { TraktIds(tmdb = it.id) }
+        return match?.let { TraktIds(tmdb = it.id, trakt = traktId) }
     }
 
     // ------------------------------------------------------------ 拉取
@@ -542,12 +560,17 @@ object TraktSync {
 
         if (calendarStale) {
             // 月历要整月数据：本月初（或 7 天前）起取两段 33 天（Trakt 一次最多 33 天）
-            val (from, _) = zhuijuScheduleWindow(today)
+            val (from, through) = zhuijuScheduleWindow(today)
             val start = from.atStartOfDay(zone).withZoneSameInstant(ZoneOffset.UTC).toLocalDate()
-            val items = (
-                TraktApi.myCalendar(start.format(DateTimeFormatter.ISO_LOCAL_DATE), 33) +
-                    TraktApi.myCalendar(start.plusDays(33).format(DateTimeFormatter.ISO_LOCAL_DATE), 33)
-                ).distinctBy { "${it.show.ids.tmdb ?: it.show.ids.trakt}:${it.season}:${it.number}" }
+            val end = through.atStartOfDay(zone).withZoneSameInstant(ZoneOffset.UTC).toLocalDate()
+            val calendarItems = ArrayList<TraktCalendarItem>()
+            var cursor = start
+            while (!cursor.isAfter(end)) {
+                val days = (ChronoUnit.DAYS.between(cursor, end) + 1).coerceAtMost(33).toInt()
+                calendarItems += TraktApi.myCalendar(cursor.format(DateTimeFormatter.ISO_LOCAL_DATE), days)
+                cursor = cursor.plusDays(days.toLong())
+            }
+            val items = calendarItems.distinctBy { "${it.show.ids.tmdb ?: it.show.ids.trakt}:${it.season}:${it.number}" }
             // 日历里有、本机还没有的剧（Trakt 上看过、还在播）：也算追更
             val shows = items.map { it.show }.distinctBy { it.ids.tmdb }.filter { it.followKey != null }
             addMissing(shows)
@@ -565,19 +588,32 @@ object TraktSync {
                 candidates.filter { it.key in pushedWatchKeys }
             } else candidates
             val gate = Semaphore(4)
-            coroutineScope {
-                targets.map { follow -> async { gate.withPermit { runCatching { pullProgress(follow, merge = firstPull) }.onFailure { if (it is CancellationException) throw it } } } }.awaitAll()
+            val results = coroutineScope {
+                targets.map { follow ->
+                    async {
+                        gate.withPermit {
+                            runCatching { pullProgress(follow, merge = firstPull) }
+                                .onFailure { if (it is CancellationException) throw it }
+                        }
+                    }
+                }.awaitAll()
             }
+            val failure = results.firstOrNull { it.isFailure }?.exceptionOrNull()
+            if (failure != null) throw failure
+            if (results.any { it.getOrNull() != true }) {
+                throw TraktException(404, "部分剧集无法解析 Trakt 身份，观看进度未完成同步；之后会重试")
+            }
+            // Advance the activity watermark only after every target has been fetched and applied.
             Hawk.put(KEY_WATCHED_ACTIVITY, watchedStamp)
         }
     }
 
     /** 拉一部剧的观看进度；[merge] 为 true（首次连接）时本机多出来的已看集保留并推上去，而不是被 Trakt 覆盖 */
-    private suspend fun pullProgress(follow: ZhuijuFollow, merge: Boolean) {
+    private suspend fun pullProgress(follow: ZhuijuFollow, merge: Boolean): Boolean {
         val id = follow.traktId?.toString() ?: run {
-            val ids = TraktApi.lookupByTmdb(follow.tmdbInt ?: return, isMovie = false) ?: return
+            val ids = TraktApi.lookupByTmdb(follow.tmdbInt ?: return false, isMovie = false) ?: return false
             ids.trakt?.let { traktId -> ZhuijuFollowStore.update(follow.key) { it.copy(traktId = traktId) } }
-            ids.trakt?.toString() ?: ids.slug ?: return
+            ids.trakt?.toString() ?: ids.slug ?: return false
         }
         val json = TraktApi.showProgress(id)
         val remoteSeasons = json.optJSONArray("seasons")?.objects().orEmpty().mapNotNull { season ->
@@ -624,6 +660,7 @@ object TraktSync {
                 localExtra.forEach { (season, eps) -> onLocalWatch(updated, season, eps.sorted(), true, updated.progress.lastWatchedAt ?: System.currentTimeMillis()) }
             }
         }
+        return true
     }
 
     /** Trakt 列表里带着 trakt id，记到本机条目上（查进度要用） */
@@ -730,6 +767,7 @@ object TraktSync {
         val action: String,
         val key: String,
         val tmdbId: Int?,
+        val traktId: Long? = null,
         val isMovie: Boolean,
         val title: String,
         val year: String,
@@ -742,7 +780,7 @@ object TraktSync {
         val episodes: List<Int> = emptyList(),
     ) {
         fun toJson(): JSONObject = JSONObject()
-            .put("id", id).put("action", action).put("key", key).put("tmdbId", tmdbId ?: -1)
+            .put("id", id).put("action", action).put("key", key).put("tmdbId", tmdbId ?: -1).put("traktId", traktId ?: -1)
             .put("isMovie", isMovie).put("title", title).put("year", year).put("at", at)
             .put("attempts", attempts).put("error", error ?: "").put("blocked", blocked)
             .put("season", season).put("episodes", JSONArray(episodes))
@@ -758,6 +796,7 @@ object TraktSync {
                 action = json.optString("action"),
                 key = json.optString("key"),
                 tmdbId = json.optInt("tmdbId", -1).takeIf { it > 0 },
+                traktId = json.optLong("traktId", -1).takeIf { it > 0 },
                 isMovie = json.optBoolean("isMovie"),
                 title = json.optString("title"),
                 year = json.optString("year"),

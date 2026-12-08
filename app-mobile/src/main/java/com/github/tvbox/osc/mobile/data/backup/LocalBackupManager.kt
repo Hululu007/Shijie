@@ -8,6 +8,7 @@ import androidx.annotation.WorkerThread
 import androidx.room.RoomDatabase
 import com.github.tvbox.osc.data.AppDataManager
 import com.github.tvbox.osc.mobile.BuildConfig
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter
 import com.github.tvbox.osc.util.LocalConfigSources
 import com.orhanobut.hawk.Hawk
@@ -161,6 +162,7 @@ object LocalBackupManager {
                     }
                     store.rebindPreferences()
                 }
+                runCatching { TraktSync.markBackupRestoreForReconciliation() }
                 completed = true
                 backup.summary
             } catch (failure: Throwable) {
