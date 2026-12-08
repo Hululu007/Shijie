@@ -81,8 +81,72 @@ def interface_symbols(encoded):
     return {canonical_symbol(line) for line in data.decode("utf-8").splitlines() if line}
 
 
+def compatible_class_symbol(required, provided):
+    """Compare class contracts in the consumer -> provider direction.
+
+    R8 may leave a formerly abstract utility class concrete, and a dependency
+    can add interfaces. Both preserve existing consumers. Access narrowing, a
+    new final/abstract restriction, a changed superclass or class kind do not.
+    Member contracts are checked independently.
+    """
+    old, new = required.split("|"), provided.split("|")
+    if len(old) != 5 or len(new) != 5 or old[:2] != new[:2] or old[0] != "C" or old[3] != new[3]:
+        return False
+    try:
+        old_flags, new_flags = int(old[2]), int(new[2])
+    except ValueError:
+        return False
+    if old_flags < 0 or new_flags < 0 or (old_flags ^ new_flags) & ~0x411:
+        return False
+    if old_flags & 0x1 and not new_flags & 0x1:
+        return False
+    if not old_flags & 0x10 and new_flags & 0x10:
+        return False
+    if not old_flags & 0x400 and new_flags & 0x400:
+        return False
+    return set(filter(None, old[4].split(","))) <= set(filter(None, new[4].split(",")))
+
+
+def compatible_method_symbol(required, provided):
+    """Permit implementation/access widening without changing invoke semantics."""
+    old, new = required.split("|"), provided.split("|")
+    if len(old) != 3 or len(new) != 3 or old[:2] != new[:2] or old[0] != "M":
+        return False
+    try:
+        old_flags, new_flags = int(old[2]), int(new[2])
+    except ValueError:
+        return False
+    if old_flags < 0 or new_flags < 0 or (old_flags ^ new_flags) & ~0x417:
+        return False
+    old_access, new_access = old_flags & 7, new_flags & 7
+    if old_access not in (0, 1, 2, 4) or new_access not in (0, 1, 2, 4):
+        return False
+    # Private methods use invoke-direct; changing their access can change dispatch.
+    if old_access == 2:
+        return old_flags == new_flags
+    if new_access == 2 or old_access == 1 and new_access != 1:
+        return False
+    if old_access == 4 and new_access not in (1, 4):
+        return False
+    if not old_flags & 0x10 and new_flags & 0x10:
+        return False
+    if not old_flags & 0x400 and new_flags & 0x400:
+        return False
+    return True
+
+
 def require_symbols(required, provided):
-    if required and not interface_symbols(required) <= interface_symbols(provided):
+    if not required:
+        return
+    expected, actual = interface_symbols(required), interface_symbols(provided)
+    classes = {symbol.split("|", 2)[1]: symbol for symbol in actual if symbol.startswith("C|")}
+    methods = {symbol.split("|", 2)[1]: symbol for symbol in actual if symbol.startswith("M|")}
+    for symbol in expected - actual:
+        identity = symbol.split("|", 2)[1] if symbol.startswith(("C|", "M|")) else None
+        if symbol.startswith("C|") and identity in classes and compatible_class_symbol(symbol, classes[identity]):
+            continue
+        if symbol.startswith("M|") and identity in methods and compatible_method_symbol(symbol, methods[identity]):
+            continue
         raise ValueError("Missing required binary interface")
 
 

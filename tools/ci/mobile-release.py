@@ -169,22 +169,31 @@ def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins
 def reuse_context(root, stage, published, baseline, current, protection, plugins):
     inputs = load_tool("plugin-inputs")
     source_inputs = inputs.fingerprint_plugins(root)
+    missing_inputs = sorted(plugins.keys() - source_inputs.keys())
+    if missing_inputs:
+        raise ValueError(f"Missing source inputs for staged plugins: {missing_inputs}")
     prior_inputs = {}
+    previous_plugins = baseline["plugins"] if baseline else {}
     if baseline:
         if baseline.get("sourceFingerprintScheme") == inputs.INPUT_SCHEME:
-            prior_inputs = {key: value.get("sourceFingerprint") for key, value in baseline["plugins"].items()}
-        elif baseline.get("sourceCommit"):
-            # Bootstrap from the source of the actual published release, never
-            # from today's checkout: migration itself must not bump versions.
-            prior_inputs = inputs.fingerprint_plugins(root, baseline["sourceCommit"])
-        else:
-            raise ValueError("Published baseline has no source commit; restore it from its release tag")
-    eligible = {key for key in plugins if key in source_inputs and source_inputs[key] == prior_inputs.get(key)}
+            prior_inputs = {key: value["sourceFingerprint"] for key, value in previous_plugins.items()
+                            if value.get("sourceFingerprint")}
+        missing_prior = (plugins.keys() & previous_plugins.keys()) - prior_inputs.keys()
+        if missing_prior:
+            if not baseline.get("sourceCommit"):
+                raise ValueError("Published baseline has no source commit; restore it from its release tag")
+            # A new scheme (or a partially populated baseline) must compare both
+            # releases with the same algorithm. Read the actual published source;
+            # treating today's inputs as the old ones would hide real changes.
+            historical = inputs.fingerprint_plugins(root, baseline["sourceCommit"])
+            prior_inputs.update({key: historical[key] for key in missing_prior if key in historical})
+    eligible = {key for key in plugins.keys() & previous_plugins.keys()
+                if source_inputs[key] == prior_inputs.get(key)}
     if baseline:
         # Check the real packages users will keep for every unchanged component,
-        # including their guard binding and dependencies on reused players.
+        # including their guard binding and dependencies on other reused plugins.
         eligible.update(key for key, item in plugins.items()
-                        if baseline["plugins"].get(key, {}).get("fingerprint") == item["fingerprint"])
+                        if previous_plugins.get(key, {}).get("fingerprint") == item["fingerprint"])
     verifier = load_tool("verify-protection")
     candidates = {key: verifier.verify_plugin_package(stage / item["path"], protection["signerSha256"])
                   for key, item in plugins.items()}
@@ -210,8 +219,20 @@ def reuse_context(root, stage, published, baseline, current, protection, plugins
             raise ValueError(f"Published package fingerprint disagrees with baseline: {key}")
         old[key] = manifest
     reused, decisions = load_tool("plugin-reuse").select_plugins(protection, candidates, old, eligible, verifier)
-    for key in source_inputs.keys() & plugins.keys():
-        decisions.setdefault(key, "initial-release" if not baseline else "plugin-inputs-changed")
+    for key in sorted(plugins):
+        if key in reused and source_inputs[key] != prior_inputs.get(key):
+            # Editing a comment or another compiled-away input need not produce
+            # a release when the signed runnable content is already identical.
+            decisions[key] = "unchanged-content-compatible-published-package"
+        elif key not in decisions:
+            if not baseline:
+                decisions[key] = "initial-release"
+            elif key not in previous_plugins:
+                decisions[key] = "new-plugin"
+            elif key not in prior_inputs:
+                decisions[key] = "plugin-input-history-unavailable"
+            else:
+                decisions[key] = "plugin-inputs-changed"
     source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     return {"sourceFingerprintScheme": inputs.INPUT_SCHEME, "sourceInputs": source_inputs,
             "sourceCommit": source_commit, "reusedPlugins": reused, "pluginDecisions": decisions,

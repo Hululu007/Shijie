@@ -1,10 +1,13 @@
 import copy
+import base64
+import gzip
 import importlib.util
 import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 
 spec = importlib.util.spec_from_file_location("mobile_release", Path(__file__).with_name("mobile-release.py"))
@@ -235,6 +238,259 @@ class MobileReleaseVersionTests(unittest.TestCase):
             emitted = next((dist / "releases").iterdir())
             self.assertFalse(list(emitted.rglob("*.koreplugin")))
             self.assertEqual(mobile_release.read_json(emitted / "release.json")["files"], [])
+
+
+class RuntimePluginReuseTests(unittest.TestCase):
+    """Exercise planning with synthetic manifests and real compatibility checks."""
+    SCHEME = "runtime-plugin-inputs-v2"
+    BUILTINS = ("ui", "java", "python", "node", "quickjs", "media3", "ijk")
+    EXTENSIONS = ("nodeprojects", "ssh", "zhuiju")
+
+    @staticmethod
+    def symbols(*values):
+        return base64.b64encode(gzip.compress("\n".join(values).encode(), mtime=0)).decode()
+
+    def setUp(self):
+        self.root = Path("release-fixture")
+        self.stage, self.published = self.root / "stage", self.root / "published"
+        self.current = {
+            "hostVersion": "1.0.0", "hostApi": 1, "extensionApi": 1,
+            "plugins": {identity: {"api": 1, "versions": {abi: "1.0.0" for abi in mobile_release.ABIS}}
+                        for identity in self.BUILTINS},
+            "extensions": {identity: {"versions": {abi: "1.0.0" for abi in mobile_release.ABIS}}
+                           for identity in self.EXTENSIONS},
+        }
+        self.protection = {
+            "applicationId": "com.koreplay.mobile", "signerSha256": "a" * 64,
+            "variant": "universalRelease", "abis": list(mobile_release.ABIS),
+            "pluginSystem": {"schema": 2, "hostApi": 1, "extensionApi": 1,
+                             "apis": {identity: 1 for identity in self.BUILTINS}, "keyId": "b" * 64,
+                             "exports": self.symbols("host-call"), "imports": {}, "resources": self.symbols()},
+        }
+        self.candidates = {}
+        self.plugins = {}
+        for identity in self.BUILTINS + self.EXTENSIONS:
+            for abi in mobile_release.ABIS:
+                key = identity + "/" + abi
+                manifest = {
+                    "schema": 2, "pluginId": identity, "pluginVersion": "1.0.0",
+                    "abis": [abi], "variant": "universal", "guardSha256": "c" * 64,
+                    "applicationId": self.protection["applicationId"], "signerSha256": self.protection["signerSha256"],
+                    "contentSha256": mobile_release.digest(key),
+                    "compatibility": {"hostApiMin": 1, "hostApiMax": 1, "pluginApi": 1, "keyId": "b" * 64,
+                                      "exports": self.symbols(identity + "-call"),
+                                      "imports": {"host": self.symbols("host-call")}, "resources": self.symbols()},
+                }
+                if identity in self.EXTENSIONS:
+                    manifest["kind"] = "extension"
+                    manifest.update(title=identity, description="Example extension", requires=[], capabilities=[])
+                if identity == "nodeprojects":
+                    manifest["compatibility"]["imports"].update({"node": self.symbols("node-call"), "ui": self.symbols("ui-call")})
+                self.candidates[key] = manifest
+                self.plugins[key] = {"path": f"plugins/{identity}/{abi}/{identity}-{abi}.koreplugin"}
+        self.old = copy.deepcopy(self.candidates)
+        self.source_inputs = {key: "source-" + key for key in self.plugins}
+        self.historical_inputs = dict(self.source_inputs)
+        self.refresh_fingerprints()
+        self.baseline = {
+            "hostFingerprint": "host-a", "sourceFingerprintScheme": self.SCHEME, "sourceCommit": "published-commit",
+            "plugins": {key: {"fingerprint": item["fingerprint"], "version": "1.0.0",
+                              "sourceFingerprint": self.source_inputs[key]} for key, item in self.plugins.items()},
+        }
+        self.input_tool = SimpleNamespace(INPUT_SCHEME=self.SCHEME, fingerprint_plugins=Mock(side_effect=self.inputs_at))
+        self.verifier = mobile_release.load_tool("verify-protection")
+        self.reuse_tool = mobile_release.load_tool("plugin-reuse")
+
+    def refresh_fingerprints(self):
+        for key, manifest in self.candidates.items():
+            self.plugins[key]["fingerprint"] = mobile_release.digest({"content": manifest["contentSha256"],
+                                                                      "compatibility": manifest["compatibility"]})
+
+    def inputs_at(self, root, ref=None):
+        return dict(self.source_inputs if ref is None else self.historical_inputs)
+
+    def manifest_at(self, path, signer):
+        self.assertEqual(signer, self.protection["signerSha256"])
+        if path.parent == self.published:
+            for key, manifest in self.old.items():
+                identity, abi = key.split("/")
+                if path.name == mobile_release.plugin_filename(identity, abi, manifest["pluginVersion"]):
+                    return copy.deepcopy(manifest)
+            raise FileNotFoundError("Published plugin not found: " + str(path))
+        matches = [key for key, item in self.plugins.items() if self.stage / item["path"] == path]
+        self.assertEqual(len(matches), 1)
+        return copy.deepcopy(self.candidates[matches[0]])
+
+    def context(self):
+        self.refresh_fingerprints()
+        tools = {"plugin-inputs": self.input_tool, "verify-protection": self.verifier, "plugin-reuse": self.reuse_tool}
+        with patch.object(mobile_release, "load_tool", side_effect=tools.__getitem__), \
+             patch.object(self.verifier, "verify_plugin_package", side_effect=self.manifest_at), \
+             patch.object(mobile_release.subprocess, "check_output", return_value="current-commit\n"):
+            return mobile_release.reuse_context(self.root, self.stage, self.published, self.baseline,
+                                                self.current, self.protection, self.plugins)
+
+    def plan(self, context):
+        return mobile_release.calculate_plan(self.current, self.baseline, "host-a", self.plugins, "host.apk",
+                                             context["reusedPlugins"], context["requiredPluginUpdates"])
+
+    def test_all_runtime_plugins_and_extensions_ignore_compatible_build_drift(self):
+        drifted = {key for key in self.plugins if key.startswith(("node/", "nodeprojects/"))}
+        for key in drifted:
+            self.candidates[key]["contentSha256"] = mobile_release.digest("compiler-drift-" + key)
+        context = self.context()
+        self.assertEqual(context["reusedPlugins"], sorted(self.plugins))
+        self.assertEqual(set(context["ignoredBuildDrift"]), drifted)
+        self.assertEqual(set(context["pluginDecisions"]), set(self.plugins))
+        self.assertEqual(self.plan(context)["versions"], self.current)
+        self.assertEqual(self.plan(context)["changedPlugins"], [])
+
+    def test_player_only_baseline_migrates_using_actual_published_source_without_bumping(self):
+        self.baseline["sourceFingerprintScheme"] = "player-inputs-v1"
+        for key, item in self.baseline["plugins"].items():
+            if key.startswith(("ijk/", "media3/")):
+                item["sourceFingerprint"] = "legacy-scheme-fingerprint"
+            else:
+                item.pop("sourceFingerprint")
+            self.candidates[key]["contentSha256"] = mobile_release.digest("compiler-drift-" + key)
+        context = self.context()
+        self.assertEqual(self.input_tool.fingerprint_plugins.call_args_list,
+                         [call(self.root), call(self.root, "published-commit")])
+        self.assertEqual(context["sourceFingerprintScheme"], self.SCHEME)
+        self.assertEqual(context["reusedPlugins"], sorted(self.plugins))
+        self.assertEqual(self.plan(context)["versions"], self.current)
+
+    def test_current_scheme_fills_missing_history_without_overwriting_stored_inputs(self):
+        key = "node/arm64-v8a"
+        self.baseline["plugins"][key].pop("sourceFingerprint")
+        self.candidates[key]["contentSha256"] = mobile_release.digest("compiler-drift")
+        # A stored fingerprint wins over a reconstruction when the scheme agrees.
+        self.historical_inputs["ijk/arm64-v8a"] = "different-historical-input"
+        context = self.context()
+        self.assertEqual(context["reusedPlugins"], sorted(self.plugins))
+        self.assertEqual(context["pluginDecisions"]["ijk/arm64-v8a"], "unchanged-inputs-compatible-published-package")
+        self.assertEqual(self.input_tool.fingerprint_plugins.call_count, 2)
+
+    def test_legacy_migration_does_not_hide_changed_runtime_dependency(self):
+        self.baseline["sourceFingerprintScheme"] = "player-inputs-v1"
+        key = "node/arm64-v8a"
+        self.source_inputs[key] = "updated-node-dependency"
+        self.candidates[key]["contentSha256"] = mobile_release.digest("updated-node-code")
+        context = self.context()
+        self.assertEqual(context["pluginDecisions"][key], "plugin-inputs-changed")
+        self.assertEqual(self.plan(context)["changedPlugins"], [key])
+        self.assertEqual(self.plan(context)["versions"]["plugins"]["node"]["versions"],
+                         {"arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.0"})
+
+    def test_input_edit_with_identical_runnable_content_keeps_version(self):
+        key = "nodeprojects/arm64-v8a"
+        self.source_inputs[key] = "comment-only-change"
+        context = self.context()
+        self.assertIn(key, context["reusedPlugins"])
+        self.assertEqual(context["pluginDecisions"][key], "unchanged-content-compatible-published-package")
+        self.assertEqual(self.plan(context)["changedPlugins"], [])
+
+    def test_extension_metadata_change_updates_even_with_identical_payload_and_contract(self):
+        key = "nodeprojects/arm64-v8a"
+        original = copy.deepcopy(self.candidates[key])
+        for field, value in (("title", "New title"), ("description", "New description"),
+                             ("requires", ["ui", "node"]), ("capabilities", ["shell.commands"])):
+            for source_changed in (False, True):
+                with self.subTest(field=field, source_changed=source_changed):
+                    self.candidates[key] = dict(copy.deepcopy(original), **{field: value})
+                    self.source_inputs[key] = "changed-metadata-input" if source_changed else self.historical_inputs[key]
+                    context = self.context()
+                    self.assertEqual(self.plugins[key]["fingerprint"], self.baseline["plugins"][key]["fingerprint"])
+                    self.assertNotIn(key, context["reusedPlugins"])
+                    self.assertEqual(context["pluginDecisions"][key], "extension-metadata-changed")
+                    self.assertEqual(context["requiredPluginUpdates"], [key])
+                    plan = self.plan(context)
+                    self.assertEqual(plan["changedPlugins"], [key])
+                    self.assertEqual(plan["versions"]["extensions"]["nodeprojects"]["versions"],
+                                     {"arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.0"})
+
+    def test_new_extension_never_requires_a_nonexistent_old_package(self):
+        new_keys = {key for key in self.plugins if key.startswith("ssh/")}
+        self.current["extensions"].pop("ssh")
+        for key in new_keys:
+            self.baseline["plugins"].pop(key)
+            self.old.pop(key)
+        context = self.context()
+        self.assertTrue(new_keys.isdisjoint(context["reusedPlugins"]))
+        self.assertEqual({context["pluginDecisions"][key] for key in new_keys}, {"new-plugin"})
+        self.assertEqual(set(self.plan(context)["changedPlugins"]), new_keys)
+        self.assertEqual(self.plan(context)["versions"]["extensions"]["ssh"]["versions"],
+                         {abi: "1.0.0" for abi in mobile_release.ABIS})
+
+    def test_first_release_explains_every_plugin(self):
+        self.baseline = None
+        self.old.clear()
+        context = self.context()
+        self.assertEqual(context["reusedPlugins"], [])
+        self.assertEqual(set(context["pluginDecisions"]), set(self.plugins))
+        self.assertEqual(set(context["pluginDecisions"].values()), {"initial-release"})
+
+    def test_incomplete_source_inventory_fails_instead_of_silently_updating(self):
+        self.source_inputs.pop("nodeprojects/arm64-v8a")
+        with self.assertRaisesRegex(ValueError, "Missing source inputs.*nodeprojects/arm64-v8a"):
+            self.context()
+
+    def test_missing_published_source_commit_cannot_bootstrap_legacy_inputs(self):
+        self.baseline["sourceFingerprintScheme"] = "player-inputs-v1"
+        self.baseline.pop("sourceCommit")
+        with self.assertRaisesRegex(ValueError, "no source commit"):
+            self.context()
+
+    def test_unreadable_published_commit_stops_migration(self):
+        self.baseline["sourceFingerprintScheme"] = "player-inputs-v1"
+
+        def unavailable_history(root, ref=None):
+            if ref is not None:
+                raise ValueError("git rev-parse failed: published source unavailable")
+            return dict(self.source_inputs)
+
+        self.input_tool.fingerprint_plugins.side_effect = unavailable_history
+        with self.assertRaisesRegex(ValueError, "published source unavailable"):
+            self.context()
+
+    def test_missing_historical_plugin_inputs_never_authorize_drift_reuse(self):
+        key = "nodeprojects/arm64-v8a"
+        self.baseline["plugins"][key].pop("sourceFingerprint")
+        self.historical_inputs.pop(key)
+        self.candidates[key]["contentSha256"] = mobile_release.digest("unknown-source-drift")
+        context = self.context()
+        self.assertNotIn(key, context["reusedPlugins"])
+        self.assertEqual(context["pluginDecisions"][key], "plugin-input-history-unavailable")
+        self.assertEqual(self.plan(context)["changedPlugins"], [key])
+
+    def test_missing_published_package_stops_reuse(self):
+        self.old.pop("node/arm64-v8a")
+        with self.assertRaisesRegex(FileNotFoundError, "node-arm64-v8a-v1.0.0"):
+            self.context()
+
+    def test_published_package_signature_failure_stops_reuse(self):
+        manifest_at = self.manifest_at
+
+        def reject_published_signature(path, signer):
+            if path.parent == self.published:
+                raise ValueError("Bad plugin signature")
+            return manifest_at(path, signer)
+
+        with patch.object(self, "manifest_at", side_effect=reject_published_signature):
+            with self.assertRaisesRegex(ValueError, "Bad plugin signature"):
+                self.context()
+
+    def test_published_package_must_match_baseline_identity_and_content(self):
+        key = "node/arm64-v8a"
+        with self.subTest(mismatch="identity"):
+            self.old[key]["pluginId"] = "different"
+            with self.assertRaisesRegex(ValueError, "does not match baseline"):
+                self.context()
+        self.old[key]["pluginId"] = "node"
+        with self.subTest(mismatch="content"):
+            self.old[key]["contentSha256"] = mobile_release.digest("different-released-content")
+            with self.assertRaisesRegex(ValueError, "fingerprint disagrees with baseline"):
+                self.context()
 
 
 class ReleaseVersionSkipTests(unittest.TestCase):

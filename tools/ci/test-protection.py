@@ -199,6 +199,76 @@ class ProtectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verification.check_plugin_compatibility(plugin, catalog)
 
+    def test_kotlin_utility_class_can_become_concrete_without_losing_public_access(self):
+        required = "C|Lkotlin/collections/CollectionsKt___CollectionsKt;|1025|Lkotlin/collections/CollectionsKt___CollectionsJvmKt;|"
+        provided = required.replace("|1025|", "|1|")
+        verification.require_symbols(self.symbols(required), self.symbols(provided))
+        # This is the real build15 regression: a public owner became package-private.
+        with self.assertRaises(ValueError):
+            verification.require_symbols(self.symbols(required), self.symbols(provided.replace("|1|", "|0|")))
+
+    def test_added_int_range_interface_preserves_old_plugin_contract(self):
+        required = "C|Lkotlin/ranges/IntRange;|17|Lkotlin/ranges/IntProgression;|Lkotlin/ranges/ClosedRange;"
+        provided = required + ",Lkotlin/ranges/OpenEndRange;"
+        verification.require_symbols(self.symbols(required), self.symbols(provided))
+        with self.assertRaises(ValueError):
+            verification.require_symbols(self.symbols(provided), self.symbols(required))
+
+    def test_class_changes_preserve_access_instantiation_inheritance_and_kind(self):
+        required = "C|Lexample/Api;|1|Ljava/lang/Object;|Lexample/First;"
+        incompatible = (
+            "C|Lexample/Api;|0|Ljava/lang/Object;|Lexample/First;",
+            "C|Lexample/Api;|17|Ljava/lang/Object;|Lexample/First;",
+            "C|Lexample/Api;|1025|Ljava/lang/Object;|Lexample/First;",
+            "C|Lexample/Api;|513|Ljava/lang/Object;|Lexample/First;",
+            "C|Lexample/Api;|1|Lexample/Other;|Lexample/First;",
+            "C|Lexample/Api;|1|Ljava/lang/Object;|",
+            "C|Lexample/Other;|1|Ljava/lang/Object;|Lexample/First;",
+        )
+        for provided in incompatible:
+            with self.subTest(provided=provided), self.assertRaises(ValueError):
+                verification.require_symbols(self.symbols(required), self.symbols(provided))
+        verification.require_symbols(self.symbols(required.replace("|1|", "|17|")), self.symbols(required))
+        verification.require_symbols(self.symbols(required.replace("|1|", "|0|")), self.symbols(required))
+
+    def test_class_relaxation_does_not_hide_method_or_field_changes(self):
+        for required, provided in (("M|Lexample/Api;->run()V|1", "M|Lexample/Api;->run()V|2"),
+                                   ("M|Lexample/Api;->run()V|1", "M|Lexample/Api;->run()V|9"),
+                                   ("F|Lexample/Api;->value:I|1", "F|Lexample/Api;->value:I|9")):
+            with self.subTest(required=required), self.assertRaises(ValueError):
+                verification.require_symbols(self.symbols(required), self.symbols(provided))
+        verification.require_symbols(self.symbols("M|Lexample/Api;->run()V|25"),
+                                     self.symbols("M|Lexample/Api;->run()V|9"))
+
+    def test_method_implementations_and_access_can_widen_in_the_provider(self):
+        method = "M|Lkotlin/random/Random;->nextInt()I|"
+        for previous, current in ((1025, 1), (1028, 4), (1028, 1), (17, 1), (4, 1), (0, 4), (0, 1)):
+            with self.subTest(previous=previous, current=current):
+                verification.require_symbols(self.symbols(method + str(previous)), self.symbols(method + str(current)))
+
+    def test_method_changes_cannot_narrow_access_or_add_dispatch_restrictions(self):
+        method = "M|Lexample/Api;->run()V|"
+        for previous, current in ((1, 0), (1, 4), (1, 2), (4, 0), (4, 2), (0, 2),
+                                  (1, 17), (1, 1025), (1, 9), (9, 1), (1, 513), (1, -1)):
+            with self.subTest(previous=previous, current=current), self.assertRaises(ValueError):
+                verification.require_symbols(self.symbols(method + str(previous)), self.symbols(method + str(current)))
+
+    def test_private_methods_retain_exact_invocation_contracts(self):
+        method = "M|Lexample/Api;->run()V|"
+        verification.require_symbols(self.symbols(method + "2"), self.symbols(method + "2"))
+        for previous, current in ((2, 1), (2, 0), (18, 2), (2, 10)):
+            with self.subTest(previous=previous, current=current), self.assertRaises(ValueError):
+                verification.require_symbols(self.symbols(method + str(previous)), self.symbols(method + str(current)))
+
+    def test_method_direction_rules_do_not_match_other_owners_names_or_signatures(self):
+        required = "M|Lkotlin/random/Random;->nextInt()I|1025"
+        for provided in ("M|Lother/Random;->nextInt()I|1",
+                         "M|Lkotlin/random/Random;->nextLong()I|1",
+                         "M|Lkotlin/random/Random;->nextInt(I)I|1",
+                         "M|Lkotlin/random/Random;->nextInt()J|1"):
+            with self.subTest(provided=provided), self.assertRaises(ValueError):
+                verification.require_symbols(self.symbols(required), self.symbols(provided))
+
     def test_changed_resource_id_is_rejected(self):
         plugin, catalog = self.independent_pair()
         catalog["pluginSystem"]["resources"] = self.symbols("string/title=0x7f010002")

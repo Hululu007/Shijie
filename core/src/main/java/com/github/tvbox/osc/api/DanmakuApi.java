@@ -78,6 +78,19 @@ public class DanmakuApi {
         return TextUtils.isEmpty(config) ? "" : config;
     }
 
+    /** SDK compatibility: default now means the API supplied by the source configuration. */
+    @Deprecated
+    public static boolean isUseDefault() {
+        String custom = Hawk.get(HawkConfig.DANMU_API, "");
+        return TextUtils.isEmpty(custom) || TextUtils.isEmpty(custom.trim());
+    }
+
+    /** SDK compatibility for plugins compiled before the built-in service was removed. */
+    @Deprecated
+    public static void setUseDefault(boolean useDefault) {
+        if (useDefault) Hawk.put(HawkConfig.DANMU_API, "");
+    }
+
     public static void setCustomApi(String api) {
         Hawk.put(HawkConfig.DANMU_API, api);
     }
@@ -206,6 +219,12 @@ public class DanmakuApi {
     public static void cancel() {
         searchSeq.incrementAndGet();
         OkHttp.cancel(TAG);
+    }
+
+    /** SDK compatibility: resolve the configured service instead of the removed built-in endpoint. */
+    @Deprecated
+    public static String getBuiltinDanmakuBaseUrl() {
+        return getCustomDanmakuBaseUrl();
     }
 
     /** 用户自定义的 LogVar 型弹幕服务根地址；占位符/搜索型接口返回空 */

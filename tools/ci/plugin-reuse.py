@@ -25,6 +25,14 @@ def select_plugins(catalog, candidates, published, eligible, verifier):
             # resolved dependency is a real update, even at the same Git ref.
             decisions[key] = "native-or-asset-content-changed"
             continue
+        if previous.get("kind") == "extension" or candidates[key].get("kind") == "extension":
+            # The content digest describes payload bytes and binary interfaces;
+            # extension permissions, dependencies and display metadata live in
+            # the signed manifest and must still produce a versioned update.
+            metadata = ("kind", "title", "description", "requires", "capabilities")
+            if any(previous.get(field) != candidates[key].get(field) for field in metadata):
+                decisions[key] = "extension-metadata-changed"
+                continue
         try:
             verifier.check_plugin_compatibility(previous, catalog)
         except ValueError as error:

@@ -45,6 +45,20 @@ class PluginReuseTests(unittest.TestCase):
     def choose(self):
         return reuse.select_plugins(self.catalog, self.candidates, self.old, self.eligible, verify)
 
+    def add_runtime_plugin(self, identity, extension=False):
+        if extension:
+            self.catalog["pluginSystem"]["extensionApi"] = 1
+        else:
+            self.catalog["pluginSystem"]["apis"][identity] = 1
+        for abi in self.catalog["abis"]:
+            key = identity + "/" + abi
+            manifest = self.plugin(identity, abi)
+            if extension:
+                manifest["kind"] = "extension"
+            self.candidates[key] = manifest
+            self.old[key] = copy.deepcopy(manifest)
+            self.eligible.add(key)
+
     def test_ui_or_build_drift_keeps_all_unchanged_players(self):
         self.candidates["media3/arm64-v8a"]["contentSha256"] = "new compiler layout"
         self.candidates["ijk/armeabi-v7a"]["contentSha256"] = "new synthetic/debug metadata"
@@ -153,6 +167,66 @@ class PluginReuseTests(unittest.TestCase):
         self.assertEqual(result["changedPlugins"], ["ui/arm64-v8a", "ui/armeabi-v7a"])
         self.assertEqual(result["versions"]["plugins"]["media3"], current["plugins"]["media3"])
         self.assertEqual(result["versions"]["plugins"]["ijk"], current["plugins"]["ijk"])
+
+    def test_all_builtin_and_extension_plugins_reuse_compatible_published_packages(self):
+        for identity in ("java", "python", "node", "quickjs"):
+            self.add_runtime_plugin(identity)
+        for identity in ("nodeprojects", "ssh", "zhuiju"):
+            self.add_runtime_plugin(identity, extension=True)
+        self.eligible.update(key for key in self.candidates if key.startswith("ui/"))
+        for key in self.candidates:
+            self.candidates[key]["contentSha256"] = "unrelated-compiler-drift-" + key
+        reused, decisions = self.choose()
+        self.assertEqual(reused, sorted(self.candidates))
+        self.assertEqual(set(decisions.values()), {"unchanged-inputs-compatible-published-package"})
+
+    def test_changed_node_provider_refreshes_only_incompatible_project_manager_abi(self):
+        self.add_runtime_plugin("node")
+        self.add_runtime_plugin("nodeprojects", extension=True)
+        self.eligible.remove("node/arm64-v8a")
+        for abi in self.catalog["abis"]:
+            key = "nodeprojects/" + abi
+            self.candidates[key]["compatibility"]["imports"]["node"] = symbols("node-call")
+            self.old[key]["compatibility"]["imports"]["node"] = symbols("node-call")
+        self.old["nodeprojects/arm64-v8a"]["compatibility"]["imports"]["node"] = symbols("removed-node-call")
+        reused, decisions = self.choose()
+        self.assertNotIn("node/arm64-v8a", reused)
+        self.assertNotIn("nodeprojects/arm64-v8a", reused)
+        self.assertIn("node/armeabi-v7a", reused)
+        self.assertIn("nodeprojects/armeabi-v7a", reused)
+        self.assertEqual(decisions["nodeprojects/arm64-v8a"],
+                         "plugin-contract-changed: nodeprojects/arm64-v8a -> node/arm64-v8a")
+
+    def test_extension_with_missing_host_method_uses_rebuilt_package(self):
+        self.add_runtime_plugin("ssh", extension=True)
+        self.old["ssh/arm64-v8a"]["compatibility"]["imports"]["host"] = symbols("removed-host-call")
+        reused, decisions = self.choose()
+        self.assertNotIn("ssh/arm64-v8a", reused)
+        self.assertIn("ssh/armeabi-v7a", reused)
+        self.assertTrue(decisions["ssh/arm64-v8a"].startswith("host-contract-changed"))
+
+    def test_changed_runtime_native_asset_cannot_hide_behind_unchanged_source(self):
+        self.add_runtime_plugin("node")
+        key = "node/arm64-v8a"
+        self.old[key]["files"] = [{"path": "assets/nodejs/npm.tgz", "size": 100, "sha256": "a" * 64}]
+        self.candidates[key]["files"] = [{"path": "assets/nodejs/npm.tgz", "size": 100, "sha256": "b" * 64}]
+        reused, decisions = self.choose()
+        self.assertNotIn(key, reused)
+        self.assertIn("node/armeabi-v7a", reused)
+        self.assertEqual(decisions[key], "native-or-asset-content-changed")
+
+    def test_signed_extension_metadata_change_blocks_reuse_for_one_abi(self):
+        self.add_runtime_plugin("nodeprojects", extension=True)
+        key = "nodeprojects/arm64-v8a"
+        for field, value in (("title", "New title"), ("description", "New description"),
+                             ("requires", ["ui"]), ("capabilities", ["shell.commands"])):
+            with self.subTest(field=field):
+                self.candidates[key] = copy.deepcopy(self.old[key])
+                self.candidates[key][field] = value
+                reused, decisions = self.choose()
+                self.assertNotIn(key, reused)
+                self.assertIn("nodeprojects/armeabi-v7a", reused)
+                self.assertEqual(decisions[key], "extension-metadata-changed")
 
 
 if __name__ == "__main__":
