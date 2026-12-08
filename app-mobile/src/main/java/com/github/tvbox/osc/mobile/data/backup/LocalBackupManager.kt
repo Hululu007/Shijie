@@ -8,7 +8,6 @@ import androidx.annotation.WorkerThread
 import androidx.room.RoomDatabase
 import com.github.tvbox.osc.data.AppDataManager
 import com.github.tvbox.osc.mobile.BuildConfig
-import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter
 import com.github.tvbox.osc.util.LocalConfigSources
 import com.orhanobut.hawk.Hawk
@@ -164,7 +163,8 @@ object LocalBackupManager {
                     }
                     store.rebindPreferences()
                 }
-                runCatching { TraktSync.markBackupRestoreForReconciliation() }
+                // 避免 ui 直接引用可选扩展 zhuiju，通过约定的 Hawk 标记通知 Trakt 恢复后重新对齐远端水位。
+                runCatching { Hawk.put("trakt_reconcile_after_restore", true) }
                 completed = true
                 backup.summary
             } catch (failure: Throwable) {
