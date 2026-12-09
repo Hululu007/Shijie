@@ -6,10 +6,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.*
@@ -88,8 +91,84 @@ private fun StarProgressTrack(
 }
 
 /**
+ * Shared clickable row highlighting the open-sourced Plugin SDK (unlocked at 500+ stars).
+ */
+@Composable
+private fun PluginSdkOpenRow(
+    onOpenSdk: () -> Unit,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = pluginUiDark()
+    val green = toneColor(PluginTone.Success)
+    val shape = themedShape(if (compact) 12.dp else 14.dp)
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(green.copy(alpha = if (dark) 0.14f else 0.085f))
+            .clickable(onClick = onOpenSdk)
+            .padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 7.dp else 9.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+    ) {
+        PluginGlyph(
+            icon = Icons.Rounded.Code,
+            accent = green,
+            size = if (compact) 26.dp else 32.dp,
+            radius = if (compact) 8.dp else 10.dp,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PluginChip("过半解锁", tone = PluginTone.Success)
+                Text(
+                    text = if (compact) "插件编写仓库已开源" else "Star 过半！插件编写仓库已开源",
+                    fontSize = if (compact) 12.sp else 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = if (compact) "koreplay-plugin-sdk · 调试宿主"
+                else "Android 插件 SDK、可运行调试宿主与审核包构建工具",
+                fontSize = if (compact) 10.5.sp else 11.5.sp,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(green.copy(alpha = if (dark) 0.22f else 0.14f))
+                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 4.dp else 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = if (compact) "SDK" else "插件 SDK",
+                fontSize = if (compact) 11.sp else 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = green,
+            )
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(12.dp), tint = green)
+        }
+    }
+}
+
+/**
  * 1) App startup prompt dialog — native Koreplay surfaceContainer + ambient glow + soft controls.
- * Dismissible for this session or permanently ("不再提醒").
+ * Adapts cleanly across both landscape and portrait screens; dismissible once or forever ("不再提醒").
  */
 @Composable
 internal fun OpenSourceStarStartupDialog(
@@ -101,21 +180,24 @@ internal fun OpenSourceStarStartupDialog(
     if (!state.showStartupPrompt) return
     val colors = MaterialTheme.colorScheme
     val dark = pluginUiDark()
+    val context = LocalContext.current
     val accent = if (state.unlocked) toneColor(PluginTone.Success) else StarAmber
 
     Dialog(
         onDismissRequest = onDismissOnce,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
+        BoxWithConstraints(
             Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val landscape = maxWidth > maxHeight && maxWidth >= 560.dp
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
+                    .widthIn(max = if (landscape) 500.dp else 400.dp)
                     .fillMaxWidth(),
                 shape = themedShape(24.dp),
                 color = colors.surfaceContainer,
@@ -125,20 +207,26 @@ internal fun OpenSourceStarStartupDialog(
                     Modifier
                         .fillMaxWidth()
                         .pluginAmbientGlow(accent, strength = if (dark) 0.16f else 0.12f)
-                        .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            start = 20.dp,
+                            end = 16.dp,
+                            top = if (landscape) 15.dp else 18.dp,
+                            bottom = if (landscape) 15.dp else 18.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (landscape) 12.dp else 14.dp),
                 ) {
                     // Header row: PluginGlyph + title + status chip + refresh + close
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PluginGlyph(Icons.Rounded.Star, accent, size = 44.dp, radius = 14.dp)
+                        PluginGlyph(Icons.Rounded.Star, accent, size = 42.dp, radius = 13.dp)
                         Column(
                             Modifier
                                 .weight(1f)
                                 .padding(start = 12.dp, end = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -146,13 +234,11 @@ internal fun OpenSourceStarStartupDialog(
                             ) {
                                 Text(
                                     text = if (state.unlocked) "千星开源已达成" else "Star 满 1,000 全部开源",
-                                    fontSize = 16.sp,
-                                    lineHeight = 21.sp,
+                                    fontSize = 16.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.onSurface,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 PluginChip(
                                     text = if (state.unlocked) "已解锁" else "开源计划",
@@ -160,8 +246,8 @@ internal fun OpenSourceStarStartupDialog(
                                 )
                             }
                             Text(
-                                text = "前往 GitHub 为 Koreplay-site 点亮 Star 助力",
-                                fontSize = 12.5.sp,
+                                text = "Koreplay-site · 点亮 Star 助力开源",
+                                fontSize = 12.sp,
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -181,15 +267,15 @@ internal fun OpenSourceStarStartupDialog(
                         }
                     }
 
-                    // Soft tinted stats card
+                    // Soft tinted stats well
                     Column(
                         Modifier
                             .fillMaxWidth()
                             .padding(end = 4.dp)
                             .clip(themedShape(16.dp))
                             .background(colors.onSurface.copy(alpha = if (dark) 0.06f else 0.04f))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         Row(
                             Modifier.fillMaxWidth(),
@@ -198,8 +284,8 @@ internal fun OpenSourceStarStartupDialog(
                             Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
                                     formatStarInt(state.count),
-                                    fontSize = 26.sp,
-                                    lineHeight = 28.sp,
+                                    fontSize = 25.sp,
+                                    lineHeight = 27.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = colors.onSurface,
                                 )
@@ -237,37 +323,73 @@ internal fun OpenSourceStarStartupDialog(
                         StarProgressTrack(state.progress, state.unlocked, height = 7.dp)
                     }
 
+                    // Halfway milestone thank-you: open-sourced Plugin SDK entry
+                    PluginSdkOpenRow(
+                        onOpenSdk = { openOpenSourcePluginSdkRepo(context) },
+                        compact = !landscape,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+
                     // Action buttons matching PluginUiKit
-                    Column(
-                        Modifier.fillMaxWidth().padding(end = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PluginButton(
-                            text = "前往 GitHub 点亮 Star",
-                            onClick = onStar,
-                            modifier = Modifier.fillMaxWidth(),
-                            style = PluginButtonStyle.Primary,
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            height = 44.dp,
-                        )
+                    if (landscape) {
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().padding(end = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             PluginButton(
                                 text = "不再提醒",
                                 onClick = onNeverRemind,
-                                modifier = Modifier.weight(1f),
                                 style = PluginButtonStyle.Soft,
-                                height = 38.dp,
+                                height = 40.dp,
                             )
                             PluginButton(
                                 text = "稍后再说",
                                 onClick = onDismissOnce,
-                                modifier = Modifier.weight(1f),
                                 style = PluginButtonStyle.Soft,
-                                height = 38.dp,
+                                height = 40.dp,
                             )
+                            PluginButton(
+                                text = "前往 GitHub 点亮 Star",
+                                onClick = onStar,
+                                modifier = Modifier.weight(1f),
+                                style = PluginButtonStyle.Primary,
+                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                height = 40.dp,
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().padding(end = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PluginButton(
+                                text = "前往 GitHub 点亮 Star",
+                                onClick = onStar,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = PluginButtonStyle.Primary,
+                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                height = 44.dp,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                PluginButton(
+                                    text = "不再提醒",
+                                    onClick = onNeverRemind,
+                                    modifier = Modifier.weight(1f),
+                                    style = PluginButtonStyle.Soft,
+                                    height = 38.dp,
+                                )
+                                PluginButton(
+                                    text = "稍后再说",
+                                    onClick = onDismissOnce,
+                                    modifier = Modifier.weight(1f),
+                                    style = PluginButtonStyle.Soft,
+                                    height = 38.dp,
+                                )
+                            }
                         }
                     }
                 }
@@ -277,8 +399,7 @@ internal fun OpenSourceStarStartupDialog(
 }
 
 /**
- * 2) Native PluginCard banner for the top of Plugin Market.
- * Adapts between a wide single-row banner and a spacious portrait layout so text never clips.
+ * 2) Native PluginCard banner for the top of Plugin Market (landscape & portrait responsive).
  */
 @Composable
 internal fun OpenSourceStarMarketBanner(
@@ -288,8 +409,8 @@ internal fun OpenSourceStarMarketBanner(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = pluginUiDark()
+    val context = LocalContext.current
     val accent = if (state.unlocked) toneColor(PluginTone.Success) else StarAmber
-    val ctaAccent = if (state.unlocked) toneColor(PluginTone.Success) else if (dark) StarAmber else StarAmberDeep
     val shape = themedShape(18.dp)
 
     Surface(
@@ -303,159 +424,77 @@ internal fun OpenSourceStarMarketBanner(
                 .fillMaxWidth()
                 .pluginAmbientGlow(accent, strength = if (dark) 0.14f else 0.10f),
         ) {
-            val wide = maxWidth >= 460.dp
-            if (wide) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            val wide = maxWidth >= 560.dp
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = if (wide) 10.dp else 11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        PluginGlyph(Icons.Rounded.Star, accent, size = 36.dp, radius = 11.dp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = if (state.unlocked) "1,000 Star 已达成 · 全部开源" else "Star 满 1,000，代码全部开源",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (state.remaining != null && !state.unlocked) {
-                                    PluginChip("还差 ${formatStarInt(state.remaining)} ★", tone = PluginTone.Warning)
-                                } else if (state.unlocked) {
-                                    PluginChip("已解锁", tone = PluginTone.Success)
-                                }
-                            }
-                            val detail = when {
-                                state.unlocked -> "当前 ${formatStarInt(state.count)} / 1,000 ★ · 感谢支持 Koreplay-site"
-                                state.count != null -> "当前 ${formatStarInt(state.count)} / 1,000 ★ (${formatStarPct(state.progress)}) · Koreplay-site"
-                                else -> "前往 GitHub 为 Koreplay-site 点亮 Star"
-                            }
-                            Text(
-                                detail,
-                                fontSize = 12.sp,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        PluginButton(
-                            text = "去点亮",
-                            onClick = onStar,
-                            style = PluginButtonStyle.Tonal,
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            height = 34.dp,
-                        )
-                    }
-                    StarProgressTrack(state.progress, state.unlocked, height = 5.dp)
-                }
-            } else {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PluginGlyph(Icons.Rounded.Star, accent, size = 28.dp, radius = 8.dp)
-                        Text(
-                            text = if (state.unlocked) "1,000 Star 已达成 · 全部开源" else "Star 满 1,000，代码全部开源",
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                    PluginGlyph(Icons.Rounded.Star, accent, size = if (wide) 34.dp else 36.dp, radius = 11.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
-                            Modifier
-                                .clip(CircleShape)
-                                .background(ctaAccent.copy(alpha = if (dark) 0.22f else 0.13f))
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(12.dp),
-                                tint = ctaAccent,
-                            )
                             Text(
-                                "去点亮",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ctaAccent,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    StarProgressTrack(state.progress, state.unlocked, height = 6.dp)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (state.count != null) {
-                            Row(
-                                Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Text(
-                                    "${formatStarInt(state.count)} / 1,000 ★",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    "· ${formatStarPct(state.progress)}",
-                                    fontSize = 12.sp,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                        } else {
-                            Text(
-                                "前往 GitHub 为 Koreplay-site 点亮 Star",
-                                fontSize = 12.sp,
-                                color = colors.onSurfaceVariant,
+                                text = when {
+                                    state.unlocked -> "1,000 Star 已达成 · 全部开源"
+                                    wide -> "Star 满 1,000，代码全部开源"
+                                    else -> "Star 满 1,000 全部开源"
+                                },
+                                fontSize = if (wide) 14.sp else 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
                             )
+                            if (wide && state.remaining != null && !state.unlocked) {
+                                PluginChip("还差 ${formatStarInt(state.remaining)} ★", tone = PluginTone.Warning)
+                            }
                         }
-                        when {
-                            state.unlocked -> PluginChip("已解锁", tone = PluginTone.Success)
-                            state.remaining != null -> PluginChip("还差 ${formatStarInt(state.remaining)} ★", tone = PluginTone.Warning)
-                            else -> PluginChip("开源计划", tone = PluginTone.Warning)
+                        val detail = when {
+                            state.unlocked -> "当前 ${formatStarInt(state.count)} / 1,000 ★ · 感谢支持"
+                            state.count != null -> if (wide) {
+                                "当前 ${formatStarInt(state.count)} / 1,000 ★ (${formatStarPct(state.progress)}) · Koreplay-site"
+                            } else {
+                                "${formatStarInt(state.count)} / 1,000 · 还差 ${formatStarInt(state.remaining)} ★"
+                            }
+                            else -> "前往 GitHub 为 Koreplay-site 点亮 Star"
                         }
+                        Text(
+                            detail,
+                            fontSize = 11.5.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                    PluginButton(
+                        text = "去点亮",
+                        onClick = onStar,
+                        style = PluginButtonStyle.Tonal,
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        height = 32.dp,
+                    )
                 }
+                StarProgressTrack(state.progress, state.unlocked, height = 4.5.dp)
+                PluginSdkOpenRow(
+                    onOpenSdk = { openOpenSourcePluginSdkRepo(context) },
+                    compact = !wide,
+                )
             }
         }
     }
 }
 
 /**
- * 3) Native soft-tinted embedded strip inside PluginUpdateNotice.
+ * 3) Native soft-tinted embedded strip inside PluginUpdateNotice (landscape & portrait responsive).
  */
 @Composable
 internal fun OpenSourceStarUpdateStrip(
@@ -465,7 +504,9 @@ internal fun OpenSourceStarUpdateStrip(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = pluginUiDark()
+    val context = LocalContext.current
     val accent = if (state.unlocked) toneColor(PluginTone.Success) else if (dark) StarAmber else StarAmberDeep
+    val green = toneColor(PluginTone.Success)
     val shape = themedShape(14.dp)
 
     Column(
@@ -473,63 +514,76 @@ internal fun OpenSourceStarUpdateStrip(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.onSurface.copy(alpha = if (dark) 0.07f else 0.045f))
-            .clickable(onClick = onStar)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .clip(themedShape(10.dp))
+                .clickable(onClick = onStar),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            PluginGlyph(Icons.Rounded.Star, StarAmber, size = 24.dp, radius = 7.dp)
-            Text(
-                text = if (state.unlocked) "1,000 Star 已达成 · 全部开源" else "Star 满 1,000，代码全部开源",
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            PluginGlyph(Icons.Rounded.Star, StarAmber, size = 28.dp, radius = 9.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = if (state.unlocked) "1,000 Star 已达成 · 全部开源" else "Star 满 1,000，代码全部开源",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = when {
+                        state.unlocked -> "${formatStarInt(state.count)} / 1,000 ★"
+                        state.count != null -> "当前 ${formatStarInt(state.count)} / 1,000 · 还差 ${formatStarInt(state.remaining)} ★"
+                        else -> "前往 GitHub 为 Koreplay-site 点亮 Star"
+                    },
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Box(
                 Modifier
                     .clip(CircleShape)
                     .background(accent.copy(alpha = if (dark) 0.2f else 0.12f))
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
                     "去点亮",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = accent,
-                    maxLines = 1,
                 )
             }
         }
         StarProgressTrack(state.progress, state.unlocked, height = 4.dp)
+        // Compact single-line Plugin SDK thank-you link
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .clip(themedShape(10.dp))
+                .background(green.copy(alpha = if (dark) 0.14f else 0.085f))
+                .clickable { openOpenSourcePluginSdkRepo(context) }
+                .padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            PluginChip("过半解锁", tone = PluginTone.Success)
             Text(
-                text = when {
-                    state.count != null -> "当前 ${formatStarInt(state.count)} / 1,000 ★ (${formatStarPct(state.progress)})"
-                    else -> "前往 GitHub 为 Koreplay-site 点亮 Star"
-                },
+                text = "插件编写仓库已开源 · 插件 SDK",
                 fontSize = 11.sp,
-                color = colors.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f),
             )
-            if (state.unlocked) {
-                Text("目标达成", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = toneColor(PluginTone.Success))
-            } else if (state.remaining != null) {
-                Text("还差 ${formatStarInt(state.remaining)} ★", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent)
-            }
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(13.dp), tint = green)
         }
     }
 }

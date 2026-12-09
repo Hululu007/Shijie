@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal const val OPEN_SOURCE_STAR_GOAL = 1000
 internal const val OPEN_SOURCE_STAR_REPO = "ingriddaleusag-dotcom/Koreplay-site"
 internal const val OPEN_SOURCE_STAR_URL = "https://github.com/$OPEN_SOURCE_STAR_REPO"
+internal const val OPEN_SOURCE_PLUGIN_SDK_REPO = "ingriddaleusag-dotcom/koreplay-plugin-sdk"
+internal const val OPEN_SOURCE_PLUGIN_SDK_URL = "https://github.com/$OPEN_SOURCE_PLUGIN_SDK_REPO"
 
 internal data class OpenSourceStarState(
     val count: Int? = null,
@@ -176,9 +178,17 @@ internal object OpenSourceStarRepository {
 }
 
 internal fun openOpenSourceStarRepo(context: Context) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(OPEN_SOURCE_STAR_URL)).apply {
+    openExternalRepo(context, OPEN_SOURCE_STAR_URL)
+}
+
+internal fun openOpenSourcePluginSdkRepo(context: Context) {
+    openExternalRepo(context, OPEN_SOURCE_PLUGIN_SDK_URL)
+}
+
+private fun openExternalRepo(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
-        .onFailure { Toast.makeText(context, "无法打开浏览器，请访问 $OPEN_SOURCE_STAR_URL", Toast.LENGTH_LONG).show() }
+        .onFailure { Toast.makeText(context, "无法打开浏览器，请访问 $url", Toast.LENGTH_LONG).show() }
 }

@@ -5,6 +5,8 @@ import { LINKS, h, s } from "./kit.js";
 export const STAR_GOAL = 1000;
 export const STAR_REPO = "ingriddaleusag-dotcom/Koreplay-site";
 export const STAR_REPO_URL = LINKS.repo;
+export const PLUGIN_SDK_REPO = "ingriddaleusag-dotcom/koreplay-plugin-sdk";
+export const PLUGIN_SDK_URL = LINKS.pluginSdk;
 const API_URL = `https://api.github.com/repos/${STAR_REPO}`;
 const SHIELDS_URL = `https://img.shields.io/github/stars/${STAR_REPO}.json`;
 const CACHE_KEY = "koreplay.stars.v2";
@@ -156,6 +158,7 @@ const ICON_PATHS = {
   share: '<circle cx="17.5" cy="5.5" r="2.5"/><circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="18.5" r="2.5"/><path d="M8.7 10.7l6.6-3.9M8.7 13.3l6.6 3.9"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.8h-4.8"/>',
   arrowUpRight: '<path d="M7 17L17 7M9 7h8v8"/>',
+  code: '<path d="M8 9l-3 3 3 3M16 9l3 3-3 3M13.5 6.5l-3 11"/>',
 };
 
 function ic(name, cls = "") {
@@ -467,6 +470,22 @@ export function starCampaign({ id = "os-stars", variant = "studio", ctx = null }
     h("span", null, "去点亮 Star"),
     ic("arrowUpRight", "os-ic-xs"));
 
+  const sdkStrip = h("a", {
+    class: "os-sdk-bar",
+    href: PLUGIN_SDK_URL,
+    target: "_blank",
+    rel: "noreferrer",
+    "aria-label": "前往 Koreplay 插件开发 SDK 开源仓库",
+  },
+    h("span", { class: "os-sdk-badge" }, ic("code", "os-ic-xs"), h("span", null, "过半解锁")),
+    h("span", { class: "os-sdk-copy" },
+      h("b", null, "Star 过半感谢支持！插件编写仓库已正式开源"),
+      h("span", { class: "os-sdk-desc" }, "Android 插件 SDK、可运行调试宿主与未签名审核包构建工具")),
+    h("span", { class: "os-sdk-link" },
+      ic("github", "os-ic-xs"),
+      h("span", null, "koreplay-plugin-sdk"),
+      ic("arrowUpRight", "os-ic-xs")));
+
   const barFill = h("div", { class: "os-bar-fill" }, h("span", { class: "os-bar-spark", "aria-hidden": "true" }));
   const barTrack = h("div", {
     class: "os-bar",
@@ -496,6 +515,7 @@ export function starCampaign({ id = "os-stars", variant = "studio", ctx = null }
         primaryCta,
         shareBtn,
         refreshBtn)),
+    sdkStrip,
     barTrack);
 
   const section = h("section", {

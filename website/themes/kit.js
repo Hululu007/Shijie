@@ -2,6 +2,7 @@
 
 export const LINKS = {
   repo: "https://github.com/ingriddaleusag-dotcom/Koreplay-site",
+  pluginSdk: "https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk",
   license: "https://www.gnu.org/licenses/agpl-3.0.html",
   upstream: "https://github.com/q215613905/TVBoxOS",
   releases: "https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases/latest",
