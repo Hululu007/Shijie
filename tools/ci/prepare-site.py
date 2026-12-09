@@ -73,7 +73,7 @@ def download_release_asset(repo, tag, name, directory):
     return result
 
 
-def assemble(repo, tag, site_root):
+def assemble(repo, tag, site_root, compatibility_report=None):
     releases = list_releases(repo)
     by_tag = {release["tag_name"]: release for release in releases}
     if tag not in by_tag:
@@ -83,6 +83,17 @@ def assemble(repo, tag, site_root):
     data_dir.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="koreplay-site-") as temporary:
+        if compatibility_report is not None:
+            report_name = "market-compatibility.json"
+            asset = next((a for a in by_tag[tag]["assets"] if a["name"] == report_name), None)
+            if asset is None:  # Older releases predate compatibility reports.
+                compatibility_report.unlink(missing_ok=True)
+            else:
+                report = download_release_asset(repo, tag, report_name, Path(temporary)).read_bytes()
+                if asset.get("digest") != "sha256:" + hashlib.sha256(report).hexdigest():
+                    raise ValueError("GitHub digest mismatch for market compatibility report")
+                compatibility_report.parent.mkdir(parents=True, exist_ok=True)
+                compatibility_report.write_bytes(report)
         state_file = download_release_asset(repo, tag, "mobile-release-state.json", Path(temporary))
         state = json.loads(state_file.read_text(encoding="utf-8"))
         versions = state["versions"]
@@ -136,8 +147,9 @@ def main():
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), required=not os.environ.get("GITHUB_REPOSITORY"))
     parser.add_argument("--tag", default=os.environ.get("RELEASE_TAG"), required=not os.environ.get("RELEASE_TAG"))
     parser.add_argument("--site-root", type=Path, default=Path("website"))
+    parser.add_argument("--compatibility-report", type=Path)
     args = parser.parse_args()
-    manifest = assemble(args.repo, args.tag, args.site_root.resolve())
+    manifest = assemble(args.repo, args.tag, args.site_root.resolve(), args.compatibility_report)
     print(f"Assembled {len(manifest['packages'])} current packages for {manifest['releaseTag']}")
 
 

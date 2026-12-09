@@ -1,3 +1,5 @@
+@file:JvmName("PluginManagerScreenContentKt")
+
 package com.github.tvbox.osc.mobile.plugins.manager
 
 import android.content.ClipData
@@ -68,8 +70,7 @@ private fun pluginGroupOf(id: String): String = when (id) {
     else -> "扩展功能"
 }
 
-/** Kept for independently published UI plugins which call the original nine-argument entry point. */
-@androidx.annotation.Keep
+/** Implementation behind the published nine-argument entry point. */
 @Composable
 internal fun PluginManagerScreen(
     state: PluginManagerState,

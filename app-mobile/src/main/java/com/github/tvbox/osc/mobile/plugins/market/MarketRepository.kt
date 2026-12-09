@@ -351,7 +351,14 @@ internal fun parseMarketCatalog(raw: String, source: String): MarketCatalog {
                 versionCode = value.optionalLong("versionCode"), minHostVersion = value.optionalString("minHostVersion"),
                 maxHostVersion = value.optionalString("maxHostVersion"), minSdk = minSdk,
                 minHostApi = value.optionalLong("minHostApi")?.toInt(), maxHostApi = value.optionalLong("maxHostApi")?.toInt(),
-                guardSha256 = value.optionalString("guardSha256"))
+                guardSha256 = value.optionalString("guardSha256"),
+                incompatibleHostVersions = if (kind != "plugin") emptyList() else
+                    value.optJSONArray("incompatibleHostVersions")?.let { list ->
+                        require(list.length() <= 2000) { "本体版本提示过多" }
+                        (0 until list.length()).mapNotNull { (list.opt(it) as? String)?.removePrefix("v") }
+                            .filter { it.matches(Regex("[0-9]{1,9}(?:[.][0-9]{1,9}){1,3}")) }
+                            .distinct().sortedWith { a, b -> compareMarketVersions(b, a) }
+                    }.orEmpty())
         }.sortedWith { a, b -> compareMarketVersions(b.version, a.version).takeIf { it != 0 } ?: a.abi.compareTo(b.abi) }
         val iconValue = item.optionalString("icon")?.trim().orEmpty()
         require(iconValue.length <= 2048) { "插件图标链接过长" }

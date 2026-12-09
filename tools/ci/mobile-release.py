@@ -166,7 +166,34 @@ def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins
     }
 
 
-def reuse_context(root, stage, published, baseline, current, protection, plugins):
+def check_installed_ui(verifier, ui, host, *, pinned=False):
+    """A host-only upgrade must still load the signed UI users already have."""
+    system = host["pluginSystem"]
+    contract = ui["compatibility"]
+    if not pinned and system["apis"]["ui"] > contract["pluginApi"]:
+        return  # An explicit UI protocol migration can require updating both.
+    abi = ui["abis"][0]
+    try:
+        verifier.check_plugin_compatibility(ui, host)
+        guard = next((f["sha256"] for f in host["files"] if f["path"] == f"lib/{abi}/libmobile_guard.so"), None)
+        if not guard or guard != ui.get("guardSha256"):
+            raise ValueError("native guard differs from the installed UI")
+    except ValueError as error:
+        details = []
+        for label, needed, offered in (
+            ("UI -> host", contract["imports"].get("host"), system["exports"]),
+            ("host -> UI", system["imports"].get("ui"), contract["exports"]),
+            ("UI resources", contract.get("resources"), system.get("resources")),
+        ):
+            if needed:
+                missing = verifier.interface_symbols(needed) - (verifier.interface_symbols(offered) if offered else set())
+                if missing:
+                    details.append(f"{label}: {len(missing)} missing; " + ", ".join(sorted(missing)[:3]))
+        raise ValueError(f"Host upgrade breaks released UI {ui['pluginVersion']} ({abi}): {error}. "
+                         + "; ".join(details)) from error
+
+
+def reuse_context(root, stage, published, baseline, current, protection, plugins, dist):
     inputs = load_tool("plugin-inputs")
     source_inputs = inputs.fingerprint_plugins(root)
     prior_inputs = {}
@@ -186,10 +213,16 @@ def reuse_context(root, stage, published, baseline, current, protection, plugins
         eligible.update(key for key, item in plugins.items()
                         if baseline["plugins"].get(key, {}).get("fingerprint") == item["fingerprint"])
     verifier = load_tool("verify-protection")
+    for path in load_tool("restore-release-baseline").supported_ui(root, dist, published):
+        ui = verifier.verify_plugin_package(path, protection["signerSha256"])
+        check_installed_ui(verifier, ui, protection, pinned=True)
     candidates = {key: verifier.verify_plugin_package(stage / item["path"], protection["signerSha256"])
                   for key, item in plugins.items()}
     old = {}
-    for key in sorted(eligible):
+    # Compatibility on upgrade is separate from publishing a new UI. Test the
+    # previous signed UI even if its replacement has new features or changelog data.
+    prior_ui = {key for key in (baseline or {}).get("plugins", {}) if key.startswith("ui/")}
+    for key in sorted(eligible | prior_ui):
         identity, abi = key.split("/")
         version = component_versions(current, identity)[abi]
         path = published / plugin_filename(identity, abi, version)
@@ -209,6 +242,8 @@ def reuse_context(root, stage, published, baseline, current, protection, plugins
         if fingerprint != baseline["plugins"][key]["fingerprint"]:
             raise ValueError(f"Published package fingerprint disagrees with baseline: {key}")
         old[key] = manifest
+        if key in prior_ui:
+            check_installed_ui(verifier, manifest, protection)
     reused, decisions = load_tool("plugin-reuse").select_plugins(protection, candidates, old, eligible, verifier)
     for key in source_inputs.keys() & plugins.keys():
         decisions.setdefault(key, "initial-release" if not baseline else "plugin-inputs-changed")
@@ -229,7 +264,7 @@ def plan(args):
     baseline_path = dist / "baseline/state.json"
     baseline = read_json(baseline_path) if baseline_path.exists() else None
     apk_name, protection, host_fp, plugins = fingerprints(stage)
-    context = reuse_context(root, stage, args.published.resolve(), baseline, current, protection, plugins) if args.published else {}
+    context = reuse_context(root, stage, args.published.resolve(), baseline, current, protection, plugins, dist) if args.published else {}
     plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name,
                                context.get("reusedPlugins", ()), context.get("requiredPluginUpdates", ()))
     plan_data.update(context)
@@ -278,7 +313,7 @@ def publish(args):
         if not args.published:
             raise ValueError("Publishing this plan requires its verified published plugin inventory")
         current = read_json(dist / "versions.json")
-        context = reuse_context(root, stage, args.published.resolve(), previous, current, protection, plugins)
+        context = reuse_context(root, stage, args.published.resolve(), previous, current, protection, plugins, dist)
         if any(context[key] != plan_data[key] for key in context):
             raise ValueError("Plugin inputs or reuse selection changed after planning")
     versions = plan_data["versions"]
@@ -295,6 +330,30 @@ def publish(args):
         identity, abi = plugin["pluginId"], plugin["abis"][0]
         if plugin["pluginVersion"] != component_versions(versions, identity)[abi]:
             raise ValueError(f"Plugin version mismatch: {identity}/{abi}")
+
+    market_report = None
+    if getattr(args, "published", None):
+        # Only report on artifacts users actually have or will receive. Rebuilt
+        # copies of reused components must not stand in for the published bytes.
+        published = args.published.resolve()
+        market = load_tool("market-compatibility")
+        hosts = [stage / apk_name] if plan_data["hostChanged"] else []
+        packages = [stage / plugins[key]["path"] for key in plan_data["changedPlugins"]]
+        if previous:
+            name = host_filename(previous["hostVersion"])
+            old_apk = published / name
+            if not old_apk.is_file():
+                old_apk = dist / "baseline" / name
+            if not old_apk.is_file():
+                raise ValueError(f"Compatibility report needs the original baseline APK: {name}")
+            old_host = market.verifier().verify_protection(old_apk, market.release_certificate())
+            if old_host["releaseVersion"] != previous["hostVersion"] or host_fingerprint(old_host) != previous["hostFingerprint"]:
+                raise ValueError(f"Baseline APK differs from the recorded release: {name}")
+            hosts.append(old_apk)
+            packages.extend(published / plugin_filename(*key.split("/"), entry["version"])
+                            for key, entry in previous["plugins"].items())
+        packages.extend(load_tool("restore-release-baseline").supported_ui(root, dist, published))
+        market_report = market.make_report(hosts, packages)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     release = dist / "releases" / stamp
@@ -355,12 +414,18 @@ def publish(args):
         "pluginDecisions": plan_data.get("pluginDecisions", {}),
         "ignoredBuildDrift": plan_data.get("ignoredBuildDrift", []),
     }
+    if market_report is not None:
+        release_meta["compatibilityReport"] = "market-compatibility.json"
+        write_json(release / release_meta["compatibilityReport"], market_report)
     write_json(release / "release.json", release_meta)
     checksums = []
     for relative in copied:
         path = release / relative
         checksums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {relative}")
     checksums.append(f"{hashlib.sha256(state_asset.read_bytes()).hexdigest()}  {state_asset.name}")
+    if market_report is not None:
+        name = release_meta["compatibilityReport"]
+        checksums.append(f"{market.sha256(release / name)}  {name}")
     (release / "SHA256SUMS").write_text("\n".join(checksums) + ("\n" if checksums else ""), encoding="utf-8")
     print(f"RELEASE_DIR={release}")
     print(f"FILES_CHANGED={len(copied)}")

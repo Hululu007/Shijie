@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
@@ -40,7 +41,7 @@ def stamp_build(site_dir, tag):
     return version
 
 
-def sync(public_repo, site_root, tag, remote_url=None):
+def sync(public_repo, site_root, tag, remote_url=None, compatibility_report=None):
     if "/" not in public_repo or public_repo.startswith("/") or public_repo.endswith("/"):
         raise ValueError("Public site repository must be in owner/name form")
     site_root = site_root.resolve()
@@ -60,6 +61,14 @@ def sync(public_repo, site_root, tag, remote_url=None):
         checkout = Path(temporary) / "site"
         remote = remote_url or f"git@github.com:{public_repo}.git"
         run(["git", "clone", "--depth", "1", "--branch", "main", remote, str(checkout)])
+        market_files = []
+        market = checkout / "market/catalog.json"
+        if market.is_file():
+            command = [sys.executable, str(Path(__file__).with_name("market-compatibility.py")), "--catalog", str(market)]
+            if compatibility_report is not None and compatibility_report.is_file():
+                command.extend(["--release-report", str(compatibility_report.resolve())])
+            run(command)
+            market_files.append("market/catalog.json")
 
         for name in files:
             source, target = site_root / name, checkout / name
@@ -78,7 +87,7 @@ def sync(public_repo, site_root, tag, remote_url=None):
         (checkout / ".nojekyll").write_text("", encoding="utf-8")
         version = stamp_build(checkout, tag)
 
-        run(["git", "add", "--", ".nojekyll", *files, *directories, *optional_directories], cwd=checkout)
+        run(["git", "add", "--", ".nojekyll", *files, *directories, *optional_directories, *market_files], cwd=checkout)
         changed = run(["git", "diff", "--cached", "--quiet"], cwd=checkout, check=False).returncode != 0
         if not changed:
             print("Public website is already current")
@@ -99,8 +108,9 @@ def main():
     parser.add_argument("--site-root", type=Path, default=Path("website"))
     parser.add_argument("--tag", default=os.environ.get("RELEASE_TAG", "unknown"))
     parser.add_argument("--remote-url", help=argparse.SUPPRESS)
+    parser.add_argument("--compatibility-report", type=Path)
     args = parser.parse_args()
-    sync(args.public_repo, args.site_root, args.tag, args.remote_url)
+    sync(args.public_repo, args.site_root, args.tag, args.remote_url, args.compatibility_report)
 
 
 if __name__ == "__main__":

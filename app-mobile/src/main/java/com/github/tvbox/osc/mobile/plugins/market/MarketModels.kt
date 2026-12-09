@@ -35,6 +35,7 @@ internal data class MarketVersion(
     val minHostApi: Int? = null,
     val maxHostApi: Int? = null,
     val guardSha256: String? = null,
+    val incompatibleHostVersions: List<String> = emptyList(),
 )
 
 internal enum class MarketOperation { IDLE, DOWNLOADING, VERIFYING, INSTALLING }

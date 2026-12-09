@@ -204,6 +204,13 @@ internal fun MarketDetailPanel(
                             }
                         }
                     }
+                    if (version != null && version.incompatibleHostVersions.isNotEmpty()) {
+                        Text(
+                            "不兼容本体：" + version.incompatibleHostVersions.joinToString("、") { "v$it" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.error,
+                        )
+                    }
                     if (incompatibility != null) {
                         PluginBanner(
                             message = incompatibility,

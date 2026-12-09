@@ -54,22 +54,34 @@ class WebDavBackupJobService : JobService() {
         super.onDestroy()
     }
 
-    private suspend fun runBackup(generation: String): Boolean = suspendCoroutineUninterceptedOrReturn { continuation ->
-        try {
-            Class.forName(BACKUP_CLASS).getMethod("runScheduled", Context::class.java, String::class.java, Continuation::class.java)
-                .invoke(null, applicationContext, generation, continuation)
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
+    private suspend fun runBackup(generation: String): Boolean {
+        val entry = backupEntry(applicationContext) ?: return false
+        return suspendCoroutineUninterceptedOrReturn { continuation ->
+            try {
+                entry.getMethod("runScheduled", Context::class.java, String::class.java, Continuation::class.java)
+                    .invoke(null, applicationContext, generation, continuation)
+            } catch (failure: InvocationTargetException) {
+                throw failure.targetException
+            }
         }
     }
 
     companion object {
         private const val BACKUP_CLASS = "com.github.tvbox.osc.mobile.data.backup.WebDavAutoBackup"
 
+        // CapabilityBootstrap mounts the installed plugin on the application's class loader.
+        // Class.forName(literal) is rewritten to a hard DEX reference by R8 in release builds.
+        private fun backupEntry(context: Context): Class<*>? = try {
+            context.classLoader.loadClass(BACKUP_CLASS)
+        } catch (_: ClassNotFoundException) {
+            null // This UI predates scheduled backups; it has no work to reschedule or retry.
+        }
+
         fun reschedule(context: Context) {
             if (!CapabilityBootstrap.hasCapability("ui")) return
             try {
-                Class.forName(BACKUP_CLASS).getMethod("reschedule", Context::class.java).invoke(null, context.applicationContext)
+                val entry = backupEntry(context) ?: return
+                entry.getMethod("reschedule", Context::class.java).invoke(null, context.applicationContext)
             } catch (_: Exception) {
                 Log.w("WebDavBackup", "Unable to restore automatic backup schedule")
             } catch (_: LinkageError) {

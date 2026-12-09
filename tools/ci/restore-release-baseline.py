@@ -362,7 +362,40 @@ def run_mobile_release(root, dist, command, state_file=None):
     subprocess.run(arguments, check=True)
 
 
-def restore(client, root, dist, published):
+def supported_ui(root, dist, published, client=None):
+    """Keep the supported UI originals even when the versioning baseline moves."""
+    policy = json.loads((root / "tools/plugin-api/supported-ui.json").read_text(encoding="utf-8"))
+    version, pins = policy["version"], policy["sha256"]
+    require(VERSION.fullmatch(version) and set(pins) == set(ABIS) and all(SHA256.fullmatch(v) for v in pins.values()),
+            "Invalid supported UI policy")
+    cache = dist / "supported-ui"
+    cache.mkdir(parents=True, exist_ok=True)
+    assets = None
+    paths = []
+    for abi, pin in pins.items():
+        name = f"ui-{abi}-v{version}.koreplugin"
+        target = cache / name
+        matches = lambda path: path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == pin
+        if not matches(target):
+            with tempfile.TemporaryDirectory(dir=cache) as temporary:
+                staged = Path(temporary) / name
+                if matches(published / name):
+                    staged.write_bytes((published / name).read_bytes())
+                else:
+                    require(client is not None, f"Missing original supported UI: {name}. Restore {policy['release']} or cache it in {cache}.")
+                    if assets is None:
+                        tag = quote(policy["release"], safe="")
+                        release = client.get(f"/repos/{client.repository}/releases/tags/{tag}")
+                        assets = {a["name"]: a for a in release["assets"]}
+                    require(name in assets, f"Supported UI is missing from {policy['release']}: {name}")
+                    client.download(assets[name], staged)
+                require(matches(staged), f"Supported UI digest mismatch: {name}")
+                staged.replace(target)
+        paths.append(target)
+    return paths
+
+
+def restore(client, root, dist, published, with_host=False):
     root, dist, published = root.resolve(), dist.resolve(), published.resolve()
     releases = client.releases()
     selected = select_baseline(releases)
@@ -396,6 +429,14 @@ def restore(client, root, dist, published):
             client.download(package_assets[key], path)
             manifest = validate_package(path, package)
             requires_content_digests |= manifest.get("contentSha256") is None
+        if with_host:
+            name = f"Koreplay-mobile-universal-v{payload['versions']['hostVersion']}.apk"
+            host = next((a for a in selected["assets"] if a["name"] == name), None)
+            if host is None:
+                history = [r for r in releases if release_time(r) <= release_time(selected)]
+                host = find_packages(history, {"host": {"name": name}})["host"]
+            client.download(host, folder / name)
+            expected_names.add(name)
         state_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         run_mobile_release(root, dist, "restore-state", state_file)
         for name in sorted(expected_names):
@@ -414,7 +455,8 @@ def main():
     arguments = parser.parse_args()
     client = GitHub(arguments.repo, os.environ.get("GH_TOKEN", ""),
                     os.environ.get("GITHUB_API_URL", "https://api.github.com"))
-    result = restore(client, arguments.root, arguments.dist, arguments.published)
+    result = restore(client, arguments.root, arguments.dist, arguments.published, with_host=True)
+    supported_ui(arguments.root.resolve(), arguments.dist.resolve(), arguments.published.resolve(), client)
     output_file = os.environ.get("GITHUB_OUTPUT")
     if output_file:
         with open(output_file, "a", encoding="utf-8") as output:
