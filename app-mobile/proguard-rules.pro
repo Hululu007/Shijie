@@ -287,21 +287,6 @@
 # 扩展插件：入口按名字反射加载，接入接口是本体与已发布扩展之间的稳定接口
 -keep class com.github.tvbox.osc.mobile.ext.*.PluginEntry { public <init>(); public *; }
 -keep class com.github.tvbox.osc.mobile.extension.** { *; }
-# 独立扩展插件（如 ssh/webpages/nodeprojects）将 Kotlin 标准库视为 compileOnly，
-# 保留常用门面静态方法，避免本体重构后被 R8 裁剪导致已发布扩展不可用。
--keep class kotlin.text.StringsKt** { public static *; }
--keep class kotlin.text.CharsKt** { public static *; }
--keep class kotlin.collections.CollectionsKt** { public static *; }
--keep class kotlin.collections.ArraysKt** { public static *; }
--keep class kotlin.collections.MapsKt** { public static *; }
--keep class kotlin.collections.SetsKt** { public static *; }
--keep class kotlin.ranges.RangesKt** { public static *; }
--keep class kotlin.sequences.SequencesKt** { public static *; }
--keep class kotlin.comparisons.ComparisonsKt** { public static *; }
--keep class kotlin.math.MathKt** { public static *; }
--keep class kotlin.io.ByteStreamsKt { public static *; }
--keep class kotlin.io.CloseableKt { public static *; }
--keep class kotlin.jdk7.AutoCloseableKt { public static *; }
 
 # JS 源的请求/响应参数靠 Gson 反射填字段，混淆后类被合并会解析失败
 -keep class com.github.catvod.crawler.js.Req { *; }

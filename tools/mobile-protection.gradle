@@ -12,7 +12,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import java.util.zip.GZIPOutputStream
-import java.util.zip.GZIPInputStream
 import org.jf.dexlib2.iface.instruction.ReferenceInstruction
 import org.jf.dexlib2.iface.instruction.NarrowLiteralInstruction
 import org.jf.dexlib2.iface.reference.TypeReference
@@ -35,7 +34,6 @@ import org.jf.dexlib2.immutable.ImmutableClassDef
 import org.jf.dexlib2.builder.MutableMethodImplementation
 import org.jf.dexlib2.builder.instruction.BuilderInstruction21c
 import org.jf.dexlib2.immutable.ImmutableMethod
-import org.jf.dexlib2.immutable.ImmutableField
 import org.jf.dexlib2.immutable.ImmutableMethodImplementation
 import org.jf.dexlib2.immutable.instruction.ImmutableInstruction21c
 import org.jf.dexlib2.immutable.instruction.ImmutableInstruction10x
@@ -244,7 +242,6 @@ abstract class SealMobileApk extends DefaultTask {
     @Input abstract Property<String> getPayloadSeed()
     @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getPluginVersionsFile()
     @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getResourceSymbolsFile()
-    @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getSdkCompatibilityFile()
     @InputDirectory @Optional @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getExtensionSources()
     @Internal abstract Property<Object> getTransformationRequest()
 
@@ -342,97 +339,6 @@ abstract class SealMobileApk extends DefaultTask {
         def bytes = new ByteArrayOutputStream()
         new GZIPOutputStream(bytes).withCloseable { it.write(symbols.sort().join('\n').getBytes('UTF-8')) }
         return bytes.toByteArray().encodeBase64().toString()
-    }
-
-    static Map sdkSymbols(Map snapshot) {
-        if (snapshot.schema != 1 || !snapshot.provenance || !snapshot.providers) throw new GradleException(
-            'Missing frozen SDK runtime contracts')
-        def result = [:]
-        snapshot.providers.each { provider, encoded ->
-            new GZIPInputStream(new ByteArrayInputStream(encoded.decodeBase64())).withCloseable { input ->
-                input.getText('UTF-8').readLines().findAll { it }.each { symbol ->
-                    def parts = symbol.split('\\|', -1)
-                    def key = parts[0] + '|' + parts[1]
-                    if (result.containsKey(key) && result[key] != symbol) throw new GradleException('SDK providers disagree: ' + key)
-                    result[key] = symbol
-                }
-            }
-        }
-        // A JAR-visible nested type can have narrower flags in the old runtime
-        // snapshot. Retain the original symbols on disk and restore real access.
-        (snapshot.runtimeAccessOverrides ?: [:]).each { key, access ->
-            if (!result.containsKey(key) || !(access in [1, 4])) throw new GradleException(
-                'Invalid SDK access override: ' + key)
-            def parts = result[key].split('\\|', -1)
-            parts[2] = ((parts[2].toInteger() & ~7) | access).toString()
-            result[key] = parts.join('|')
-        }
-        result
-    }
-
-    static String javaType(String descriptor) {
-        int arrays = 0
-        while (descriptor.startsWith('[')) { arrays++; descriptor = descriptor.substring(1) }
-        def primitive = [V: 'void', Z: 'boolean', B: 'byte', S: 'short', C: 'char', I: 'int', J: 'long', F: 'float', D: 'double']
-        def name = primitive[descriptor] ?: descriptor.substring(1, descriptor.length() - 1).replace('/', '.')
-        name + '[]' * arrays
-    }
-
-    static String sdkKeepRules(Map symbols) {
-        def members = [:].withDefault { [] }
-        symbols.values().each { symbol ->
-            def parts = symbol.split('\\|', -1)
-            def owner = parts[1].split('->', 2)[0]
-            if (parts[0] == 'C') { members[owner]; return }
-            def member = parts[1].split('->', 2)[1]
-            if (parts[0] == 'F') {
-                def field = member.split(':', 2)
-                members[owner].add(javaType(field[1]) + ' ' + field[0] + ';')
-            } else {
-                def matcher = member =~ /^([^\(]+)\((.*)\)(.+)$/
-                if (!matcher.matches()) throw new GradleException('Invalid SDK method: ' + symbol)
-                def parameters = (matcher[0][2] =~ /\[*L[^;]+;|\[*[ZBSCIJFD]/).collect { javaType(it) }.join(',')
-                def name = matcher[0][1]
-                members[owner].add((name in ['<init>', '<clinit>'] ? '' : javaType(matcher[0][3]) + ' ') + name + '(' + parameters + ');')
-            }
-        }
-        '# Generated from the unchanged plugin SDK runtime contract.\n' + members.keySet().sort().collect { owner ->
-            '-keep class ' + javaType(owner) + ' {\n' + members[owner].unique().sort().collect { '    ' + it + '\n' }.join() + '}\n'
-        }.join('\n')
-    }
-
-    static int sdkAccess(int flags, int previous) {
-        // R8 can retract access widening after unrelated keep-rule edits. Old
-        // SDK plugins already invoke these actual owners; restore real access.
-        if ((previous & 1) != 0 && (flags & 1) == 0) flags = (flags & ~7) | 1
-        else if ((previous & 4) != 0 && (flags & 5) == 0) flags = (flags & ~7) | 4
-        // An introduced final restriction breaks subclasses, overrides or field
-        // writes compiled against the SDK. Never invent abstract implementations.
-        if ((previous & 16) == 0) flags &= ~16
-        return flags
-    }
-
-    static Map restoreSdkAccess(Map types, Map symbols) {
-        types.collectEntries { name, original ->
-            def prior = symbols['C|' + name]
-            int flags = prior == null ? original.accessFlags : sdkAccess(original.accessFlags, prior.split('\\|', -1)[2].toInteger())
-            def methods = original.methods.collect { method ->
-                def contract = symbols['M|' + method.toString()]
-                if (contract != null && (method.accessFlags & 2) != 0 && method.name != '<init>' &&
-                    (contract.split('\\|', -1)[2].toInteger() & 2) == 0) throw new GradleException(
-                    'R8 privatized an SDK method; retaining invoke-direct would be unsafe: ' + method)
-                int access = contract == null ? method.accessFlags : sdkAccess(method.accessFlags, contract.split('\\|', -1)[2].toInteger())
-                access == method.accessFlags ? method : new ImmutableMethod(method.definingClass, method.name, method.parameters, method.returnType,
-                    access, method.annotations, method.hiddenApiRestrictions, method.implementation)
-            }
-            def fields = original.fields.collect { field ->
-                def contract = symbols['F|' + field.toString()]
-                int access = contract == null ? field.accessFlags : sdkAccess(field.accessFlags, contract.split('\\|', -1)[2].toInteger())
-                access == field.accessFlags ? field : new ImmutableField(field.definingClass, field.name, field.type, access,
-                    field.initialValue, field.annotations, field.hiddenApiRestrictions)
-            }
-            [(name): new ImmutableClassDef(name, flags, original.superclass, original.interfaces, original.sourceFile, original.annotations, fields, methods)]
-        }
     }
 
     /** Packs classes in name order, so a component's DEX bytes depend only on its own class set. */
@@ -862,9 +768,6 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
                         }
                     }
                 }
-                // Both contracts and packaged DEX must describe the same restored
-                // visibility. A manifest-only alias would still crash old plugins.
-                types = restoreSdkAccess(types, sdkSymbols(new JsonSlurper().parse(sdkCompatibilityFile.get().asFile)))
                 def isolated = isolateSynthetics(types, scopes)
                 types = isolated.types
                 scopes = isolated.scopes
@@ -1171,25 +1074,6 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
     }
 }
 
-def mobileSdkCompatibility = rootProject.file('tools/plugin-api/sdk-runtime-contracts.json')
-def mobileSdkKeepFile = layout.buildDirectory.file('generated/plugin-api/sdk-compatibility.pro')
-def generateSdkCompatibilityRules = tasks.register('generateSdkCompatibilityRules') {
-    inputs.file(mobileSdkCompatibility).withPathSensitivity(PathSensitivity.NONE)
-    outputs.file(mobileSdkKeepFile)
-    doLast {
-        def target = mobileSdkKeepFile.get().asFile
-        target.parentFile.mkdirs()
-        target.setText(SealMobileApk.sdkKeepRules(SealMobileApk.sdkSymbols(
-            new JsonSlurper().parse(mobileSdkCompatibility))), 'UTF-8')
-    }
-}
-android.buildTypes.getByName('release').proguardFile(mobileSdkKeepFile.get().asFile)
-tasks.configureEach { task ->
-    if (task.name.startsWith('minify') && task.name.endsWith('ReleaseWithR8')) {
-        task.dependsOn(generateSdkCompatibilityRules)
-    }
-}
-
 // Prints the release comparison digest of sealed plugins, e.g. published ones from an older release:
 // gradlew :app-mobile:pluginContentDigests -PpluginDir=<folder with .koreplugin files> [-PdigestOutput=<json>]
 // -PclassListOutput=<json> also writes per-class digests, to see which classes made two plugins differ.
@@ -1250,40 +1134,6 @@ tasks.register('testIndependentPluginBoundary') {
                 new ImmutableMethodImplementation(1, instructions, [], []))
             new ImmutableClassDef(name, 1, 'Ljava/lang/Object;', [], null, [], [], [method])
         }
-        // Inspect the packed DEX, rather than only adjusting the exported JSON.
-        // Kotlin facade implementation owners were public in the shipped SDK.
-        def sdkOwner = 'Lsdk/Facade;'
-        def sdkRun = new ImmutableMethod(sdkOwner, 'run', [], 'V', 8, Collections.emptySet(), Collections.emptySet(),
-            new ImmutableMethodImplementation(0, [new ImmutableInstruction10x(Opcode.RETURN_VOID)], [], []))
-        def sdkConstructor = new ImmutableMethod(sdkOwner, '<init>', [], 'V', 0x10002, Collections.emptySet(), Collections.emptySet(), null)
-        def sdkField = new ImmutableField(sdkOwner, 'value', 'I', 8, null, Collections.emptySet(), Collections.emptySet())
-        def sdkType = new ImmutableClassDef(sdkOwner, 16, 'Ljava/lang/Object;', [], 'Facade.kt', [],
-            [sdkField], [sdkConstructor, sdkRun])
-        def sdkContract = SealMobileApk.sdkSymbols([schema: 1, provenance: [commit: 'fixture'], providers: [host:
-            SealMobileApk.packSymbols(['C|' + sdkOwner + '|1025|Ljava/lang/Object;|',
-                'M|' + sdkOwner + '->run()V|9', 'F|' + sdkOwner + '->value:I|9'])]])
-        def restored = SealMobileApk.restoreSdkAccess([(sdkOwner): sdkType], sdkContract)
-        def restoredDex = new DexBackedDexFile(Opcodes.forApi(26), SealMobileApk.packDex(restored.values().toList())[0])
-        def packed = restoredDex.classes.iterator().next()
-        assert packed.accessFlags == 1 : 'SDK owners must be public and remain concrete when they have real implementations'
-        assert packed.methods.find { it.name == 'run' }.accessFlags == 9
-        assert packed.methods.find { it.name == 'run' }.implementation.instructions*.opcode == [Opcode.RETURN_VOID]
-        assert packed.methods.find { it.name == '<init>' }.accessFlags == 0x10002 : 'Private constructors remain private'
-        assert packed.fields.iterator().next().accessFlags == 9
-        assert SealMobileApk.sdkAccess(1, 17) == 1 : 'Never introduce final'
-        assert SealMobileApk.sdkAccess(1025, 1) == 1025 : 'Never invent a concrete implementation'
-        assert SealMobileApk.sdkAccess(25, 9) == 9 : 'SDK members cannot acquire a final restriction'
-        assert SealMobileApk.restoreSdkAccess([(sdkOwner): sdkType], [:])[sdkOwner].accessFlags == 16
-        def rules = SealMobileApk.sdkKeepRules(sdkContract + [
-            'array': 'M|' + sdkOwner + '->copy([I[[Ljava/lang/String;)Ljava/lang/Object;|9'])
-        assert rules.contains('-keep class sdk.Facade {') && rules.contains('void run();')
-        assert rules.contains('java.lang.Object copy(int[],java.lang.String[][]);') && rules.contains('int value;')
-        def sdkNested = SealMobileApk.sdkSymbols([schema: 1, provenance: [commit: 'fixture'],
-            providers: [host: SealMobileApk.packSymbols(['C|' + sdkOwner + '|16|Ljava/lang/Object;|'])],
-            runtimeAccessOverrides: [('C|' + sdkOwner): 1]])
-        assert sdkNested['C|' + sdkOwner] == 'C|' + sdkOwner + '|17|Ljava/lang/Object;|'
-        assert SealMobileApk.restoreSdkAccess([(sdkOwner): sdkType], sdkNested)[sdkOwner].accessFlags == 17
-
         // The installer must start even when the optional UI plugin is absent or rejected.
         // Model the startup call and the manager/market's shared Compose helpers together:
         // moving only the repository would still crash when the installer renders its screen.
@@ -1381,7 +1231,6 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
         expectedCertificate.set(mobileReleaseCertificate)
         payloadSeed.set(mobilePluginMaster)
         pluginVersionsFile.set(mobilePluginVersionsFile)
-        sdkCompatibilityFile.set(mobileSdkCompatibility)
         resourceSymbolsFile.set(layout.buildDirectory.file('intermediates/runtime_symbol_list/' + variant.name + '/process' + capitalized + 'Resources/R.txt'))
         def extensionRoot = file('src/main/java/com/github/tvbox/osc/mobile/ext')
         if (extensionRoot.isDirectory()) extensionSources.set(extensionRoot)

@@ -54,35 +54,18 @@ object PluginCompatibility {
 
     private fun checkSymbols(required: String?, provided: String, message: String) {
         if (required.isNullOrEmpty()) return
-        val available = symbols(provided)
-        require(symbols(required).entries.all { symbol ->
-            symbol in available.entries || when {
-                symbol.startsWith("C|") -> available.classes[symbol.substringAfter('|').substringBefore('|')]?.let {
-                    compatibleClassSymbol(symbol, it)
-                } == true
-                symbol.startsWith("M|") -> available.methods[symbol.substringAfter('|').substringBefore('|')]?.let {
-                    compatibleMethodSymbol(symbol, it)
-                } == true
-                else -> false
-            }
-        }) { message }
+        require(symbols(provided).containsAll(symbols(required))) { message }
     }
 
     // Startup checks every installed plugin against the host and each other, so the same ~30k-symbol
     // sets would otherwise be decompressed again for every pair. Keyed by the encoded string itself.
-    private data class BinarySymbols(
-        val entries: Set<String>,
-        val classes: Map<String, String>,
-        val methods: Map<String, String>,
-    )
-
-    private val decoded = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, BinarySymbols>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BinarySymbols>?) = size > 32
+    private val decoded = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Set<String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>?) = size > 32
     })
 
-    private fun symbols(encoded: String): BinarySymbols = decoded[encoded] ?: decode(encoded).also { decoded[encoded] = it }
+    private fun symbols(encoded: String): Set<String> = decoded[encoded] ?: decode(encoded).also { decoded[encoded] = it }
 
-    private fun decode(encoded: String): BinarySymbols {
+    private fun decode(encoded: String): Set<String> {
         require(encoded.length <= 8 * 1024 * 1024) { "插件接口信息过大" }
         val result = HashSet<String>()
         var total = 0L
@@ -94,58 +77,15 @@ object PluginCompatibility {
                 if (line.isNotEmpty()) result.add(canonicalSymbol(line))
             }
         }
-        fun indexed(prefix: String) = result.asSequence().filter { it.startsWith(prefix) }
-            .associateBy { it.substringAfter('|').substringBefore('|') }
-        return BinarySymbols(result, indexed("C|"), indexed("M|"))
+        return result
     }
 
-    /** Same class/parent and existing interfaces must survive. Provider additions are compatible. */
-    private fun compatibleClassSymbol(required: String, provided: String): Boolean {
-        val old = required.split('|')
-        val new = provided.split('|')
-        if (old.size != 5 || new.size != 5 || old[0] != "C" || old.take(2) != new.take(2) || old[3] != new[3]) return false
-        val oldFlags = old[2].toIntOrNull() ?: return false
-        val newFlags = new[2].toIntOrNull() ?: return false
-        // Public widening, removal of final, and abstract -> concrete are safe.
-        // Visibility narrowing or new inheritance/instantiation restrictions are not.
-        if (oldFlags < 0 || newFlags < 0 || ((oldFlags xor newFlags) and 0x411.inv()) != 0) return false
-        if ((oldFlags and 0x1) != 0 && (newFlags and 0x1) == 0) return false
-        if ((oldFlags and 0x10) == 0 && (newFlags and 0x10) != 0) return false
-        if ((oldFlags and 0x400) == 0 && (newFlags and 0x400) != 0) return false
-        return new[4].split(',').filter { it.isNotEmpty() }.toSet()
-            .containsAll(old[4].split(',').filter { it.isNotEmpty() })
-    }
-
-    /** Implementation/access widening must preserve invocation and overriding semantics. */
-    private fun compatibleMethodSymbol(required: String, provided: String): Boolean {
-        val old = required.split('|')
-        val new = provided.split('|')
-        if (old.size != 3 || new.size != 3 || old[0] != "M" || old.take(2) != new.take(2)) return false
-        val oldFlags = old[2].toIntOrNull() ?: return false
-        val newFlags = new[2].toIntOrNull() ?: return false
-        if (oldFlags < 0 || newFlags < 0 || ((oldFlags xor newFlags) and 0x417.inv()) != 0) return false
-        val oldAccess = oldFlags and 7
-        val newAccess = newFlags and 7
-        if (oldAccess !in setOf(0, 1, 2, 4) || newAccess !in setOf(0, 1, 2, 4)) return false
-        // Private methods use invoke-direct; changed visibility may change dispatch.
-        if (oldAccess == 2) return oldFlags == newFlags
-        if (newAccess == 2 || oldAccess == 1 && newAccess != 1) return false
-        if (oldAccess == 4 && newAccess !in setOf(1, 4)) return false
-        if ((oldFlags and 0x10) == 0 && (newFlags and 0x10) != 0) return false
-        if ((oldFlags and 0x400) == 0 && (newFlags and 0x400) != 0) return false
-        return true
-    }
-
-    /**
-     * ACC_FINAL (0x10) on static methods (ACC_STATIC = 0x08) has no invoke-static binary compatibility
-     * impact; R8 may clear or preserve it on static facades (such as Kotlin stdlib StringsKt) between host builds.
-     */
     private fun canonicalSymbol(symbol: String): String {
         if (!symbol.startsWith("M|")) return symbol
-        val lastSep = symbol.lastIndexOf('|')
-        if (lastSep <= 1) return symbol
-        val flags = symbol.substring(lastSep + 1).toIntOrNull() ?: return symbol
+        val separator = symbol.lastIndexOf('|')
+        if (separator <= 1) return symbol
+        val flags = symbol.substring(separator + 1).toIntOrNull() ?: return symbol
         if ((flags and 0x08) == 0 || (flags and 0x10) == 0) return symbol
-        return symbol.substring(0, lastSep + 1) + (flags and 0x10.inv())
+        return symbol.substring(0, separator + 1) + (flags and 0x10.inv())
     }
 }

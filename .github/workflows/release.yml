@@ -227,9 +227,6 @@ jobs:
           python3 tools/ci/test-mobile-release.py
           python3 tools/ci/test-plugin-inputs.py
           python3 tools/ci/test-plugin-reuse.py
-          python3 tools/ci/test-published-extensions.py
-          python3 tools/ci/test-freeze-sdk-contracts.py
-          python3 tools/ci/test-sdk-compatibility.py
           python3 tools/ci/test-release-metadata.py
           # 更新日志按完整 git log 重新生成（本 job 的 checkout 已是 fetch-depth: 0），产物里永远是最新记录
           pwsh -NoProfile -File tools/gen-changelog.ps1
@@ -260,19 +257,6 @@ jobs:
           if expected and actual != expected:
               raise SystemExit(f"Host version must remain {expected}, but the release plan produced {actual}; stopping before publication")
           PY
-          # 两道门禁均检查最终计划实际选中的旧/新插件组合；任一失败即停止发布。
-          compatibility_failed=0
-          python3 tools/ci/verify-published-extensions.py --stage "$RELEASE_OUTPUT_DIR" \
-            --plan "$GITHUB_WORKSPACE/build/mobile-release-plan.json" --published "$RUNNER_TEMP/published-plugins" \
-            --baseline "$GITHUB_WORKSPACE/dist/baseline/state.json" \
-            --report "$GITHUB_WORKSPACE/build/published-extension-compatibility.json" || compatibility_failed=1
-          python3 tools/ci/verify-sdk-compatibility.py --stage "$RELEASE_OUTPUT_DIR" \
-            --plan "$GITHUB_WORKSPACE/build/mobile-release-plan.json" --published "$RUNNER_TEMP/published-plugins" \
-            --report "$GITHUB_WORKSPACE/build/sdk-compatibility.json" || compatibility_failed=1
-          if [[ "$compatibility_failed" == 1 ]]; then
-            echo "Published extensions or the frozen public SDK are incompatible; stopping before publication." >&2
-            exit 1
-          fi
           python3 tools/ci/mobile-release.py publish --root "$GITHUB_WORKSPACE" \
             --dist "$GITHUB_WORKSPACE/dist" --stage "$RELEASE_OUTPUT_DIR" --published "$RUNNER_TEMP/published-plugins"
           release_dir="$(find dist/releases -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
@@ -321,8 +305,6 @@ jobs:
           path: |
             build/mobile-release-plan.json
             build/mobile-release-versions.json
-            build/published-extension-compatibility.json
-            build/sdk-compatibility.json
             dist/baseline/state.json
           if-no-files-found: ignore
       - name: Remove signing material

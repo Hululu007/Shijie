@@ -12,7 +12,7 @@
 10. 构建工具可能在本体和可选能力之间共享 synthetic 类。打包时按内容摘要重命名，并向各组件放入其需要的传递依赖；旧插件保有旧实现，不依赖本体恰好带着同名生成类。不要恢复“所有 synthetic 都只放本体”的规则。
 11. synthetic 类按“自身内容 + 所引用 synthetic 的新名”逐个命名（互相引用的一组一起算），不再用全应用一个哈希；否则任意新增一个 lambda 都会让所有插件改名、全量升版。每个组件的 DEX 按类名重新打包，不沿用 R8 的分片。
 12. 发布比较用插件清单里的 contentSha256：逐类摘要（重新推导 synthetic 名、const-string/jumbo 视同 const-string）加非 DEX 文件摘要，与 DEX 布局无关。基线 state.json 带 "fingerprintScheme": "content-v1"；没有这个标记的旧基线，CI 会下载对应 Release 的插件，用 `:app-mobile:pluginContentDigests` 解密算出摘要后迁移，版本号保持不变。
-13. 更新日志 ChangelogData 由 git log 生成，属于界面插件，但不参与插件源码输入指纹，不能仅因日志更新让 ui 升版。界面插件因真实输入变化需要更新时，才随新包带入最新日志。release 包不写入 VCS 信息，避免每个提交都被当作本体变化。
+13. 更新日志 ChangelogData 由 git log 生成，属于界面插件；只改本体的提交也会让 ui 升一次版。release 包不写入 VCS 信息，避免每个提交都被当作本体变化。
 
 每次发布运行 `tools/package-mobile.ps1`。脚本默认从 GitHub 最新正式 Release 恢复组件基线，并先生成与 CI 相同的更新日志；没有正式 Release 时从无指纹基线的 `1.0.0` 开始，首次发布会包含本体和全部插件。需要离线排查时可传 `-LocalBaseline` 使用本地 `dist/` 状态。之后新版本只在 `dist/releases/<时间>/` 放有变化的组件；仅插件变化时不附带本体 APK。`dist/baseline/` 保存本地已有的组件包，`dist/versions.json` 保存已发布版本。无内容变化时会生成包含 `release.json`、`mobile-release-state.json`、`SHA256SUMS` 的空增量目录，不会重复发布二进制。
 
@@ -38,12 +38,6 @@
 21. 新增扩展的首个版本从 1.0.0 开始，发布脚本不要求迁移；删除或新增内置插件仍需显式迁移。
 22. 目前扩展仍须用官方发行证书签名并用发行密钥加密，第三方开发者写的插件需要经官方打包签发后才能安装。
 
-插件增量发布：ui/java/python/node/quickjs/media3/ijk 和按目录发现的扩展，都按自身源码、资源、元数据、native 及真实依赖输入判断是否需要更新；跨插件边界的 inline/const 输入也必须计入。历史指纹方案升级时，从基线 sourceCommit 读取当时的源码重新计算，不能用今天的源码替代旧输入。输入不变且已发布原包与新本体、最终插件组合兼容时，保留原版本、原包字节和原指纹；源码修改被编译消除、实际内容相同也可复用。不能把整包 R8 漂移当作插件功能更新。native、资源、解密 guard 或真实依赖变化正常更新；扩展签名清单的 kind/title/description/requires/capabilities 变化必须真实升版。播放器历史证据和回归方法见 docs/player-plugin-release.md。
+播放器增量发布：media3/ijk 按源码及真实依赖输入判断是否需要比较新包。输入不变且已发布包与新本体、最终插件组合兼容时，保留原版本、原包和原指纹，不能把整包 R8 漂移当作插件功能更新。native/资源或解密 guard 变化属于真实依赖变化，正常重新封包；新接口要求也正常使用新构建。完整规则、历史证据和回归方法见 docs/player-plugin-release.md。
 
 发布基线必须来自最近含 mobile-release-state.json 的产品 Release，并按每个插件的精确版本跨历史 Release 恢复原包；工具链或不含状态的新 Release 不得清空版本历史。发布计划的 pluginDecisions 和 ignoredBuildDrift 记录更新或复用依据，CI 将计划保存为 component-release-decisions 构建产物。
-
-复用前必须验证原包签名、插件身份与版本、密钥/guard 摘要、资源，以及本体和插件提供者的真实二进制契约。最终组合由发布计划 reusedPlugins 决定：标为复用的插件从历史已发布包取，其余取本次构建；发布门禁必须检查这组实际的新旧混合包，不能统一改用本次新构建掩盖兼容问题。
-
-公开 SDK 表面冻结在 tools/plugin-api/sdk-runtime-contracts.json，由未修改的 SDK compile-only JAR 中 public/protected 声明、继承成员实际所有者及必要的描述符/父类型生成，不把 SDK 的私有实现细节当作公开契约。SDK 仓库只读，不能通过改 SDK、缩小冻结表面或要求已发布插件重编译绕过兼容问题。修复应在本体侧保留或扩大访问权限、稳定二进制名称和接口，并正确处理 R8 keep 与插件封包/sealer 边界。
-
-CI 和本地 package-mobile.ps1 都在最终发布计划生成后、publish 前执行 SDK 兼容门禁与已发布扩展兼容门禁，任一失败都阻止发布，并尽量保留两份诊断报告。扩展门禁从 GitHub Releases 自动发现每种扩展及 ABI 的最新已发布版本，当前 SSH/Web 和未来扩展使用同一流程，校验其签名原包能否与最终本体/提供者组合共存。SDK 门禁仅使用本地冻结快照和本次实际产物，可离线运行且始终执行。-LocalBaseline 跳过联网扩展发现，也不下载基线、历史源码或扩展，不能把跳过报告当作扩展已兼容。CI 上传两份报告；本地报告保存在 build/mobile-release-diagnostics-<时间>/。

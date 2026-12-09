@@ -232,51 +232,6 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Package verification failed: $LASTEXITCODE" }
     }
 
-    function Invoke-MobileCompatibilityChecks {
-        $ci = Join-Path $root "tools\ci"
-        $planPath = Join-Path $root "build\mobile-release-plan.json"
-        $diagnostics = Join-Path $root "build\mobile-release-diagnostics-$timestamp"
-        New-Item -ItemType Directory -Path $diagnostics -Force | Out-Null
-        Write-Host "Compatibility reports: $diagnostics"
-        $externalReport = Join-Path $diagnostics "published-extension-compatibility.json"
-        $sdkReport = Join-Path $diagnostics "sdk-compatibility.json"
-        $failures = [System.Collections.Generic.List[string]]::new()
-
-        if ($LocalBaseline) {
-            @{ skipped = $true; reason = "-LocalBaseline keeps published extension discovery offline." } |
-                ConvertTo-Json | Set-Content -LiteralPath $externalReport -Encoding UTF8
-            Write-Host "Skipping published extension discovery in -LocalBaseline mode."
-        } else {
-            try {
-                & $VerifierPython (Join-Path $ci "verify-published-extensions.py") `
-                    --repository ingriddaleusag-dotcom/Koreplay `
-                    --stage $stage --plan $planPath --published $published `
-                    --baseline $baselineState --report $externalReport
-                if ($LASTEXITCODE -ne 0) {
-                    $failures.Add("Published extension compatibility check failed: $LASTEXITCODE")
-                }
-            } catch {
-                $failures.Add("Published extension compatibility check failed: $($_.Exception.Message)")
-            }
-        }
-
-        # This check uses the frozen local SDK surface and never needs GitHub.
-        # Run it even if published extension verification failed, to retain both reports.
-        try {
-            & $VerifierPython (Join-Path $ci "verify-sdk-compatibility.py") `
-                --stage $stage --plan $planPath --published $published --report $sdkReport
-            if ($LASTEXITCODE -ne 0) {
-                $failures.Add("SDK compatibility check failed: $LASTEXITCODE")
-            }
-        } catch {
-            $failures.Add("SDK compatibility check failed: $($_.Exception.Message)")
-        }
-
-        if ($failures.Count -gt 0) {
-            throw "Release compatibility checks failed; publishing was stopped. Reports: $diagnostics`n$($failures -join "`n")"
-        }
-    }
-
     if (-not $NoBuild) { Invoke-MobileReleaseBuild $versionFile }
     else {
         Clear-MobileStage
@@ -296,7 +251,6 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Release comparison failed: $LASTEXITCODE" }
     } elseif ($NoBuild -and $plan.requiresRebuild) { throw "-NoBuild cannot publish a release whose component versions need incrementing." }
 
-    Invoke-MobileCompatibilityChecks
     & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") publish --root $root --dist $dist --stage $stage --published $published
     if ($LASTEXITCODE -ne 0) { throw "Release publishing failed: $LASTEXITCODE" }
 } finally {

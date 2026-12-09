@@ -589,19 +589,7 @@ public class DanmuLoadController implements DanmuController {
 
     private void samplePlayback() {
         if (!samplingPlayback || videoView == null || TextUtils.isEmpty(danmuText) || !DanmuHelper.isOpen()) return;
-        samplePlaybackPosition(videoView.getCurrentPosition());
-        if (samplingPlayback) playbackHandler.postDelayed(playbackSample, 100L);
-    }
-
-    /** SDK compatibility: feed older plugins' progress callbacks into the current playback clock. */
-    public void syncClock(long position) {
-        if (videoView == null || danmuView == null || liveMode || !DanmuHelper.isOpen()) return;
-        if (!danmuView.isPrepared() || danmuView.isPaused()) return;
-        samplePlaybackPosition(position);
-    }
-
-    private void samplePlaybackPosition(long sampledPosition) {
-        long position = Math.max(0L, sampledPosition);
+        long position = Math.max(0L, videoView.getCurrentPosition());
         boolean playing = videoView.isPlaying() && videoView.getCurrentPlayState() != VideoView.STATE_BUFFERING;
         int generation = playbackClock.sample(position, playing, videoView.getSpeed(), System.nanoTime());
         if (danmuView != null && danmuView.isPrepared()) {
@@ -618,6 +606,7 @@ public class DanmuLoadController implements DanmuController {
             }
         }
         sampledClockGeneration = generation;
+        if (samplingPlayback) playbackHandler.postDelayed(playbackSample, 100L);
     }
 
     private boolean isVideoReady() {
