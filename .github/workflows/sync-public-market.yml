@@ -1,0 +1,181 @@
+name: Sync public release draft and plugin market
+run-name: Sync public site (${{ inputs.tag || 'latest' }}) by @${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '源构建标签（留空自动选最新正式构建，如 v1.6.0-build.16）'
+        type: string
+        default: ''
+      sync_draft:
+        description: '在 Koreplay-site 创建/补齐同名 Release 草稿（不公开、不建标签）'
+        type: boolean
+        default: true
+      publish_market:
+        description: '将增量安装包与全量兼容索引公开推送到 Koreplay-site main 的 market/'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: public-site-${{ github.repository }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sync:
+    name: Sync Koreplay-site draft and market
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    environment: release
+    env:
+      SRC_GH_TOKEN: ${{ github.token }}
+      PUBLIC_SITE_REPOSITORY: ingriddaleusag-dotcom/Koreplay-site
+      PUBLIC_SITE_TOKEN: ${{ secrets.PUBLIC_SITE_TOKEN }}
+      ANDROID_BUILD_TOOLS: '36.0.0'
+    steps:
+      - name: Require main branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REF" != "refs/heads/main" ]]; then
+            echo "Public site sync must be dispatched from main, got $REF" >&2
+            exit 1
+          fi
+
+      - name: Validate credentials for selected sync targets
+        env:
+          SYNC_DRAFT: ${{ inputs.sync_draft }}
+          PUBLISH_MARKET: ${{ inputs.publish_market }}
+          HAS_DEPLOY_KEY: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY != '' }}
+        run: |
+          if [[ "$SYNC_DRAFT" != "true" && "$PUBLISH_MARKET" != "true" ]]; then
+            echo "sync_draft 和 publish_market 不能同时为 false" >&2
+            exit 1
+          fi
+          if [[ "$SYNC_DRAFT" == "true" && -z "${PUBLIC_SITE_TOKEN:-}" ]]; then
+            cat >&2 <<'EOF'
+          缺少 Secret: PUBLIC_SITE_TOKEN。
+          请在 Koreplay 仓库 Settings -> Secrets and variables -> Actions 中新增 PUBLIC_SITE_TOKEN：
+          - 类型：Fine-grained personal access token
+          - Repository access：仅选择 ingriddaleusag-dotcom/Koreplay-site
+          - Permissions：仅勾选 Contents: Read and write
+          EOF
+            exit 1
+          fi
+          if [[ "$PUBLISH_MARKET" == "true" && -z "${PUBLIC_SITE_TOKEN:-}" && "$HAS_DEPLOY_KEY" != "true" ]]; then
+            echo "缺少 PUBLIC_SITE_TOKEN 或 PUBLIC_SITE_DEPLOY_KEY，无法推送到 Koreplay-site" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH deploy key fallback (market-only mode)
+        if: ${{ secrets.PUBLIC_SITE_TOKEN == '' && inputs.publish_market == true && secrets.PUBLIC_SITE_DEPLOY_KEY != '' }}
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY }}
+
+      - name: Trust GitHub SSH host (market-only mode)
+        if: ${{ secrets.PUBLIC_SITE_TOKEN == '' && inputs.publish_market == true && secrets.PUBLIC_SITE_DEPLOY_KEY != '' }}
+        run: mkdir -p ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+
+      - name: Ensure Android SDK build-tools
+        id: android_bt
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          bt_dir="$sdk_root/build-tools/$ANDROID_BUILD_TOOLS"
+          if [[ ! -x "$bt_dir/apksigner" || ! -x "$bt_dir/aapt" ]]; then
+            sdkmanager_bin="$(command -v sdkmanager || find "$sdk_root/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            if [[ -n "$sdkmanager_bin" ]]; then
+              yes | "$sdkmanager_bin" --sdk_root="$sdk_root" "build-tools;$ANDROID_BUILD_TOOLS" >/dev/null
+            fi
+          fi
+          if [[ -x "$bt_dir/apksigner" && -x "$bt_dir/aapt" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "dir=$bt_dir" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Android SDK fallback
+        if: steps.android_bt.outputs.ready != 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '15859902'
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android build-tools fallback
+        if: steps.android_bt.outputs.ready != 'true'
+        run: sdkmanager --sdk_root="$ANDROID_HOME" "build-tools;$ANDROID_BUILD_TOOLS"
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install verifier dependency
+        run: python3 -m pip install --disable-pip-version-check --no-input 'cryptography==48.0.0'
+
+      - name: Run sync script unit tests
+        run: python3 tools/ci/test-sync-public-market.py -v
+
+      - name: Sync release draft and plugin market
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          SYNC_DRAFT: ${{ inputs.sync_draft }}
+          PUBLISH_MARKET: ${{ inputs.publish_market }}
+          BT_DIR: ${{ steps.android_bt.outputs.dir }}
+        run: |
+          args=(
+            --src-repo "$GITHUB_REPOSITORY"
+            --dst-repo "$PUBLIC_SITE_REPOSITORY"
+            --report-out "$RUNNER_TEMP/market-check.json"
+          )
+          if [[ -n "$INPUT_TAG" ]]; then
+            args+=(--tag "$INPUT_TAG")
+          fi
+          if [[ -n "$BT_DIR" ]]; then
+            args+=(--build-tools "$BT_DIR")
+          fi
+          if [[ "$SYNC_DRAFT" == "true" ]]; then
+            args+=(--sync-draft)
+          else
+            args+=(--no-sync-draft)
+          fi
+          if [[ "$PUBLISH_MARKET" == "true" ]]; then
+            args+=(--publish-market)
+          else
+            args+=(--no-publish-market)
+          fi
+          if [[ -z "${PUBLIC_SITE_TOKEN:-}" ]]; then
+            args+=(--use-ssh-for-git)
+          fi
+          python3 tools/ci/sync-public-market.py "${args[@]}"
+
+      - name: Upload private compatibility audit report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-compatibility-audit-${{ github.run_id }}
+          path: ${{ runner.temp }}/market-check.json
+          retention-days: 7
+          if-no-files-found: ignore
