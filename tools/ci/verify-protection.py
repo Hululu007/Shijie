@@ -62,7 +62,22 @@ def interface_symbols(encoded):
         data = stream.read(64 * 1024 * 1024 + 1)
     if len(data) > 64 * 1024 * 1024:
         raise ValueError("Oversized binary interface data")
-    return set(data.decode("utf-8").splitlines())
+    return {canonical_symbol(line) for line in data.decode("utf-8").splitlines() if line}
+
+
+def canonical_symbol(symbol):
+    if not symbol.startswith("M|"):
+        return symbol
+    last_sep = symbol.rfind("|")
+    if last_sep <= 1:
+        return symbol
+    try:
+        flags = int(symbol[last_sep + 1:])
+    except ValueError:
+        return symbol
+    if flags & 0x08 == 0 or flags & 0x10 == 0:
+        return symbol
+    return symbol[:last_sep + 1] + str(flags & ~0x10)
 
 
 def require_symbols(required, provided):

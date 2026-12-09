@@ -74,9 +74,18 @@ object PluginCompatibility {
                 val line = reader.readLine() ?: break
                 total += line.length + 1
                 require(total <= 64L * 1024 * 1024 && result.size < 1_000_000) { "插件接口信息过大" }
-                if (line.isNotEmpty()) result.add(line)
+                if (line.isNotEmpty()) result.add(canonicalSymbol(line))
             }
         }
         return result
+    }
+
+    private fun canonicalSymbol(symbol: String): String {
+        if (!symbol.startsWith("M|")) return symbol
+        val separator = symbol.lastIndexOf('|')
+        if (separator <= 1) return symbol
+        val flags = symbol.substring(separator + 1).toIntOrNull() ?: return symbol
+        if ((flags and 0x08) == 0 || (flags and 0x10) == 0) return symbol
+        return symbol.substring(0, separator + 1) + (flags and 0x10.inv())
     }
 }

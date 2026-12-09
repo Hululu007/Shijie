@@ -123,7 +123,7 @@ public final class CapabilityBootstrap {
             // The cache is only trusted for the exact APK that built it: an update changes path, size or mtime.
             File apkFile = new File(context.getApplicationInfo().sourceDir);
             final String apkIdentity = apkFile.getAbsolutePath() + ":" + apkFile.length() + ":" + apkFile.lastModified()
-                    + ":" + BuildConfig.VERSION_CODE;
+                    + ":" + BuildConfig.VERSION_CODE + ":" + BuildConfig.HOST_COMPONENT_VERSION;
             final Set<String> activeCaches = new HashSet<>();
             // Every host class the bootstrap does not need lives in this sealed payload; its key only
             // exists when the manifest above verified against the pinned release key.

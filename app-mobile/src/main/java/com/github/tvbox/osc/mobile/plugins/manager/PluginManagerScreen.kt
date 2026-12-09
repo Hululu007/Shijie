@@ -383,6 +383,22 @@ internal fun PluginManagerScreen(
             dismissText = "取消",
         )
     }
+
+    if (state.busy) {
+        PluginOperationProgressDialog(state = state, onCancel = onCancel)
+    } else {
+        state.result?.let { result ->
+            PluginManagerResultDialog(
+                result = result,
+                onDismiss = onDismissMessage,
+                onClose = onClose,
+                onRetry = { url ->
+                    onDismissMessage()
+                    onDownload(url)
+                },
+            )
+        }
+    }
 }
 
 /** Atmospheric ambient-glow hero card mirroring BackupHeroCard. */
@@ -843,6 +859,118 @@ private fun ManagerOperation(state: PluginManagerState, onCancel: () -> Unit, mo
         icon = icon,
         onCancel = if (state.operation == PluginOperation.DOWNLOADING) onCancel else null,
     )
+}
+
+@Composable
+private fun PluginOperationProgressDialog(
+    state: PluginManagerState,
+    onCancel: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val progress = state.progress
+    val fraction = progress?.total?.takeIf { it > 0 }?.let { (progress.received.toFloat() / it).coerceIn(0f, 1f) }
+        ?.takeIf { state.operation == PluginOperation.DOWNLOADING || state.operation == PluginOperation.INSTALLING }
+    val (icon, title, subtitle) = when (state.operation) {
+        PluginOperation.DOWNLOADING -> Triple(
+            Icons.Rounded.CloudDownload,
+            if (progress == null) "正在连接下载…" else "正在下载插件",
+            if (progress != null) {
+                formatPluginBytes(progress.received) + (progress.total?.let { " / ${formatPluginBytes(it)}" } ?: "")
+            } else "正在请求安装包，请稍候…",
+        )
+        PluginOperation.INSTALLING -> Triple(
+            Icons.Rounded.VerifiedUser,
+            progress?.total?.takeIf { it > 1 }?.let { "正在校验并安装 (${progress.received} / $it)" } ?: "正在校验并安装…",
+            "正在核对官方签名与本体接口兼容性",
+        )
+        else -> Triple(
+            Icons.Rounded.DeleteOutline,
+            "正在移除插件…",
+            "正在清理已安装组件",
+        )
+    }
+
+    PluginDialog(
+        onDismiss = {},
+        title = title,
+        icon = icon,
+        tone = PluginTone.Accent,
+        message = subtitle,
+        confirmText = null,
+        dismissText = if (state.operation == PluginOperation.DOWNLOADING) "取消下载" else null,
+        onDismissButton = onCancel,
+        dismissOnTouchOutside = false,
+        maxWidth = 380.dp,
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (fraction != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Text(
+                        "${(fraction * 100).toInt()}%",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    trackColor = colors.primary.copy(alpha = 0.14f),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    trackColor = colors.primary.copy(alpha = 0.14f),
+                    gapSize = 0.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginManagerResultDialog(
+    result: PluginManagerResult,
+    onDismiss: () -> Unit,
+    onClose: () -> Unit,
+    onRetry: (String) -> Unit,
+) {
+    when (result.kind) {
+        PluginResultKind.SUCCESS, PluginResultKind.REMOVED -> PluginDialog(
+            onDismiss = onDismiss,
+            title = result.title,
+            icon = Icons.Rounded.CheckCircleOutline,
+            tone = PluginTone.Success,
+            message = result.message,
+            confirmText = if (result.restartRequired) "关闭应用" else "确定",
+            onConfirm = if (result.restartRequired) onClose else onDismiss,
+            dismissText = if (result.restartRequired) "稍后重启" else null,
+        )
+        PluginResultKind.PARTIAL -> PluginDialog(
+            onDismiss = onDismiss,
+            title = result.title,
+            icon = Icons.Rounded.WarningAmber,
+            tone = PluginTone.Warning,
+            message = result.message,
+            confirmText = if (result.restartRequired) "关闭应用" else "知道了",
+            onConfirm = if (result.restartRequired) onClose else onDismiss,
+            dismissText = if (result.restartRequired) "稍后重启" else null,
+        )
+        PluginResultKind.ERROR -> PluginDialog(
+            onDismiss = onDismiss,
+            title = result.title,
+            icon = Icons.Rounded.ErrorOutline,
+            tone = PluginTone.Danger,
+            message = result.message,
+            confirmText = if (result.retryUrl != null) "重试下载" else "知道了",
+            onConfirm = {
+                if (result.retryUrl != null) onRetry(result.retryUrl) else onDismiss()
+            },
+            dismissText = if (result.retryUrl != null) "关闭" else null,
+        )
+    }
 }
 
 private fun formatPluginBytes(bytes: Long): String = when {

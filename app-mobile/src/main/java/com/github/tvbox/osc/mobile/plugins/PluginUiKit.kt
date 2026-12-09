@@ -406,12 +406,21 @@ internal fun PluginDialog(
     confirmEnabled: Boolean = true,
     confirmStyle: PluginButtonStyle = PluginButtonStyle.Primary,
     dismissText: String? = "取消",
+    onDismissButton: () -> Unit = onDismiss,
+    dismissOnTouchOutside: Boolean = true,
     maxWidth: Dp = 420.dp,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val accent = toneColor(tone)
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = dismissOnTouchOutside,
+            dismissOnBackPress = dismissOnTouchOutside,
+        ),
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(20.dp), contentAlignment = Alignment.Center) {
             val compactHeight = maxHeight < 420.dp
             Surface(
@@ -427,7 +436,7 @@ internal fun PluginDialog(
                         .padding(top = if (compactHeight) 18.dp else 24.dp, bottom = 20.dp),
                 ) {
                     Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+                        Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (icon != null && !compactHeight) {
@@ -447,7 +456,7 @@ internal fun PluginDialog(
                     if (confirmText != null || dismissText != null) {
                         Spacer(Modifier.height(20.dp))
                         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (dismissText != null) PluginButton(dismissText, onDismiss, Modifier.weight(1f), style = PluginButtonStyle.Soft, height = 44.dp)
+                            if (dismissText != null) PluginButton(dismissText, onDismissButton, Modifier.weight(1f), style = PluginButtonStyle.Soft, height = 44.dp)
                             if (confirmText != null) PluginButton(confirmText, onConfirm, Modifier.weight(1f), style = confirmStyle, enabled = confirmEnabled, height = 44.dp)
                         }
                     }

@@ -39,6 +39,19 @@ internal data class MarketVersion(
 
 internal enum class MarketOperation { IDLE, DOWNLOADING, VERIFYING, INSTALLING }
 
+internal enum class MarketResultStatus { SUCCESS, ERROR, CANCELLED, APK_LAUNCHED, APK_PERMISSION }
+
+internal data class MarketInstallResult(
+    val id: Long,
+    val entryId: String,
+    val entryName: String,
+    val kind: String,
+    val version: String,
+    val status: MarketResultStatus,
+    val message: String,
+    val restartRequired: Boolean = false,
+)
+
 internal data class MarketProgress(
     val entryId: String,
     val version: String,
@@ -68,6 +81,7 @@ internal data class PluginMarketState(
     val loading: Boolean = false,
     val operation: MarketOperation = MarketOperation.IDLE,
     val progress: MarketProgress? = null,
+    val installResult: MarketInstallResult? = null,
     val message: String? = null,
     val error: Boolean = false,
     val restartRequired: Boolean = false,
@@ -111,12 +125,13 @@ internal data class PluginMarketState(
             val abis = if (entry.kind == "host") deviceAbis else supportedAbis
             (version.abi in abis || version.abi in setOf("all", "any", "universal")) && version.minSdk <= sdkInt
         }
-        val codedHosts = if (entry.kind == "host") candidates.filter { it.versionCode != null } else emptyList()
-        val latest = if (codedHosts.isNotEmpty()) codedHosts.maxByOrNull { it.versionCode!! }
-            else candidates.maxWithOrNull { a, b -> compareMarketVersions(a.version, b.version) }
+        val latest = candidates.maxWithOrNull { a, b ->
+            compareMarketVersions(a.version, b.version).takeIf { it != 0 }
+                ?: if (entry.kind == "host") (a.versionCode ?: 0L).compareTo(b.versionCode ?: 0L) else 0
+        }
         latest ?: return@mapNotNull null
-        val newer = if (entry.kind == "host" && latest.versionCode != null) latest.versionCode > hostVersionCode
-            else compareMarketVersions(latest.version, installed) > 0
+        val versionDiff = compareMarketVersions(latest.version, installed)
+        val newer = versionDiff > 0 || (entry.kind == "host" && versionDiff == 0 && latest.versionCode != null && latest.versionCode > hostVersionCode)
         if (newer) MarketUpdate(entry.id, entry.name, installed, latest.version) else null
     }
     fun updateFor(entry: MarketEntry): MarketUpdate? = updates.firstOrNull { it.entryId == entry.id }
