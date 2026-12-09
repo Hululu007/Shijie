@@ -54,6 +54,7 @@ jobs:
           fi
 
       - name: Validate credentials for selected sync targets
+        id: creds
         env:
           SYNC_DRAFT: ${{ inputs.sync_draft }}
           PUBLISH_MARKET: ${{ inputs.publish_market }}
@@ -77,17 +78,22 @@ jobs:
             echo "缺少 PUBLIC_SITE_TOKEN 或 PUBLIC_SITE_DEPLOY_KEY，无法推送到 Koreplay-site" >&2
             exit 1
           fi
+          if [[ -z "${PUBLIC_SITE_TOKEN:-}" && "$PUBLISH_MARKET" == "true" && "$HAS_DEPLOY_KEY" == "true" ]]; then
+            echo "use_ssh=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_ssh=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/checkout@v4
 
       - name: Configure SSH deploy key fallback (market-only mode)
-        if: ${{ secrets.PUBLIC_SITE_TOKEN == '' && inputs.publish_market == true && secrets.PUBLIC_SITE_DEPLOY_KEY != '' }}
+        if: steps.creds.outputs.use_ssh == 'true'
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY }}
 
       - name: Trust GitHub SSH host (market-only mode)
-        if: ${{ secrets.PUBLIC_SITE_TOKEN == '' && inputs.publish_market == true && secrets.PUBLIC_SITE_DEPLOY_KEY != '' }}
+        if: steps.creds.outputs.use_ssh == 'true'
         run: mkdir -p ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
 
       - name: Set up Java 21
