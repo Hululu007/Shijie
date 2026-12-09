@@ -172,6 +172,8 @@ internal class MarketRepository(private val context: Context) {
         }
         val code = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else @Suppress("DEPRECATION") archive.versionCode.toLong()
         require(version.versionCode == null || code == version.versionCode) { "APK 版本与市场目录不符，请刷新市场后重试" }
+        val installedCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else @Suppress("DEPRECATION") installed.versionCode.toLong()
+        hostApkDowngradeReason(installedCode, code)?.let { error(it) }
         val componentVersion = ZipFile(file).use { apk ->
             apk.getEntry("assets/koreplay/protection.json")?.let { manifest ->
                 apk.getInputStream(manifest).use { JSONObject(it.reader(Charsets.UTF_8).readText()).optString("releaseVersion") }

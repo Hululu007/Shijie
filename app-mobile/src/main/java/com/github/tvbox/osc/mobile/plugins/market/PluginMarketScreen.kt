@@ -319,8 +319,7 @@ internal fun PluginMarketScreen(
     }
 
     confirmation?.let { (entry, version) ->
-        val androidMayBlockDowngrade = entry.kind == "host" && version.versionCode != null &&
-            state.hostVersionCode > 0 && version.versionCode < state.hostVersionCode
+        val incompatibility = state.compatibility(version)
         PluginDialog(
             onDismiss = { confirmation = null },
             title = "安装历史版本？",
@@ -328,16 +327,16 @@ internal fun PluginMarketScreen(
             tone = PluginTone.Warning,
             message = "将 ${entry.name} 从 v${state.installedVersion(entry)} 切换至 v${version.version}。" +
                 when {
-                    androidMayBlockDowngrade -> " 该旧版安装包版本码低于当前已装本体，Android 系统可能会拦截直接覆盖安装，如提示无法降级需先卸载旧包。"
+                    incompatibility != null -> " $incompatibility"
                     entry.kind == "host" -> " 下载完成后将调起 Android 系统安装器覆盖安装。"
                     else -> " 插件仍会经过官方签名与依赖校验，安装后重新打开应用生效。"
                 },
-            confirmText = "下载并安装",
+            confirmText = if (incompatibility == null) "下载并安装" else "知道了",
             onConfirm = {
                 confirmation = null
-                onInstall(entry, version)
+                if (incompatibility == null) onInstall(entry, version)
             },
-            dismissText = "取消",
+            dismissText = if (incompatibility == null) "取消" else null,
         )
     }
 }

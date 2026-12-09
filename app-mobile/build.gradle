@@ -24,19 +24,20 @@ if (hostComponentParts[1] > 99 || hostComponentParts[2] > 99 || hostComponentCod
     throw new GradleException('hostVersion 无法转换为有效组件版本码（minor/patch 必须小于 100）')
 }
 def hostComponentVersionCode = hostComponentCodeValue.intValue()
-def productVersionName = '1.6.0'
-def productVersionParts = productVersionName.tokenize('.').collect { it.toBigInteger() }
-if (productVersionParts.size() != 3 || productVersionParts[1] > 999 || productVersionParts[2] > 999) {
-    throw new GradleException('productVersionName 必须是 major.minor.patch 格式')
+// Official APKs within a product version share an Android versionCode. The market and
+// plugin compatibility still use the separately released host component version.
+def productPackageVersionCode = { String productVersion ->
+    if (!(productVersion ==~ /(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)/)) {
+        throw new GradleException('versionName 必须是 major.minor.patch 格式')
+    }
+    def parts = productVersion.tokenize('.').collect { it.toBigInteger() }
+    def code = parts[0] * 1000000 + parts[1] * 1000 + parts[2]
+    if (parts[1] > 999 || parts[2] > 999 || code <= 0 || code > 2100000000) {
+        throw new GradleException('versionName 无法转换为有效的 Android versionCode')
+    }
+    code.intValue()
 }
-// All host component releases under the same product versionName share one Android versionCode
-// (> legacy component codes like 10011) so Android's installer lets users freely overwrite-install
-// any host component release in either direction without a downgrade error.
-def productPackageVersionCode = (productVersionParts[0] * 1000000 + productVersionParts[1] * 1000 + productVersionParts[2]).intValue()
-// Preserve existing local debug APK upgrade ordering; release builds use the shared product versionCode.
-def isReleaseHostBuild = project.findProperty('mobileReleaseVersionFile') != null ||
-    gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains('release') }
-def defaultHostPackageVersionCode = isReleaseHostBuild ? productPackageVersionCode : 19
+def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(19)
 
 android {
     compileSdk 37
@@ -45,8 +46,8 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.koreplay.mobile'
         targetSdk 28
-        versionCode project.findProperty('mobileVersionCode')?.toInteger() ?: defaultHostPackageVersionCode
         versionName '1.6.0'
+        versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
         multiDexEnabled true
@@ -266,6 +267,9 @@ androidComponents {
         }
         def fileName = "Koreplay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
         variant.outputs.forEach { output ->
+            if (variant.buildType == 'debug') {
+                output.versionCode.set(debugPackageVersionCode)
+            }
             output.outputFileName.set(fileName)
         }
     }

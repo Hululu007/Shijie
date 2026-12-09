@@ -38,6 +38,11 @@ internal data class MarketVersion(
     val incompatibleHostVersions: List<String> = emptyList(),
 )
 
+internal fun hostApkDowngradeReason(installedCode: Long, candidateCode: Long?): String? =
+    if (installedCode > 0 && candidateCode != null && candidateCode < installedCode) {
+        "此 APK 的 Android 安装版本码低于当前本体，无法覆盖安装。请选择已重新打包的历史版本；如必须卸载后安装，请先备份数据。"
+    } else null
+
 internal enum class MarketOperation { IDLE, DOWNLOADING, VERIFYING, INSTALLING }
 
 internal enum class MarketResultStatus { SUCCESS, ERROR, CANCELLED, APK_LAUNCHED, APK_PERMISSION }
@@ -107,7 +112,7 @@ internal data class PluginMarketState(
         val abis = if (host) deviceAbis else supportedAbis
         if (version.abi !in setOf("all", "any", "universal") && version.abi !in abis) return "与当前设备架构不匹配"
         if (version.minSdk > sdkInt) return "需要 Android API ${version.minSdk} 或更高版本"
-        if (host) return null
+        if (host) return hostApkDowngradeReason(hostVersionCode, version.versionCode)
         if (version.minHostVersion != null && compareMarketVersions(hostVersion, version.minHostVersion) < 0)
             return "需要本体 ${version.minHostVersion} 或更高版本"
         if (version.maxHostVersion != null && compareMarketVersions(hostVersion, version.maxHostVersion) > 0)
