@@ -173,12 +173,65 @@ class ApiConfigViewModel : ViewModel() {
         }
     }
 
-    private fun ensureCustomSourceLine() {
+    /** 扫描本地 Koreplay/peekpro_sources 目录并同步 .py/.js 站源。 */
+    fun syncLocalScriptSources(
+        activity: Activity,
+        activateIfAvailable: Boolean = false,
+        reloadIfActive: Boolean = true,
+        onDone: (LocalScriptSourceStore.SyncResult) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { LocalScriptSourceStore.syncDirectory() }
+            if (!result.readable) {
+                onDone(result)
+                return@launch
+            }
+            val aggregateUrl = LocalScriptSourceStore.aggregateApi()
+            val wasActive = _activeUrl.value == aggregateUrl
+            if (result.total > 0) {
+                ensureCustomSourceLine(preservePosition = true)
+                val shouldActivate = (wasActive && (reloadIfActive || result.changed)) ||
+                    (activateIfAvailable && (_activeUrl.value.isBlank() || wasActive))
+                if (shouldActivate) {
+                    activate(activity, aggregateUrl) { onDone(result) }
+                } else {
+                    onDone(result)
+                }
+            } else {
+                val linesNow = readLines()
+                if (linesNow.any { HistoryHelper.getApiLineUrl(it) == aggregateUrl }) {
+                    val remaining = linesNow.filter { HistoryHelper.getApiLineUrl(it) != aggregateUrl }
+                    Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(remaining))
+                    refresh()
+                }
+                if (wasActive) {
+                    val next = readLines().firstOrNull()?.let { HistoryHelper.getApiLineUrl(it) }
+                    if (next.isNullOrBlank()) {
+                        Hawk.put(HawkConfig.API_URL, "")
+                        ApiConfig.get().clearNodeSites()
+                        refresh()
+                        onDone(result)
+                    } else {
+                        activate(activity, next) { onDone(result) }
+                    }
+                } else {
+                    onDone(result)
+                }
+            }
+        }
+    }
+
+    private fun ensureCustomSourceLine(preservePosition: Boolean = false) {
         val url = LocalScriptSourceStore.aggregateApi()
         val line = HistoryHelper.buildApiLine(LocalScriptSourceStore.configName(), url)
         writeLines { list ->
-            list.removeAll { HistoryHelper.getApiLineUrl(it) == url }
-            list.add(0, line)
+            val existing = list.indexOfFirst { HistoryHelper.getApiLineUrl(it) == url }
+            if (preservePosition && existing >= 0) {
+                list[existing] = line
+            } else {
+                list.removeAll { HistoryHelper.getApiLineUrl(it) == url }
+                list.add(0, line)
+            }
         }
     }
 
@@ -209,6 +262,34 @@ class ApiConfigViewModel : ViewModel() {
 
     /** 切换到某条已保存的接口；force 用于失败后原地重试 */
     fun apply(line: ApiLine, activity: Activity, force: Boolean = false, onDone: () -> Unit) {
+        if (LocalScriptSourceStore.isAggregate(line.url)) {
+            viewModelScope.launch {
+                val result = withContext(Dispatchers.IO) { LocalScriptSourceStore.syncDirectory() }
+                if (result.readable && result.total == 0) {
+                    val wasActive = _activeUrl.value == line.url
+                    val remaining = readLines().filter { HistoryHelper.getApiLineUrl(it) != line.url }
+                    Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(remaining))
+                    refresh()
+                    if (wasActive) {
+                        val next = remaining.firstOrNull()?.let { HistoryHelper.getApiLineUrl(it) }
+                        if (next.isNullOrBlank()) {
+                            Hawk.put(HawkConfig.API_URL, "")
+                            ApiConfig.get().clearNodeSites()
+                            refresh()
+                            onDone()
+                        } else {
+                            activate(activity, next, onDone)
+                        }
+                    } else {
+                        onDone()
+                    }
+                    return@launch
+                }
+                if (result.total > 0) ensureCustomSourceLine(preservePosition = true)
+                activate(activity, line.url, onDone)
+            }
+            return
+        }
         if (line.url == _activeUrl.value && !force) {
             if (line.isNode &&
                 NodeJsSpiderService.state.value.phase != com.github.tvbox.osc.mobile.node.NodePhase.Ready

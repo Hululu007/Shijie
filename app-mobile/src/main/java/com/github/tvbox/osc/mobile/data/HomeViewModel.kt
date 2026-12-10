@@ -1392,6 +1392,13 @@ class HomeViewModel : ViewModel() {
             if (ready) reloadRefreshedLiveConfig(refreshedLiveUrl)
             return ready
         }
+        if (LocalScriptSourceStore.isAggregate(apiUrl)) {
+            val sync = withContext(Dispatchers.IO) { LocalScriptSourceStore.syncDirectory() }
+            if (sync.readable && sync.total == 0) {
+                initError = "自定义站源目录中暂无可用的 .py/.js 站源"
+                return false
+            }
+        }
         if (!loadConfig(activity, useCache)) return false
         val spider = ApiConfig.get().spider.orEmpty()
         if (spider.isNotEmpty()) loadJar(useCache, spider)

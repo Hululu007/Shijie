@@ -1,8 +1,15 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,12 +86,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Refresh
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.ApiLine
 import com.github.tvbox.osc.mobile.data.ApiStatus
 import kotlin.math.roundToInt
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
+import com.github.tvbox.osc.mobile.ui.local.LocalConfig
 import com.github.tvbox.osc.mobile.ui.local.rememberLocalScriptMultiPicker
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -123,6 +132,62 @@ fun ApiConfigScreen(
     var cardHeight by remember { mutableIntStateOf(0) }
     var showCustomSourceDialog by remember { mutableStateOf(false) }
     var showCustomSourcesDialog by remember { mutableStateOf(false) }
+    var showScriptStoragePermission by remember { mutableStateOf(false) }
+    var pendingScriptSyncCallback by remember { mutableStateOf<((LocalScriptSourceStore.SyncResult) -> Unit)?>(null) }
+
+    fun syncLocalScripts(
+        activateIfAvailable: Boolean = true,
+        reloadIfActive: Boolean = true,
+        showFeedback: Boolean = true,
+        onDone: (LocalScriptSourceStore.SyncResult) -> Unit = {},
+    ) {
+        val wasAggregateActive = vm.activeUrl.value == LocalScriptSourceStore.aggregateApi()
+        vm.syncLocalScriptSources(
+            activity = activity,
+            activateIfAvailable = activateIfAvailable,
+            reloadIfActive = reloadIfActive,
+        ) { result ->
+            if (!result.readable && showFeedback) {
+                pendingScriptSyncCallback = onDone
+                showScriptStoragePermission = true
+                return@syncLocalScriptSources
+            }
+            val isAggregateActive = vm.activeUrl.value == LocalScriptSourceStore.aggregateApi()
+            val switchedOrReloaded = (reloadIfActive && isAggregateActive) ||
+                (result.changed && (isAggregateActive || wasAggregateActive)) ||
+                (wasAggregateActive != isAggregateActive)
+            if (switchedOrReloaded) {
+                onApplied()
+            }
+            if (showFeedback) {
+                Toast.makeText(context, formatScriptSyncMessage(result), Toast.LENGTH_SHORT).show()
+            }
+            onDone(result)
+        }
+    }
+
+    val storageSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        showScriptStoragePermission = false
+        val callback = pendingScriptSyncCallback.also { pendingScriptSyncCallback = null }
+        if (LocalConfig.hasStoragePermission(context)) {
+            syncLocalScripts(onDone = callback ?: {})
+        } else {
+            Toast.makeText(context, "未开启文件访问权限，无法扫描本地脚本目录", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val storagePermissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        showScriptStoragePermission = false
+        val callback = pendingScriptSyncCallback.also { pendingScriptSyncCallback = null }
+        if (LocalConfig.hasStoragePermission(context)) {
+            syncLocalScripts(onDone = callback ?: {})
+        } else {
+            Toast.makeText(context, "未开启存储权限，无法扫描本地脚本目录", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val pickLocalScripts = rememberLocalScriptMultiPicker { uris ->
         vm.importLocalScripts(activity, uris) { count ->
@@ -135,7 +200,10 @@ fun ApiConfigScreen(
         }
     }
 
-    LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(Unit) {
+        vm.refresh()
+        syncLocalScripts(activateIfAvailable = false, reloadIfActive = false, showFeedback = false)
+    }
 
     LaunchedEffect(status) {
         val current = status
@@ -151,6 +219,7 @@ fun ApiConfigScreen(
     // 横屏/平板：让开挖孔，整页限宽居中
     Column(Modifier.fillMaxSize().adaptivePage()) {
         SettingsTopBar(title = "接口配置", onBack = onBack) {
+            SettingsTopIcon(Icons.Rounded.Refresh, "刷新本地 py/js 站源") { syncLocalScripts() }
             SettingsTopIcon(Icons.Rounded.Link, "添加自定义站源") { showCustomSourceDialog = true }
             SettingsTopIcon(Icons.Rounded.FolderOpen, "批量导入 py/js 站源", pickLocalScripts)
             SettingsTopIcon(Icons.Rounded.Add, "新增接口") {
@@ -190,7 +259,12 @@ fun ApiConfigScreen(
                             failedUrl = line.url
                             vm.apply(line, activity) {
                                 onApplied()
-                                Toast.makeText(context, "已切换到\"${line.name}\"", Toast.LENGTH_SHORT).show()
+                                val msg = if (LocalScriptSourceStore.isAggregate(line.url) && LocalScriptSourceStore.records().isEmpty()) {
+                                    "本地脚本目录已清空，已移除自定义站源"
+                                } else {
+                                    "已切换到\"${line.name}\""
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
                         onEdit = {
@@ -201,6 +275,7 @@ fun ApiConfigScreen(
                                 showEdit = true
                             }
                         },
+                        onRefreshScripts = { syncLocalScripts() },
                         onCopy = {
                             clipboard.setText(AnnotatedString(line.url))
                             Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
@@ -304,6 +379,14 @@ fun ApiConfigScreen(
     if (showCustomSourcesDialog) {
         CustomSourcesManagerDialog(
             onDismiss = { showCustomSourcesDialog = false },
+            onRefresh = { showFeedback, done ->
+                syncLocalScripts(
+                    activateIfAvailable = showFeedback,
+                    reloadIfActive = showFeedback,
+                    showFeedback = showFeedback,
+                    onDone = done,
+                )
+            },
             onUpdate = { record, done ->
                 vm.updateCustomSource(activity, record) { ok ->
                     if (ok) onApplied()
@@ -317,6 +400,56 @@ fun ApiConfigScreen(
                 }
             },
         )
+    }
+
+    if (showScriptStoragePermission) {
+        BaseThemeOverlay {
+            val dialogScheme = MaterialTheme.colorScheme
+            AlertDialog(
+                onDismissRequest = {
+                    showScriptStoragePermission = false
+                    pendingScriptSyncCallback = null
+                },
+                containerColor = dialogScheme.surface,
+                title = { Text("需要文件访问权限", color = dialogScheme.onSurface) },
+                text = {
+                    Text(
+                        "开启文件访问权限后，应用可直接扫描 ${LocalScriptSourceStore.managedDirectory().absolutePath} 中新增或删除的 .py/.js 站源。",
+                        color = dialogScheme.onSurfaceVariant,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            runCatching {
+                                storageSettingsLauncher.launch(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ),
+                                )
+                            }.recoverCatching {
+                                storageSettingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                            }.onFailure {
+                                showScriptStoragePermission = false
+                                pendingScriptSyncCallback = null
+                                Toast.makeText(context, "无法打开权限设置页，请在系统设置中开启文件访问权限", Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            storagePermissionsLauncher.launch(
+                                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                            )
+                        }
+                    }) { Text("去授权") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showScriptStoragePermission = false
+                        pendingScriptSyncCallback = null
+                    }) { Text("取消") }
+                },
+            )
+        }
     }
 
     deleting?.let { line ->
@@ -520,6 +653,7 @@ private fun ApiConfigCard(
     current: Boolean,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
+    onRefreshScripts: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
     onNodeCacheSettings: () -> Unit,
@@ -600,6 +734,11 @@ private fun ApiConfigCard(
                             leadingIcon = { Icon(Icons.Rounded.Cached, null, tint = scheme.onSurfaceVariant) },
                             onClick = { menu = false; onNodeCacheSettings() },
                         )
+                        if (aggregate) DropdownMenuItem(
+                            text = { Text("刷新本地脚本", color = scheme.onSurface) },
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = scheme.onSurfaceVariant) },
+                            onClick = { menu = false; onRefreshScripts() },
+                        )
                         DropdownMenuItem(
                             text = { Text("编辑", color = scheme.onSurface) },
                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = scheme.onSurfaceVariant) },
@@ -632,10 +771,21 @@ private fun nodeCacheHint(minutes: Int): String = when (minutes) {
     else -> "1 天内复用，启动最快，接口更新可能延迟 1 天。"
 }
 
+private fun formatScriptSyncMessage(result: LocalScriptSourceStore.SyncResult): String = when {
+    !result.readable -> "无法读取本地脚本目录，请开启文件访问权限"
+    result.added > 0 && result.removed > 0 -> "已同步本地脚本：新增 ${result.added} 个，移除 ${result.removed} 个"
+    result.added > 0 -> "已读取 ${result.added} 个新增本地脚本"
+    result.removed > 0 && result.total == 0 -> "已移除 ${result.removed} 个本地脚本，目录已清空"
+    result.removed > 0 -> "已移除 ${result.removed} 个已删除的本地脚本"
+    result.total > 0 -> "已刷新本地脚本目录（共 ${result.total} 个站源）"
+    else -> "Koreplay/peekpro_sources 目录中暂无 .py/.js 文件"
+}
+
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun CustomSourcesManagerDialog(
     onDismiss: () -> Unit,
+    onRefresh: (Boolean, (LocalScriptSourceStore.SyncResult) -> Unit) -> Unit,
     onUpdate: (LocalScriptSourceStore.Record, (Boolean) -> Unit) -> Unit,
     onDelete: (LocalScriptSourceStore.Record, (Boolean) -> Unit) -> Unit,
 ) {
@@ -643,6 +793,10 @@ private fun CustomSourcesManagerDialog(
     var editing by remember { mutableStateOf<LocalScriptSourceStore.Record?>(null) }
     var deleting by remember { mutableStateOf<LocalScriptSourceStore.Record?>(null) }
     val context = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        onRefresh(false) { records = LocalScriptSourceStore.records() }
+    }
 
     BaseThemeOverlay {
         val scheme = MaterialTheme.colorScheme
@@ -658,7 +812,10 @@ private fun CustomSourcesManagerDialog(
         ) {
             Column(Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             "自定义站源",
                             fontSize = 19.sp,
@@ -681,9 +838,25 @@ private fun CustomSourcesManagerDialog(
                                 )
                             }
                         }
+                        Spacer(Modifier.weight(1f))
+                        IconButton(
+                            onClick = {
+                                onRefresh(true) { records = LocalScriptSourceStore.records() }
+                            },
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "刷新本地目录",
+                                tint = scheme.primary,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("点击卡片右侧按钮编辑或删除", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    Text(
+                        "目录：${LocalScriptSourceStore.managedDirectory().absolutePath}（放入或删除 .py/.js 后点右上角刷新）",
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(16.dp))
                 }
                 Column(

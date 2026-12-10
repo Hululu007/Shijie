@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.data
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
 import com.google.gson.Gson
@@ -38,15 +39,97 @@ object LocalScriptSourceStore {
         val sourceId: String? = null,
     )
 
+    data class SyncResult(
+        val readable: Boolean,
+        val added: Int = 0,
+        val removed: Int = 0,
+        val total: Int = 0,
+    ) {
+        val changed: Boolean get() = added > 0 || removed > 0
+    }
+
     fun aggregateApi(): String = LocalConfigSources.SCRIPT_CATALOG_URL
 
     fun configName(): String = CUSTOM_CONFIG_NAME
+
+    fun managedDirectory(): File = File(Environment.getExternalStorageDirectory(), LocalConfigSources.SCRIPT_DIRECTORY)
 
     fun records(): List<Record> {
         val raw = Hawk.get(STORAGE_KEY, "[]") ?: "[]"
         return runCatching {
             gson.fromJson(raw, Array<Record>::class.java)?.toList().orEmpty()
         }.getOrDefault(emptyList())
+    }
+
+    /**
+     * 扫描 /storage/emulated/0/Koreplay/peekpro_sources/ 目录，双向同步本地 .py/.js 文件：
+     * - 目录里新增的 .py/.js 自动登记进自定义站源并重建 sources.json；
+     * - 目录里已删除的 .py/.js 自动从记录和 sources.json 中移除；
+     * - HTTP/T4 自定义站源和现有脚本的自定义名称/ext/header 原样保留；
+     * - 目录不可读（如缺少存储权限）时不做任何破坏性变更。
+     */
+    @Synchronized
+    fun syncDirectory(directory: File = managedDirectory()): SyncResult {
+        val current = records()
+        val diskFiles = listReadableScripts(directory)
+            ?: return SyncResult(readable = false, total = current.size)
+        val managedRoot = canonicalPathOf(directory)
+        val byCanonical = LinkedHashMap<String, File>(diskFiles.size)
+        for (file in diskFiles) {
+            byCanonical[canonicalPathOf(file)] = file
+        }
+
+        val kept = mutableListOf<Record>()
+        val matched = mutableSetOf<String>()
+        var removed = 0
+        for (record in current) {
+            if (record.path.isBlank()) {
+                kept += record
+                continue
+            }
+            val file = File(record.path)
+            val canonical = canonicalPathOf(file)
+            val diskFile = byCanonical[canonical]
+            when {
+                diskFile != null -> {
+                    matched += canonical
+                    val ext = extension(diskFile.name) ?: record.type
+                    val normalized = if (record.path != diskFile.absolutePath || record.type != ext) {
+                        record.copy(path = diskFile.absolutePath, type = ext)
+                    } else record
+                    kept += normalized
+                }
+                isInside(canonical, managedRoot) -> removed++
+                file.isFile -> kept += record
+                else -> removed++
+            }
+        }
+
+        var added = 0
+        for ((canonical, file) in byCanonical) {
+            if (canonical in matched) continue
+            val ext = extension(file.name) ?: continue
+            kept += newRecord(file, ext, digest(canonical), kept)
+            added++
+        }
+
+        val catalog = File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME)
+        val needRebuild = added > 0 || removed > 0 || (kept.isNotEmpty() && !catalog.isFile)
+        if (needRebuild) {
+            val persisted = runCatching {
+                if (kept.isEmpty()) {
+                    Hawk.put(STORAGE_KEY, "[]")
+                    catalog.delete()
+                } else {
+                    rebuildAggregate(kept, directory)
+                    saveRecords(kept)
+                }
+            }.isSuccess
+            if (!persisted) {
+                return SyncResult(readable = false, total = current.size)
+            }
+        }
+        return SyncResult(readable = true, added = added, removed = removed, total = kept.size)
     }
 
     fun importUris(context: Context, uris: List<Uri>): Int = importSources(uris) { uri ->
@@ -64,6 +147,7 @@ object LocalScriptSourceStore {
     @Synchronized
     private fun <T> importSources(sources: List<T>, describe: (T) -> ScriptInput?): Int {
         val directory = managedDirectory().apply { mkdirs() }
+        syncDirectory(directory)
         val merged = records().toMutableList()
         var imported = 0
         for (source in sources) {
@@ -84,7 +168,7 @@ object LocalScriptSourceStore {
                     }
                     val target = File(directory, old?.let { File(it.path).name } ?: uniqueFileName(directory, input.name))
                     Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                    old?.copy(sourceId = sourceId) ?: newRecord(target, ext, sourceId)
+                    old?.copy(sourceId = sourceId) ?: newRecord(target, ext, sourceId, merged)
                 } finally { temp.delete() }
             }.getOrNull() ?: continue
             val index = merged.indexOfFirst { it.id == record.id }
@@ -93,11 +177,12 @@ object LocalScriptSourceStore {
         }
         if (imported > 0) {
             saveRecords(merged)
-            rebuildAggregate(merged)
+            rebuildAggregate(merged, directory)
         }
         return imported
     }
 
+    @Synchronized
     fun addHttpSource(
         name: String,
         key: String,
@@ -127,6 +212,7 @@ object LocalScriptSourceStore {
         return true
     }
 
+    @Synchronized
     fun updateRecord(record: Record): Boolean {
         val cleanName = record.name.trim()
         val cleanKey = record.key.trim()
@@ -149,18 +235,24 @@ object LocalScriptSourceStore {
         return true
     }
 
+    @Synchronized
     fun deleteRecord(id: String): Boolean {
-        val merged = records().filterNot { it.id == id }
-        if (merged.size == records().size) return false
+        val current = records()
+        val target = current.firstOrNull { it.id == id } ?: return false
+        val merged = current.filterNot { it.id == id }
+        val directory = managedDirectory()
+        deleteManagedScriptFile(target, merged, directory)
         if (merged.isEmpty()) {
-            deleteAll()
+            Hawk.put(STORAGE_KEY, "[]")
+            File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME).delete()
         } else {
             saveRecords(merged)
-            rebuildAggregate(merged)
+            rebuildAggregate(merged, directory)
         }
         return true
     }
 
+    @Synchronized
     fun deleteAll(): Boolean {
         val changed = records().isNotEmpty() || managedDirectory().exists()
         Hawk.put(STORAGE_KEY, "[]")
@@ -170,22 +262,37 @@ object LocalScriptSourceStore {
 
     fun isAggregate(url: String): Boolean = url.trim() == aggregateApi()
 
-    private fun newRecord(file: File, extension: String, sourceId: String): Record {
+    private fun newRecord(file: File, extension: String, sourceId: String, existing: List<Record>): Record {
         val path = file.absolutePath
-        val id = digest(path).take(16)
+        val baseId = digest(path).take(16)
         val type = extension.lowercase()
         val prefix = if (type == "py") "py_" else "js_"
+        val baseKey = prefix + digest(path).take(12)
+        val usedIds = existing.mapTo(HashSet()) { it.id }
+        val usedKeys = existing.mapTo(HashSet()) { it.key }
+        var id = baseId
+        var idSuffix = 2
+        while (id in usedIds) {
+            id = "${baseId}_$idSuffix"
+            idSuffix++
+        }
+        var key = baseKey
+        var keySuffix = 2
+        while (key in usedKeys) {
+            key = "${baseKey}_$keySuffix"
+            keySuffix++
+        }
         return Record(
             id = id,
             name = file.nameWithoutExtension,
-            key = prefix + digest(path).take(12),
+            key = key,
             path = path,
             type = type,
             sourceId = sourceId,
         )
     }
 
-    private fun rebuildAggregate(items: List<Record>) {
+    private fun rebuildAggregate(items: List<Record>, directory: File = managedDirectory()) {
         val sites = JsonArray()
         items.forEach { item ->
             val site = JsonObject()
@@ -204,9 +311,48 @@ object LocalScriptSourceStore {
             sites.add(site)
         }
         val root = JsonObject().apply { add("sites", sites) }
-        val output = File(managedDirectory(), LocalConfigSources.SCRIPT_CATALOG_NAME)
+        val output = File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME)
         output.parentFile?.mkdirs()
         output.writeText(gson.toJson(root), Charsets.UTF_8)
+    }
+
+    private fun listReadableScripts(directory: File): List<File>? {
+        val externalRoot = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+        val underExternal = externalRoot != null && isInside(canonicalPathOf(directory), canonicalPathOf(externalRoot))
+        if (underExternal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            // Android 11+ 未授予所有文件访问权限时，listFiles() 会隐藏其他应用放入的文件，必须视为不可读
+            return null
+        }
+        if (directory.isDirectory) {
+            val listed = directory.listFiles() ?: return null
+            return listed
+                .filter { it.isFile && !it.name.startsWith(".") && extension(it.name) != null }
+                .sortedBy { it.name.lowercase() }
+        }
+        if (directory.exists()) return null
+        val storageReadable = if (underExternal) {
+            Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED &&
+                (directory.parentFile?.listFiles() != null || externalRoot.listFiles() != null)
+        } else {
+            directory.parentFile?.listFiles() != null
+        }
+        return if (storageReadable) emptyList() else null
+    }
+
+    private fun deleteManagedScriptFile(target: Record, remaining: List<Record>, directory: File) {
+        if (target.path.isBlank()) return
+        val file = File(target.path)
+        val canonical = canonicalPathOf(file)
+        if (!isInside(canonical, canonicalPathOf(directory))) return
+        if (remaining.any { it.path.isNotBlank() && canonicalPathOf(File(it.path)) == canonical }) return
+        runCatching { file.delete() }
+    }
+
+    private fun canonicalPathOf(file: File): String = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+
+    private fun isInside(childCanonical: String, parentCanonical: String): Boolean {
+        val normalizedParent = parentCanonical.trimEnd(File.separatorChar)
+        return childCanonical.startsWith(normalizedParent + File.separatorChar)
     }
 
     private fun addFlexibleProperty(target: JsonObject, name: String, raw: String?) {
@@ -219,8 +365,6 @@ object LocalScriptSourceStore {
     private fun saveRecords(items: List<Record>) {
         Hawk.put(STORAGE_KEY, gson.toJson(items))
     }
-
-    private fun managedDirectory(): File = File(Environment.getExternalStorageDirectory(), LocalConfigSources.SCRIPT_DIRECTORY)
 
     private fun extension(name: String): String? = when {
         name.endsWith(".py", ignoreCase = true) -> "py"
