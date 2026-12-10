@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.plugins.manager
 import com.github.tvbox.osc.mobile.plugins.PluginPackageInstaller
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -11,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -42,7 +44,9 @@ internal class PluginDownloader(
         try {
             return suspendCancellableCoroutine { continuation ->
                 val call = calls.newCall(Request.Builder().url(url).build())
-                continuation.invokeOnCancellation { call.cancel() }
+                continuation.invokeOnCancellation {
+                    pluginCancelExecutor.execute { runCatching { call.cancel() } }
+                }
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, error: IOException) {
                         temporary.delete()
@@ -98,11 +102,15 @@ internal class PluginDownloader(
                 })
             }
         } catch (error: Throwable) {
-            // Wait for the socket callback to close its file before deleting it,
-            // including on platforms which cannot unlink an open file.
-            if (error is CancellationException) withContext(NonCancellable) { finished.await() }
+            // Wait briefly for the socket callback to close its file before deleting it,
+            // without hanging indefinitely if DNS/connect is stalled; callback finally also deletes it.
+            if (error is CancellationException) withContext(NonCancellable) { withTimeoutOrNull(1_500L) { finished.await() } }
             temporary.delete()
             throw error
         }
     }
+}
+
+private val pluginCancelExecutor = Executors.newCachedThreadPool { task ->
+    Thread(task, "plugin-cancel").apply { isDaemon = true }
 }

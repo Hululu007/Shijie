@@ -53,6 +53,14 @@ import com.github.tvbox.osc.mobile.ui.theme.themedShape
 @ReadOnlyComposable
 internal fun pluginUiDark(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.4f
 
+/** 弹窗与悬浮提醒卡片兜底实底色：即使调用方处于壁纸透明主题下，仍保持完全不透明可读。 */
+@Composable
+@ReadOnlyComposable
+internal fun opaquePluginSurface(): Color {
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    return if (surface.alpha >= 0.99f) surface else surface.copy(alpha = 1f)
+}
+
 /** Koreplay SettingsTint-aligned palette so plugin tiles feel native to Settings. */
 internal fun pluginAccent(id: String, kind: String = "plugin"): Color = when {
     kind == "host" || id == "host" -> Color(0xFF3B82F6)
@@ -426,7 +434,7 @@ internal fun PluginDialog(
             Surface(
                 Modifier.widthIn(max = maxWidth).fillMaxWidth(),
                 shape = themedShape(26.dp),
-                color = colors.surfaceContainer,
+                color = opaquePluginSurface(),
                 tonalElevation = 0.dp,
                 shadowElevation = 16.dp,
             ) {
@@ -517,7 +525,7 @@ internal fun PluginTransferCard(
                     if (subtitle != null) Text(subtitle, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (fraction != null) Text("${(fraction * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.primary, modifier = Modifier.padding(end = 6.dp))
-                if (onCancel != null) PluginButton("取消", onCancel, height = 32.dp, style = PluginButtonStyle.Soft)
+                if (onCancel != null) PluginButton("取消", onCancel, height = 34.dp, style = PluginButtonStyle.Soft)
             }
             val track = colors.primary.copy(alpha = 0.12f)
             if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), trackColor = track, gapSize = 0.dp)

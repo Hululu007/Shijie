@@ -266,7 +266,7 @@ internal fun PluginMarketScreen(
                                     Surface(
                                         Modifier.widthIn(max = 560.dp).fillMaxWidth().fillMaxHeight(0.92f),
                                         shape = themedShape(26.dp),
-                                        color = colors.surfaceContainer,
+                                        color = opaquePluginSurface(),
                                         shadowElevation = 16.dp,
                                     ) {
                                         MarketDetailPanel(
@@ -789,7 +789,7 @@ private fun MarketTransfer(state: PluginMarketState, onCancel: () -> Unit) {
         fraction = fraction,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         icon = if (state.operation == MarketOperation.VERIFYING) Icons.Rounded.VerifiedUser else Icons.Rounded.Downloading,
-        onCancel = if (state.operation == MarketOperation.DOWNLOADING) onCancel else null,
+        onCancel = if (state.operation == MarketOperation.DOWNLOADING || state.operation == MarketOperation.VERIFYING) onCancel else null,
     )
 }
 

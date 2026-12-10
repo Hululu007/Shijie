@@ -492,9 +492,13 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 restartRequired = manager.restartRequired || market.restartRequired,
             )
             val managerState = if (market.busy) combined.copy(
-                operation = if (market.operation == com.github.tvbox.osc.mobile.plugins.market.MarketOperation.DOWNLOADING)
+                operation = if (market.operation == com.github.tvbox.osc.mobile.plugins.market.MarketOperation.DOWNLOADING ||
+                    market.operation == com.github.tvbox.osc.mobile.plugins.market.MarketOperation.VERIFYING
+                ) {
                     com.github.tvbox.osc.mobile.plugins.manager.PluginOperation.DOWNLOADING
-                    else com.github.tvbox.osc.mobile.plugins.manager.PluginOperation.INSTALLING,
+                } else {
+                    com.github.tvbox.osc.mobile.plugins.manager.PluginOperation.INSTALLING
+                },
                 progress = if (market.operation == com.github.tvbox.osc.mobile.plugins.market.MarketOperation.DOWNLOADING)
                     market.progress?.let { com.github.tvbox.osc.mobile.plugins.manager.PluginDownloadProgress(it.received, it.total) } else null,
             ) else combined

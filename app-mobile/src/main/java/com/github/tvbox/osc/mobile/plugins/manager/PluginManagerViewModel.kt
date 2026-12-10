@@ -158,7 +158,9 @@ internal class PluginManagerViewModel(application: Application) : AndroidViewMod
         var file: File? = null
         try {
             file = downloader.download(address, File(context.cacheDir, "plugin-downloads")) { progress ->
-                mutableState.update { it.copy(progress = progress) }
+                mutableState.update { state ->
+                    if (state.operation == PluginOperation.DOWNLOADING) state.copy(progress = progress) else state
+                }
             }
             kotlin.coroutines.coroutineContext.ensureActive()
             mutableState.update { it.copy(operation = PluginOperation.INSTALLING, progress = null) }

@@ -328,7 +328,7 @@ internal fun MarketDetailPanel(
                         message = "正在处理 $otherName v${otherProgress.version}$pct",
                         tone = PluginTone.Accent,
                         icon = Icons.Rounded.Downloading,
-                        actionText = if (state.operation == MarketOperation.DOWNLOADING) "取消" else null,
+                        actionText = if (state.operation == MarketOperation.DOWNLOADING || state.operation == MarketOperation.VERIFYING) "取消" else null,
                         onAction = onCancel,
                     )
                 }

@@ -37,7 +37,7 @@ internal fun PluginUpdateNotice(
         onClick = onOpenMarket,
         modifier = modifier.widthIn(max = 620.dp).fillMaxWidth(),
         shape = themedShape(22.dp),
-        color = colors.surfaceContainer,
+        color = opaquePluginSurface(),
         shadowElevation = 14.dp,
     ) {
         BoxWithConstraints(

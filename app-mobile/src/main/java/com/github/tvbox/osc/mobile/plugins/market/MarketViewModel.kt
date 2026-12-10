@@ -12,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -140,12 +141,16 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
             var temporary: File? = null
             try {
                 val downloaded = repository.download(entry, version, current.proxyPrefix) { received, total ->
-                    mutableState.update { it.copy(progress = MarketProgress(entry.id, version.version, received, total ?: version.size)) }
+                    mutableState.update { state ->
+                        if (state.operation == MarketOperation.DOWNLOADING) {
+                            state.copy(progress = MarketProgress(entry.id, version.version, received, total ?: version.size))
+                        } else state
+                    }
                 }
                 temporary = downloaded
                 ensureActive()
                 mutableState.update { it.copy(operation = MarketOperation.VERIFYING) }
-                withContext(Dispatchers.IO) { repository.verifyDownload(downloaded, version) }
+                withContext(Dispatchers.IO) { repository.verifyDownload(downloaded, version) { isActive } }
                 ensureActive()
                 mutableState.update { it.copy(operation = MarketOperation.INSTALLING) }
                 if (entry.kind == "host") {
@@ -170,8 +175,13 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
             } catch (error: Exception) {
                 emitResult(entry, version, MarketResultStatus.ERROR, marketNetworkFailure(error))
             } finally {
-                withContext(NonCancellable + Dispatchers.IO) { temporary?.delete() }
+                // 必须在挂起清理之前归零状态：协程取消后 withContext 返回外层上下文会重抛 CancellationException，
+                // 放在后面会导致 operation 永远停在 DOWNLOADING、取消按钮彻底失效。
                 mutableState.update { it.copy(operation = MarketOperation.IDLE, progress = null) }
+                val toDelete = temporary
+                if (toDelete != null) {
+                    withContext(NonCancellable + Dispatchers.IO) { toDelete.delete() }
+                }
             }
         }
     }

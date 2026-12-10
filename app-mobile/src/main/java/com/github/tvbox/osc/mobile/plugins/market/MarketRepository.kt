@@ -16,6 +16,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
@@ -29,6 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -146,8 +148,8 @@ internal class MarketRepository(private val context: Context) {
         network.download(marketDownloadAddress(version.url, prefix), File(context.cacheDir, "market-downloads"),
             if (entry.kind == "host") MAX_APK_BYTES else PluginPackageInstaller.MAX_PACKAGE_SIZE, progress)
 
-    fun verifyDownload(file: File, version: MarketVersion) {
-        verifyMarketDownload(file, version)
+    fun verifyDownload(file: File, version: MarketVersion, active: () -> Boolean = { true }) {
+        verifyMarketDownload(file, version, active)
     }
 
     fun installPlugin(file: File, entry: MarketEntry, version: MarketVersion) {
@@ -217,10 +219,12 @@ internal class MarketNetwork(private val calls: Call.Factory = OkHttpClient.Buil
     }
 
     suspend fun download(address: String, directory: File, limit: Long, progress: (Long, Long?) -> Unit): File {
-        check(directory.isDirectory || directory.mkdirs()) { "无法创建下载目录" }
-        val temporary = File.createTempFile("market-", ".download", directory)
+        val temporary = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            check(directory.isDirectory || directory.mkdirs()) { "无法创建下载目录" }
+            File.createTempFile("market-", ".download", directory)
+        }
         return try {
-            transfer(address, limit) { response, active ->
+            transfer(address, limit, onAborted = { temporary.delete() }) { response, active ->
                 var lastUpdate = 0L
                 temporary.outputStream().use { output ->
                     progress(0, response.body()?.contentLength()?.takeIf { it >= 0 })
@@ -258,16 +262,25 @@ internal class MarketNetwork(private val calls: Call.Factory = OkHttpClient.Buil
         if (received == 0L || (total != null && received != total)) throw IOException("下载不完整，请重试")
     }
 
-    private suspend fun <T> transfer(address: String, limit: Long, read: (Response, () -> Boolean) -> T): T {
+    private suspend fun <T> transfer(
+        address: String,
+        limit: Long,
+        onAborted: () -> Unit = {},
+        read: (Response, () -> Boolean) -> T,
+    ): T {
         require(limit > 0)
         val url = marketHttpUrl(address)
         val completed = CompletableDeferred<Unit>()
         try {
             return suspendCancellableCoroutine { continuation ->
                 val call = calls.newCall(Request.Builder().url(url).header("Accept", "application/json, application/octet-stream, */*").build())
-                continuation.invokeOnCancellation { call.cancel() }
+                // SSLSocket.close() 不能在主线程执行（会触发 NetworkOnMainThreadException 导致取消失败），转后台线程取消连接
+                continuation.invokeOnCancellation {
+                    marketCancelExecutor.execute { runCatching { call.cancel() } }
+                }
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
+                        if (!continuation.isActive) onAborted()
                         completed.complete(Unit)
                         if (continuation.isActive) continuation.resumeWithException(e)
                     }
@@ -280,27 +293,40 @@ internal class MarketNetwork(private val calls: Call.Factory = OkHttpClient.Buil
                             }
                         } catch (error: Throwable) {
                             if (continuation.isActive) continuation.resumeWithException(error)
-                        } finally { completed.complete(Unit) }
+                        } finally {
+                            if (!continuation.isCompleted || continuation.isCancelled) onAborted()
+                            completed.complete(Unit)
+                        }
                     }
                 })
             }
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) { completed.await() }
+            withContext(NonCancellable) { withTimeoutOrNull(1_500L) { completed.await() } }
             throw cancelled
         }
     }
 }
 
+private val marketCancelExecutor = Executors.newCachedThreadPool { task ->
+    Thread(task, "market-cancel").apply { isDaemon = true }
+}
+
 internal fun marketHttpUrl(address: String): HttpUrl = HttpUrl.parse(address.trim())
     ?: throw IllegalArgumentException("请输入有效的 HTTP 或 HTTPS 链接")
 
-internal fun verifyMarketDownload(file: File, version: MarketVersion) {
+internal fun verifyMarketDownload(file: File, version: MarketVersion, active: () -> Boolean = { true }) {
     require(file.length() == version.size) { "下载文件大小与目录不符，请刷新市场后重试" }
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
         val buffer = ByteArray(65536)
-        while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+        while (true) {
+            if (!active()) throw CancellationException("已取消下载")
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
     }
+    if (!active()) throw CancellationException("已取消下载")
     require(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }.equals(version.sha256, true)) {
         "下载文件校验失败，请切换线路或联系市场维护者"
     }

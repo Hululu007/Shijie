@@ -918,6 +918,7 @@ fun NodeWebviewScreen(
     jsDialog?.let { dialog ->
         AlertDialog(
             onDismissRequest = { dialog.result.cancel(); jsDialog = null },
+            containerColor = chromeBg,
             title = { Text("网页提示") },
             text = {
                 Column {
@@ -944,6 +945,7 @@ fun NodeWebviewScreen(
     pendingSsl?.let { ssl ->
         AlertDialog(
             onDismissRequest = { ssl.handler.cancel(); pendingSsl = null },
+            containerColor = chromeBg,
             title = { Text("证书错误") },
             text = {
                 Column {
@@ -970,6 +972,7 @@ fun NodeWebviewScreen(
     pendingAuth?.let { auth ->
         AlertDialog(
             onDismissRequest = { auth.handler.cancel(); pendingAuth = null },
+            containerColor = chromeBg,
             title = { Text("需要登录") },
             text = {
                 Column {

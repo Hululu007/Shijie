@@ -13,6 +13,7 @@ import com.github.tvbox.osc.mobile.ui.theme.NavQuickAction
 import com.github.tvbox.osc.mobile.ui.theme.NavMotion
 import com.github.tvbox.osc.mobile.ui.theme.MotionSpeed
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import com.github.tvbox.osc.mobile.ui.theme.UiStyle
 import com.github.tvbox.osc.mobile.ui.theme.WithUiStyle
 import com.github.tvbox.osc.mobile.ui.tmdb.TmdbNavigationOverlay
@@ -1171,11 +1172,35 @@ fun MobileRoot() {
 
                             // 扩展插件登记的 tab
                             else -> {
-                                // Extensions receive the same navigation-safe content area as built-in tabs.
-                                Box(Modifier.fillMaxSize().tabContentPadding()) {
-                                    androidx.compose.runtime.CompositionLocalProvider(LocalTabPaddingApplied provides true) {
-                                    current.extension?.content?.invoke(
-                                        com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(48.dp))
+                                // 追更扩展原生适配壁纸；外部 SDK 扩展（如网页 tab、计算器）无权访问宿主 BaseThemeOverlay，
+                                // 由宿主恢复实底主题与匹配的系统栏图标色，避免在壁纸模式下整页/菜单/弹窗变透明看不清。
+                                val extId = current.extension?.id.orEmpty()
+                                val wallpaperAwareExtension = extId.startsWith("zhuiju.")
+                                val tabBody: @Composable () -> Unit = {
+                                    val extScheme = MaterialTheme.colorScheme
+                                    if (!wallpaperAwareExtension) {
+                                        com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim(
+                                            lightIcons = extScheme.background.isDarkTone(),
+                                        )
+                                    }
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .then(if (!wallpaperAwareExtension) Modifier.background(extScheme.background) else Modifier)
+                                            .tabContentPadding(),
+                                    ) {
+                                        androidx.compose.runtime.CompositionLocalProvider(LocalTabPaddingApplied provides true) {
+                                            current.extension?.content?.invoke(
+                                                com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(48.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (wallpaperAwareExtension) {
+                                    tabBody()
+                                } else {
+                                    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+                                        tabBody()
                                     }
                                 }
                             }
@@ -1257,19 +1282,21 @@ fun MobileRoot() {
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
                     val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
-                    com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
-                        state = starState,
-                        onStar = {
-                            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                            com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(context)
-                        },
-                        onDismissOnce = {
-                            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                        },
-                        onNeverRemind = {
-                            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(context)
-                        },
-                    )
+                    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+                        com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
+                            state = starState,
+                            onStar = {
+                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
+                                com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(context)
+                            },
+                            onDismissOnce = {
+                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
+                            },
+                            onNeverRemind = {
+                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(context)
+                            },
+                        )
+                    }
                     val updates = marketState?.value?.homeUpdates.orEmpty()
                     val previewUpdateNames = if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG &&
                         activity?.intent?.getBooleanExtra("debug_preview_update_notice", false) == true &&
@@ -1277,18 +1304,23 @@ fun MobileRoot() {
                     ) listOf("Koreplay 本体", "界面插件") else updates.map { it.name }
                     var updateNoticeHeight by remember { mutableStateOf(0.dp) }
                     if (previewUpdateNames.isNotEmpty()) {
-                        com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice(
-                            names = previewUpdateNames,
-                            onOpenMarket = { (activity as? MainActivity)?.openPluginMarket() },
-                            onDismiss = { (activity as? MainActivity)?.dismissHomeUpdates() },
-                            onIgnoreVersions = { (activity as? MainActivity)?.ignoreHomeUpdates() },
-                            onDisableNotices = { (activity as? MainActivity)?.setHomeUpdateNoticesEnabled(false) },
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).padding(
                                 start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 16.dp,
                                 end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 16.dp,
                                 bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
                             ).onSizeChanged { updateNoticeHeight = with(density) { it.height.toDp() } },
-                        )
+                        ) {
+                            com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
+                                com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice(
+                                    names = previewUpdateNames,
+                                    onOpenMarket = { (activity as? MainActivity)?.openPluginMarket() },
+                                    onDismiss = { (activity as? MainActivity)?.dismissHomeUpdates() },
+                                    onIgnoreVersions = { (activity as? MainActivity)?.ignoreHomeUpdates() },
+                                    onDisableNotices = { (activity as? MainActivity)?.setHomeUpdateNoticesEnabled(false) },
+                                )
+                            }
+                        }
                     }
                     com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
                         onPush = { showPush = true },

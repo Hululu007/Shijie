@@ -200,7 +200,7 @@ internal fun OpenSourceStarStartupDialog(
                     .widthIn(max = if (landscape) 500.dp else 400.dp)
                     .fillMaxWidth(),
                 shape = themedShape(24.dp),
-                color = colors.surfaceContainer,
+                color = opaquePluginSurface(),
                 shadowElevation = 18.dp,
             ) {
                 Column(
