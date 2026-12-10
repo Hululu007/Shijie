@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ext.zhuiju.data
 
 import android.util.Log
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktApi
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.traktKey
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAvailability
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktMedia
@@ -138,7 +139,7 @@ object ZhuijuMeta {
             return null
         }
         val list = media.filter { it.ids.tmdb != null }.distinctBy { (if (it.isMovie) "m" else "s") + it.ids.tmdb }.take(10)
-        list.forEach { TraktSync.markAvailable(it.ids.tmdb!!) }
+        list.forEach { TraktSync.markAvailable(it.ids.tmdb!!, it.isMovie) }
         val gate = Semaphore(4)
         return coroutineScope { list.map { m -> async { gate.withPermit { candidateOf(m) } } }.awaitAll() }
     }
@@ -238,20 +239,12 @@ object ZhuijuMeta {
                 ZhuijuFollowStore.update(follow.key) { it.copy(metaFetchedAt = System.currentTimeMillis()) }
                 return
             }
-            val newKey = "tmdb:$id"
+            val newKey = traktKey(id, follow.isMovie)
             ZhuijuFollowStore.rekey(follow.key, newKey, id.toString())
             follow = ZhuijuFollowStore.byKey(newKey) ?: return
         }
         val tmdb = follow.tmdbInt ?: return
         val now = System.currentTimeMillis()
-        // Trakt 没收录的剧不能追（拿不到可靠排期）：连不上 Trakt 时不动
-        if (!follow.isMovie && follow.traktId == null &&
-            com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync.availability(tmdb, false) == com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAvailability.Missing
-        ) {
-            ZhuijuFollowStore.remove(follow.key, fromSync = true)
-            return
-        }
-
         if (follow.isMovie) {
             val detail = runCatching { TmdbApi.getMovieDetail(tmdb) }.getOrNull() ?: return
             ZhuijuFollowStore.update(follow.key) {
@@ -316,7 +309,7 @@ object ZhuijuMeta {
             val windowStartMs = windowStart.atStartOfDay(zone).toInstant().toEpochMilli()
             val traktAirs = item.airs.filter { it.source == ZhuijuAiring.SOURCE_TRAKT && it.airsAt >= windowStartMs }
             // 已连接 Trakt 且 Trakt 日历有这部剧：用 Trakt 的（带精确时刻）；否则用 TMDB 的
-            val airs = if (TraktAuth.isConnected && traktAirs.isNotEmpty()) traktAirs else tmdbAirs
+            val airs = if (TraktAuth.isConnected) mergeZhuijuAirings(traktAirs, tmdbAirs) else tmdbAirs
             item.copy(
                 title = detail.name?.takeIf { it.isNotBlank() } ?: item.title,
                 poster = TmdbApi.getImageUrl(detail.posterPath, "w342").ifEmpty { item.poster },

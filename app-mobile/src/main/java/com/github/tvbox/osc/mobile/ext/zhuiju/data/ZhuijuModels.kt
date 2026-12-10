@@ -45,6 +45,10 @@ data class ZhuijuAiring(
     }
 }
 
+/** Trakt wins for a matching episode, not for every other episode of the show. */
+internal fun mergeZhuijuAirings(trakt: List<ZhuijuAiring>, tmdb: List<ZhuijuAiring>): List<ZhuijuAiring> =
+    (trakt + tmdb).distinctBy { it.season to it.number }.sortedBy { it.airsAt }
+
 /** 播出平台（TMDB networks）：名字 + 台标 */
 data class ZhuijuPlatform(val name: String, val logo: String = "") {
     fun toJson(): JSONObject = JSONObject().put("name", name).put("logo", logo)
@@ -90,7 +94,7 @@ data class ZhuijuProgress(
     private val regular: List<ZhuijuSeasonProgress> get() = seasons.filter { it.number > 0 }.sortedBy { it.number }
 
     val aired: Int get() = regular.sumOf { it.aired }
-    val completed: Int get() = regular.sumOf { s -> s.watched.count { it <= maxOf(s.aired, s.total) } }
+    val completed: Int get() = regular.sumOf { s -> s.watched.count { it in 1..s.aired } }
     val hasAny: Boolean get() = regular.any { it.watched.isNotEmpty() }
     val seasonCount: Int get() = regular.size
     val isCaughtUp: Boolean get() = aired > 0 && completed >= aired
@@ -104,25 +108,21 @@ data class ZhuijuProgress(
     /** 0~1；不知道已播集数时为 null */
     val fraction: Float? get() = if (aired <= 0) null else (completed.toFloat() / aired).coerceIn(0f, 1f)
 
-    /**
-     * 下一集该看哪集：看过的最远一集往后一集（和 Trakt next_episode 同一规则）；
-     * 一集没看时从第一季第一集开始；最远那集已是最新一集时返回 null。
-     */
+    /** Prefer the episode after the furthest check. If it isn't aired (or doesn't exist),
+     * fill an actual gap rather than treating one tap on the finale as "caught up". */
     val next: Pair<Int, Int>?
         get() {
             val list = regular
-            if (list.isEmpty()) return null
-            val furthest = list.flatMap { s -> s.watched.map { s.number to it } }
-                .maxWithOrNull(compareBy<Pair<Int, Int>> { it.first }.thenBy { it.second })
-            if (furthest == null) {
-                val first = list.firstOrNull { it.aired > 0 || it.total > 0 } ?: return null
-                return first.number to 1
+            val firstGap = list.firstNotNullOfOrNull { s ->
+                (1..s.aired).firstOrNull { it !in s.watched }?.let { s.number to it }
             }
-            val (season, episode) = furthest
-            val current = season(season)
-            if (current != null && episode < maxOf(current.aired, current.total)) return season to episode + 1
-            val following = list.firstOrNull { it.number > season && (it.aired > 0 || it.total > 0) } ?: return null
-            return following.number to 1
+            val furthest = list.lastOrNull { it.watched.isNotEmpty() }
+            if (furthest == null)
+                return firstGap ?: list.firstOrNull { it.total > 0 }?.let { it.number to 1 }
+            val episode = furthest.watched.maxOrNull()!!
+            val following = if (episode < maxOf(furthest.aired, furthest.total)) furthest.number to episode + 1
+                else list.firstOrNull { it.number > furthest.number && (it.aired > 0 || it.total > 0) }?.let { it.number to 1 }
+            return following?.takeIf { isAired(it.first, it.second) } ?: firstGap ?: following
         }
 
     /** 下一集已经播出（可以接着看） */

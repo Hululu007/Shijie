@@ -7,37 +7,81 @@ import org.json.JSONObject
  * 追更用到的 Trakt 接口，全部集中在这里：Trakt 改接口只改这一个文件。
  * 只取关系与进度（追了什么、什么时候播），剧名海报一律走 TMDB（中文、可代理、可缓存）。
  */
-internal object TraktApi {
+internal object TraktApi : TraktEndpoints(TraktHttp::require)
 
-    suspend fun lastActivities(): JSONObject = TraktHttp.require("GET", "/sync/last_activities").json()
+private const val PAGE_SIZE = 100
 
-    /** 待看列表里的剧和电影（分页取全） */
-    suspend fun watchlist(): List<TraktMedia> {
-        val result = ArrayList<TraktMedia>()
+internal open class TraktEndpoints(
+    private val transport: suspend (String, String, Any?, Boolean) -> TraktHttp.Response,
+) {
+    private suspend fun request(method: String, path: String, body: Any? = null, auth: Boolean = true) =
+        transport(method, path, body, auth)
+
+    suspend fun lastActivities(): JSONObject =
+        request("GET", "/sync/last_activities").requiredJson().also {
+            if (it.optJSONObject("episodes") == null || it.optJSONObject("shows") == null)
+                invalidTraktData("缺少账号活动信息")
+        }
+
+    /** Never publish a truncated list as authoritative: removals rely on the complete snapshot. */
+    internal suspend fun pages(read: suspend (Int) -> TraktHttp.Response): List<JSONObject> {
+        val result = ArrayList<JSONObject>()
+        var expected: Int? = null
         var page = 1
+        val firstRows = HashSet<String>()
         while (true) {
-            val response = TraktHttp.require("GET", "/sync/watchlist?page=$page&limit=250")
-            response.array().objects().forEach { item ->
-                val media = when (item.optString("type")) {
-                    "show" -> TraktMedia.fromJson(item.optJSONObject("show"), isMovie = false)
-                    "movie" -> TraktMedia.fromJson(item.optJSONObject("movie"), isMovie = true)
-                    else -> null
-                }
-                media?.copy(listedAt = parseInstant(item.optString("listed_at")))?.let(result::add)
-            }
-            val pages = response.pageCount ?: 1
-            if (page >= pages || page >= 20) break
-            page += 1
+            if (page > 1000) invalidTraktData("分页超出可处理范围，未使用截断的列表")
+            val response = read(page)
+            val rows = response.array().requiredObjects()
+            val count = response.pageCount
+            if (count != null && (count < 0 || (expected != null && expected != count) ||
+                        (count < page && !(page == 1 && count == 0 && rows.isEmpty()))))
+                invalidTraktData("分页信息发生变化")
+            if (count == null && expected != null) invalidTraktData("缺少完整分页信息")
+            if (rows.isNotEmpty() && !firstRows.add(rows.first().toString())) invalidTraktData("服务器重复返回同一页")
+            result.addAll(rows)
+            // Some relays strip pagination headers. Request through an empty page, and
+            // reject repeated pages rather than treating the first page as the full library.
+            if (count != null && page > 1 && rows.isEmpty()) invalidTraktData("分页中途为空")
+            if ((count == null && rows.isEmpty()) || (count != null && page >= count)) break
+            if (rows.isEmpty()) invalidTraktData("分页中途为空")
+            expected = count
+            page++
         }
         return result
     }
 
+    private suspend fun paged(path: String) = pages { page ->
+        val separator = if ('?' in path) '&' else '?'
+        request("GET", "$path${separator}page=$page&limit=$PAGE_SIZE")
+    }
+
+    private fun media(row: JSONObject, type: String): TraktMedia {
+        val item = TraktMedia.fromJson(row.optJSONObject(type), isMovie = type == "movie")
+        if (item == null || (item.ids.tmdb == null && item.ids.trakt == null))
+            invalidTraktData("条目缺少 $type 身份")
+        return item
+    }
+
+    suspend fun watchlist(): List<TraktMedia> = paged("/sync/watchlist").mapNotNull { row ->
+        when (val type = row.optString("type")) {
+            "show", "movie" -> media(row, type).copy(listedAt = parseInstant(row.optString("listed_at")))
+            "season", "episode", "person" -> null
+            else -> invalidTraktData("待看条目类型无效")
+        }
+    }
+
+    /** An explicit remote unfollow in Koreplay removes the watchlist entry AND hides the show. */
+    suspend fun hiddenCalendarShows(): List<TraktMedia> =
+        paged("/users/hidden/calendar?type=show").map { media(it, "show") }
+
     /** 我的日历（看过的剧 + 待看里的剧，已去掉隐藏的）。[startDate] 为 UTC yyyy-MM-dd，[days] ≤ 33 */
     suspend fun myCalendar(startDate: String, days: Int): List<TraktCalendarItem> =
-        TraktHttp.require("GET", "/calendars/my/shows/$startDate/${days.coerceIn(1, 33)}").array().objects().mapNotNull { item ->
-            val episode = item.optJSONObject("episode") ?: return@mapNotNull null
-            val show = TraktMedia.fromJson(item.optJSONObject("show"), isMovie = false) ?: return@mapNotNull null
-            val aired = parseInstant(item.optString("first_aired")) ?: return@mapNotNull null
+        request("GET", "/calendars/my/shows/$startDate/${days.coerceIn(1, 33)}").array().requiredObjects().mapNotNull { item ->
+            val episode = item.optJSONObject("episode") ?: invalidTraktData("日历缺少分集")
+            val show = media(item, "show")
+            val aired = parseInstant(item.optString("first_aired")) ?: invalidTraktData("日历缺少有效播出时间")
+            if (episode.optInt("season", -1) < 0 || episode.optInt("number") <= 0) invalidTraktData("日历季集号无效")
             TraktCalendarItem(
                 firstAired = aired,
                 season = episode.optInt("season"),
@@ -48,11 +92,19 @@ internal object TraktApi {
         }
 
     /** 加进待看；返回 Trakt 没认出来的条数 */
-    suspend fun addToWatchlist(ids: TraktIds, isMovie: Boolean): Int =
-        notFound(TraktHttp.require("POST", "/sync/watchlist", itemsBody(ids, isMovie)).json())
+    suspend fun addToWatchlist(ids: TraktIds, isMovie: Boolean): Int {
+        val json = request("POST", "/sync/watchlist", itemsBody(ids, isMovie)).requiredJson()
+        val missing = notFound(json)
+        val type = if (isMovie) "movies" else "shows"
+        if (missing == 0 && json.optJSONObject("added")?.optInt(type) != 1 &&
+            json.optJSONObject("existing")?.optInt(type) != 1 &&
+            watchlist().none { it.isMovie == isMovie && matches(it.ids, ids) })
+            throw TraktException(409, "Trakt 未确认待看添加，已保留待同步操作")
+        return missing
+    }
 
     suspend fun removeFromWatchlist(ids: TraktIds, isMovie: Boolean) {
-        val response = TraktHttp.require("POST", "/sync/watchlist/remove", itemsBody(ids, isMovie)).json()
+        val response = request("POST", "/sync/watchlist/remove", itemsBody(ids, isMovie)).requiredJson()
         // A 2xx response only means the request was accepted. Confirm the desired state before
         // allowing the caller to discard its durable outbox operation. This also catches proxies
         // or ID mismatches that return an empty/success response without changing the watchlist.
@@ -69,30 +121,32 @@ internal object TraktApi {
 
     /** 取消追更后，看过的剧也别再出现在「我的日历」里 */
     suspend fun hideFromCalendar(ids: TraktIds) {
-        val response = TraktHttp.require("POST", "/users/hidden/calendar", itemsBody(ids, isMovie = false)).json()
-        if (notFound(response) > 0) {
-            throw TraktException(404, "Trakt 未能匹配目标内容，隐藏日历条目未确认；操作已保留待重试")
-        }
+        val response = request("POST", "/users/hidden/calendar", itemsBody(ids, isMovie = false)).requiredJson()
+        if (response.optJSONObject("added")?.optInt("shows") != 1 &&
+            response.optJSONObject("existing")?.optInt("shows") != 1 && hiddenCalendarShows().none { matches(it.ids, ids) })
+            throw TraktException(409, "Trakt 未确认隐藏日历条目，已保留待同步操作")
     }
 
-    /** 重新追更一部之前隐藏过的剧 */
     suspend fun unhideFromCalendar(ids: TraktIds) {
-        TraktHttp.require("POST", "/users/hidden/calendar/remove", itemsBody(ids, isMovie = false))
+        val response = request("POST", "/users/hidden/calendar/remove", itemsBody(ids, isMovie = false)).requiredJson()
+        if (response.optJSONObject("deleted")?.optInt("shows") != 1 && hiddenCalendarShows().any { matches(it.ids, ids) })
+            throw TraktException(409, "Trakt 未确认解除日历隐藏，已保留待同步操作")
     }
 
     /**
      * 一部剧的观看进度（不含特别篇）。[id] 为 Trakt id 或 slug（Trakt 的 /shows/{id} 不认 tmdb id）。
      * 返回 aired / completed / last_watched_at / seasons[].episodes[].completed / next_episode。
      */
-    suspend fun showProgress(id: String): JSONObject {
-        val response = TraktHttp.require("GET", "/shows/$id/progress/watched?hidden=false&specials=false&count_specials=false")
-        val json = response.json()
-        // Response.json() intentionally tolerates empty bodies for mutation endpoints. A malformed
-        // progress response must not be interpreted as an empty watch history and erase local data.
-        if (!json.has("seasons") || json.optJSONArray("seasons") == null) {
-            throw TraktException(502, "Trakt 返回的观看进度格式无效，已保留现有进度并稍后重试")
-        }
-        return json
+    suspend fun progressSnapshot(ids: TraktIds): TraktProgressSnapshot {
+        val resolved = if (ids.trakt != null || ids.slug != null) ids else ids.tmdb?.let { lookupByTmdb(it, false) }
+        val id = resolved?.trakt?.toString() ?: resolved?.slug
+            ?: throw TraktException(404, "无法解析 Trakt 剧集身份；已保留本机记录")
+        return showProgress(id)
+    }
+
+    suspend fun showProgress(id: String): TraktProgressSnapshot {
+        val response = request("GET", "/shows/$id/progress/watched?hidden=false&specials=false&count_specials=false")
+        return TraktProgressSnapshot.parse(response.requiredJson(), id.toLongOrNull())
     }
 
     /**
@@ -102,7 +156,7 @@ internal object TraktApi {
     suspend fun search(query: String, isMovie: Boolean?, limit: Int = 12): List<TraktMedia> {
         val type = when (isMovie) { true -> "movie"; false -> "show"; null -> "show,movie" }
         val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        return TraktHttp.require("GET", "/search/$type?query=$q&limit=$limit", auth = false).array().objects().mapNotNull { item ->
+        return request("GET", "/search/$type?query=$q&limit=$limit", auth = false).array().requiredObjects().mapNotNull { item ->
             when (item.optString("type")) {
                 "show" -> TraktMedia.fromJson(item.optJSONObject("show"), isMovie = false)
                 "movie" -> TraktMedia.fromJson(item.optJSONObject("movie"), isMovie = true)
@@ -115,23 +169,31 @@ internal object TraktApi {
     suspend fun lookupByTmdb(tmdb: Int, isMovie: Boolean, auth: Boolean = true): TraktIds? {
         val type = if (isMovie) "movie" else "show"
         // 搜索是公开接口：没登录 Trakt 也能查（只带 Client ID）
-        return TraktHttp.require("GET", "/search/tmdb/$tmdb?type=$type", auth = auth).array().objects()
-            .firstOrNull { it.optString("type") == type }
-            ?.optJSONObject(type)?.optJSONObject("ids")
-            ?.let { TraktIds.fromJson(it) }
-            ?.takeIf { it.trakt != null || it.slug != null }
+        val rows = request("GET", "/search/tmdb/$tmdb?type=$type", auth = auth).array().requiredObjects()
+        if (rows.isEmpty()) return null
+        val candidates = rows.filter { it.optString("type") == type }.map { media(it, type).ids }
+            .filter { (it.tmdb == null || it.tmdb == tmdb) && (it.trakt != null || it.slug != null) }.distinct()
+        // A malformed, ambiguous or mismatched response is not a confirmed "not indexed".
+        return candidates.singleOrNull() ?: invalidTraktData("TMDB 查询未返回唯一匹配的 Trakt 身份")
     }
 
     /** 标记看过；[watchedAt] 为本机标记的时间。返回 Trakt 没认出来的条数 */
     suspend fun addHistory(ids: TraktIds, season: Int, episodes: List<Int>, watchedAt: Long?): Int {
         val at = watchedAt?.let { java.time.Instant.ofEpochMilli(it).toString() }
         val body = episodesBody(ids, season, episodes) { episode -> at?.let { episode.put("watched_at", it) } }
-        return notFound(TraktHttp.require("POST", "/sync/history", body).json())
+        return historyResult(request("POST", "/sync/history", body), "added")
     }
 
     /** 取消看过（删掉这几集的全部观看记录） */
-    suspend fun removeHistory(ids: TraktIds, season: Int, episodes: List<Int>) {
-        TraktHttp.require("POST", "/sync/history/remove", episodesBody(ids, season, episodes) {})
+    suspend fun removeHistory(ids: TraktIds, season: Int, episodes: List<Int>): Int {
+        return historyResult(request("POST", "/sync/history/remove", episodesBody(ids, season, episodes) {}), "deleted")
+    }
+
+    private fun historyResult(response: TraktHttp.Response, action: String): Int {
+        val json = response.requiredJson()
+        if (json.optJSONObject(action)?.optInt("episodes", -1)?.takeIf { it >= 0 } == null)
+            invalidTraktData("观看记录写入结果缺少集数")
+        return notFound(json)
     }
 
     private fun episodesBody(ids: TraktIds, season: Int, episodes: List<Int>, decorate: (JSONObject) -> Unit): JSONObject {

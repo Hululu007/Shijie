@@ -31,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.EpisodeMapper
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.PlaybackMarkGate
+import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuMatchStore
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollow
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuFollowStore
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuMeta
@@ -64,7 +66,6 @@ import com.github.tvbox.osc.mobile.extension.SettingsEntry
 import com.github.tvbox.osc.mobile.extension.TmdbAction
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
-import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -221,12 +222,14 @@ class PluginEntry : MobileExtension {
  */
 private class PlaybackSync : PlaybackListener {
     private val lastRecord = AtomicLong(0)
-    private val marked: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val markGate = PlaybackMarkGate()
 
     override fun onProgress(progress: PlaybackProgress) {
         if (progress.position <= 0) return
+        val match = ZhuijuMatchStore.get(progress.sourceKey, progress.vodId)
         val follow = ZhuijuFollowStore.find(
-            tmdbId = progress.tmdbId,
+            tmdbId = match?.tmdbId?.toString() ?: progress.tmdbId,
+            isMovie = match?.isMovie,
             title = progress.title,
             sourceKey = progress.sourceKey,
             vodId = progress.vodId,
@@ -234,18 +237,21 @@ private class PlaybackSync : PlaybackListener {
         val now = System.currentTimeMillis()
         val fraction = if (progress.duration > 0) (progress.position.toFloat() / progress.duration).coerceIn(0f, 1f) else 0f
         val tmdb = follow.tmdbInt
-        val seasonCount = follow.progress.seasonCount.takeIf { it > 0 }
-            ?: tmdb?.let { ZhuijuMeta.cachedTv(it) }?.seasons?.count { it.seasonNumber > 0 }?.takeIf { it > 0 }
+        // A progress response containing only season 3 is not evidence of a single-season show.
+        val knownSeasons = tmdb?.let { ZhuijuMeta.cachedTv(it) }?.seasons.orEmpty()
+            .map { it.seasonNumber }.filter { it > 0 }.toSet()
         val mapped = if (follow.isMovie) null else EpisodeMapper.map(
             episodeName = progress.episodeName,
             episodeIndex = progress.episodeIndex,
             selectedSeason = com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuSeasonHint(progress.title) ?: tmdb?.let { TmdbStore.selectedSeasonFor(it) },
-            seasonCount = seasonCount,
-        )
+            seasonCount = knownSeasons.maxOrNull(),
+        )?.takeIf { knownSeasons.isEmpty() || it.season in knownSeasons }
         var isMarked = mapped != null && follow.progress.isWatched(mapped.season, mapped.episode)
-        if (mapped != null && !isMarked && fraction >= 0.85f && progress.duration >= 60_000 &&
-            marked.add("${follow.key}#${mapped.season}:${mapped.episode}")
-        ) {
+        val crossed = markGate.crossed(
+            mapped?.let { "${progress.sourceKey}:${progress.vodId}:${follow.key}:${it.season}:${it.episode}" },
+            fraction >= 0.85f && progress.duration >= 60_000,
+        )
+        if (mapped != null && !isMarked && crossed) {
             ZhuijuFollowStore.setWatched(follow.key, mapped.season, listOf(mapped.episode), true)
             isMarked = true
         }

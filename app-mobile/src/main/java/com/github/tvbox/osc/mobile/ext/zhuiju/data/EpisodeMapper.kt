@@ -16,13 +16,16 @@ object EpisodeMapper {
 
     private const val MAX_EPISODE = 500
 
-    private val sxe = Regex("""[Ss](\d{1,2})\s*[Ee][Pp]?(\d{1,4})""")
+    private val sxe = Regex("""[Ss](\d{1,2})\s*[Ee][Pp]?(\d+)""")
     private val cnSeasonEpisode = Regex("""第\s*([0-9一二三四五六七八九十百零〇两]+)\s*季.*?第\s*([0-9一二三四五六七八九十百零〇两]+)\s*[集话話期]""")
     private val cnSeason = Regex("""第\s*([0-9一二三四五六七八九十百零〇两]+)\s*季""")
     private val cnEpisode = Regex("""第\s*([0-9一二三四五六七八九十百零〇两]+)\s*[集话話]""")
-    private val ep = Regex("""(?i)\bEP?\.?\s*(\d{1,4})\b""")
-    private val bare = Regex("""^\s*(\d{1,4})\s*$""")
-    private val leading = Regex("""^\s*(\d{1,4})(?:\s*[集话話]|\s*[-_.\s]|$)""")
+    private val ep = Regex("""(?i)\bEP?\.?\s*(\d+)\b""")
+    private val bare = Regex("""^\s*(\d+)\s*$""")
+    private val leading = Regex("""^\s*(\d+)(?:\s*[集话話]|\s*[-_.\s]|$)""")
+
+    private val extra = Regex("""(?i)(?:特别篇|特別篇|花絮|预告|預告|番外)|^(?:SP|OVA|OAD)\s*[-._]?\s*\d*\b""")
+    private val digitsOnly = Regex("""\d+""")
 
     /** 从集名里解析（季号可能为 null） */
     fun parse(name: String?): Pair<Int?, Int?> {
@@ -44,15 +47,16 @@ object EpisodeMapper {
      */
     fun map(episodeName: String?, episodeIndex: Int?, selectedSeason: Int?, seasonCount: Int?): Mapped? {
         val (parsedSeason, parsedEpisode) = parse(episodeName)
-        val season: Int
-        val seasonTrusted: Boolean
-        when {
-            parsedSeason != null && parsedSeason > 0 -> { season = parsedSeason; seasonTrusted = true }
-            selectedSeason != null && selectedSeason > 0 -> { season = selectedSeason; seasonTrusted = true }
-            seasonCount == 1 -> { season = 1; seasonTrusted = true }
-            else -> return null
-        }
-        if (!seasonTrusted) return null
+        // S00 is a special, never an invitation to use the selected regular season.
+        if (parsedSeason == 0 || extra.containsMatchIn(episodeName.orEmpty())) return null
+        val season = parsedSeason?.takeIf { it > 0 }
+            ?: selectedSeason?.takeIf { it > 0 }
+            ?: 1.takeIf { seasonCount == 1 } ?: return null
+        // An explicitly numbered but unsupported episode (e.g. 20241120 or EP000)
+        // is not an anonymous entry: don't silently report its playlist position.
+        val text = episodeName?.trim().orEmpty()
+        if (parsedEpisode == null && (digitsOnly.matches(text) ||
+                ep.containsMatchIn(text) || cnEpisode.containsMatchIn(text) || leading.containsMatchIn(text))) return null
         if (seasonCount != null && seasonCount > 0 && season > seasonCount) return null
         val episode = parsedEpisode ?: if (episodeIndex != null && episodeIndex >= 0 && (parsedSeason == null)) episodeIndex + 1 else null
         if (episode == null || episode !in 1..MAX_EPISODE) return null
@@ -64,6 +68,7 @@ object EpisodeMapper {
         val text = raw.trim()
         text.toIntOrNull()?.let { return it }
         if (text.isEmpty()) return null
+        if (text.all { it == '零' || it == '〇' }) return 0
         val digits = mapOf('零' to 0, '〇' to 0, '一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4, '五' to 5, '六' to 6, '七' to 7, '八' to 8, '九' to 9)
         var total = 0
         var current = 0
@@ -75,5 +80,19 @@ object EpisodeMapper {
             }
         }
         return (total + current).takeIf { it > 0 }
+    }
+}
+
+/** A manual uncheck during the final credits wins. A new episode/rewatch may cross 85% again. */
+internal class PlaybackMarkGate {
+    private var last: String? = null
+    @Synchronized fun crossed(key: String?, eligible: Boolean): Boolean {
+        if (!eligible || key == null) {
+            last = null
+            return false
+        }
+        if (key == last) return false
+        last = key
+        return true
     }
 }

@@ -431,7 +431,7 @@ fun WebDavBackupDialog(onDismiss: () -> Unit) {
             ) {
                 BackupSummaryCard(summary)
                 SettingsFormHint(
-                    "将覆盖本机接口、收藏、历史与设置，且无法撤销。恢复完成后会自动重启应用，自动备份需在本机重新开启。",
+                    "将覆盖本机接口、收藏、历史与设置，且无法撤销。Trakt 追更和进度会保留，账号需重新连接，自定义中转需重新设置。恢复完成后会自动重启应用，自动备份需在本机重新开启。",
                     icon = Icons.Rounded.ErrorOutline,
                     tags = listOf("即将覆盖"),
                 )

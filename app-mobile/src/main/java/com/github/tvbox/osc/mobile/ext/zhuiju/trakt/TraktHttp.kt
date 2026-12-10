@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ext.zhuiju.trakt
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType
@@ -27,6 +28,9 @@ internal object TraktHttp {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Do not forward OAuth payloads on redirects or replay a history POST beneath the outbox.
+            .followRedirects(false)
+            .retryOnConnectionFailure(false)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -36,7 +40,14 @@ internal object TraktHttp {
     class Response(val code: Int, val body: String, val pageCount: Int?) {
         val ok: Boolean get() = code in 200..299
         fun json(): JSONObject = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
-        fun array(): JSONArray = runCatching { JSONArray(body) }.getOrDefault(JSONArray())
+        private fun payload(): Any? = try {
+            val parser = org.json.JSONTokener(body)
+            parser.nextValue().also { if (parser.nextClean() != 0.toChar()) invalidTraktData("JSON 后有多余内容") }
+        } catch (_: org.json.JSONException) {
+            invalidTraktData("无效的 JSON")
+        }
+        fun requiredJson(): JSONObject = payload() as? JSONObject ?: invalidTraktData("无效的 JSON 对象")
+        fun array(): JSONArray = payload() as? JSONArray ?: invalidTraktData("无效的 JSON 列表")
 
         /** Trakt 错误体里的 error_description，没有就按状态码给一句人话 */
         fun message(): String {
@@ -52,18 +63,30 @@ internal object TraktHttp {
     suspend fun send(method: String, path: String, body: Any? = null, auth: Boolean = false): Response =
         withContext(Dispatchers.IO) {
             val url = TraktConfig.apiBase + path
+            val session = coroutineContext[TraktSession]?.id ?: TraktAuth.sessionId
+            fun guard() {
+                coroutineContext.ensureActive()
+                if (auth) TraktAuth.checkSession(session)
+            }
+            guard()
             var token: String? = null
             if (auth) token = TraktAuth.accessToken() ?: throw TraktException(401, "还没有连接 Trakt")
+            guard()
             var response = execute(method, url, body, token)
+            guard()
             if (auth && response.code == 401) {
                 token = TraktAuth.refreshAfterUnauthorized(token) ?: throw TraktException(401, "Trakt 授权已失效，请重新连接")
+                guard()
                 response = execute(method, url, body, token)
+                guard()
             }
             if (response.code == 429) {
                 val wait = response.retryAfter ?: 2
                 if (wait <= 10) {
-                    delay(wait * 1000L)
+                    delay(wait.coerceAtLeast(0) * 1000L)
+                    guard()
                     response = execute(method, url, body, token)
+                    guard()
                 }
             }
             Response(response.code, response.body, response.pageCount)
@@ -84,7 +107,7 @@ internal object TraktHttp {
             is JSONObject, is JSONArray -> RequestBody.create(JSON, body.toString())
             else -> RequestBody.create(JSON, body.toString())
         }
-        val request = Request.Builder()
+        val request = try { Request.Builder()
             .url(url)
             .method(method, payload)
             .header("Content-Type", "application/json")
@@ -92,7 +115,9 @@ internal object TraktHttp {
             .header("trakt-api-key", TraktConfig.clientId)
             .header("trakt-api-version", "2")
             .apply { if (token != null) header("Authorization", "Bearer $token") }
-            .build()
+            .build() } catch (_: IllegalArgumentException) {
+            throw TraktException(0, "Trakt 中转地址无效，请检查地址配置")
+        }
         return try {
             client.newCall(request).execute().use { response ->
                 val text = response.body()?.string().orEmpty()
@@ -105,7 +130,7 @@ internal object TraktHttp {
                 )
             }
         } catch (e: IOException) {
-            Log.w(TAG, "$method $url 失败: ${e.message}")
+            Log.w(TAG, "$method 请求失败: ${e.javaClass.simpleName}")
             throw TraktException(0, "连不上 Trakt，检查网络，或在「Trakt 账号 → 高级」填写中转地址")
         }
     }

@@ -149,7 +149,7 @@ private fun TraktGroup(auth: TraktAuthState, sync: TraktSyncStatus, onDisconnect
 
     fun pasteLink() {
         if (!TraktAuth.completeFromLink(clipboard.getText()?.text)) {
-            Toast.makeText(context, "剪贴板里没有授权链接", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "剪贴板里没有本次登录的有效授权链接", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -237,7 +237,16 @@ private fun TraktGroup(auth: TraktAuthState, sync: TraktSyncStatus, onDisconnect
     }
     (auth as? TraktAuthState.Failed)?.let { SettingsNotice(it.message, Modifier.padding(top = 10.dp)) }
     if (auth is TraktAuthState.Connected && sync.blocked > 0) {
+        var discard by remember { mutableStateOf(false) }
         SettingsNotice(sync.error ?: "有 ${sync.blocked} 项没能同步", Modifier.padding(top = 10.dp), action = "重试", onAction = TraktSync::retryBlocked)
+        SettingsTopAction("放弃待处理操作", onClick = { discard = true })
+        if (discard) SettingsFormDialog(
+            icon = Icons.Rounded.Sync, iconColor = SettingsTint.Red, title = "放弃待处理操作？",
+            subtitle = "不再向 Trakt 重放这 ${sync.blocked} 项操作；随后按远端实际状态刷新。", confirmText = "放弃",
+            onDismiss = { discard = false }, onConfirm = { discard = false; TraktSync.discardBlocked() },
+        ) { }
+    } else if (auth is TraktAuthState.Connected && sync.error != null) {
+        SettingsNotice(sync.error, Modifier.padding(top = 10.dp))
     }
 }
 
@@ -447,13 +456,13 @@ private fun ProxyDialog(onDismiss: () -> Unit) {
         icon = Icons.Rounded.Dns,
         iconColor = SettingsTint.Slate,
         title = "Trakt 中转地址",
-        subtitle = "国内直连 api.trakt.tv 不稳定时填自己的反向代理，留空直连",
+        subtitle = "留空直连 Trakt。中转会接收账号令牌，仅填写你信任的 HTTPS 地址。",
         confirmText = "保存",
         onDismiss = onDismiss,
         onConfirm = {
-            val text = value.trim()
-            if (text.isNotEmpty() && !text.startsWith("http://") && !text.startsWith("https://")) {
-                Toast.makeText(context, "地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
+            val text = TraktConfig.normalizeProxy(value)
+            if (text == null) {
+                Toast.makeText(context, "请输入 HTTPS 中转地址；仅本机回环地址支持 HTTP", Toast.LENGTH_SHORT).show()
             } else {
                 TraktConfig.apiProxy = text
                 onDismiss()

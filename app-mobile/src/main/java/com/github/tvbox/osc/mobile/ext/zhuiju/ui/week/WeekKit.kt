@@ -753,8 +753,8 @@ internal fun WeekActionSheet(
                 SheetRow(Icons.AutoMirrored.Rounded.OpenInNew, "在 Trakt 打开") { onDismiss(); zhuijuOpenUrl(context, zhuijuTraktUrl(follow)) }
                 SheetRow(Icons.Rounded.DeleteOutline, "取消追更", scheme.error) {
                     onDismiss()
-                    ZhuijuFollowStore.remove(follow.key)
-                    Toast.makeText(context, "已取消追更", Toast.LENGTH_SHORT).show()
+                    val removed = ZhuijuFollowStore.tryRemoveLocal(follow.key)
+                    Toast.makeText(context, if (removed) "本机已取消追更" else "未能保存取消操作", Toast.LENGTH_SHORT).show()
                 }
             }
         }

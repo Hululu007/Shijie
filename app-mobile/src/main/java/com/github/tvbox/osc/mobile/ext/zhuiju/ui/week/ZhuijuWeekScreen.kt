@@ -169,6 +169,7 @@ fun ZhuijuWeekScreen(
         syncStatus.running -> WeekSync(Color(0xFFFF9F0A), "同步中")
         syncStatus.blocked > 0 || syncStatus.error != null -> WeekSync(Color(0xFFFF453A), "同步失败")
         syncStatus.pending > 0 -> WeekSync(Color(0xFFFF9F0A), "待同步 ${syncStatus.pending}")
+        syncStatus.lastSyncAt == null -> WeekSync(c.muted, "尚未同步")
         else -> WeekSync(Color(0xFF30D158), "已同步")
     }
     val refreshing = syncStatus.running || metaRefreshing
@@ -197,10 +198,8 @@ fun ZhuijuWeekScreen(
             onResume = onResume,
             onMenu = { follow, entry -> sheet = follow to entry },
             onToggleWatched = { entry ->
-                val latest = ZhuijuFollowStore.byKey(entry.follow.key) ?: entry.follow
-                val watched = !latest.progress.isWatched(entry.airing.season, entry.airing.number)
-                ZhuijuFollowStore.setWatched(entry.follow.key, entry.airing.season, listOf(entry.airing.number), watched)
-                Toast.makeText(context, if (watched) "已标记看过 ${entry.airing.code}" else "已取消看过 ${entry.airing.code}", Toast.LENGTH_SHORT).show()
+                val watched = ZhuijuFollowStore.toggleEpisode(entry.follow.key, entry.airing.season, entry.airing.number)
+                if (watched != null) Toast.makeText(context, if (watched) "已标记看过 ${entry.airing.code}" else "已取消看过 ${entry.airing.code}", Toast.LENGTH_SHORT).show()
             },
             onMarkNext = { follow ->
                 ZhuijuFollowStore.byKey(follow.key)?.progress?.next?.let { next ->

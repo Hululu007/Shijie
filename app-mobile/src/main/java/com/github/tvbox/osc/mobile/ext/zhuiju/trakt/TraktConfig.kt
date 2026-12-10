@@ -50,5 +50,19 @@ object TraktConfig {
             if (text.isEmpty()) Hawk.delete(KEY_API_PROXY) else Hawk.put(KEY_API_PROXY, text)
         }
 
-    val apiBase: String get() = apiProxy.ifEmpty { API_BASE }.trimEnd('/')
+    /** A remote relay sees bearer and refresh tokens. Fail closed for old unsafe saved URLs
+     * too; allow plain HTTP only for an explicitly local loopback relay. */
+    internal fun normalizeProxy(raw: String): String? {
+        val text = raw.trim().trimEnd('/')
+        if (text.isEmpty()) return if (raw.isBlank()) "" else null
+        val uri = runCatching { java.net.URI(text) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        if (uri.rawUserInfo != null || uri.rawFragment != null || uri.rawQuery != null ||
+            (uri.port != -1 && uri.port !in 1..65535)) return null
+        val loopback = host in setOf("localhost", "127.0.0.1", "[::1]", "::1")
+        return text.takeIf { uri.scheme.equals("https", true) || (loopback && uri.scheme.equals("http", true)) }
+    }
+
+    val apiBase: String get() = normalizeProxy(apiProxy)?.ifEmpty { API_BASE }
+        ?: throw TraktException(0, "Trakt 中转需使用可信的 HTTPS 地址；未发送账号令牌")
 }

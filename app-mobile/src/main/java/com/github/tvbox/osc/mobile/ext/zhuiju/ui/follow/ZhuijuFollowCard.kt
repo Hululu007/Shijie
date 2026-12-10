@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +78,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCleanTitle
 import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuCountdown
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuthState
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.traktKey
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAvailability
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuImage
@@ -128,7 +130,7 @@ fun ZhuijuFollowCard(
             resolve = Resolve.Matched(knownTmdbId, isMovieHint ?: false)
             return@LaunchedEffect
         }
-        val local = ZhuijuFollowStore.find(title = title, year = year, sourceKey = sourceKey, vodId = vodId)
+        val local = ZhuijuFollowStore.find(title = title, year = year, sourceKey = sourceKey, vodId = vodId, isMovie = isMovieHint)
         local?.tmdbInt?.let { resolve = Resolve.Matched(it, local.isMovie); return@LaunchedEffect }
         if (!TmdbApi.isConfigured) {
             resolve = Resolve.NoTmdb
@@ -161,19 +163,21 @@ fun ZhuijuFollowCard(
         Resolve.Loading -> LoadingBlock(style)
         Resolve.NoTmdb -> Notice(style, "追更资料来自 TMDB", "先在设置里配置 TMDB，才能匹配剧集、查看分季集数和排期。")
         Resolve.NotMatched -> Unit
-        is Resolve.Matched -> FollowBody(
-            tmdbId = current.tmdbId,
-            isMovie = current.isMovie,
-            fallbackTitle = title,
-            year = year,
-            vodId = vodId,
-            sourceKey = sourceKey,
-            style = style,
-            showKey = showKey,
-            canChange = allowSearch,
-            onChange = { searching = true },
-            onConnectTrakt = onConnectTrakt,
-        )
+        is Resolve.Matched -> key(showKey, current.tmdbId, current.isMovie) {
+            FollowBody(
+                tmdbId = current.tmdbId,
+                isMovie = current.isMovie,
+                fallbackTitle = title,
+                year = year,
+                vodId = vodId,
+                sourceKey = sourceKey,
+                style = style,
+                showKey = showKey,
+                canChange = allowSearch,
+                onChange = { searching = true },
+                onConnectTrakt = onConnectTrakt,
+            )
+        }
     }
 }
 
@@ -200,12 +204,12 @@ private fun FollowBody(
     val nowPlaying by ZhuijuNowPlaying.state.collectAsStateWithLifecycle()
     val connected = auth is TraktAuthState.Connected || TraktAuth.isConnected
 
-    val follow = follows.firstOrNull { it.tmdbId == tmdbId.toString() }
-        ?: follows.firstOrNull { f -> f.tmdbId == null && !vodId.isNullOrEmpty() && f.bindings.any { it.vodId == vodId } }
+    val follow = follows.firstOrNull { it.isMovie == isMovie && it.tmdbId == tmdbId.toString() }
+        ?: follows.firstOrNull { f -> f.isMovie == isMovie && f.tmdbId == null && !vodId.isNullOrEmpty() && !sourceKey.isNullOrEmpty() && f.bindings.any { it.vodId == vodId && it.sourceKey == sourceKey } }
 
     // 本机按标题建的老条目：认出 tmdb 后换成 tmdb key
     LaunchedEffect(follow?.key, tmdbId) {
-        if (follow != null && follow.tmdbId == null) ZhuijuFollowStore.rekey(follow.key, "tmdb:$tmdbId", tmdbId.toString())
+        if (follow != null && follow.tmdbId == null) ZhuijuFollowStore.rekey(follow.key, traktKey(tmdbId, isMovie), tmdbId.toString())
     }
 
     val tv by produceState<TmdbTvDetail?>(if (isMovie) null else ZhuijuMeta.cachedTv(tmdbId), tmdbId, isMovie) {
@@ -234,8 +238,10 @@ private fun FollowBody(
                 ?: seasons.first().seasonNumber
         }
     }
-    val seasonDetail by produceState<TmdbSeasonDetail?>(ZhuijuMeta.cachedSeason(tmdbId, season), tmdbId, season) {
-        if (!isMovie && season > 0) value = ZhuijuMeta.season(tmdbId, season)
+    val seasonDetail by key(tmdbId, season) {
+        produceState<TmdbSeasonDetail?>(ZhuijuMeta.cachedSeason(tmdbId, season)) {
+            if (!isMovie && season > 0) value = ZhuijuMeta.season(tmdbId, season)
+        }
     }
 
     fun binding(now: Long): List<ZhuijuBinding> =
@@ -249,7 +255,7 @@ private fun FollowBody(
         val counts = seasons.map { ZhuijuSeasonProgress(number = it.seasonNumber, aired = 0, total = it.episodeCount ?: 0) }
         val saved = ZhuijuFollowStore.upsert(
             ZhuijuFollow(
-                key = "tmdb:$tmdbId",
+                key = traktKey(tmdbId, isMovie),
                 title = displayTitle,
                 year = (tv?.firstAirDate ?: movie?.releaseDate)?.take(4)?.takeIf { it.length == 4 } ?: year,
                 poster = poster,
@@ -269,8 +275,8 @@ private fun FollowBody(
 
     fun toggleFollow() {
         if (follow != null) {
-            ZhuijuFollowStore.remove(follow.key)
-            Toast.makeText(context, "已取消追更", Toast.LENGTH_SHORT).show()
+            val removed = ZhuijuFollowStore.tryRemoveLocal(follow.key)
+            Toast.makeText(context, if (!removed) "未能保存取消操作" else if (connected) "本机已取消，等待 Trakt 确认" else "已取消追更", Toast.LENGTH_SHORT).show()
         } else {
             ensureFollow()
             Toast.makeText(context, if (connected) "已追更，会同步到 Trakt" else "已加入追更周历", Toast.LENGTH_SHORT).show()
@@ -280,12 +286,17 @@ private fun FollowBody(
     val progress = follow?.progress ?: ZhuijuProgress()
     val pending = follow != null && follow.key in sync.pendingKeys
     // 追更以 Trakt 为准：Trakt 没收录的剧拿不到可靠排期，不让追（连不上 Trakt 时不拦）
-    val availability by produceState(if (follow?.traktId != null) TraktAvailability.Available else TraktAvailability.Unknown, tmdbId, isMovie) {
-        if (value != TraktAvailability.Available) value = TraktSync.availability(tmdbId, isMovie)
+    val availability by produceState(TraktAvailability.Unknown, tmdbId, isMovie, connected, follow?.traktId) {
+        value = when {
+            !connected -> TraktAvailability.Unknown
+            follow?.traktId != null -> TraktAvailability.Available
+            else -> TraktSync.availability(tmdbId, isMovie)
+        }
     }
-    val untracked = availability == TraktAvailability.Missing
-    LaunchedEffect(untracked, follow?.key) {
-        if (untracked && follow != null) ZhuijuFollowStore.remove(follow.key, fromSync = true)
+    val untracked = connected && when (availability) {
+        TraktAvailability.Missing -> true
+        TraktAvailability.Available -> false
+        TraktAvailability.Unknown -> traktKey(tmdbId, isMovie) in sync.untrackedKeys
     }
 
     Column(Modifier.fillMaxWidth()) {
@@ -333,7 +344,7 @@ private fun FollowBody(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (untracked) {
+                    if (untracked && follow == null) {
                         Text(
                             "无法追更",
                             fontSize = 12.sp,
@@ -360,7 +371,11 @@ private fun FollowBody(
                             untracked -> "Trakt 未收录"
                             follow == null -> if (connected) "追更后同步到 Trakt" else ""
                             !connected -> "仅保存在本机"
+                            follow.key in sync.blockedKeys -> "同步需处理"
                             pending -> "待同步"
+                            sync.running -> "同步中"
+                            sync.error != null -> "同步未确认"
+                            follow.key !in sync.managedKeys -> "仅保存在本机"
                             else -> "已同步到 Trakt"
                         },
                         fontSize = 11.sp,
@@ -464,10 +479,11 @@ private fun FollowBody(
                     Spacer(Modifier.height(10.dp))
                     val next = progress.next
                     val nextText = when {
-                        next == null || progress.isCaughtUp -> {
+                        progress.isCaughtUp -> {
                             val upcoming = follow.nextAiring(System.currentTimeMillis())
                             if (upcoming != null) "已追平 · 下一集 ${zhuijuAirPhrase(upcoming, zone)} 播出" else "已追平最新一集"
                         }
+                        next == null -> "暂无下一集资料"
                         else -> {
                             val (s, e) = next
                             val air = follow.airs.firstOrNull { it.season == s && it.number == e }
@@ -548,7 +564,7 @@ private fun FollowBody(
                                         Toast.makeText(context, "第 $n 集还没播出", Toast.LENGTH_SHORT).show()
                                     } else {
                                         val target = ensureFollow()
-                                        ZhuijuFollowStore.setWatched(target.key, season, listOf(n), !watched)
+                                        ZhuijuFollowStore.toggleEpisode(target.key, season, n)
                                     }
                                 },
                                 onLongClick = {
@@ -556,10 +572,14 @@ private fun FollowBody(
                                         Toast.makeText(context, "第 $n 集还没播出", Toast.LENGTH_SHORT).show()
                                     } else {
                                         val target = ensureFollow()
+                                        val tappedSeason = season
+                                        val incomplete = seasons.any { it.seasonNumber < tappedSeason &&
+                                            (target.progress.season(it.seasonNumber)?.aired ?: 0) == 0 }
                                         scope.launch {
-                                            // 先补齐每季已播集数，「之前各季」才能标全
-                                            if (target.progress.aired == 0) ZhuijuMeta.refresh(target)
-                                            ZhuijuFollowStore.markUpTo(target.key, season, n)
+                                            if (target.progress.aired == 0 || incomplete) ZhuijuMeta.refresh(target)
+                                            // The user can switch seasons or cancel/re-follow while TMDB loads.
+                                            if (ZhuijuFollowStore.byKey(target.key)?.addedAt != target.addedAt) return@launch
+                                            ZhuijuFollowStore.markUpTo(target.key, tappedSeason, n)
                                             Toast.makeText(context, "已标记看到第 $n 集", Toast.LENGTH_SHORT).show()
                                         }
                                     }

@@ -10,6 +10,8 @@ import com.github.tvbox.osc.data.AppDataManager
 import com.github.tvbox.osc.mobile.BuildConfig
 import com.github.tvbox.osc.mobile.ui.local.LocalConfigImporter
 import com.github.tvbox.osc.util.LocalConfigSources
+import com.orhanobut.hawk.DefaultHawkFacade
+import com.orhanobut.hawk.HawkBuilder
 import com.orhanobut.hawk.Hawk
 import java.io.File
 import java.io.IOException
@@ -99,7 +101,7 @@ object LocalBackupManager {
             store.database.runInTransaction {
                 databaseJson = exportDatabase(store.database.openHelper.writableDatabase, schema)
             }
-            val preferences = snapshotPreferences(store)
+            val preferences = portablePreferences(snapshotPreferences(store))
             val snapshot = JSONObject().put("database", requireNotNull(databaseJson)).put("preferences", encodePreferences(preferences))
             val snapshotFile = File(workspace, "snapshot.json")
             val snapshotBytes = snapshot.toString().toByteArray(Charsets.UTF_8)
@@ -162,9 +164,12 @@ object LocalBackupManager {
                         }
                     }
                     store.rebindPreferences()
+                    // A restored queue is historical, not a new instruction to mutate a real account.
+                    // Store the fence in the restored namespace. If this fails, roll everything back.
+                    if (backup.preferences["Hawk2"].orEmpty().keys.any { it.startsWith("trakt_") || it == "zhuiju_follows" } &&
+                        !DefaultHawkFacade(HawkBuilder(store.context)).put("trakt_reconcile_after_restore", true))
+                        throw IOException("无法保存 Trakt 恢复状态，正在还原原有数据")
                 }
-                // 避免 ui 直接引用可选扩展 zhuiju，通过约定的 Hawk 标记通知 Trakt 恢复后重新对齐远端水位。
-                runCatching { Hawk.put("trakt_reconcile_after_restore", true) }
                 completed = true
                 backup.summary
             } catch (failure: Throwable) {
@@ -226,7 +231,7 @@ object LocalBackupManager {
         if (sha256(snapshotFile) != manifest.getString("snapshotSha256")) throw IOException("备份内容校验失败，文件可能已损坏")
         val snapshot = JSONObject(snapshotFile.readText(Charsets.UTF_8))
         val databaseJson = snapshot.getJSONObject("database")
-        val preferences = decodePreferences(snapshot.getJSONObject("preferences"))
+        val preferences = portablePreferences(decodePreferences(snapshot.getJSONObject("preferences")))
         val assets = linkedMapOf<String, File>()
         val manifestFiles = manifest.getJSONArray("files")
         if (manifestFiles.length() != extracted.size - 2) throw IOException("备份文件清单不完整")

@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.data
 
 import android.util.Log
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.migrateTraktKey
+import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.traktKey
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktSync
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,7 +175,7 @@ data class ZhuijuFollow(
             val now = System.currentTimeMillis()
             fun longOrNull(name: String): Long? = json.optLong(name, 0L).takeIf { it > 0 }
             return ZhuijuFollow(
-                key = json.optString("key"),
+                key = migrateTraktKey(json.optString("key"), json.optBoolean("isMovie")),
                 title = json.optString("title"),
                 year = json.optString("year"),
                 poster = json.optString("poster"),
@@ -290,8 +292,23 @@ object ZhuijuFollowStore {
         else Hawk.put(CANCELLED_KEY, JSONObject().apply { cancelled.forEach { (key, at) -> put(key, at) } }.toString())
     }
 
+    /** Old cancelled entries have no media type once the local row is gone. Preserve their
+     * original protection for both namespaces until a newer explicit follow supersedes it. */
+    @Synchronized
+    internal fun migrateCancelledKeys() {
+        val original = loadCancelled()
+        val updated = original.toMutableMap()
+        for ((key, at) in original) {
+            val movieKey = migrateTraktKey(key, true)
+            if (movieKey != key) updated.putIfAbsent(movieKey, at)
+        }
+        if (updated != original) saveCancelled(updated)
+    }
+
+    @Synchronized internal fun clearAccountCancellations() { Hawk.delete(CANCELLED_KEY) }
+
     private fun identityKeys(follow: ZhuijuFollow): Set<String> =
-        setOfNotNull(follow.key, follow.tmdbId?.takeIf { it.isNotBlank() }?.let { "tmdb:$it" })
+        setOfNotNull(follow.key, follow.tmdbInt?.let { traktKey(it, follow.isMovie) })
 
     /** 同步导入只能由晚于本机取消的显式待看添加恢复；普通日历没有这个权限。 */
     @Synchronized
@@ -304,25 +321,27 @@ object ZhuijuFollowStore {
             if (listedAt == null || listedAt <= cancelledAt) return false
             saveCancelled(cancelled - keys)
         }
+        if (byKey(follow.key) != null) return true
         upsert(follow, fromSync = true)
         return true
     }
 
     /** 隐藏完成后确认取消时间，同时把旧标题身份下的取消记录补到已解析的 TMDB 身份。 */
     @Synchronized
-    internal fun confirmUnfollow(key: String, tmdbId: Int?, at: Long) {
+    internal fun confirmUnfollow(key: String, tmdbId: Int?, isMovie: Boolean, at: Long) {
         val cancelled = loadCancelled()
         val cancelledAt = cancelled[key] ?: return
-        val canonical = tmdbId?.takeIf { it > 0 }?.let { "tmdb:$it" } ?: key
-        if (all().any { it.key == canonical || (tmdbId != null && it.tmdbInt == tmdbId) }) return
+        val canonical = tmdbId?.takeIf { it > 0 }?.let { traktKey(it, isMovie) } ?: key
+        if (all().any { it.key == canonical || (tmdbId != null && it.isMovie == isMovie && it.tmdbInt == tmdbId) }) return
         val confirmedAt = maxOf(cancelledAt, cancelled[canonical] ?: 0L, at)
         saveCancelled(cancelled + (key to confirmedAt) + (canonical to confirmedAt))
     }
 
     /** 检查与删除共用 Store 锁，旧待看快照不能删除刚重新追更的条目。 */
     @Synchronized
-    internal fun removeImported(key: String) {
-        if (TraktSync.hasPendingFollow(key)) return
+    internal fun removeImported(key: String, explicitlyHidden: Boolean) {
+        val protected = if (explicitlyHidden) TraktSync.hasPendingFollow(key) else TraktSync.hasPendingChange(key)
+        if (protected) return
         remove(key, fromSync = true)
     }
 
@@ -335,25 +354,24 @@ object ZhuijuFollowStore {
         year: String? = null,
         sourceKey: String? = null,
         vodId: String? = null,
+        isMovie: Boolean? = null,
     ): ZhuijuFollow? {
-        val list = all()
         val tmdb = tmdbId?.trim().orEmpty()
-        if (tmdb.isNotEmpty()) {
-            list.firstOrNull { it.tmdbId == tmdb || it.key == "tmdb:$tmdb" }?.let { return it }
-        }
-        if (!vodId.isNullOrEmpty()) {
-            val wanted = sourceKey?.trim().orEmpty()
-            list.firstOrNull { item ->
-                item.bindings.any { it.vodId == vodId && (wanted.isEmpty() || it.sourceKey == wanted) } ||
-                    (item.lastPlay?.vodId == vodId && (wanted.isEmpty() || item.lastPlay.source.sourceKey == wanted))
+        // A source ID is scoped to its source. Never pick the first of two equally plausible titles or TV/movie IDs.
+        val list = all().filter { (isMovie == null || it.isMovie == isMovie) &&
+            (tmdb.isEmpty() || it.tmdbId.isNullOrEmpty() || it.tmdbId == tmdb) }
+        if (!vodId.isNullOrEmpty() && !sourceKey.isNullOrEmpty()) {
+            list.singleOrNull { item ->
+                item.bindings.any { it.vodId == vodId && it.sourceKey == sourceKey } ||
+                    (item.lastPlay?.vodId == vodId && item.lastPlay.source.sourceKey == sourceKey)
             }?.let { return it }
         }
+        if (tmdb.isNotEmpty()) return list.singleOrNull { it.tmdbId == tmdb }
         if (!title.isNullOrBlank()) {
-            val key = zhuijuFollowKey(null, title, year)
-            list.firstOrNull { it.key == key }?.let { return it }
-            // 只有本机按标题建的条目才按标题认；有 tmdb 的条目必须 tmdb 对得上，免得同名剧串台
             val name = zhuijuNormalizeTitle(title)
-            if (tmdb.isEmpty()) list.firstOrNull { zhuijuNormalizeTitle(it.title) == name }?.let { return it }
+            if (name.isNotEmpty()) return list.singleOrNull {
+                zhuijuNormalizeTitle(it.title) == name && (year.isNullOrBlank() || it.year.isBlank() || it.year == year)
+            }
         }
         return null
     }
@@ -389,7 +407,9 @@ object ZhuijuFollowStore {
                 platforms = next.platforms.ifEmpty { old.platforms },
                 airs = next.airs.ifEmpty { old.airs },
                 scheduleFetchedAt = next.scheduleFetchedAt ?: old.scheduleFetchedAt,
-                progress = if (next.progress.seasons.isEmpty()) old.progress else next.progress,
+                // A detail card can still hold a "not followed" snapshot while a cloud
+                // import has just completed. Seed counts must not replace hydrated episode flags.
+                progress = old.progress.withSeasonCounts(next.progress.seasons),
                 metaFetchedAt = next.metaFetchedAt ?: old.metaFetchedAt,
                 lastPlay = next.lastPlay ?: old.lastPlay,
                 bindings = (next.bindings + old.bindings).distinctBy { it.sourceKey + ":" + it.vodId },
@@ -416,16 +436,28 @@ object ZhuijuFollowStore {
     /** 取消追更；同步给 Trakt（已连接时）。[fromSync] 见 [upsert] */
     @Synchronized
     fun remove(key: String, fromSync: Boolean = false) {
+        if (fromSync) saveWithout(key) else tryRemoveLocal(key)
+    }
+
+    private fun saveWithout(key: String) {
         val list = all()
-        val removed = list.firstOrNull { it.key == key }
-        if (!fromSync) {
-            val now = System.currentTimeMillis()
-            val keys = removed?.let(::identityKeys) ?: setOf(key)
-            saveCancelled(loadCancelled() + keys.associateWith { now })
-        }
-        if (removed == null) return
-        saveAll(list.filterNot { it.key == key })
-        if (!fromSync) TraktSync.onLocalUnfollow(removed)
+        if (list.any { it.key == key }) saveAll(list.filterNot { it.key == key })
+    }
+
+    @Synchronized
+    internal fun tryRemoveLocal(key: String): Boolean {
+        val removed = byKey(key) ?: return false
+        if (!TraktSync.onLocalUnfollow(removed)) return false
+        restoreCancellation(key, removed.tmdbInt, removed.isMovie, System.currentTimeMillis())
+        return true
+    }
+
+    @Synchronized
+    internal fun restoreCancellation(key: String, tmdb: Int?, movie: Boolean, at: Long) {
+        val keys = setOfNotNull(key, tmdb?.let { traktKey(it, movie) })
+        val prior = loadCancelled()
+        saveCancelled(prior + keys.associateWith { maxOf(at, prior[it] ?: 0L) })
+        keys.forEach(::saveWithout)
     }
 
     /**
@@ -453,6 +485,7 @@ object ZhuijuFollowStore {
             )
         }
         saveAll(list)
+        TraktSync.onRekey(oldKey, newKey, tmdbId.toIntOrNull(), old.isMovie)
     }
 
     /** 记一次播放：写入「接着看」的位置，同时更新站源绑定 */
@@ -482,12 +515,21 @@ object ZhuijuFollowStore {
         val changed = episodes.filter { target.progress.isWatched(season, it) != watched }
         if (changed.isEmpty()) return
         val at = System.currentTimeMillis()
+        if (!fromSync && !TraktSync.onLocalWatch(target, season, changed, watched, at)) return
         update(key) { it.copy(progress = it.progress.withWatched(season, changed, watched, at)) }
-        if (!fromSync) byKey(key)?.let { TraktSync.onLocalWatch(it, season, changed, watched, at) }
+    }
+
+    /** Two taps may arrive before Compose recomposes; toggle the live value, not the rendered one. */
+    @Synchronized
+    internal fun toggleEpisode(key: String, season: Int, episode: Int): Boolean? {
+        val current = byKey(key) ?: return null
+        val next = !current.progress.isWatched(season, episode)
+        setWatched(key, season, listOf(episode), next)
+        return next.takeIf { byKey(key)?.progress?.isWatched(season, episode) == next }
     }
 
     /** 看到这一集为止：之前没标的全部标为看过 */
-    fun markUpTo(key: String, season: Int, episode: Int) {
+    @Synchronized fun markUpTo(key: String, season: Int, episode: Int) {
         val target = byKey(key) ?: return
         target.progress.episodesUpTo(season, episode).forEach { (s, eps) -> setWatched(key, s, eps, true) }
     }
@@ -505,16 +547,20 @@ object ZhuijuMatchStore {
 
     private fun keyOf(sourceKey: String?, vodId: String) = "${sourceKey ?: "default"}:$vodId"
 
-    private fun readAll(): JSONObject = runCatching { JSONObject(Hawk.get(STORAGE_KEY, "{}")) }.getOrDefault(JSONObject())
+    // Playback consults the same manual match as the detail card on every progress callback.
+    // Keep one snapshot, invalidated on edits (a backup restore restarts the application).
+    private var cached: JSONObject? = null
+    private fun readAll(): JSONObject = cached ?: runCatching { JSONObject(Hawk.get(STORAGE_KEY, "{}")) }
+        .getOrDefault(JSONObject()).also { cached = it }
 
-    fun get(sourceKey: String?, vodId: String?): Match? {
+    @Synchronized fun get(sourceKey: String?, vodId: String?): Match? {
         if (vodId.isNullOrEmpty()) return null
         val obj = readAll().optJSONObject(keyOf(sourceKey, vodId)) ?: return null
         val id = obj.optInt("tmdb", 0).takeIf { it > 0 } ?: return null
         return Match(id, obj.optBoolean("movie"), obj.optString("title"))
     }
 
-    fun save(sourceKey: String?, vodId: String?, match: Match) {
+    @Synchronized fun save(sourceKey: String?, vodId: String?, match: Match) {
         if (vodId.isNullOrEmpty()) return
         val all = readAll()
         all.put(keyOf(sourceKey, vodId), JSONObject().put("tmdb", match.tmdbId).put("movie", match.isMovie).put("title", match.title).put("at", System.currentTimeMillis()))
@@ -526,7 +572,7 @@ object ZhuijuMatchStore {
         Hawk.put(STORAGE_KEY, all.toString())
     }
 
-    fun clear(sourceKey: String?, vodId: String?) {
+    @Synchronized fun clear(sourceKey: String?, vodId: String?) {
         if (vodId.isNullOrEmpty()) return
         val all = readAll()
         all.remove(keyOf(sourceKey, vodId))
