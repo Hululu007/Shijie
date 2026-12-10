@@ -35,6 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +58,8 @@ import com.github.tvbox.osc.mobile.ui.modern.ModernPoster
 import com.github.tvbox.osc.mobile.ui.modern.modernClick
 import com.github.tvbox.osc.mobile.ui.modern.modernPalette
 import com.github.tvbox.osc.mobile.ui.player.EpisodeNameOverlay
+import com.github.tvbox.osc.mobile.ui.player.episodeRangeLabel
+import com.github.tvbox.osc.mobile.ui.player.rememberSelectionRowState
 
 /** 小标题 + 计数 + 一行横滑胶囊（线路、画质共用）；左右边距放进列表里，滑动贴边 */
 @Composable
@@ -98,6 +103,36 @@ internal fun ModernQualitySelector(qualities: List<QualityItem>, selected: Int, 
     ChipSection("画质", null, modifier) {
         items(qualities.size) { index ->
             ModernChip(qualities[index].name, index == selected, onClick = { onSelect(index) }, height = 34.dp)
+        }
+    }
+}
+
+/** 选集分段合集栏：超长剧集按每 50 集分组，正序 1-50…，倒序 1235-1186… */
+@Composable
+internal fun ModernEpisodeRangeBar(
+    pageCount: Int,
+    selectedPage: Int,
+    totalCount: Int,
+    reversed: Boolean,
+    onSelectPage: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier.fillMaxWidth().testTag("detailEpisodeRangeBar"),
+        state = rememberSelectionRowState(selectedPage),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(pageCount) { index ->
+            val label = episodeRangeLabel(index, totalCount, reversed)
+            val isSelected = index == selectedPage
+            ModernChip(
+                label = label,
+                selected = isSelected,
+                onClick = { onSelectPage(index) },
+                modifier = Modifier.semantics { selected = isSelected },
+                height = 30.dp,
+            )
         }
     }
 }

@@ -15,6 +15,16 @@ import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
 
 internal const val EpisodesPerPage = 50
 
+/** 分段合集标签：正序为 1-50、51-100…，倒序为 1235-1186、1185-1136…、35-1，与页内集序严格一致。 */
+internal fun episodeRangeLabel(pageIndex: Int, count: Int, reversed: Boolean, pageSize: Int = EpisodesPerPage): String {
+    if (count <= 0) return ""
+    val firstPos = (pageIndex * pageSize).coerceIn(0, count - 1)
+    val lastPos = minOf(count - 1, firstPos + pageSize - 1)
+    val firstNum = (if (reversed) count - 1 - firstPos else firstPos) + 1
+    val lastNum = (if (reversed) count - 1 - lastPos else lastPos) + 1
+    return if (firstNum == lastNum) "$firstNum" else "$firstNum-$lastNum"
+}
+
 /** 网格与页码同时更新，下次测量时使用新页的集数。 */
 internal class EpisodePanelPaging(
     val grid: LazyGridState,
@@ -39,7 +49,14 @@ internal class EpisodePanelPaging(
 
 @Composable
 internal fun rememberEpisodePanelPaging(
-    sourceIndex: Int, flag: String?, count: Int, current: Int, reversed: Boolean, displayMode: EpisodeDisplayMode?,
+    sourceIndex: Int,
+    flag: String?,
+    count: Int,
+    current: Int,
+    reversed: Boolean,
+    displayMode: EpisodeDisplayMode?,
+    identityKey: Any? = null,
+    visibleHeight: Int = 0,
 ): EpisodePanelPaging {
     val grid = rememberLazyGridState()
     val position = when {
@@ -47,10 +64,12 @@ internal fun rememberEpisodePanelPaging(
         reversed -> count - 1 - current
         else -> current
     }
-    val paging = remember(grid, sourceIndex, flag, count, current, reversed) { EpisodePanelPaging(grid, count, reversed, position) }
+    val paging = remember(grid, identityKey, sourceIndex, flag, count, current, reversed) {
+        EpisodePanelPaging(grid, count, reversed, position)
+    }
     LaunchedEffect(paging, displayMode) {
         if (position >= 0 && paging.page == position / EpisodesPerPage) {
-            grid.revealEpisode(position % EpisodesPerPage)
+            grid.revealEpisode(position % EpisodesPerPage, visibleHeight)
         } else if (position < 0 && count > 0) {
             grid.scrollToItem(0)
         }

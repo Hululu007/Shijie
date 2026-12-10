@@ -68,6 +68,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import com.github.tvbox.osc.mobile.ui.player.EpisodesPerPage
+import com.github.tvbox.osc.mobile.ui.player.episodeRangeLabel
+import com.github.tvbox.osc.mobile.ui.player.rememberEpisodePanelPaging
+import com.github.tvbox.osc.mobile.ui.player.rememberSelectionRowState
 import com.github.tvbox.osc.mobile.ui.player.revealEpisode
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -956,15 +960,24 @@ private fun IntroTab(
     val wallpaperActive = wallpaper.isActive
     val scope = rememberCoroutineScope()
     val pageState = rememberScrollState()
-    val episodeState = rememberLazyGridState()
     var visibleGridHeight by remember { mutableIntStateOf(0) }
     val gate = remember(pageState) { DetailScrollGate(pageState) }
     val baseInlineHeight = inlineEpisodeHeight()
     val landscapeWindow = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape
-    val episodes = state.visibleEpisodes
+    val rawEpisodes = state.currentSource?.episodes.orEmpty()
     val hasTmdb = remember(state.episodeMeta) { state.hasTmdbEpisodeText }
     val mode = state.episodeDisplayMode.visible(hasTmdb)
-    val currentPosition = episodes.indexOfFirst { it.first == state.episodeIndex }
+    val paging = rememberEpisodePanelPaging(
+        sourceIndex = state.sourceIndex,
+        flag = state.currentSource?.flag,
+        count = rawEpisodes.size,
+        current = state.episodeIndex,
+        reversed = state.reversed,
+        displayMode = mode,
+        identityKey = state.info?.id to state.info?.sourceKey,
+        visibleHeight = visibleGridHeight,
+    )
+    val pageItems = paging.items
     val compact = mode == EpisodeDisplayMode.SHORT
     val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
@@ -1034,12 +1047,22 @@ private fun IntroTab(
                             onToggleReversed = onToggleReversed,
                             onToggleLayout = onToggleEpisodeLayout,
                             onLocate = {
-                                if (currentPosition >= 0) scope.launch { episodeState.animateScrollToItem(currentPosition) }
+                                if (paging.currentPosition >= 0) paging.jumpTo(paging.currentPosition)
                             },
                             modifier = Modifier
                                 .padding(start = 16.dp, end = 16.dp, top = ItemTopGap, bottom = 4.dp)
                                 .then(if (state.sources.isEmpty()) Modifier.onGloballyPositioned(gate::setLimit) else Modifier),
                         )
+                        if (rawEpisodes.size > EpisodesPerPage) {
+                            ModernEpisodeRangeBar(
+                                pageCount = paging.pageCount,
+                                selectedPage = paging.page,
+                                totalCount = rawEpisodes.size,
+                                reversed = state.reversed,
+                                onSelectPage = { paging.jumpTo(it * EpisodesPerPage) },
+                                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                            )
+                        }
                     } else if (state.sources.isNotEmpty()) {
                         SourceSelector(
                             immersive = immersive,
@@ -1071,7 +1094,7 @@ private fun IntroTab(
                         onToggleReversed = onToggleReversed,
                         onToggleLayout = onToggleEpisodeLayout,
                         onLocate = {
-                            if (currentPosition >= 0) scope.launch { episodeState.animateScrollToItem(currentPosition) }
+                            if (paging.currentPosition >= 0) paging.jumpTo(paging.currentPosition)
                         },
                         modifier = Modifier
                             .padding(start = 16.dp, end = 8.dp, top = ItemTopGap)
@@ -1083,6 +1106,19 @@ private fun IntroTab(
                                 },
                             ),
                     )
+                    if (!modern && rawEpisodes.size > EpisodesPerPage) {
+                        EpisodeRangeBar(
+                            pageCount = paging.pageCount,
+                            selectedPage = paging.page,
+                            totalCount = rawEpisodes.size,
+                            reversed = state.reversed,
+                            immersive = immersive,
+                            wallpaperActive = wallpaperActive,
+                            wallpaperUseLightText = wallpaper.useLightText,
+                            onSelectPage = { paging.jumpTo(it * EpisodesPerPage) },
+                            modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                        )
+                    }
                     // 合集下面这块单独滚，最后一行能滚到第一行的位置
                     Box(
                         Modifier
@@ -1090,13 +1126,10 @@ private fun IntroTab(
                             .height(inlineHeight)
                             .nestedScroll(gate.episodeConnection),
                     ) {
-                        if (episodes.isNotEmpty()) {
-                            LaunchedEffect(state.info?.id, state.info?.sourceKey, state.sourceIndex, state.reversed, currentPosition, mode) {
-                                if (currentPosition >= 0) episodeState.revealEpisode(currentPosition, visibleGridHeight)
-                            }
+                        if (pageItems.isNotEmpty()) {
                             val episodeCellHeight = if (compact) EpisodeCellHeight else 46.dp
                             LazyVerticalGrid(
-                                state = episodeState,
+                                state = paging.grid,
                                 columns = if (compact) GridCells.Adaptive(82.dp) else GridCells.Fixed(1),
                                 modifier = Modifier.fillMaxSize().testTag("detailEpisodeViewport").onGloballyPositioned {
                                     // 详情页可裁掉网格下半截，定位时只计入实际露出的高度。
@@ -1112,7 +1145,8 @@ private fun IntroTab(
                                 horizontalArrangement = Arrangement.spacedBy(EpisodeSpacing),
                                 verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 6.dp),
                             ) {
-                                items(episodes, key = { (index, _) -> index }) { (index, episode) ->
+                                items(pageItems, key = { it }) { index ->
+                                    val episode = rawEpisodes[index]
                                     val meta = state.episodeMeta.getOrNull(index)
                                     val selected = index == state.episodeIndex
                                     val pick = { onPlay(index) }
@@ -2286,6 +2320,65 @@ private fun EpisodeHeader(
                 tint = scheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRangeBar(
+    pageCount: Int,
+    selectedPage: Int,
+    totalCount: Int,
+    reversed: Boolean,
+    immersive: Boolean,
+    wallpaperActive: Boolean,
+    wallpaperUseLightText: Boolean,
+    onSelectPage: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val wallpaperBase = if (wallpaperUseLightText) Color.Black else Color.White
+    LazyRow(
+        modifier.fillMaxWidth().testTag("detailEpisodeRangeBar"),
+        state = rememberSelectionRowState(selectedPage),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(pageCount) { index ->
+            val label = episodeRangeLabel(index, totalCount, reversed)
+            val selected = index == selectedPage
+            val bg = when {
+                wallpaperActive && selected -> wallpaperBase.copy(alpha = 0.28f)
+                wallpaperActive -> wallpaperBase.copy(alpha = 0.12f)
+                immersive && selected -> Color.White.copy(alpha = 0.24f)
+                immersive -> Color.White.copy(alpha = 0.10f)
+                selected -> scheme.primaryContainer
+                else -> scheme.surfaceContainerHighest.copy(alpha = 0.45f)
+            }
+            val fg = when {
+                immersive -> if (selected) Color.White else Color.White.copy(alpha = 0.78f)
+                wallpaperActive -> scheme.onSurface
+                selected -> scheme.primary
+                else -> scheme.onSurfaceVariant
+            }
+            Box(
+                Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(bg)
+                    .selectable(selected = selected, onClick = { onSelectPage(index) })
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = fg,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

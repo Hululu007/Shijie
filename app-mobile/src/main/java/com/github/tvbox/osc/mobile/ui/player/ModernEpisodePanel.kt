@@ -35,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -89,13 +91,16 @@ internal fun ModernEpisodePanel(
     Column(Modifier.fillMaxSize().testTag("playerEpisodePanel")) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text("选集", color = palette.label, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                if (episodes.isNotEmpty()) Text("  共 ${episodes.size} 集", color = palette.secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("选集", color = palette.label, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (episodes.isNotEmpty()) Text("  ${episodes.size}集", color = palette.secondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            modeButton()
+            if (displayMode != null) {
+                modeButton()
+                Spacer(Modifier.width(4.dp))
+            }
             val tool: @Composable (androidx.compose.ui.graphics.vector.ImageVector, String, Boolean, () -> Unit) -> Unit = { icon, label, active, click ->
-                ModernIconButton(icon, label, onClick = click, size = 32.dp, iconSize = 16.dp, tint = if (active) palette.onAccent else palette.label, background = if (active) palette.accent else null)
-                Spacer(Modifier.width(6.dp))
+                ModernIconButton(icon, label, onClick = click, size = 30.dp, iconSize = 15.dp, tint = if (active) palette.onAccent else palette.label, background = if (active) palette.accent else null)
+                Spacer(Modifier.width(4.dp))
             }
             tool(ModernIcons.Sort, if (reversed) "切换为正序" else "切换为倒序", reversed) { reversed = !reversed }
             tool(Icons.Rounded.VerticalAlignTop, "跳至顶部", false) { paging.jumpTo(0) }
@@ -120,12 +125,17 @@ internal fun ModernEpisodePanel(
         if (qualities.size > 1) ChipRow {
             items(qualities.size) { index -> ModernChip(qualities[index].name, index == qualityIndex, onClick = { onSelectQuality(index) }) }
         }
-        if (episodes.size > EpisodesPerPage) ChipRow(rememberSelectionRowState(page)) {
+        if (episodes.size > EpisodesPerPage) ChipRow(rememberSelectionRowState(page), Modifier.testTag("episodePanelRangeBar")) {
             items(pageCount) { index ->
-                val start = index * EpisodesPerPage + 1
-                val end = minOf((index + 1) * EpisodesPerPage, episodes.size)
-                val label = if (reversed) "${episodes.size - end + 1}-${episodes.size - start + 1}" else "$start-$end"
-                ModernChip(label, index == page, onClick = { paging.jumpTo(index * EpisodesPerPage) }, height = 30.dp)
+                val label = episodeRangeLabel(index, episodes.size, reversed)
+                val isSelected = index == page
+                ModernChip(
+                    label,
+                    isSelected,
+                    onClick = { paging.jumpTo(index * EpisodesPerPage) },
+                    modifier = Modifier.semantics { selected = isSelected },
+                    height = 30.dp,
+                )
             }
         }
         if (episodes.isEmpty()) {
@@ -209,10 +219,11 @@ internal fun ModernEpisodePanel(
 @Composable
 private fun ChipRow(
     state: LazyListState = rememberLazyListState(),
+    modifier: Modifier = Modifier,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     LazyRow(
-        Modifier.fillMaxWidth().padding(top = 8.dp),
+        modifier.fillMaxWidth().padding(top = 8.dp),
         state = state,
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),

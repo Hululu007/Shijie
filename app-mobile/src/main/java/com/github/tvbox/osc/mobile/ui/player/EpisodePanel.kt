@@ -145,7 +145,7 @@ internal fun EpisodePanel(
             val label = "切换为${next.label}"
             val icon = displayMode.icon(modern)
             if (modern) {
-                ModernIconButton(icon, label, onClick = switch, size = 32.dp, iconSize = 16.dp)
+                ModernIconButton(icon, label, onClick = switch, size = 30.dp, iconSize = 15.dp)
             } else {
                 ToolbarIcon(icon, label, onClick = switch)
             }
@@ -183,6 +183,15 @@ internal fun EpisodePanel(
         ) {
             if (!hasSheetHeader) {
                 Text("合集", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                if (episodes.isNotEmpty()) {
+                    Text(
+                        "  共 ${episodes.size} 集",
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
             }
             modeButton()
@@ -297,25 +306,20 @@ internal fun EpisodePanel(
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .testTag("episodePanelRangeBar"),
                 state = rememberSelectionRowState(page),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items(pageCount) { index ->
-                    val start = index * EpisodesPerPage + 1
-                    val end = minOf((index + 1) * EpisodesPerPage, episodes.size)
-                    val label = if (reversed) {
-                        "${episodes.size - end + 1}-${episodes.size - start + 1}"
-                    } else {
-                        "$start-$end"
-                    }
+                    val label = episodeRangeLabel(index, episodes.size, reversed)
                     val selected = index == page
                     Box(
                         Modifier
                             .padding(end = 8.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) scheme.primaryContainer else Color.Transparent)
-                            .clickable { paging.jumpTo(index * EpisodesPerPage) }
+                            .selectable(selected = selected, onClick = { paging.jumpTo(index * EpisodesPerPage) })
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
@@ -479,10 +483,7 @@ private fun CompactEpisodeOptions(
         if (episodeCount > EpisodesPerPage) {
             add(CompactEpisodeOption("pages-label", "分集"))
             repeat(pageCount) { index ->
-                val start = index * EpisodesPerPage + 1
-                val end = minOf((index + 1) * EpisodesPerPage, episodeCount)
-                val label = if (reversed) "" + (episodeCount - end + 1) + "-" + (episodeCount - start + 1)
-                    else "$start-$end"
+                val label = episodeRangeLabel(index, episodeCount, reversed)
                 add(CompactEpisodeOption("page-" + index, label, selected = index == page,
                     onClick = { onSelectPage(index) }))
             }
