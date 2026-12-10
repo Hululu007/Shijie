@@ -102,7 +102,7 @@ internal fun PeekMorph(e: RfwElement, modifier: Modifier) {
     val collapsed = e.child("collapsed")
     val expanded = e.child("expanded")
 
-    BackHandler(enabled = open) { dismiss() }
+    BackHandler(enabled = open && LocalRfwHomeVisible.current) { dismiss() }
 
     val scrimAlpha by animateFloatAsState(if (open) 1f else 0f, tween(if (open) 240 else 200), label = "morphScrim")
     val corner by animateFloatAsState(

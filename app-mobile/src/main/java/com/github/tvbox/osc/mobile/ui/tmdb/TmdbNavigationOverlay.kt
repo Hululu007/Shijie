@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.TmdbRoute
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
@@ -22,6 +24,7 @@ internal fun TmdbNavigationOverlay(
     top: TmdbRoute?,
     forward: Boolean,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
     content: @Composable (TmdbRoute) -> Unit,
 ) {
     // 样式二让海报延伸到透明状态栏下方，时间和电量始终可见；
@@ -44,8 +47,23 @@ internal fun TmdbNavigationOverlay(
         label = "tmdbOverlay",
     ) { route ->
         if (route != null) {
+            if (onBack != null) {
+                // 在覆盖层进入组合时注册返回监听，优先级高于底层页面（如 RFW 二级分类页、VOD 详情页），
+                // 同时低于 content(route) 内部的全屏播放器、剧照画廊等弹层。
+                BackHandler(enabled = route == top, onBack = onBack)
+            }
             CompositionLocalProvider(LocalSystemBarIconClaimsEnabled provides (route == top)) {
-                Box(Modifier.fillMaxSize().background(Color.Black)) { content(route) }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        // 拦截未命中控件的点击，防止穿透到底层页面（如二级分类页左上角返回键）。
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) awaitPointerEvent()
+                            }
+                        },
+                ) { content(route) }
             }
         }
     }

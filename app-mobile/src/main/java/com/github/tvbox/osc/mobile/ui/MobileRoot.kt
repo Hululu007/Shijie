@@ -1621,7 +1621,7 @@ fun MobileRoot() {
 
         // TMDB 全屏覆盖层：栈非空时盖在当前页上面（内层页面不 dispose，
         // 播放详情页进 TMDB 后返回，播放器原地继续播）
-        TmdbNavigationOverlay(top = tmdbStack.lastOrNull(), forward = navForward) { top ->
+        TmdbNavigationOverlay(top = tmdbStack.lastOrNull(), forward = navForward, onBack = popTmdb) { top ->
             TmdbStackHost(
                 top = top,
                 hazeState = hazeState,
@@ -1860,6 +1860,7 @@ fun MobileRoot() {
 
     // 播放器「剧情」侧边面板：先收动画再卸载内容
     tmdbPlotPanel?.let { (plotId, plotIsMovie, plotTitle) ->
+        BackHandler(enabled = tmdbPlotVisible) { tmdbPlotVisible = false }
         com.github.tvbox.osc.mobile.ui.tmdb.TmdbPlotSidePanel(
             tmdbId = plotId,
             isMovie = plotIsMovie,

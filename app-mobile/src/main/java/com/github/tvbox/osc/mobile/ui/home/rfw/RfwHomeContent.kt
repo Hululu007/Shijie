@@ -354,7 +354,10 @@ private fun RfwHomeViewport(
     }
     LaunchedEffect(showCategory) { currentCallbacks.onSubPage(showCategory) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { currentCallbacks.onSubPage(false) } }
-    androidx.activity.compose.BackHandler(enabled = showCategory) {
+    // 只有首页本身在前台可见时才拦截返回键；进 TMDB 详情覆盖层或切到别的页面时放行，
+    // 避免把压在下面的二级分类页静默关掉、退出详情后直接回到首页。
+    val homeVisible = LocalRfwHomeVisible.current
+    androidx.activity.compose.BackHandler(enabled = showCategory && homeVisible) {
         if (currentState.canGoBack) currentCallbacks.onFolderBack() else categoryOpen = false
     }
     val rfwNav = RfwNav(
@@ -547,7 +550,7 @@ private fun RfwHomeViewport(
         val root = remember(compiled, data, revision) {
             runCatching { compiled.runtime.render(data = data, states = stateStore) }.getOrNull()
         }
-        val categoryVisible = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        val categoryVisible = remember { androidx.compose.animation.core.MutableTransitionState(showCategory) }
         categoryVisible.targetState = showCategory
         val categoryActive = hasCategoryPage && (categoryVisible.currentState || categoryVisible.targetState)
         val categoryRoot = if (categoryActive) {
