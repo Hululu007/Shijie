@@ -20,6 +20,11 @@ object PlaybackPrefs {
     private const val KEY_AUTO_PLAY = "mobile_auto_play"
     private const val KEY_PLAYER_BG = "mobile_player_bg"
     private const val KEY_AUTO_NEXT = "mobile_auto_next"
+    private const val KEY_NEXT_PRELOAD = "mobile_next_preload"
+    private const val KEY_NEXT_PRECACHE = "mobile_next_precache"
+    private const val KEY_NEXT_PRECACHE_WIFI_ONLY = "mobile_next_precache_wifi_only"
+    private const val KEY_NEXT_PRECACHE_LEVEL = "mobile_next_precache_level"
+    private const val KEY_NEXT_SEAMLESS = "mobile_next_seamless"
     private const val KEY_RESUME_PROGRESS = "mobile_resume_progress"
     private const val KEY_REMEMBER_SPEED = "mobile_remember_speed"
     private const val KEY_AUTO_FULLSCREEN = "mobile_auto_fullscreen"
@@ -144,6 +149,39 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_AUTO_NEXT, true)
         set(value) { Hawk.put(KEY_AUTO_NEXT, value) }
 
+    /** L1：本集快播完时提前静默解析下一集播放地址（EXO / IJK 通用） */
+    var nextEpisodePreload: Boolean
+        get() = Hawk.get(KEY_NEXT_PRELOAD, true)
+        set(value) { Hawk.put(KEY_NEXT_PRELOAD, value) }
+
+    /** L2：拿到下一集直链后提前缓存开头一段媒体到本地磁盘（仅 EXO / Media3） */
+    var nextEpisodePrecache: Boolean
+        get() = Hawk.get(KEY_NEXT_PRECACHE, true)
+        set(value) { Hawk.put(KEY_NEXT_PRECACHE, value) }
+
+    /** L2 网络限制：默认仅 Wi-Fi 预缓存，防止偷跑移动流量 */
+    var nextEpisodePrecacheWifiOnly: Boolean
+        get() = Hawk.get(KEY_NEXT_PRECACHE_WIFI_ONLY, true)
+        set(value) { Hawk.put(KEY_NEXT_PRECACHE_WIFI_ONLY, value) }
+
+    /** L2 预缓存档位：0 轻量(15s/16MB)，1 标准(30s/32MB，默认)，2 充裕(60s/64MB) */
+    var nextEpisodePrecacheLevel: Int
+        get() = Hawk.get(KEY_NEXT_PRECACHE_LEVEL, 1).coerceIn(0, 2)
+        set(value) { Hawk.put(KEY_NEXT_PRECACHE_LEVEL, value.coerceIn(0, 2)) }
+
+    /** L3：无缝衔播，依赖 L2 预缓存，利用 Media3 播放列表接力做到尾帧直连下集首帧 */
+    var nextEpisodeSeamless: Boolean
+        get() = Hawk.get(KEY_NEXT_SEAMLESS, true)
+        set(value) { Hawk.put(KEY_NEXT_SEAMLESS, value) }
+
+    data class PrecacheBudget(val durationMs: Long, val maxBytes: Long)
+
+    fun precacheBudget(level: Int = nextEpisodePrecacheLevel): PrecacheBudget = when (level.coerceIn(0, 2)) {
+        0 -> PrecacheBudget(15_000L, 16L * 1024 * 1024)
+        2 -> PrecacheBudget(60_000L, 64L * 1024 * 1024)
+        else -> PrecacheBudget(30_000L, 32L * 1024 * 1024)
+    }
+
     var resumeProgress: Boolean
         get() = Hawk.get(KEY_RESUME_PROGRESS, true)
         set(value) { Hawk.put(KEY_RESUME_PROGRESS, value) }
@@ -201,7 +239,10 @@ object PlaybackPrefs {
         listOf(
             HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
             KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,
-            KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT, KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
+            KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT,
+            KEY_NEXT_PRELOAD, KEY_NEXT_PRECACHE, KEY_NEXT_PRECACHE_WIFI_ONLY,
+            KEY_NEXT_PRECACHE_LEVEL, KEY_NEXT_SEAMLESS,
+            KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
             KEY_AUTO_FULLSCREEN, KEY_FULLSCREEN_ORIENTATION, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
         ).forEach { Hawk.delete(it) }

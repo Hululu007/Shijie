@@ -1347,6 +1347,13 @@ fun MobileRoot() {
                     onSelectEpisode = detailVm::selectEpisode,
                     onPlay = detailVm::play,
                     onRefreshLive = detailVm::refreshLivePlayback,
+                    onPreloadProgress = detailVm::onPreloadProgress,
+                    onAttachSeamlessDriver = detailVm::attachSeamlessDriver,
+                    onAdoptSeamless = detailVm::adoptSeamlessTransition,
+                    onRecoverPreload = detailVm::recoverFailedPreload,
+                    onAbortQueuedPreload = detailVm::abortQueuedPreload,
+                    onEpisodePlaybackReady = detailVm::onEpisodePlaybackReady,
+                    preloadStatusProvider = detailVm::preloadStatusText,
                     onPrimeEpisode = { index -> detailVm.play(index, autoplay = false) },
                     onToggleReversed = detailVm::toggleReversed,
                     onToggleEpisodeLayout = detailVm::toggleEpisodeLayout,
@@ -2077,7 +2084,10 @@ internal fun TmdbDetailWithPlay(
     var playingEpisode by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
     val inlinePlayback = remember(session, binding, inlineMode) { TmdbInlinePlaybackRequest(binding) }
     DisposableEffect(session, inlinePlayback) {
+        vm.attachSeamlessDriver(session)
         onDispose {
+            vm.attachSeamlessDriver(null)
+            vm.clearPreloadState()
             inlinePlayback.active = false
             inlinePlayback.invalidate()
             session?.release()
@@ -2089,7 +2099,12 @@ internal fun TmdbDetailWithPlay(
         vm.isInlineBoundTo(route.tmdbId, route.isMovie, route.vodRef)
 
     val resume = route.historyResume
-    fun playInlineEpisode(index: Int, lineIndex: Int = vm.inline.value.sourceIndex, startPositionMs: Long = 0L) {
+    fun playInlineEpisode(
+        index: Int,
+        lineIndex: Int = vm.inline.value.sourceIndex,
+        startPositionMs: Long = 0L,
+        bypassPreload: Boolean = false,
+    ) {
         val player = session ?: return
         if (!hasCurrentInlineBinding()) return
         // 通知与自动续播在后台仍运行，集数必须从 ViewModel 读取，不能使用页面快照。
@@ -2097,29 +2112,44 @@ internal fun TmdbDetailWithPlay(
         val source = current.sources.getOrNull(lineIndex) ?: return
         val episode = source.episodes.getOrNull(index) ?: return
         resume?.consumed = true
+        // 手动点选紧邻下一集或点「下一集」时，若 L3 无缝队列已就绪直接同实例瞬切（零封面零转圈）
+        if (startPositionMs <= 0L && !bypassPreload &&
+            lineIndex == current.playingSourceIndex &&
+            player.trySeamlessNext(index)
+        ) {
+            return
+        }
         val target = Triple(lineIndex, index, episode.url)
-        if (inlinePlayback.target == target && inlinePlayback.job?.isActive == true) return
+        if (!bypassPreload && inlinePlayback.target == target && inlinePlayback.job?.isActive == true) return
         val requestId = ++inlinePlayback.requestId
         inlinePlayback.job?.cancel()
         inlinePlayback.target = target
         previewSourceIndex = lineIndex
         inlinePlayback.job = scope.launch {
-            val resolved = vm.resolvePlay(binding.sourceKey, source.flag, episode.url)
+            val payload = vm.consumeOrResolveInlinePlay(context, lineIndex, index, bypassPreload = bypassPreload)
             if (requestId != inlinePlayback.requestId || !hasCurrentInlineBinding()) return@launch
             val latest = vm.inline.value
             if (latest.sourceIndex != current.sourceIndex || latest.sources.getOrNull(lineIndex) !== source) return@launch
-            val (request, qualities) = resolved ?: run {
+            if (payload == null) {
                 Toast.makeText(context, "解析播放地址失败", Toast.LENGTH_SHORT).show()
                 return@launch
             }
             // Keep the playing line/episode intact until the requested stream is ready.
             if (lineIndex != latest.sourceIndex) vm.selectInlineSource(lineIndex)
             vm.selectInlineEpisode(index)
-            vm.setInlineQualities(qualities)
+            vm.setInlineQualities(payload.qualities)
+            if (payload.qualityIndex > 0 && payload.qualityIndex < payload.qualities.size) {
+                vm.selectInlineQuality(payload.qualityIndex)
+            }
             val meta = vm.state.value
             val title = meta.tv?.name ?: meta.movie?.title ?: route.vodRef?.vodName.orEmpty().ifBlank { current.info?.name.orEmpty() }
-            val full = request.copy(title = "$title · ${episode.name}", requestId = requestId, startPositionMs = startPositionMs)
+            val full = payload.request.copy(
+                title = "$title · ${episode.name}",
+                requestId = requestId,
+                startPositionMs = startPositionMs,
+            )
             vm.lastInlineRequest = full
+            vm.markInlinePlaying(lineIndex, index)
             player.play(full)
             playingEpisode = lineIndex to index
             vm.recordInlinePlayback(lineIndex, index, startPositionMs)
@@ -2146,7 +2176,17 @@ internal fun TmdbDetailWithPlay(
     }
 
     fun playAdjacentInlineEpisode(offset: Int) {
-        playInlineEpisode(vm.inline.value.episodeIndex + offset)
+        val current = vm.inline.value
+        val lineIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
+        val episodes = current.sources.getOrNull(lineIdx)?.episodes.orEmpty()
+        if (episodes.isEmpty()) return
+        val baseIdx = current.playingEpisodeIndex.takeIf { it >= 0 } ?: current.episodeIndex
+        val nextIdx = baseIdx + offset
+        when {
+            nextIdx in episodes.indices -> playInlineEpisode(nextIdx, lineIdx)
+            offset > 0 && session?.repeat == com.github.tvbox.osc.mobile.ui.player.RepeatMode.Loop && episodes.size > 1 ->
+                playInlineEpisode(0, lineIdx)
+        }
     }
 
     fun selectInlineSource(index: Int) {
@@ -2169,11 +2209,44 @@ internal fun TmdbDetailWithPlay(
 
     DisposableEffect(session, vm, binding, inlinePlayback) {
         session?.onHistoryProgress = vm::updateInlineHistoryProgress
+        session?.onPreloadTick = { snap -> vm.onPreloadProgress(context, snap) }
+        session?.onSeamlessAdopted = { token ->
+            vm.adoptSeamlessTransition(context, token)?.let { (srcIdx, epIdx) ->
+                playingEpisode = srcIdx to epIdx
+                previewSourceIndex = srcIdx
+            }
+        }
+        session?.onRecoverPreload = { failed ->
+            val current = vm.inline.value
+            val lineIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
+            val epIdx = failed.preloadEpisodeIndex.takeIf { it >= 0 }
+                ?: current.playingEpisodeIndex.takeIf { it >= 0 }
+                ?: current.episodeIndex
+            val episodes = current.sources.getOrNull(lineIdx)?.episodes.orEmpty()
+            if (epIdx in episodes.indices) {
+                vm.recordInlinePreloadFailure(context, failed)
+                playInlineEpisode(epIdx, lineIdx, startPositionMs = 0L, bypassPreload = true)
+                true
+            } else {
+                false
+            }
+        }
+        session?.onAbortQueuedPreload = { failed -> vm.recordInlinePreloadFailure(context, failed) }
+        session?.onEpisodePlaybackReady = { vm.onEpisodePlaybackReady() }
+        session?.preloadStatusProvider = { vm.preloadStatusText() }
         session?.onCompleted = {
             // 手动切集尚在解析时，旧流结束不能再跳过一集。
             if (inlinePlayback.job?.isActive != true) playAdjacentInlineEpisode(1)
         }
-        onDispose { session?.onCompleted = null }
+        onDispose {
+            session?.onPreloadTick = null
+            session?.onSeamlessAdopted = null
+            session?.onRecoverPreload = null
+            session?.onAbortQueuedPreload = null
+            session?.onEpisodePlaybackReady = null
+            session?.preloadStatusProvider = null
+            session?.onCompleted = null
+        }
     }
 
     val rotateFullscreen = rememberFullscreenRotation(inlineFullscreen, session?.videoAspect ?: 0f)

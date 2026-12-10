@@ -7,9 +7,11 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
+import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.MediaChapter;
 import androidx.media3.common.MediaEdition;
@@ -81,6 +83,24 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private boolean mIsIsoSource;
     private boolean mRendererDecisionsLogged;
 
+    public interface SeamlessTransitionListener {
+        void onSeamlessTransition(String token, int reason);
+        /**
+         * @param needsImmediateRecovery true 表示已过渡到下一集或在片尾边界失败，需外部立即重解析起播下一集；
+         *                               false 表示当前集还在正常播、仅后台队列预读失败，只需清理队列并静默放弃本次无缝衔播。
+         */
+        boolean onSeamlessError(String token, PlaybackException error, boolean needsImmediateRecovery);
+    }
+
+    @Nullable private SeamlessTransitionListener mSeamlessTransitionListener;
+    @Nullable private String mQueuedToken;
+    @Nullable private MediaSource mQueuedMediaSource;
+    @Nullable private String mQueuedPlayPath;
+    @Nullable private Map<String, String> mQueuedHeaders;
+    @Nullable private String mQueuedExternalPgsUri;
+    @Nullable private String mActiveSeamlessToken;
+    private boolean mAwaitingSeamlessCommit;
+
     public ExoMediaPlayer(Context context) {
         mAppContext = context.getApplicationContext();
         mMediaSourceHelper = ExoMediaSourceHelper.getInstance(context);
@@ -151,6 +171,93 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mInternalPlayer != null) mInternalPlayer.selectEdition(edition);
     }
 
+    public final void setSeamlessTransitionListener(@Nullable SeamlessTransitionListener listener) {
+        mSeamlessTransitionListener = listener;
+    }
+
+    /** 前方已缓冲到的绝对位置（毫秒），供预缓存器计算当前集缓冲健康水位。 */
+    public final long getBufferedPositionMs() {
+        return mInternalPlayer == null ? 0L : Math.max(0L, mInternalPlayer.getBufferedPosition());
+    }
+
+    /**
+     * L3 无缝衔播入队：将下一集的 MediaSource 挂到同一个 Media3 ExoPlayer 的播放列表末尾。
+     * 本集自然播完时由 ExoPlayer 在帧边界无缝接力，不释放播放器、不重建 Surface、不黑屏。
+     */
+    public final boolean queueNextMediaSource(
+            String token,
+            String uri,
+            @Nullable Map<String, String> headers,
+            @Nullable String preloadKey,
+            @Nullable String externalPgsUri) {
+        if (mInternalPlayer == null || mIsPreparing || isLive() || mIsIsoSource
+                || token == null || token.isEmpty() || uri == null || uri.isEmpty()) {
+            return false;
+        }
+        int currentIndex = mInternalPlayer.getCurrentMediaItemIndex();
+        int count = mInternalPlayer.getMediaItemCount();
+        if (count < 1) return false;
+        if (token.equals(mQueuedToken) && count > currentIndex + 1) {
+            return true;
+        }
+        clearQueuedNextMediaSource();
+        MediaSource nextSource = mMediaSourceHelper.getPreloadedMediaSource(
+                uri, copyHeaders(headers), preloadKey, token, externalPgsUri);
+        MediaSource unwrapped = unwrapMediaSource(nextSource);
+        if (unwrapped instanceof androidx.media3.exoplayer.source.iso.IsoMediaSource) {
+            return false;
+        }
+        mQueuedToken = token;
+        mQueuedMediaSource = nextSource;
+        mQueuedPlayPath = uri;
+        mQueuedHeaders = copyHeaders(headers);
+        mQueuedExternalPgsUri = (externalPgsUri != null && !externalPgsUri.trim().isEmpty())
+                ? externalPgsUri.trim() : null;
+        mInternalPlayer.addMediaSource(nextSource);
+        PlaybackEventLog.log("无缝衔播已入队 " + token);
+        return true;
+    }
+
+    /** 摘除尚未过渡的队列下一集（换源/切集/关开关/链接过期时调用，对当前播放零影响）。 */
+    public final void clearQueuedNextMediaSource() {
+        if (mInternalPlayer != null) {
+            int currentIndex = mInternalPlayer.getCurrentMediaItemIndex();
+            int count = mInternalPlayer.getMediaItemCount();
+            if (count > currentIndex + 1) {
+                mInternalPlayer.removeMediaItems(currentIndex + 1, count);
+            }
+        }
+        clearQueuedFields();
+    }
+
+    public final boolean hasQueuedNext(@Nullable String token) {
+        if (mInternalPlayer == null || token == null || !token.equals(mQueuedToken)) return false;
+        return mInternalPlayer.getMediaItemCount() > mInternalPlayer.getCurrentMediaItemIndex() + 1;
+    }
+
+    /**
+     * 用于跳过片头或跳过片尾时的同实例瞬切：直接跳到队列下一集的指定起播位置，
+     * 不销毁播放器、不闪片头画面、不盖封面。
+     */
+    public final boolean seekToQueuedNext(String token, long startPositionMs) {
+        if (!hasQueuedNext(token) || mInternalPlayer == null) return false;
+        int nextIndex = mInternalPlayer.getCurrentMediaItemIndex() + 1;
+        mInternalPlayer.seekTo(nextIndex, Math.max(0L, startPositionMs));
+        return true;
+    }
+
+    private void clearQueuedFields() {
+        mQueuedToken = null;
+        mQueuedMediaSource = null;
+        mQueuedPlayPath = null;
+        mQueuedHeaders = null;
+        mQueuedExternalPgsUri = null;
+    }
+
+    /** 子类覆盖钩子：无缝切集后重置单集默认字幕轨道选择状态。 */
+    protected void onSeamlessMediaItemReset() {
+    }
+
     public void setTrackSelector(TrackSelector trackSelector) {
         mTrackSelector = trackSelector;
     }
@@ -201,6 +308,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         mExternalPgsUri = null;
         mSelectExternalPgs = false;
         mRendererDecisionsLogged = false;
+        clearQueuedFields();
+        mActiveSeamlessToken = null;
+        mAwaitingSeamlessCommit = false;
         resetRenderingState();
         if (mTrackSelector instanceof MobileDecodeTrackSelector) {
             ((MobileDecodeTrackSelector) mTrackSelector).resetDecisionLog();
@@ -268,6 +378,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
             mIsPreparing = false;
             mRetriedAsHls = false;
         }
+        clearQueuedFields();
+        mActiveSeamlessToken = null;
+        mAwaitingSeamlessCommit = false;
     }
 
     @Override
@@ -316,6 +429,10 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
         mIsPreparing = false;
         mSpeedPlaybackParameters = null;
+        clearQueuedFields();
+        mActiveSeamlessToken = null;
+        mAwaitingSeamlessCommit = false;
+        mSeamlessTransitionListener = null;
         resetRenderingState();
         mOnRenderedFirstFrameListener = null;
     }
@@ -411,6 +528,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
                 mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_START, getBufferedPercentage());
                 break;
             case Player.STATE_READY:
+                mAwaitingSeamlessCommit = false;
                 mPlayerEventListener.onInfo(MEDIA_INFO_BUFFERING_END, getBufferedPercentage());
                 maybeNotifyRenderingStart();
                 break;
@@ -487,8 +605,72 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     }
 
     @Override
+    public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+        if (mInternalPlayer == null || mediaItem == null || mQueuedToken == null) return;
+        if (!mQueuedToken.equals(mediaItem.mediaId)) return;
+        String transitionedToken = mQueuedToken;
+        currentPlayPath = mQueuedPlayPath;
+        currentHeaders = copyHeaders(mQueuedHeaders);
+        mMediaSource = mQueuedMediaSource;
+        mExternalPgsUri = mQueuedExternalPgsUri;
+        mSelectExternalPgs = mQueuedExternalPgsUri != null;
+        mRetriedAsHls = false;
+        mRetriedVideoSoftware = false;
+        mRendererDecisionsLogged = false;
+        mActiveSeamlessToken = transitionedToken;
+        mAwaitingSeamlessCommit = true;
+        clearQueuedFields();
+        onSeamlessMediaItemReset();
+        // 静默摘除已播完的旧集（index < currentIndex），确保连续追剧数十集队列长度恒为 1
+        int currentIndex = mInternalPlayer.getCurrentMediaItemIndex();
+        if (currentIndex > 0) {
+            mInternalPlayer.removeMediaItems(0, currentIndex);
+        }
+        PlaybackEventLog.log("无缝衔播生效 " + transitionedToken + " reason=" + reason);
+        SeamlessTransitionListener listener = mSeamlessTransitionListener;
+        if (listener != null) {
+            listener.onSeamlessTransition(transitionedToken, reason);
+        }
+    }
+
+    @Override
     public void onPlayerError(PlaybackException error) {
         Log.e("Tvbox-runtime", "echo-Exo player error: " + currentPlayPath, error);
+        if (mAwaitingSeamlessCommit && mActiveSeamlessToken != null) {
+            boolean earlySeamlessFailure = mInternalPlayer == null || mInternalPlayer.getCurrentPosition() <= 3_000L;
+            String failedToken = mActiveSeamlessToken;
+            mAwaitingSeamlessCommit = false;
+            mActiveSeamlessToken = null;
+            if (earlySeamlessFailure) {
+                clearQueuedNextMediaSource();
+                SeamlessTransitionListener listener = mSeamlessTransitionListener;
+                if (listener != null && listener.onSeamlessError(failedToken, error, true)) {
+                    PlaybackEventLog.log("无缝衔播过渡失败，已转实时重解析恢复");
+                    return;
+                }
+            }
+        }
+        if (mQueuedToken != null && mInternalPlayer != null) {
+            String failedToken = mQueuedToken;
+            long pos = Math.max(0L, mInternalPlayer.getCurrentPosition());
+            long dur = mInternalPlayer.getDuration();
+            boolean nearEnd = dur > 0 && pos >= dur - 2_000L;
+            clearQueuedNextMediaSource();
+            SeamlessTransitionListener listener = mSeamlessTransitionListener;
+            if (nearEnd) {
+                if (listener != null && listener.onSeamlessError(failedToken, error, true)) {
+                    PlaybackEventLog.log("无缝衔播队尾预备失败，已转实时重解析恢复");
+                    return;
+                }
+            } else {
+                // 本集尚未播完、仅队列中的下一集预读报错：摘除下一集并恢复本集继续播，绝不提前跳集
+                if (listener != null) listener.onSeamlessError(failedToken, error, false);
+                mInternalPlayer.seekTo(pos);
+                mInternalPlayer.prepare();
+                PlaybackEventLog.log("无缝衔播队列预读异常，已摘除队列并保活当前集");
+                return;
+            }
+        }
         if (retryVideoSoftware(error)) {
             PlaybackEventLog.log("进入错误处理：转软解重试");
             return;
@@ -542,10 +724,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (!isContainerParsingError(error)) {
             return false;
         }
-        MediaSource primarySource = mMediaSource;
-        while (primarySource instanceof MergingMediaSource) {
-            primarySource = ((MergingMediaSource) primarySource).getPrimarySource();
-        }
+        MediaSource primarySource = unwrapMediaSource(mMediaSource);
         if (!(primarySource instanceof ProgressiveMediaSource)
                 || !mMediaSourceHelper.canRetryAsHls(currentPlayPath, currentHeaders)) return false;
         mRetriedAsHls = true;
@@ -567,6 +746,20 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         int errorCode = error.errorCode;
         return errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
                 || errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED;
+    }
+
+    private static MediaSource unwrapMediaSource(@Nullable MediaSource source) {
+        MediaSource current = source;
+        while (current != null) {
+            if (current instanceof MergingMediaSource) {
+                current = ((MergingMediaSource) current).getPrimarySource();
+            } else if (current instanceof NextEpisodeMediaCache.RetainingMediaSource) {
+                current = ((NextEpisodeMediaCache.RetainingMediaSource) current).getChildSource();
+            } else {
+                break;
+            }
+        }
+        return current;
     }
 
     private Map<String, String> copyHeaders(Map<String, String> headers) {

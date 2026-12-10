@@ -62,6 +62,7 @@ object MobileWebSniffer {
         timeoutMs: Long = 20_000,
         sourceKey: String = "",
         click: String = "",
+        allowInteractiveChallenge: Boolean = true,
     ): Result {
         val initialUrl = MobileWebSniffRules.httpUrl(url)
             ?: throw IOException("网页解析只支持 HTTP 或 HTTPS 地址")
@@ -102,7 +103,7 @@ object MobileWebSniffer {
         if (remaining() <= 0) throw IOException("视频地址解析超时，请检查地址或网络")
         return withContext(Dispatchers.Main.immediate) {
             coroutineScope {
-                val session = Session(this, rules, spider, sourceClick, remaining())
+                val session = Session(this, rules, spider, sourceClick, remaining(), allowInteractiveChallenge)
                 try {
                     session.start(initialUrl, initialHeaders)
                     session.result.await()
@@ -132,6 +133,7 @@ object MobileWebSniffer {
         val spider: Spider?,
         val click: String,
         val timeoutMs: Long,
+        val allowInteractiveChallenge: Boolean = true,
     ) {
         val result = CompletableDeferred<Result>()
         private val active = AtomicBoolean(true)
@@ -367,6 +369,10 @@ object MobileWebSniffer {
 
         private fun showChallenge(browser: Browser) {
             if (!active.get() || result.isCompleted || browser.failed || browser.closed || browser.dialog != null) return
+            if (!allowInteractiveChallenge) {
+                fail("后台预加载遇到网页验证，已静默跳过")
+                return
+            }
             val activity = App.getInstance().currentActivity
             if (activity == null || activity.isFinishing || activity.isDestroyed) {
                 fail("网页需要验证，请在播放页面重试")

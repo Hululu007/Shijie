@@ -225,6 +225,13 @@ fun DetailScreen(
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
     onRefreshLive: (PlayRequest) -> Boolean = { false },
+    onPreloadProgress: (android.content.Context, com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot) -> Unit = { _, _ -> },
+    onAttachSeamlessDriver: (com.github.tvbox.osc.mobile.data.SeamlessQueueDriver?) -> Unit = {},
+    onAdoptSeamless: (android.content.Context, String) -> Unit = { _, _ -> },
+    onRecoverPreload: (android.content.Context, PlayRequest) -> Boolean = { _, _ -> false },
+    onAbortQueuedPreload: (android.content.Context, PlayRequest) -> Unit = { _, _ -> },
+    onEpisodePlaybackReady: () -> Unit = {},
+    preloadStatusProvider: () -> String = { "" },
     /** 只预置画面不自动播（图文正文视频首帧） */
     onPrimeEpisode: (Int) -> Unit = {},
     onToggleReversed: () -> Unit,
@@ -316,13 +323,35 @@ fun DetailScreen(
     val currentState by rememberUpdatedState(state)
     val currentOnPlay by rememberUpdatedState(onPlay)
     val currentOnRefreshLive by rememberUpdatedState(onRefreshLive)
+    val currentOnPreloadProgress by rememberUpdatedState(onPreloadProgress)
+    val currentOnAttachSeamlessDriver by rememberUpdatedState(onAttachSeamlessDriver)
+    val currentOnAdoptSeamless by rememberUpdatedState(onAdoptSeamless)
+    val currentOnRecoverPreload by rememberUpdatedState(onRecoverPreload)
+    val currentOnAbortQueuedPreload by rememberUpdatedState(onAbortQueuedPreload)
+    val currentOnEpisodePlaybackReady by rememberUpdatedState(onEpisodePlaybackReady)
+    val currentPreloadStatusProvider by rememberUpdatedState(preloadStatusProvider)
     val currentOnHistoryProgress by rememberUpdatedState(onHistoryProgress)
     fun latestPlaybackState() = playbackState?.value ?: currentState
+    fun playEpisode(index: Int) {
+        val latest = latestPlaybackState()
+        if (latest.sourceIndex == latest.playingSourceIndex && session.trySeamlessNext(index)) return
+        currentOnPlay(index)
+    }
     fun playAdjacentEpisode(offset: Int) {
         val latest = latestPlaybackState()
         val episodes = latest.visibleEpisodes
         val at = episodes.indexOfFirst { it.first == latest.episodeIndex }
-        if (at >= 0) episodes.getOrNull(at + offset)?.let { currentOnPlay(it.first) }
+        if (at >= 0) {
+            val next = episodes.getOrNull(at + offset)
+            if (next != null) {
+                if (offset == 1 && session.trySeamlessNext(next.first)) return
+                currentOnPlay(next.first)
+            } else if (offset > 0 && session.repeat == com.github.tvbox.osc.mobile.ui.player.RepeatMode.Loop && episodes.size > 1) {
+                val loopFirst = episodes.first().first
+                if (session.trySeamlessNext(loopFirst)) return
+                currentOnPlay(loopFirst)
+            }
+        }
     }
     // node 源的 danmuPush：详情页负责接手，播放器没起播时先留在服务端挂起
     LaunchedEffect(showKey) {
@@ -374,7 +403,7 @@ fun DetailScreen(
             val request = latest.inlinePlay
             if (request != lastRequest) {
                 lastRequest = request
-                if (request != null) {
+                if (request != null && !session.isAdoptedSeamless(request)) {
                     session.play(request)
                     com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
                 }
@@ -383,10 +412,20 @@ fun DetailScreen(
         }
     }
     DisposableEffect(session) {
-        onDispose { session.release() }
+        currentOnAttachSeamlessDriver(session)
+        onDispose {
+            currentOnAttachSeamlessDriver(null)
+            session.release()
+        }
     }
     SideEffect {
         session.onRefreshLive = { active -> currentOnRefreshLive(active) }
+        session.onPreloadTick = { snap -> currentOnPreloadProgress(context, snap) }
+        session.onSeamlessAdopted = { token -> currentOnAdoptSeamless(context, token) }
+        session.onRecoverPreload = { failed -> currentOnRecoverPreload(context, failed) }
+        session.onAbortQueuedPreload = { failed -> currentOnAbortQueuedPreload(context, failed) }
+        session.onEpisodePlaybackReady = { currentOnEpisodePlaybackReady() }
+        session.preloadStatusProvider = { currentPreloadStatusProvider() }
         session.onCompleted = {
             // 手动切集正在解析时，旧流刚好播完不能再多跳一集。
             if (!latestPlaybackState().resolving) playAdjacentEpisode(1)
@@ -679,7 +718,7 @@ fun DetailScreen(
                             onSelectSource = onSelectSource,
                             onSelectQuality = onSelectQuality,
                             onSelectEpisode = onSelectEpisode,
-                            onPlay = onPlay,
+                            onPlay = ::playEpisode,
                             onToggleReversed = onToggleReversed,
                             onToggleEpisodeLayout = onToggleEpisodeLayout,
                             onToggleSummary = onToggleSummary,
@@ -754,7 +793,7 @@ fun DetailScreen(
                                     episodes = state.visibleEpisodes,
                                     episodeIndex = state.episodeIndex,
                                     onSelectSource = onSelectSource,
-                                    onSelectEpisode = { index -> onPlay(index) },
+                                    onSelectEpisode = { index -> playEpisode(index) },
                                     qualities = state.qualities,
                                     qualityIndex = state.qualityIndex,
                                     onSelectQuality = onSelectQuality,
@@ -821,7 +860,7 @@ fun DetailScreen(
             onToggleFullscreen = { fullscreen = !fullscreen },
             onToggleOrientation = rotateFullscreen,
             onSelectSource = onSelectSource,
-            onSelectEpisode = { index -> onPlay(index) },
+            onSelectEpisode = { index -> playEpisode(index) },
             qualities = state.qualities,
             qualityIndex = state.qualityIndex,
             onSelectQuality = onSelectQuality,

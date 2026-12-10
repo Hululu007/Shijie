@@ -37,7 +37,7 @@ import okhttp3.OkHttpClient;
 public final class ExoMediaSourceHelper {
     public static final String HEADER_FORMAT = "TVBox-Format";
     private static final int TYPE_UNKNOWN = -1;
-    private static final int TYPE_ISO = 100;
+    static final int TYPE_ISO = 100;
 
     private static volatile ExoMediaSourceHelper sInstance;
 
@@ -80,17 +80,44 @@ public final class ExoMediaSourceHelper {
         return getMediaSource(uri, headers, isCache, inferContentType(uri, headers));
     }
 
+    /** 供 L3 无缝衔播入队构建 MediaSource：自动接管预缓存键、mediaId 标识与外挂 PGS 字幕。 */
+    public MediaSource getPreloadedMediaSource(
+            String uri,
+            Map<String, String> headers,
+            @androidx.annotation.Nullable String preloadKey,
+            @androidx.annotation.Nullable String mediaId,
+            @androidx.annotation.Nullable String externalPgsUri) {
+        Map<String, String> merged = headers == null ? new HashMap<>() : new HashMap<>(headers);
+        if (preloadKey != null && !preloadKey.isEmpty()) {
+            merged.put(NextEpisodeMediaCache.HEADER_CACHE_KEY, preloadKey);
+        }
+        MediaSource video = buildMediaSource(uri, merged, false, inferContentType(uri, merged), mediaId);
+        if (externalPgsUri != null && !externalPgsUri.trim().isEmpty()) {
+            video = withPgsSubtitle(video, externalPgsUri.trim(), merged);
+        }
+        return video;
+    }
+
     public MediaSource getHlsMediaSource(String uri, Map<String, String> headers) {
         return getMediaSource(uri, headers, false, C.TYPE_HLS);
     }
 
     private MediaSource getMediaSource(String uri, Map<String, String> headers, boolean isCache, int contentType) {
+        return buildMediaSource(uri, headers, isCache, contentType, null);
+    }
+
+    private MediaSource buildMediaSource(
+            String uri,
+            Map<String, String> headers,
+            boolean isCache,
+            int contentType,
+            @androidx.annotation.Nullable String mediaId) {
         Uri contentUri = Uri.parse(uri);
         if ("rtmp".equals(contentUri.getScheme())) {
             return new ProgressiveMediaSource.Factory(new RtmpDataSource.Factory())
-                    .createMediaSource(MediaItem.fromUri(contentUri));
+                    .createMediaSource(buildMediaItem(contentUri, mediaId, null, null));
         } else if ("rtsp".equals(contentUri.getScheme())) {
-            return new RtspMediaSource.Factory().createMediaSource(MediaItem.fromUri(contentUri));
+            return new RtspMediaSource.Factory().createMediaSource(buildMediaItem(contentUri, mediaId, null, null));
         }
         if ("https".equalsIgnoreCase(contentUri.getScheme()) && contentUri.getHost() != null
                 && contentUri.getHost().toLowerCase(Locale.ROOT).endsWith(".media-imdb.com")) {
@@ -101,29 +128,69 @@ public final class ExoMediaSourceHelper {
                 return ImdbTrailerMediaCache.get(mAppContext).mediaSource(key, contentUri, getHttpDataSourceFactory(headers), offline);
             }
         }
+        String preloadKey = preloadKeyHint(headers);
+        boolean usePreloadCache = !isCache && contentType != TYPE_ISO
+                && preloadKey != null && !preloadKey.isEmpty()
+                && NextEpisodeMediaCache.get(mAppContext).hasCachedData(preloadKey);
         DataSource.Factory factory;
-        if (isCache) {
+        if (usePreloadCache) {
+            factory = NextEpisodeMediaCache.get(mAppContext)
+                    .readOnlyCacheFactory(preloadKey, getDataSourceFactory(headers));
+        } else if (isCache) {
             factory = getCacheDataSourceFactory(headers);
         } else {
             factory = getDataSourceFactory(headers);
         }
+        String progressiveCacheKey = (usePreloadCache && contentType == C.TYPE_OTHER) ? preloadKey : null;
+        MediaSource source;
         switch (contentType) {
             case TYPE_ISO:
-                return new IsoMediaSource.Factory(factory).createMediaSource(
-                        new MediaItem.Builder().setUri(contentUri).setMimeType(MimeTypes.VIDEO_ISO).build());
+                source = new IsoMediaSource.Factory(factory).createMediaSource(
+                        buildMediaItem(contentUri, mediaId, MimeTypes.VIDEO_ISO, null));
+                break;
             case C.TYPE_DASH:
-                return new DashMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(contentUri));
+                source = new DashMediaSource.Factory(factory)
+                        .createMediaSource(buildMediaItem(contentUri, mediaId, null, null));
+                break;
             case C.TYPE_HLS:
-                return new HlsMediaSource.Factory(factory)
+                source = new HlsMediaSource.Factory(factory)
                         .setLoadErrorHandlingPolicy(new HlsErrorHandlingPolicy())  // 设置自定义错误处理策略，跳过坏的切片
-                        .createMediaSource(MediaItem.fromUri(contentUri));
+                        .createMediaSource(buildMediaItem(contentUri, mediaId, null, null));
+                break;
             default:
             case C.TYPE_OTHER:
-                return new ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(contentUri));
+                source = new ProgressiveMediaSource.Factory(factory)
+                        .createMediaSource(buildMediaItem(contentUri, mediaId, null, progressiveCacheKey));
+                break;
         }
+        return usePreloadCache
+                ? NextEpisodeMediaCache.get(mAppContext).wrapMediaSource(preloadKey, source)
+                : source;
     }
 
-    private int inferContentType(String fileName, Map<String, String> headers) {
+    private static MediaItem buildMediaItem(
+            Uri uri,
+            @androidx.annotation.Nullable String mediaId,
+            @androidx.annotation.Nullable String mimeType,
+            @androidx.annotation.Nullable String customCacheKey) {
+        MediaItem.Builder builder = new MediaItem.Builder().setUri(uri);
+        if (mediaId != null && !mediaId.isEmpty()) builder.setMediaId(mediaId);
+        if (mimeType != null && !mimeType.isEmpty()) builder.setMimeType(mimeType);
+        if (customCacheKey != null && !customCacheKey.isEmpty()) builder.setCustomCacheKey(customCacheKey);
+        return builder.build();
+    }
+
+    @androidx.annotation.Nullable
+    private static String preloadKeyHint(Map<String, String> headers) {
+        if (headers != null) for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (NextEpisodeMediaCache.HEADER_CACHE_KEY.equalsIgnoreCase(entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    int inferContentType(String fileName, Map<String, String> headers) {
         int formatType = inferFormatContentType(headers);
         if (formatType != TYPE_UNKNOWN) {
             return formatType;
@@ -258,7 +325,8 @@ public final class ExoMediaSourceHelper {
                 if (TextUtils.isEmpty(key) || TextUtils.isEmpty(value)) {
                     continue;
                 }
-                if (HEADER_FORMAT.equalsIgnoreCase(key)) {
+                if (HEADER_FORMAT.equalsIgnoreCase(key)
+                        || NextEpisodeMediaCache.HEADER_CACHE_KEY.equalsIgnoreCase(key)) {
                     continue;
                 }
                 if ("User-Agent".equalsIgnoreCase(key)) {

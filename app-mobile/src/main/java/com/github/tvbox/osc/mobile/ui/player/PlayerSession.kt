@@ -27,6 +27,8 @@ import com.github.tvbox.osc.api.DanmakuApi
 import com.github.tvbox.osc.bean.DanmuSearchResult
 import com.github.tvbox.osc.cache.CacheManager
 import com.github.tvbox.osc.mobile.data.PlayRequest
+import com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot
+import com.github.tvbox.osc.mobile.data.SeamlessQueueDriver
 import com.github.tvbox.osc.mobile.data.WatchTimeStore
 import com.github.tvbox.osc.mobile.data.push.MobilePlayResolver
 import com.github.tvbox.osc.player.ExoPlayer
@@ -76,7 +78,7 @@ enum class RepeatMode(val label: String) {
  */
 private const val PLAYBACK_ERROR_HINT = "播放出错，换条线路或换播放内核试试"
 
-class PlayerSession(context: Context) {
+class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     private val media3Available get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")
     private val ijkAvailable get() = com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ijk")
@@ -167,6 +169,14 @@ class PlayerSession(context: Context) {
     }
     private var liveRecoveryAttempted = false
     private var pendingLiveRefresh: PlayRequest? = null
+    private var preloadRecoveryAttempted = false
+    private var preloadPreparedOnce = false
+    private var lastPreloadHitSummary = ""
+    private var episodeWatchedMs = 0L
+    private var lastWatchTickElapsedMs = 0L
+    private var queuedSeamlessToken: String? = null
+    private var queuedSeamlessRequest: PlayRequest? = null
+    private var adoptedSeamlessToken: String? = null
     var hasDanmaku by mutableStateOf(false)
         private set
     var danmakuOn by mutableStateOf(DanmuHelper.isOpen())
@@ -270,6 +280,24 @@ class PlayerSession(context: Context) {
 
     /** The detail owner can renew the current episode through playerContent. */
     var onRefreshLive: ((PlayRequest) -> Boolean)? = null
+
+    /** 400ms 播放心跳透出，驱动 DetailViewModel 执行 L1 预加载 / L2 预缓存 / L3 无缝入队。 */
+    var onPreloadTick: ((PreloadProgressSnapshot) -> Unit)? = null
+
+    /** L3 无缝衔播已由 Media3 原地切入下一集，通知详情页同步选中态、历史和缓存释放。 */
+    var onSeamlessAdopted: ((String) -> Unit)? = null
+
+    /** 预加载或无缝衔播的集在起播前失败时，通知详情页静默清缓存并实时重解析兜底。 */
+    var onRecoverPreload: ((PlayRequest) -> Boolean)? = null
+
+    /** 本集尚在正常播放时，队列里的下一集后台预读出错：只作废预载并清缓存，不提前切集。 */
+    var onAbortQueuedPreload: ((PlayRequest) -> Unit)? = null
+
+    /** 集成功进入 PREPARED 后回调，用于清零线路预载退避计数。 */
+    var onEpisodePlaybackReady: (() -> Unit)? = null
+
+    /** 获取当前下一集预载实时状态，供「播放信息」展示。 */
+    var preloadStatusProvider: (() -> String)? = null
 
     /**
      * spider 的弹幕匹配是异步的：匹配完成后通过
@@ -389,10 +417,13 @@ class PlayerSession(context: Context) {
                     (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
                 when (state) {
                     VideoView.STATE_PREPARED -> {
+                        preloadPreparedOnce = true
+                        onEpisodePlaybackReady?.invoke()
                         applyPlaybackSpeed()
                         duration = videoView.duration.coerceAtLeast(0L)
                         syncVideoSize()
                         bindSubtitle()
+                        attachSeamlessListener()
                         danmuController?.startIfReady()
                         if (resumePosition > 0 && request?.isLive != true && videoView.isSeekable) {
                             seekPlayerTo(resumePosition)
@@ -400,6 +431,15 @@ class PlayerSession(context: Context) {
                         resumePosition = 0
                     }
                     VideoView.STATE_ERROR -> {
+                        val activeReq = request
+                        if (activeReq != null && activeReq.fromPreload && !preloadPreparedOnce && !preloadRecoveryAttempted) {
+                            preloadRecoveryAttempted = true
+                            message = ""
+                            main.removeCallbacks(errorWatchdog)
+                            if (onRecoverPreload?.invoke(activeReq) == true) {
+                                return
+                            }
+                        }
                         // 本地代理/分片首包偶尔失败一次，播放器自己会重试成功；
                         // 先不弹提示，等一会儿确认还是播不起来再报
                         message = ""
@@ -468,6 +508,14 @@ class PlayerSession(context: Context) {
         val continuingLiveRecovery = pendingLiveRefresh?.title == request.title
         pendingLiveRefresh = null
         if (!continuingLiveRecovery) liveRecoveryAttempted = false
+        preloadRecoveryAttempted = false
+        preloadPreparedOnce = false
+        lastPreloadHitSummary = request.preloadHitSummary
+        episodeWatchedMs = 0L
+        lastWatchTickElapsedMs = 0L
+        queuedSeamlessToken = null
+        queuedSeamlessRequest = null
+        adoptedSeamlessToken = null
         this.request = request
         parseFrom = request.parseFrom.trim()
         canReparse = request.origin != null
@@ -538,8 +586,13 @@ class PlayerSession(context: Context) {
         mediaHistoryApi = request.historyApi
         videoView.setProgressKey(progressKey(request))
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
-        videoView.setUrl(request.url, request.headers)
+        val playHeaders = HashMap(request.headers)
+        if (!request.preloadCacheKey.isNullOrBlank() && engine != 1 && media3Available) {
+            playHeaders[NextEpisodePrecacheBridge.HEADER_CACHE_KEY] = request.preloadCacheKey
+        }
+        videoView.setUrl(request.url, playHeaders)
         videoView.start()
+        attachSeamlessListener()
         // start() 已创建视频层，按实际渲染方式选择弹幕绘制线程。
         (danmakuView as? FrameDanmakuView)?.setSurfaceMode(videoView.surfaceView != null)
         // release 之后画面层是新建的，纯音频状态要再套一次
@@ -1243,10 +1296,175 @@ class PlayerSession(context: Context) {
      * 换剧时立刻停掉上一部的播放和弹幕。
      * 不停的话旧剧会一直播到新剧解析完成起播，用户会看到旧剧画面残留。
      */
+    /** 判断某个 PlayRequest 是否已被本 PlayerSession 通过 L3 无缝衔播原地接管（避免重复 play）。 */
+    fun isAdoptedSeamless(req: PlayRequest?): Boolean {
+        val token = req?.adoptedSeamlessToken ?: return false
+        return token == adoptedSeamlessToken
+    }
+
+    override fun queueSeamlessNext(
+        token: String,
+        request: PlayRequest,
+        cacheKey: String?,
+        cachedBytes: Long,
+    ): Boolean {
+        if (!media3Available || engine == 1) return false
+        val exo = videoView.mediaPlayer.installedExo() ?: return false
+        if (playState == VideoView.STATE_IDLE || playState == VideoView.STATE_ERROR || playState == VideoView.STATE_PREPARING) {
+            return false
+        }
+        attachSeamlessListener()
+        val pgs = request.subtitle.takeIf { isPgsSubtitle(it) }
+        val queued = exo.queueNextMediaSource(token, request.url, request.headers, cacheKey, pgs)
+        if (queued) {
+            queuedSeamlessToken = token
+            queuedSeamlessRequest = request
+        }
+        return queued
+    }
+
+    override fun clearSeamlessNext() {
+        queuedSeamlessToken = null
+        queuedSeamlessRequest = null
+        videoView.mediaPlayer.installedExo()?.clearQueuedNextMediaSource()
+    }
+
+    private fun attachSeamlessListener() {
+        val exo = videoView.mediaPlayer.installedExo() ?: return
+        exo.setSeamlessTransitionListener(object : xyz.doikki.videoplayer.exo.ExoMediaPlayer.SeamlessTransitionListener {
+            override fun onSeamlessTransition(token: String, reason: Int) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    adoptSeamlessTransition(token, reason)
+                } else {
+                    main.post { adoptSeamlessTransition(token, reason) }
+                }
+            }
+
+            override fun onSeamlessError(
+                token: String,
+                error: androidx.media3.common.PlaybackException,
+                needsImmediateRecovery: Boolean,
+            ): Boolean {
+                val failedReq = queuedSeamlessRequest?.takeIf { queuedSeamlessToken == token }
+                    ?: request?.takeIf { it.adoptedSeamlessToken == token }
+                queuedSeamlessToken = null
+                queuedSeamlessRequest = null
+                if (failedReq == null) return false
+                if (!needsImmediateRecovery) {
+                    main.post { onAbortQueuedPreload?.invoke(failedReq) }
+                    return true
+                }
+                if (preloadRecoveryAttempted) return false
+                preloadRecoveryAttempted = true
+                main.post {
+                    if (onRecoverPreload?.invoke(failedReq) != true) {
+                        message = PLAYBACK_ERROR_HINT
+                    }
+                }
+                return true
+            }
+        })
+    }
+
+    /** 手动点「下一集」或点选紧邻下一集时，若 L3 队列已就绪直接同实例瞬切（零封面零转圈）。 */
+    fun trySeamlessNext(expectedEpisodeIndex: Int = -1): Boolean {
+        val req = queuedSeamlessRequest ?: return false
+        if (expectedEpisodeIndex >= 0 && req.preloadEpisodeIndex != expectedEpisodeIndex) return false
+        return trySeekToSeamlessNext(skipIntro * 1000L)
+    }
+
+    private fun trySeekToSeamlessNext(startPositionMs: Long): Boolean {
+        val token = queuedSeamlessToken ?: return false
+        val exo = videoView.mediaPlayer.installedExo() ?: return false
+        return exo.seekToQueuedNext(token, startPositionMs)
+    }
+
+    /**
+     * L3 无缝衔播落地：Media3 已在同一个 ExoPlayer 实例内将画面从第 N 集尾帧切到第 N+1 集首帧，
+     * 这里原地完成所有业务状态（标题、历史键、弹幕、字幕、片头片尾、全局 VodInfo）的无缝交接。
+     */
+    private fun adoptSeamlessTransition(token: String, reason: Int) {
+        val nextReq = queuedSeamlessRequest?.takeIf { queuedSeamlessToken == token } ?: return
+        val previous = this.request
+        updateWatchTime(playing = false, flush = true)
+        if (previous != null && !previous.isLive) {
+            progress.saveProgress(progressKey(previous), duration.coerceAtLeast(position))
+        }
+        queuedSeamlessToken = null
+        queuedSeamlessRequest = null
+        val adopted = nextReq.copy(adoptedSeamlessToken = token)
+        adoptedSeamlessToken = token
+        this.request = adopted
+        parseFrom = adopted.parseFrom.trim()
+        canReparse = adopted.origin != null
+        title = adopted.title
+        mediaPoster = adopted.poster.trim()
+        singer = adopted.singer.trim()
+        lyricLines = parseLrc(adopted.lrc)
+        currentLyric = ""
+        nextLyric = lyricLines.firstOrNull()?.text.orEmpty()
+        lastPreloadHitSummary = adopted.preloadHitSummary
+        liveRecoveryAttempted = false
+        preloadRecoveryAttempted = false
+        preloadPreparedOnce = true
+        episodeWatchedMs = 0L
+        lastWatchTickElapsedMs = 0L
+        // 若是由片尾/片头触发的 seekTo(1, skipIntroMs)，已直接落到片头之后，不再二次 seek
+        introApplied = skipIntro > 0 && reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+        outroStopped = false
+        mediaHistoryApi = adopted.historyApi
+        videoView.setProgressKey(progressKey(adopted))
+        runCatching {
+            val info = com.github.tvbox.osc.bean.VodInfo()
+            info.name = adopted.title.substringBefore(" · ").trim()
+            val epName = adopted.title.substringAfter(" · ", "").trim()
+            val series = com.github.tvbox.osc.bean.VodInfo.VodSeries()
+            series.name = epName
+            series.url = adopted.url
+            series.selected = true
+            info.pic = ""
+            info.playFlag = "mobile"
+            info.playIndex = 0
+            info.seriesMap = LinkedHashMap()
+            info.seriesMap["mobile"] = listOf(series)
+            com.github.tvbox.osc.base.App.getInstance().setVodInfo(info)
+        }
+        clearSubtitleOutput()
+        bindSubtitle()
+        val showTitle = adopted.title.substringBefore(" · ").trim()
+        val epTitle = adopted.title.substringAfter(" · ", "").trim()
+        loadDanmaku(
+            danmu = adopted.danmaku,
+            title = showTitle,
+            episode = epTitle,
+            onFailed = {
+                if (this@PlayerSession.request === adopted) autoMatchDanmaku(adopted, fromFallback = true)
+            },
+            onLoaded = { count ->
+                if (adopted.danmaku.isNotBlank() && this@PlayerSession.request === adopted) {
+                    showLoadedToast(count, autoLoad = true)
+                }
+            },
+        )
+        autoMatchDanmaku(adopted)
+        com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+        duration = videoView.duration.coerceAtLeast(0L)
+        position = videoView.currentPosition.coerceAtLeast(0L)
+        onSeamlessAdopted?.invoke(token)
+        onEpisodePlaybackReady?.invoke()
+    }
+
     fun stopForSwitch() {
         main.removeCallbacks(errorWatchdog)
         liveRecoveryAttempted = false
         pendingLiveRefresh = null
+        preloadRecoveryAttempted = false
+        preloadPreparedOnce = false
+        episodeWatchedMs = 0L
+        lastWatchTickElapsedMs = 0L
+        queuedSeamlessToken = null
+        queuedSeamlessRequest = null
+        adoptedSeamlessToken = null
         clearSubtitleOutput()
         discChapters = emptyList()
         discEditions = emptyList()
@@ -1262,6 +1480,15 @@ class PlayerSession(context: Context) {
 
     fun release() {
         onRefreshLive = null
+        onPreloadTick = null
+        onSeamlessAdopted = null
+        onRecoverPreload = null
+        onAbortQueuedPreload = null
+        onEpisodePlaybackReady = null
+        preloadStatusProvider = null
+        queuedSeamlessToken = null
+        queuedSeamlessRequest = null
+        adoptedSeamlessToken = null
         clearSubtitleOutput()
         backgroundPlayback = false
         BackgroundPlaybackService.disable(appContext, this)
@@ -1636,6 +1863,7 @@ class PlayerSession(context: Context) {
     fun updateRepeat(mode: RepeatMode) {
         repeat = mode
         Hawk.put("mobile_play_repeat", mode.name)
+        if (mode == RepeatMode.One) clearSeamlessNext()
     }
 
     fun updateLongPressSpeed(value: Float) {
@@ -1681,6 +1909,8 @@ class PlayerSession(context: Context) {
             "字幕" to (tracks(TrackKind.Subtitle).size.toString() + " 条"),
             "倍速" to formatSpeedLabel(speed),
             "缓冲" to "$buffered%",
+            "本集起播" to lastPreloadHitSummary.ifBlank { "常规起播" },
+            "下集预载" to (preloadStatusProvider?.invoke()?.ifBlank { "未触发" } ?: "未触发"),
             "地址" to (request?.url.orEmpty()),
         ) + player.installedExo()?.playbackDiagnostics.orEmpty().map { it.key to it.value }
     }
@@ -1716,7 +1946,11 @@ class PlayerSession(context: Context) {
         builder.append("【画面】")
         val size = videoView.videoSize
         if (size != null && size.size >= 2) builder.append(size[0]).append('x').append(size[1]) else builder.append("未知")
-        builder.append("，倍速 ").append(formatSpeedLabel(speed)).append('\n')
+        builder.append("，倍速 ").append(formatSpeedLabel(speed))
+        if (lastPreloadHitSummary.isNotBlank()) {
+            builder.append("，预载 ").append(lastPreloadHitSummary)
+        }
+        builder.append('\n')
         for (kind in listOf(TrackKind.Audio, TrackKind.Video, TrackKind.Subtitle)) {
             val list = tracks(kind)
             builder.append("【").append(when (kind) {
@@ -1784,16 +2018,68 @@ class PlayerSession(context: Context) {
                 seekPlayerTo(skipIntro * 1000L)
             }
         }
-        // 片尾：进区间停住，有下一集交给页面续播（跳过片尾）
+        // 片尾：进区间停住，有下一集交给页面续播（跳过片尾）；若 L3 无缝队列已就绪则直接同实例瞬切
         if (request?.isLive != true && skipOutro > 0 && !outroStopped && duration > 0 &&
             position >= duration - skipOutro * 1000L
         ) {
             outroStopped = true
+            if (PlaybackPrefs.autoNext && repeat != RepeatMode.One &&
+                trySeekToSeamlessNext(skipIntro * 1000L)
+            ) {
+                message = "已跳过片尾"
+                return
+            }
             videoView.pause()
             message = "已到片尾"
             if (PlaybackPrefs.autoNext) onCompleted?.invoke()
+            return
+        }
+        // 设了跳过片头但未设跳过片尾时，临近尾帧前 250ms 通过同实例 seekTo(1, skipIntro) 直接落到下一集片头后，避免闪出片头帧
+        if (request?.isLive != true && skipOutro == 0 && skipIntro > 0 && !outroStopped &&
+            duration > 2_000L && position >= duration - 250L &&
+            PlaybackPrefs.autoNext && repeat != RepeatMode.One && queuedSeamlessToken != null
+        ) {
+            if (trySeekToSeamlessNext(skipIntro * 1000L)) {
+                outroStopped = true
+                return
+            }
         }
         buffered = videoView.bufferedPercentage
         playing = videoView.isPlaying
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (playing && !pauseOnPrepared && duration > 0) {
+            if (lastWatchTickElapsedMs > 0L) {
+                val delta = (nowElapsed - lastWatchTickElapsedMs).coerceIn(0L, 2_000L)
+                episodeWatchedMs += delta
+            }
+            lastWatchTickElapsedMs = nowElapsed
+        } else {
+            lastWatchTickElapsedMs = 0L
+        }
+        val activeReq = request
+        if (activeReq != null && duration > 0) {
+            val bufferedAheadMs = if (exo != null) {
+                (exo.bufferedPositionMs - position).coerceAtLeast(0L)
+            } else {
+                ((buffered / 100.0 * duration).toLong() - position).coerceAtLeast(0L)
+            }
+            onPreloadTick?.invoke(
+                PreloadProgressSnapshot(
+                    positionMs = position,
+                    durationMs = duration,
+                    watchedElapsedMs = episodeWatchedMs,
+                    bufferedAheadMs = bufferedAheadMs,
+                    skipIntroSec = skipIntro,
+                    skipOutroSec = skipOutro,
+                    repeatMode = repeat,
+                    engine = engine,
+                    isLive = activeReq.isLive,
+                    isPlaying = playing,
+                    autoplay = activeReq.autoplay,
+                    audioOnly = audioOnly,
+                    playbackSpeed = if (boostActive) longPressSpeed else speed,
+                ),
+            )
+        }
     }
 }

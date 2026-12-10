@@ -47,6 +47,9 @@ class DetailViewModel : ViewModel() {
     private var resolvingTarget: Triple<String, String, String>? = null
     private val pushRedirects = LinkedHashSet<String>()
     private var quickSession = 0
+    private val preloader = NextEpisodePreloader(viewModelScope)
+    private fun appContextOrNull(): android.content.Context? =
+        runCatching { com.github.tvbox.osc.base.App.getInstance().applicationContext }.getOrNull()
 
     /** 快搜/搜索页共用的多站源并发上限为 10 */
     private val searchSemaphore = kotlinx.coroutines.sync.Semaphore(10)
@@ -83,6 +86,7 @@ class DetailViewModel : ViewModel() {
         requestedAutoplay: Boolean? = null,
     ) {
         pushRedirects.clear()
+        preloader.resetAll(appContextOrNull())
         pendingTmdbMeta = null
         linkedDetailCache.clear()
         linkedDetailJob?.cancel()
@@ -102,6 +106,7 @@ class DetailViewModel : ViewModel() {
         onError: (String) -> Unit,
     ) {
         pushRedirects.clear()
+        preloader.resetAll(appContextOrNull())
         if (item.id.isNotBlank()) {
             TmdbStore.saveMatch(
                 item.sourceKey, item.id,
@@ -257,6 +262,7 @@ class DetailViewModel : ViewModel() {
         ++playRequestId
         resolvingTarget = null
         pushRedirects.clear()
+        preloader.resetAll(appContextOrNull())
         endQuickSearch()
         _openingItem.value = null
         detailJob?.cancel()
@@ -617,6 +623,7 @@ class DetailViewModel : ViewModel() {
         ++playRequestId
         playJob?.cancel()
         resolvingTarget = null
+        preloader.cancelPending(appContextOrNull(), evictReady = true)
         _state.update {
             val selectedEpisode = if (index == it.playingSourceIndex) {
                 it.playingEpisodeIndex
@@ -711,6 +718,7 @@ class DetailViewModel : ViewModel() {
 
     fun toggleReversed() {
         _state.update { it.copy(reversed = !it.reversed) }
+        preloader.cancelPending(appContextOrNull(), evictReady = true)
     }
 
     fun toggleEpisodeLayout() {
@@ -726,9 +734,231 @@ class DetailViewModel : ViewModel() {
 
 
 
-    /** 解析当前集；推送重定向和网页嗅探都完成后才交给播放器。 */
+    /** 解析当前集；优先复用已命中的 L1/L2 预加载结果（或合并在途请求），未命中再走实时解析。 */
     fun play(episodeIndex: Int, autoplay: Boolean = true) {
-        resolveEpisode(episodeIndex, autoplay)
+        val current = _state.value
+        val preferredName = if (current.sourceIndex == current.playingSourceIndex) {
+            current.qualities.getOrNull(current.qualityIndex)?.name
+        } else null
+        val preferredIndex = if (current.sourceIndex == current.playingSourceIndex) current.qualityIndex else 0
+        resolveEpisode(episodeIndex, autoplay, preferredName, preferredIndex, bypassPreload = false)
+    }
+
+    /** 绑定播放器无缝入队驱动器（DetailScreen 挂载 PlayerSession 时注册）。 */
+    fun attachSeamlessDriver(driver: SeamlessQueueDriver?) {
+        preloader.attachSeamlessDriver(driver)
+    }
+
+    /** 播放器 400ms 心跳驱动 L1 预加载 / L2 预缓存 / L3 无缝衔播入队。 */
+    fun onPreloadProgress(context: android.content.Context, snapshot: PreloadProgressSnapshot) {
+        val stateSnapshot = _state.value
+        val info = stateSnapshot.info ?: return
+        preloader.onProgressTick(context, stateSnapshot, snapshot) { target ->
+            val playSource = _state.value.sources.getOrNull(target.sourceIndex) ?: return@onProgressTick null
+            val episode = playSource.episodes.getOrNull(target.episodeIndex) ?: return@onProgressTick null
+            if (playSource.flag != target.flag || episode.url != target.episodeUrl) return@onProgressTick null
+            when (val outcome = resolveEpisodePayload(
+                sourceInfo = info,
+                sourceIndex = target.sourceIndex,
+                playSource = playSource,
+                episodeIndex = target.episodeIndex,
+                episode = episode,
+                preferredQualityName = target.preferredQualityName,
+                preferredQualityIndex = target.preferredQualityIndex,
+                autoplay = true,
+                requestId = 0,
+                resumeAt = 0L,
+                allowInteractiveChallenge = false,
+            )) {
+                is ResolveOutcome.Success -> outcome.payload
+                is ResolveOutcome.PushRedirect, is ResolveOutcome.Failure -> null
+            }
+        }
+    }
+
+    /** L3 无缝衔播已由 Media3 原地切入时，同步更新 DetailUiState、Room 历史并滚动释放旧缓存。 */
+    fun adoptSeamlessTransition(context: android.content.Context, token: String) {
+        val payload = preloader.consumeSeamlessTransition(context, token) ?: return
+        val newRequestId = ++playRequestId
+        playJob?.cancel()
+        resolvingTarget = null
+        val adoptedRequest = payload.request.copy(requestId = newRequestId)
+        _state.update {
+            it.copy(
+                resolving = false,
+                qualities = payload.qualities,
+                qualityIndex = if (payload.qualities.isEmpty()) 0 else payload.qualityIndex,
+                playingSourceIndex = payload.sourceIndex,
+                playingEpisodeIndex = payload.episodeIndex,
+                episodeIndex = if (it.sourceIndex == payload.sourceIndex) payload.episodeIndex else it.episodeIndex,
+                inlinePlay = adoptedRequest,
+            )
+        }
+        saveHistoryFor(payload.sourceIndex, payload.episodeIndex)
+    }
+
+    /** 预加载或无缝衔播的集首包报错时，静默清缓存并实时重解析兜底，绝不把错误暴露给用户。 */
+    fun recoverFailedPreload(context: android.content.Context, failed: PlayRequest): Boolean {
+        val current = _state.value
+        val info = current.info ?: return false
+        val targetEpisodeIndex = failed.preloadEpisodeIndex.takeIf { it >= 0 }
+            ?: current.playingEpisodeIndex.takeIf { it >= 0 }
+            ?: return false
+        val sourceIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
+        val playSource = current.sources.getOrNull(sourceIdx) ?: return false
+        if (targetEpisodeIndex !in playSource.episodes.indices) return false
+        preloader.recordPreloadFailure(context, info.sourceKey, playSource.flag, failed.preloadCacheKey)
+        if (current.sourceIndex != sourceIdx) {
+            _state.update { it.copy(sourceIndex = sourceIdx) }
+        }
+        val preferredName = current.qualities.getOrNull(current.qualityIndex)?.name
+        resolveEpisode(
+            episodeIndex = targetEpisodeIndex,
+            autoplay = failed.autoplay,
+            preferredQualityName = preferredName,
+            preferredQualityIndex = current.qualityIndex,
+            bypassPreload = true,
+        )
+        return true
+    }
+
+    /** 本集仍在播、但后台队列里的下一集预读出错：只清缓存与退避计数，不打断当前集。 */
+    fun abortQueuedPreload(context: android.content.Context, failed: PlayRequest) {
+        val current = _state.value
+        val info = current.info ?: return
+        val sourceIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
+        val playSource = current.sources.getOrNull(sourceIdx) ?: return
+        preloader.recordPreloadFailure(context, info.sourceKey, playSource.flag, failed.preloadCacheKey)
+    }
+
+    /** 供「播放信息」展示当前下一集预载/预缓/无缝入队的实时状态。 */
+    fun preloadStatusText(): String = preloader.liveStatus
+
+    /** 集成功进入 PREPARED 后清零当前线路的预载失败退避计数。 */
+    fun onEpisodePlaybackReady() {
+        val current = _state.value
+        val info = current.info ?: return
+        val source = current.sources.getOrNull(current.playingSourceIndex) ?: return
+        preloader.markRouteHealthy(info.sourceKey, source.flag)
+    }
+
+    override fun onCleared() {
+        preloader.resetAll(appContextOrNull())
+        super.onCleared()
+    }
+
+    private sealed interface ResolveOutcome {
+        data class PushRedirect(val targetUrl: String) : ResolveOutcome
+        data class Success(val payload: ResolvedEpisodePayload) : ResolveOutcome
+        data class Failure(val message: String) : ResolveOutcome
+    }
+
+    /** 纯解析管线（无 UI / 历史 / 全局 VodInfo 副作用），前台起播与后台 L1 预加载共用。 */
+    private suspend fun resolveEpisodePayload(
+        sourceInfo: DetailInfo,
+        sourceIndex: Int,
+        playSource: PlaySource,
+        episodeIndex: Int,
+        episode: Episode,
+        preferredQualityName: String?,
+        preferredQualityIndex: Int,
+        autoplay: Boolean,
+        requestId: Int,
+        resumeAt: Long,
+        allowInteractiveChallenge: Boolean,
+    ): ResolveOutcome {
+        val source = SourceViewModel().apply { setResolvePushDetails(false) }
+        val result = source.playResult.request {
+            withContext(Dispatchers.IO) { source.getPlay(sourceInfo.sourceKey, playSource.flag, "", episode.url, "") }
+        } ?: return ResolveOutcome.Failure("解析播放地址失败")
+
+        val rawUrl = result.optString("url", "")
+        if (rawUrl.isEmpty()) return ResolveOutcome.Failure("没有拿到播放地址")
+
+        var (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
+        val qualityIndex = refreshedQualityIndex(
+            qualities.map { it.name }, preferredQualityName, preferredQualityIndex,
+        )
+        playUrl = qualities.getOrNull(qualityIndex)?.url ?: playUrl
+        if (playUrl.startsWith("push://")) {
+            return ResolveOutcome.PushRedirect(playUrl)
+        }
+        val resolved = com.github.tvbox.osc.mobile.data.push.MobilePlayResolver.resolve(
+            result,
+            sourceInfo.sourceKey,
+            playSource.flag,
+            playUrl,
+            parseHeaders(result),
+            allowInteractiveChallenge = allowInteractiveChallenge,
+        )
+        val pageUrl = playUrl
+        playUrl = resolved.url
+        val headers = resolved.headers
+        qualities = if (resolved.parsed) emptyList() else qualities.map {
+            it.copy(url = result.optString("playUrl") + it.url)
+        }
+        val extra = result.optJSONObject("extra")
+        val responseLrc = result.optString("lrc").ifBlank {
+            result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
+        }
+        val isLive = result.optBoolean("isLive") || result.optBoolean("live") ||
+            LivePlaybackPolicy.isLiveUrl(playUrl)
+        val audioOnly = isAudioPlayback(result, playUrl) || responseLrc.isNotBlank()
+        val qualityName = qualities.getOrNull(qualityIndex)?.name.orEmpty()
+        val cacheKey = NextEpisodePreloadPolicy.stableCacheKey(
+            sourceInfo.sourceKey, playSource.flag, episode.url, qualityName,
+        )
+        val candidateUrls = buildList {
+            add(playUrl)
+            qualities.forEach { add(it.url) }
+        }
+        val expiresAtMs = PlayUrlExpiry.computeExpiresAtMs(candidateUrls, System.currentTimeMillis())
+        val request = PlayRequest(
+            historyApi = sourceInfo.historyApi,
+            title = "${sourceInfo.name} · ${episode.name}",
+            url = playUrl,
+            headers = headers,
+            danmaku = result.optString("danmaku").ifBlank {
+                result.optJSONObject("extra")?.optString("danmaku").orEmpty()
+            },
+            subtitle = subtitleUrl(result),
+            poster = result.optString("pic").ifBlank {
+                result.optString("cover").ifBlank { extra?.optString("pic").orEmpty() }
+            },
+            lrc = responseLrc,
+            singer = result.optString("singer").ifBlank {
+                extra?.optString("singer").orEmpty()
+            },
+            audioOnly = audioOnly,
+            isLive = isLive,
+            autoplay = autoplay,
+            startPositionMs = resumeAt,
+            requestId = requestId,
+            parseFrom = resolved.from,
+            origin = if (resolved.switchable) PlayOrigin(
+                sourceKey = sourceInfo.sourceKey,
+                flag = playSource.flag,
+                pageUrl = pageUrl,
+                click = result.optString("click"),
+            ) else null,
+        )
+        return ResolveOutcome.Success(
+            ResolvedEpisodePayload(
+                sourceIndex = sourceIndex,
+                episodeIndex = episodeIndex,
+                sourceKey = sourceInfo.sourceKey,
+                flag = playSource.flag,
+                episodeUrl = episode.url,
+                episodeName = episode.name,
+                qualities = qualities,
+                qualityIndex = qualityIndex,
+                request = request,
+                expiresAtMs = expiresAtMs,
+                cacheKey = cacheKey,
+                adaptive = NextEpisodePreloadPolicy.isAdaptiveStream(playUrl, headers),
+                precacheEligible = NextEpisodePreloadPolicy.isPrecacheEligible(playUrl, headers, isLive),
+            ),
+        )
     }
 
     /** Refresh signed live URLs while retaining the selected quality in the new response. */
@@ -748,6 +978,7 @@ class DetailViewModel : ViewModel() {
             active.autoplay,
             current.qualities.getOrNull(current.qualityIndex)?.name,
             current.qualityIndex,
+            bypassPreload = true,
         )
         return true
     }
@@ -757,6 +988,7 @@ class DetailViewModel : ViewModel() {
         autoplay: Boolean,
         preferredQualityName: String? = null,
         preferredQualityIndex: Int = 0,
+        bypassPreload: Boolean = false,
     ) {
         val current = _state.value
         val sourceInfo = current.info ?: return
@@ -770,61 +1002,18 @@ class DetailViewModel : ViewModel() {
         resolvingTarget = target
         _state.update { it.copy(episodeIndex = episodeIndex, resolving = true) }
         saveHistory()
+        val appCtx = appContextOrNull()
+        val preloadTarget = NextEpisodePreloader.TargetKey(
+            sourceKey = sourceInfo.sourceKey,
+            flag = playSource.flag,
+            sourceIndex = current.sourceIndex,
+            episodeIndex = episodeIndex,
+            episodeUrl = episode.url,
+            preferredQualityName = preferredQualityName,
+            preferredQualityIndex = preferredQualityIndex,
+        )
         playJob = viewModelScope.launch {
             try {
-                val source = SourceViewModel().apply { setResolvePushDetails(false) }
-                val result = source.playResult.request {
-                    withContext(Dispatchers.IO) { source.getPlay(sourceInfo.sourceKey, playSource.flag, "", episode.url, "") }
-                }
-                if (requestId != playRequestId) return@launch
-                if (result == null) {
-                    _state.update { it.copy(message = "解析播放地址失败") }
-                    return@launch
-                }
-
-                val rawUrl = result.optString("url", "")
-                if (rawUrl.isEmpty()) {
-                    _state.update { it.copy(message = "没有拿到播放地址") }
-                    return@launch
-                }
-                // 多画质：
-                // url 是 ["画质名","url",...] 成对数组时拆成画质列表，默认播第一个
-                var (playUrl, qualities) = parsePlayUrlAndQualities(rawUrl)
-                val qualityIndex = refreshedQualityIndex(
-                    qualities.map { it.name }, preferredQualityName, preferredQualityIndex,
-                )
-                playUrl = qualities.getOrNull(qualityIndex)?.url ?: playUrl
-                if (playUrl.startsWith("push://")) {
-                    val target = playUrl.removePrefix("push://").trim()
-                    if (target.isEmpty() || target == sourceInfo.id || pushRedirects.size >= 8 || !pushRedirects.add(playUrl)) {
-                        _state.update { it.copy(message = "推送地址为空或出现循环跳转") }
-                        return@launch
-                    }
-                    val pushSource = ApiConfig.get().getSource(sourceInfo.sourceKey)?.takeIf { it.isPush }
-                        ?: ApiConfig.get().pushSourceBean
-                    pendingTmdbMeta = null
-                    _state.value = DetailUiState(phase = LoadPhase.Loading, episodeDisplayMode = _state.value.episodeDisplayMode)
-                    fetch(pushSource.key, playUrl, pushSource.name, openingItem = VodItem(
-                        id = playUrl, name = sourceInfo.name, pic = sourceInfo.pic, note = "",
-                        year = 0, type = "推送", area = "", sourceKey = pushSource.key, tag = "",
-                    ), requestedAutoplay = autoplay)
-                    return@launch
-                }
-                val resolved = com.github.tvbox.osc.mobile.data.push.MobilePlayResolver.resolve(
-                    result, sourceInfo.sourceKey, playSource.flag, playUrl, parseHeaders(result),
-                )
-                if (requestId != playRequestId) return@launch
-                // 解析前的页面地址，换解析时回这里重跑
-                val pageUrl = playUrl
-                playUrl = resolved.url
-                val headers = resolved.headers
-                qualities = if (resolved.parsed) emptyList() else qualities.map {
-                    it.copy(url = result.optString("playUrl") + it.url)
-                }
-                val extra = result.optJSONObject("extra")
-                val responseLrc = result.optString("lrc").ifBlank {
-                    result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
-                }
                 // 续播：只有要起的这一集正好是进页面时从 Room 恢复的那一集，才带起播定位，
                 // 用一次即清，手动切集不会带着旧进度。
                 val resumeAt = if (pendingResumePosition > 0 && pendingResumeEpisode == episodeIndex) {
@@ -836,46 +1025,85 @@ class DetailViewModel : ViewModel() {
                     pendingResumePosition = 0L
                     pendingResumeEpisode = -1
                 }
-                _state.update {
-                    it.copy(
-                        qualities = qualities,
-                        qualityIndex = if (qualities.isEmpty()) 0 else qualityIndex,
-                        playingSourceIndex = current.sourceIndex,
-                        playingEpisodeIndex = episodeIndex,
-                        episodeIndex = episodeIndex,
-                        inlinePlay = PlayRequest(
-                            historyApi = sourceInfo.historyApi,
-                            title = "${sourceInfo.name} · ${episode.name}",
-                            url = playUrl,
-                            headers = headers,
-                            // 弹幕优先顶层 danmaku，其次 extra.danmaku
-                            danmaku = result.optString("danmaku").ifBlank {
-                                result.optJSONObject("extra")?.optString("danmaku").orEmpty()
-                            },
-                            subtitle = subtitleUrl(result),
-                            poster = result.optString("pic").ifBlank {
-                                result.optString("cover").ifBlank { extra?.optString("pic").orEmpty() }
-                            },
-                            lrc = responseLrc,
-                            singer = result.optString("singer").ifBlank {
-                                extra?.optString("singer").orEmpty()
-                            },
-                            audioOnly = isAudioPlayback(result, playUrl) || responseLrc.isNotBlank(),
-                            isLive = result.optBoolean("isLive") || result.optBoolean("live") ||
-                                LivePlaybackPolicy.isLiveUrl(playUrl),
-                            autoplay = autoplay,
-                            startPositionMs = resumeAt,
-                            requestId = requestId,
-                            parseFrom = resolved.from,
-                            // 接口按解析列表要的解析才给换，直连/网页嗅探这类不给
-                            origin = if (resolved.switchable) PlayOrigin(
-                                sourceKey = sourceInfo.sourceKey,
-                                flag = playSource.flag,
-                                pageUrl = pageUrl,
-                                click = result.optString("click"),
-                            ) else null,
-                        ),
+
+                // 优先消费 L1/L2 预加载结果（或合并在途解析请求）
+                val preloaded = if (!bypassPreload && appCtx != null) {
+                    preloader.consumeOrAwait(appCtx, preloadTarget)
+                } else null
+                if (requestId != playRequestId) return@launch
+                if (preloaded != null) {
+                    appCtx?.let { preloader.onEpisodeActivated(it, preloaded.request.preloadCacheKey) }
+                    val readyRequest = preloaded.request.copy(
+                        autoplay = autoplay,
+                        startPositionMs = resumeAt,
+                        requestId = requestId,
                     )
+                    _state.update {
+                        it.copy(
+                            qualities = preloaded.qualities,
+                            qualityIndex = if (preloaded.qualities.isEmpty()) 0 else preloaded.qualityIndex,
+                            playingSourceIndex = current.sourceIndex,
+                            playingEpisodeIndex = episodeIndex,
+                            episodeIndex = episodeIndex,
+                            inlinePlay = readyRequest,
+                        )
+                    }
+                    return@launch
+                }
+
+                // 未命中预载（如手动跳集）：清理旧槽位，走实时解析
+                preloader.cancelPending(appCtx, evictReady = true)
+                when (val outcome = resolveEpisodePayload(
+                    sourceInfo = sourceInfo,
+                    sourceIndex = current.sourceIndex,
+                    playSource = playSource,
+                    episodeIndex = episodeIndex,
+                    episode = episode,
+                    preferredQualityName = preferredQualityName,
+                    preferredQualityIndex = preferredQualityIndex,
+                    autoplay = autoplay,
+                    requestId = requestId,
+                    resumeAt = resumeAt,
+                    allowInteractiveChallenge = true,
+                )) {
+                    is ResolveOutcome.Failure -> {
+                        if (requestId != playRequestId) return@launch
+                        _state.update { it.copy(message = outcome.message) }
+                    }
+                    is ResolveOutcome.PushRedirect -> {
+                        if (requestId != playRequestId) return@launch
+                        val pushUrl = outcome.targetUrl
+                        val redirectTarget = pushUrl.removePrefix("push://").trim()
+                        if (redirectTarget.isEmpty() || redirectTarget == sourceInfo.id ||
+                            pushRedirects.size >= 8 || !pushRedirects.add(pushUrl)
+                        ) {
+                            _state.update { it.copy(message = "推送地址为空或出现循环跳转") }
+                            return@launch
+                        }
+                        val pushSource = ApiConfig.get().getSource(sourceInfo.sourceKey)?.takeIf { it.isPush }
+                            ?: ApiConfig.get().pushSourceBean
+                        pendingTmdbMeta = null
+                        _state.value = DetailUiState(phase = LoadPhase.Loading, episodeDisplayMode = _state.value.episodeDisplayMode)
+                        fetch(pushSource.key, pushUrl, pushSource.name, openingItem = VodItem(
+                            id = pushUrl, name = sourceInfo.name, pic = sourceInfo.pic, note = "",
+                            year = 0, type = "推送", area = "", sourceKey = pushSource.key, tag = "",
+                        ), requestedAutoplay = autoplay)
+                    }
+                    is ResolveOutcome.Success -> {
+                        if (requestId != playRequestId) return@launch
+                        val payload = outcome.payload
+                        if (appCtx != null) preloader.onEpisodeActivated(appCtx, null)
+                        _state.update {
+                            it.copy(
+                                qualities = payload.qualities,
+                                qualityIndex = if (payload.qualities.isEmpty()) 0 else payload.qualityIndex,
+                                playingSourceIndex = current.sourceIndex,
+                                playingEpisodeIndex = episodeIndex,
+                                episodeIndex = episodeIndex,
+                                inlinePlay = payload.request,
+                            )
+                        }
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -900,6 +1128,7 @@ class DetailViewModel : ViewModel() {
         val quality = current.qualities.getOrNull(index) ?: return
         val request = current.inlinePlay ?: return
         if (index == current.qualityIndex && request.url == quality.url) return
+        preloader.cancelPending(appContextOrNull(), evictReady = true)
         _state.update { it.copy(qualityIndex = index) }
         // 同集同弹幕同字幕，只换地址；PlayerSession 切址会自动带进度
         _state.update {
@@ -1046,13 +1275,18 @@ class DetailViewModel : ViewModel() {
 
     /** 起播就通过 insertVodRecord 写一条历史 */
     private fun saveHistory() {
+        val state = _state.value
+        saveHistoryFor(state.sourceIndex, state.episodeIndex.coerceAtLeast(0))
+    }
+
+    private fun saveHistoryFor(sourceIdx: Int, episodeIdx: Int) {
         val info = _state.value.info ?: return
-        val current = _state.value.currentSource ?: return
+        val current = _state.value.sources.getOrNull(sourceIdx) ?: return
         val vodInfo = lastVodInfo ?: return
         // 详情不带 vod_id 的源，id 在 fetch 时已用请求参数兜底；这里再兜一层防漏
         val infoId = info.id.ifBlank { vodInfo.id.orEmpty() }
         if (infoId.isBlank()) return
-        val newIndex = _state.value.episodeIndex.coerceAtLeast(0)
+        val newIndex = episodeIdx.coerceAtLeast(0)
         viewModelScope.launch(Dispatchers.IO) {
             val newFlag = current.flag
             // 同一集的再次起播（含从历史/收藏续播这一集）不能把已存进度冲成 0：

@@ -9,7 +9,16 @@ import com.github.tvbox.osc.bean.Movie
 import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.data.LivePlaybackPolicy
+import com.github.tvbox.osc.mobile.data.NextEpisodePreloadPolicy
+import com.github.tvbox.osc.mobile.data.NextEpisodePreloader
+import com.github.tvbox.osc.mobile.data.PlayRequest
 import com.github.tvbox.osc.mobile.data.PlaySource
+import com.github.tvbox.osc.mobile.data.PlayUrlExpiry
+import com.github.tvbox.osc.mobile.data.PreloadEpisodeContext
+import com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot
+import com.github.tvbox.osc.mobile.data.ResolvedEpisodePayload
+import com.github.tvbox.osc.mobile.data.SeamlessQueueDriver
 import com.github.tvbox.osc.mobile.data.awaitNext
 import com.github.tvbox.osc.mobile.data.playbackHistoryInfo
 import com.github.tvbox.osc.mobile.data.recordEpisode
@@ -101,6 +110,8 @@ data class InlineVodState(
     val sources: List<PlaySource> = emptyList(),
     val sourceIndex: Int = 0,
     val episodeIndex: Int = 0,
+    val playingSourceIndex: Int = -1,
+    val playingEpisodeIndex: Int = -1,
     /** 当前集的多画质列表（DetailViewModel.play 同款 url 成对数组解析） */
     val qualities: List<com.github.tvbox.osc.mobile.data.QualityItem> = emptyList(),
     val qualityIndex: Int = 0,
@@ -131,6 +142,9 @@ class TmdbDetailViewModel : ViewModel() {
     private var inlineDetailJob: Job? = null
     private var playingHistory: VodInfo? = null
     private val historyMutex = Mutex()
+    private val preloader = NextEpisodePreloader(viewModelScope)
+    private fun appContextOrNull(): Context? =
+        runCatching { com.github.tvbox.osc.base.App.getInstance().applicationContext }.getOrNull()
 
     // 海报取色（页面底色渐变），url -> 色板
     private val _tints = MutableStateFlow<Map<String, List<Color>>>(emptyMap())
@@ -168,6 +182,7 @@ class TmdbDetailViewModel : ViewModel() {
             inlineDetailJob?.cancel()
             inlineDetailJob = null
             inlineOwner = owner
+            preloader.resetAll(appContextOrNull())
             _inline.value = InlineVodState()
             lastInlineRequest = null
             playingHistory = null
@@ -483,12 +498,162 @@ class TmdbDetailViewModel : ViewModel() {
     }
 
     fun selectInlineSource(index: Int) {
+        preloader.cancelPending(appContextOrNull(), evictReady = true)
         _inline.update { it.copy(sourceIndex = index, episodeIndex = 0, qualities = emptyList(), qualityIndex = 0) }
     }
 
     /** 切画质：只换地址重新起播，进度由 PlayerSession 保留 */
     fun selectInlineQuality(index: Int) {
+        preloader.cancelPending(appContextOrNull(), evictReady = true)
         _inline.update { it.copy(qualityIndex = index) }
+    }
+
+    /** 记录当前实际在播的线路与集下标，供后台下一集预加载协调器定位目标。 */
+    fun markInlinePlaying(sourceIndex: Int, episodeIndex: Int) {
+        _inline.update { it.copy(playingSourceIndex = sourceIndex, playingEpisodeIndex = episodeIndex) }
+    }
+
+    fun attachSeamlessDriver(driver: SeamlessQueueDriver?) {
+        preloader.attachSeamlessDriver(driver)
+    }
+
+    fun preloadStatusText(): String = preloader.liveStatus
+
+    fun onPreloadProgress(context: Context, snapshot: PreloadProgressSnapshot) {
+        val ref = vodRef ?: return
+        val sourceKey = ref.sourceKey?.takeIf { it.isNotBlank() } ?: return
+        val current = _inline.value
+        val playingSourceIdx = current.playingSourceIndex
+        val playingEpIdx = current.playingEpisodeIndex
+        val playingSource = current.sources.getOrNull(playingSourceIdx) ?: return
+        val preferredName = if (current.sourceIndex == playingSourceIdx) {
+            current.qualities.getOrNull(current.qualityIndex)?.name
+        } else null
+        val preferredIdx = if (current.sourceIndex == playingSourceIdx) current.qualityIndex else 0
+        preloader.onProgressTick(
+            context = context,
+            epCtx = PreloadEpisodeContext(
+                sourceKey = sourceKey,
+                flag = playingSource.flag,
+                sourceIndex = playingSourceIdx,
+                playingEpisodeIndex = playingEpIdx,
+                episodes = playingSource.episodes,
+                reversed = false,
+                preferredQualityName = preferredName,
+                preferredQualityIndex = preferredIdx,
+            ),
+            snapshot = snapshot,
+        ) { target ->
+            val src = _inline.value.sources.getOrNull(target.sourceIndex) ?: return@onProgressTick null
+            val ep = src.episodes.getOrNull(target.episodeIndex) ?: return@onProgressTick null
+            if (src.flag != target.flag || ep.url != target.episodeUrl) return@onProgressTick null
+            resolvePlayPayload(
+                sourceKey = sourceKey,
+                sourceIndex = target.sourceIndex,
+                flag = src.flag,
+                episodeIndex = target.episodeIndex,
+                episode = ep,
+                preferredQualityName = target.preferredQualityName,
+                preferredQualityIndex = target.preferredQualityIndex,
+                allowInteractiveChallenge = false,
+            )
+        }
+    }
+
+    /** 消费 L1/L2 预加载或合并在途解析，未命中再走实时解析（供 TMDB 内联播放选集/连播调用）。 */
+    suspend fun consumeOrResolveInlinePlay(
+        context: Context,
+        sourceIndex: Int,
+        episodeIndex: Int,
+        bypassPreload: Boolean = false,
+    ): ResolvedEpisodePayload? {
+        val sourceKey = vodRef?.sourceKey?.takeIf { it.isNotBlank() } ?: return null
+        val current = _inline.value
+        val source = current.sources.getOrNull(sourceIndex) ?: return null
+        val episode = source.episodes.getOrNull(episodeIndex) ?: return null
+        val preferredName = if (sourceIndex == current.playingSourceIndex) {
+            current.qualities.getOrNull(current.qualityIndex)?.name
+        } else null
+        val preferredIdx = if (sourceIndex == current.playingSourceIndex) current.qualityIndex else 0
+        val target = NextEpisodePreloader.TargetKey(
+            sourceKey = sourceKey,
+            flag = source.flag,
+            sourceIndex = sourceIndex,
+            episodeIndex = episodeIndex,
+            episodeUrl = episode.url,
+            preferredQualityName = preferredName,
+            preferredQualityIndex = preferredIdx,
+        )
+        if (!bypassPreload) {
+            val preloaded = preloader.consumeOrAwait(context, target)
+            if (preloaded != null) {
+                preloader.onEpisodeActivated(context, preloaded.request.preloadCacheKey)
+                return preloaded
+            }
+        }
+        preloader.cancelPending(context, evictReady = true)
+        val payload = resolvePlayPayload(
+            sourceKey = sourceKey,
+            sourceIndex = sourceIndex,
+            flag = source.flag,
+            episodeIndex = episodeIndex,
+            episode = episode,
+            preferredQualityName = preferredName,
+            preferredQualityIndex = preferredIdx,
+            allowInteractiveChallenge = true,
+        ) ?: return null
+        preloader.onEpisodeActivated(context, null)
+        return payload
+    }
+
+    /** L3 无缝衔播已由 Media3 原地切入下一集：同步 TMDB 内联状态、播放历史并滚动释放旧缓存。 */
+    fun adoptSeamlessTransition(context: Context, token: String): Pair<Int, Int>? {
+        val payload = preloader.consumeSeamlessTransition(context, token) ?: return null
+        _inline.update {
+            it.copy(
+                sourceIndex = payload.sourceIndex,
+                episodeIndex = payload.episodeIndex,
+                playingSourceIndex = payload.sourceIndex,
+                playingEpisodeIndex = payload.episodeIndex,
+                qualities = payload.qualities,
+                qualityIndex = if (payload.qualities.isEmpty()) 0 else payload.qualityIndex,
+            )
+        }
+        lastInlineRequest = payload.request
+        recordInlinePlayback(payload.sourceIndex, payload.episodeIndex, 0L)
+        return payload.sourceIndex to payload.episodeIndex
+    }
+
+    fun recordInlinePreloadFailure(context: Context, failed: PlayRequest) {
+        val sourceKey = vodRef?.sourceKey?.takeIf { it.isNotBlank() } ?: return
+        val current = _inline.value
+        val srcIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
+        val flag = current.sources.getOrNull(srcIdx)?.flag ?: return
+        preloader.recordPreloadFailure(context, sourceKey, flag, failed.preloadCacheKey)
+    }
+
+    fun onEpisodePlaybackReady() {
+        val sourceKey = vodRef?.sourceKey?.takeIf { it.isNotBlank() } ?: return
+        val current = _inline.value
+        val srcIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
+        val flag = current.sources.getOrNull(srcIdx)?.flag ?: return
+        preloader.markRouteHealthy(sourceKey, flag)
+    }
+
+    fun clearPreloadState() {
+        preloader.resetAll(appContextOrNull())
+    }
+
+    override fun onCleared() {
+        preloader.resetAll(appContextOrNull())
+        super.onCleared()
+    }
+
+    private fun inlineShowTitle(): String {
+        val meta = _state.value
+        return meta.tv?.name
+            ?: meta.movie?.title
+            ?: vodRef?.vodName.orEmpty().ifBlank { _inline.value.info?.name.orEmpty() }
     }
 
     /** 解析完一集后记录画质列表（换集/换线路时由调用方重新解析覆盖或清空） */
@@ -548,13 +713,36 @@ class TmdbDetailViewModel : ViewModel() {
      * 解析某一集的播放地址（同 DetailViewModel.play，不带消息状态）。
      * 返回 (播放请求, 画质列表)：url 为成对数组时拆出多画质，默认播第一个
      */
-    suspend fun resolvePlay(sourceKey: String?, flag: String, episodeUrl: String): Pair<com.github.tvbox.osc.mobile.data.PlayRequest, List<com.github.tvbox.osc.mobile.data.QualityItem>>? {
+    suspend fun resolvePlay(sourceKey: String?, flag: String, episodeUrl: String): Pair<PlayRequest, List<com.github.tvbox.osc.mobile.data.QualityItem>>? {
         val key = sourceKey ?: return null
+        val payload = resolvePlayPayload(
+            sourceKey = key,
+            sourceIndex = _inline.value.sourceIndex,
+            flag = flag,
+            episodeIndex = _inline.value.episodeIndex,
+            episode = Episode(name = "", url = episodeUrl),
+            preferredQualityName = null,
+            preferredQualityIndex = 0,
+            allowInteractiveChallenge = true,
+        ) ?: return null
+        return payload.request.copy(title = "") to payload.qualities
+    }
+
+    private suspend fun resolvePlayPayload(
+        sourceKey: String,
+        sourceIndex: Int,
+        flag: String,
+        episodeIndex: Int,
+        episode: Episode,
+        preferredQualityName: String?,
+        preferredQualityIndex: Int,
+        allowInteractiveChallenge: Boolean,
+    ): ResolvedEpisodePayload? {
         val historyApi = inlineOwner?.historyApi ?: RoomDataManger.currentHistoryApi()
         return try {
             val source = SourceViewModel()
             val result = source.playResult.request {
-                withContext(Dispatchers.IO) { source.getPlay(key, flag, "", episodeUrl, "") }
+                withContext(Dispatchers.IO) { source.getPlay(sourceKey, flag, "", episode.url, "") }
             } ?: return null
             val rawUrl = result.optString("url", "")
             if (rawUrl.isEmpty()) return null
@@ -562,9 +750,19 @@ class TmdbDetailViewModel : ViewModel() {
             // ExoMediaSourceHelper 靠这个内部头识别 HLS/DASH，spider 的 format 转过来
             val format = result.optString("format").trim()
             if (format.isNotEmpty()) headers[xyz.doikki.videoplayer.exo.ExoMediaSourceHelper.HEADER_FORMAT] = format
-            val (initialUrl, initialQualities) = parsePlayUrlAndQualities(rawUrl)
+            val (parsedUrl, initialQualities) = parsePlayUrlAndQualities(rawUrl)
+            val qualityIndex = if (initialQualities.isEmpty()) {
+                0
+            } else {
+                val byName = preferredQualityName?.takeIf { it.isNotBlank() }
+                    ?.let { wanted -> initialQualities.indexOfFirst { it.name == wanted } }
+                    ?.takeIf { it >= 0 }
+                byName ?: preferredQualityIndex.coerceIn(0, initialQualities.lastIndex)
+            }
+            val initialUrl = initialQualities.getOrNull(qualityIndex)?.url ?: parsedUrl
             val resolved = com.github.tvbox.osc.mobile.data.push.MobilePlayResolver.resolve(
-                result, key, flag, initialUrl, headers,
+                result, sourceKey, flag, initialUrl, headers,
+                allowInteractiveChallenge = allowInteractiveChallenge,
             )
             val url = resolved.url
             val qualities = if (resolved.parsed) emptyList() else initialQualities.map {
@@ -574,9 +772,20 @@ class TmdbDetailViewModel : ViewModel() {
             val responseLrc = result.optString("lrc").ifBlank {
                 result.optString("lyric").ifBlank { extra?.optString("lrc").orEmpty() }
             }
-            com.github.tvbox.osc.mobile.data.PlayRequest(
+            val isLive = result.optBoolean("isLive") || result.optBoolean("live") ||
+                LivePlaybackPolicy.isLiveUrl(url)
+            val qualityName = qualities.getOrNull(qualityIndex)?.name.orEmpty()
+            val cacheKey = NextEpisodePreloadPolicy.stableCacheKey(sourceKey, flag, episode.url, qualityName)
+            val candidateUrls = buildList {
+                add(url)
+                qualities.forEach { add(it.url) }
+            }
+            val expiresAtMs = PlayUrlExpiry.computeExpiresAtMs(candidateUrls, System.currentTimeMillis())
+            val showTitle = inlineShowTitle()
+            val fullTitle = if (episode.name.isNotBlank()) "$showTitle · ${episode.name}" else showTitle
+            val request = PlayRequest(
                 historyApi = historyApi,
-                title = "",
+                title = fullTitle,
                 url = url,
                 headers = resolved.headers,
                 danmaku = result.optString("danmaku"),
@@ -587,15 +796,31 @@ class TmdbDetailViewModel : ViewModel() {
                 lrc = responseLrc,
                 singer = result.optString("singer").ifBlank { extra?.optString("singer").orEmpty() },
                 audioOnly = isAudioPlayback(result, url) || responseLrc.isNotBlank(),
+                isLive = isLive,
                 parseFrom = resolved.from,
                 // 接口按解析列表要的解析才给换，直连/网页嗅探这类不给
                 origin = if (resolved.switchable) com.github.tvbox.osc.mobile.data.PlayOrigin(
-                    sourceKey = key,
+                    sourceKey = sourceKey,
                     flag = flag,
                     pageUrl = initialUrl,
                     click = result.optString("click"),
                 ) else null,
-            ) to qualities
+            )
+            ResolvedEpisodePayload(
+                sourceIndex = sourceIndex,
+                episodeIndex = episodeIndex,
+                sourceKey = sourceKey,
+                flag = flag,
+                episodeUrl = episode.url,
+                episodeName = episode.name,
+                qualities = qualities,
+                qualityIndex = if (qualities.isEmpty()) 0 else qualityIndex,
+                request = request,
+                expiresAtMs = expiresAtMs,
+                cacheKey = cacheKey,
+                adaptive = NextEpisodePreloadPolicy.isAdaptiveStream(url, resolved.headers),
+                precacheEligible = NextEpisodePreloadPolicy.isPrecacheEligible(url, resolved.headers, isLive),
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -695,11 +920,13 @@ class TmdbDetailViewModel : ViewModel() {
 
     /** 详情页 LiveData 观察包装（先注册再请求），同 DetailViewModel.request */
     private suspend fun <T> LiveData<T>.request(start: suspend () -> Unit): T? =
-        withTimeoutOrNull(30_000L) {
-            coroutineScope {
-                val result = async(start = CoroutineStart.UNDISPATCHED) { awaitNext() }
-                start()
-                result.await()
+        withContext(Dispatchers.Main.immediate) {
+            withTimeoutOrNull(30_000L) {
+                coroutineScope {
+                    val result = async(start = CoroutineStart.UNDISPATCHED) { awaitNext() }
+                    start()
+                    result.await()
+                }
             }
         }
 }

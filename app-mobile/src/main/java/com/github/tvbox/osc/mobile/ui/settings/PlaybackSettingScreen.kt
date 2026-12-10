@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Headphones
@@ -89,6 +90,16 @@ private val BufferHints = listOf(
 private val ScaleChoices = (0..5).map { Choice(it, PlayerHelper.getScaleName(it)) }
 private val SeekChoices = listOf(5, 10, 15, 30).map { Choice(it, "${it}秒") }
 private val LongPressChoices = listOf(2f, 3f, 4f).map { Choice(it, "${it.toInt()}.0x") }
+private val PrecacheLevelChoices = listOf(
+    Choice(0, "轻量"),
+    Choice(1, "标准"),
+    Choice(2, "充裕"),
+)
+private val PrecacheLevelHints = listOf(
+    "预缓开头 15 秒（上限 16 MB），最省空间和带宽",
+    "预缓开头 30 秒（上限 32 MB），平衡秒开与占用",
+    "预缓开头 60 秒（上限 64 MB），弱网和高码率更稳",
+)
 
 /**
  * 设置 → 播放设置：渲染与解码 / 画中画 / 后台与音频 / 播放行为 / 手势。
@@ -126,6 +137,16 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     val audioFocus = remember(resetKey) { Pref(PlaybackPrefs.audioFocus) { PlaybackPrefs.audioFocus = it } }
     val noisyPause = remember(resetKey) { Pref(PlaybackPrefs.noisyPause) { PlaybackPrefs.noisyPause = it } }
     val autoNext = remember(resetKey) { Pref(PlaybackPrefs.autoNext) { PlaybackPrefs.autoNext = it } }
+    val nextPreload = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodePreload) { PlaybackPrefs.nextEpisodePreload = it } }
+    val nextPrecache = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodePrecache) { PlaybackPrefs.nextEpisodePrecache = it } }
+    val nextPrecacheWifiOnly = remember(resetKey) {
+        Pref(PlaybackPrefs.nextEpisodePrecacheWifiOnly) { PlaybackPrefs.nextEpisodePrecacheWifiOnly = it }
+    }
+    val nextPrecacheLevel = remember(resetKey) {
+        Pref(PlaybackPrefs.nextEpisodePrecacheLevel) { PlaybackPrefs.nextEpisodePrecacheLevel = it }
+    }
+    val nextSeamless = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodeSeamless) { PlaybackPrefs.nextEpisodeSeamless = it } }
+    val media3Installed = remember { com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3") }
     val autoPlay = remember(resetKey) { Pref(PlaybackPrefs.autoPlay) { PlaybackPrefs.autoPlay = it } }
     val playerBg = remember(resetKey) { Pref(PlaybackPrefs.playerBackground) { PlaybackPrefs.playerBackground = it } }
     val resume = remember(resetKey) { Pref(PlaybackPrefs.resumeProgress) { PlaybackPrefs.resumeProgress = it } }
@@ -324,6 +345,58 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 checked = autoNext.value,
                 onCheckedChange = autoNext::set,
             )
+            SettingsSwitchRow(
+                title = "下一集预加载",
+                icon = Icons.Rounded.Bolt,
+                iconColor = SettingsTint.Teal,
+                subtitle = "本集快播完时提前静默解析下一集播放地址，减少切集等待",
+                checked = nextPreload.value,
+                onCheckedChange = nextPreload::set,
+            )
+            if (nextPreload.value) {
+                val exoPrecacheReady = engine.value != 1 && media3Installed
+                SettingsSwitchRow(
+                    title = "下一集预缓存",
+                    subtitle = if (exoPrecacheReady) {
+                        "提前缓冲下一集开头片段实现切集秒开，播完或退页后自动清理"
+                    } else {
+                        "当前仅 EXO 内核支持预缓存，IJK 下仍可享受下一集地址预加载"
+                    },
+                    checked = nextPrecache.value && exoPrecacheReady,
+                    enabled = exoPrecacheReady,
+                    onCheckedChange = nextPrecache::set,
+                )
+                if (nextPrecache.value && exoPrecacheReady) {
+                    SettingsBlock(title = "预缓存网络", hint = "默认仅在 Wi-Fi 下预缓存，避免消耗移动流量") {
+                        SettingsChoices(
+                            listOf(true to "仅 Wi-Fi", false to "Wi-Fi 和移动网络"),
+                            nextPrecacheWifiOnly.value,
+                            nextPrecacheWifiOnly::set,
+                        )
+                    }
+                    SettingsBlock(
+                        title = "预缓存量",
+                        hint = PrecacheLevelHints.getOrElse(nextPrecacheLevel.value) { PrecacheLevelHints[1] },
+                    ) {
+                        SettingsChoices(
+                            PrecacheLevelChoices.map { it.value to it.label },
+                            nextPrecacheLevel.value,
+                            nextPrecacheLevel::set,
+                        )
+                    }
+                    SettingsSwitchRow(
+                        title = "无缝衔播",
+                        subtitle = if (autoNext.value) {
+                            "本集最后一帧直接接上下一集首帧，不黑屏不转圈；不兼容线路自动回退普通切集"
+                        } else {
+                            "需先开启「自动播放下一集」；本集最后一帧直连下一集首帧"
+                        },
+                        checked = nextSeamless.value && autoNext.value,
+                        enabled = autoNext.value,
+                        onCheckedChange = nextSeamless::set,
+                    )
+                }
+            }
             SettingsSwitchRow(
                 title = "记忆播放进度",
                 subtitle = "再次打开同一集从上次的位置继续",
