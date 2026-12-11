@@ -1073,6 +1073,16 @@ fun MobileRoot() {
                                     if (com.github.tvbox.osc.api.ApiConfig.get().getSource(key)?.isPush == true) showPush = true
                                     else homeVm.switchSiteByKey(key)
                                 },
+                                onReorderSites = homeVm::reorderCustomSites,
+                                onPinSite = homeVm::pinCustomSite,
+                                onDeleteSite = { key, onEmptied ->
+                                    activity?.let { act ->
+                                        homeVm.deleteCustomSite(act, key) {
+                                            apiVm.refresh()
+                                            onEmptied()
+                                        }
+                                    }
+                                },
                                 onPush = { showPush = true },
                                 onSearch = {
                                     // 每次进入搜索页时，清掉上一次的关键词，回到热搜视图

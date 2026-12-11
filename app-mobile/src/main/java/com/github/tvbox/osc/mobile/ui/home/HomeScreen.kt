@@ -104,6 +104,9 @@ fun HomeScreen(
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onSwitchSite: (String) -> Unit,
+    onReorderSites: (List<String>) -> Unit = {},
+    onPinSite: (String) -> Unit = {},
+    onDeleteSite: (String, () -> Unit) -> Unit = { _, _ -> },
     onSearch: () -> Unit = {},
     onPush: () -> Unit,
     onHistory: () -> Unit = {},
@@ -196,10 +199,14 @@ fun HomeScreen(
             SitePickerDialog(
                 sites = state.sites,
                 activeKey = state.sourceKey,
+                canManage = state.canManageSites,
                 onPick = { key ->
                     rfwSites = false
                     onSwitchSite(key)
                 },
+                onReorder = onReorderSites,
+                onPin = onPinSite,
+                onDelete = { key -> onDeleteSite(key) { rfwSites = false } },
                 onDismiss = { rfwSites = false },
             )
         }
@@ -245,6 +252,9 @@ fun HomeScreen(
             onLoadMore = onLoadMore,
             onRefresh = onRefresh,
             onSwitchSite = onSwitchSite,
+            onReorderSites = onReorderSites,
+            onPinSite = onPinSite,
+            onDeleteSite = onDeleteSite,
             onSearch = onSearch,
             onPush = onPush,
             onHistory = onHistory,
@@ -348,10 +358,14 @@ fun HomeScreen(
         SitePickerDialog(
             sites = state.sites,
             activeKey = state.sourceKey,
+            canManage = state.canManageSites,
             onPick = { key ->
                 showSites = false
                 onSwitchSite(key)
             },
+            onReorder = onReorderSites,
+            onPin = onPinSite,
+            onDelete = { key -> onDeleteSite(key) { showSites = false } },
             onDismiss = { showSites = false },
         )
     }

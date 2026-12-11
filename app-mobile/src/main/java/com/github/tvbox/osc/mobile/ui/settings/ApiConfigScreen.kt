@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -93,6 +97,8 @@ import com.github.tvbox.osc.mobile.data.ApiStatus
 import kotlin.math.roundToInt
 import com.github.tvbox.osc.mobile.node.NodeJsApiStore
 import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
+import com.github.tvbox.osc.mobile.ui.component.rememberReorderableLazyListState
+import com.github.tvbox.osc.mobile.ui.component.reorderDragHandle
 import com.github.tvbox.osc.mobile.ui.local.LocalConfig
 import com.github.tvbox.osc.mobile.ui.local.rememberLocalScriptMultiPicker
 import androidx.compose.material3.ModalBottomSheet
@@ -396,6 +402,12 @@ fun ApiConfigScreen(
             onDelete = { record, done ->
                 vm.deleteCustomSource(activity, record.id) { ok ->
                     if (ok) onApplied()
+                    done(ok)
+                }
+            },
+            onReorder = { orderedKeys, done ->
+                vm.reorderCustomSources(orderedKeys) { ok ->
+                    if (ok && vm.activeUrl.value == LocalScriptSourceStore.aggregateApi()) onApplied()
                     done(ok)
                 }
             },
@@ -788,11 +800,24 @@ private fun CustomSourcesManagerDialog(
     onRefresh: (Boolean, (LocalScriptSourceStore.SyncResult) -> Unit) -> Unit,
     onUpdate: (LocalScriptSourceStore.Record, (Boolean) -> Unit) -> Unit,
     onDelete: (LocalScriptSourceStore.Record, (Boolean) -> Unit) -> Unit,
+    onReorder: (List<String>, (Boolean) -> Unit) -> Unit,
 ) {
     var records by remember { mutableStateOf(LocalScriptSourceStore.records()) }
     var editing by remember { mutableStateOf<LocalScriptSourceStore.Record?>(null) }
     var deleting by remember { mutableStateOf<LocalScriptSourceStore.Record?>(null) }
     val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(
+        listState = listState,
+        items = records,
+        keyOf = { it.id },
+        onCommit = { reordered ->
+            records = reordered
+            onReorder(reordered.map { it.key }) {
+                records = LocalScriptSourceStore.records()
+            }
+        },
+    )
 
     LaunchedEffect(Unit) {
         onRefresh(false) { records = LocalScriptSourceStore.records() }
@@ -853,43 +878,58 @@ private fun CustomSourcesManagerDialog(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "目录：${LocalScriptSourceStore.managedDirectory().absolutePath}（放入或删除 .py/.js 后点右上角刷新）",
+                        "目录：${LocalScriptSourceStore.managedDirectory().absolutePath}（按住右侧手柄拖动排序，放入或删除 .py/.js 后点右上角刷新）",
                         fontSize = 12.sp,
                         color = scheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(16.dp))
                 }
-                Column(
-                    Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (records.isEmpty()) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Icon(
-                                Icons.Outlined.Api,
-                                null,
-                                tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.size(48.dp),
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text("暂无已添加的自定义站源", fontSize = 14.sp, color = scheme.onSurfaceVariant)
-                        }
-                    } else {
-                        records.forEach { record ->
+                if (records.isEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Api,
+                            null,
+                            tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text("暂无已添加的自定义站源", fontSize = 14.sp, color = scheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(reorderState.workingItems, key = { it.id }) { record ->
+                            val dragging = reorderState.isDragging(record.id)
                             CustomSourceRow(
                                 record = record,
                                 onEdit = { editing = record },
                                 onDelete = { deleting = record },
+                                dragging = dragging,
+                                modifier = Modifier
+                                    .then(if (!dragging) Modifier.animateItem() else Modifier)
+                                    .zIndex(if (dragging) 1f else 0f)
+                                    .graphicsLayer {
+                                        if (dragging) {
+                                            translationY = reorderState.dragOffsetY
+                                            scaleX = 1.02f
+                                            scaleY = 1.02f
+                                            shadowElevation = 10f
+                                        }
+                                    },
+                                dragModifier = Modifier.reorderDragHandle(reorderState, record.id),
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
                 }
                 HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
                 Row(
@@ -957,6 +997,9 @@ private fun CustomSourceRow(
     record: LocalScriptSourceStore.Record,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    dragging: Boolean = false,
+    modifier: Modifier = Modifier,
+    dragModifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val isHttp = record.path.isBlank()
@@ -966,11 +1009,15 @@ private fun CustomSourceRow(
         else -> "T${record.siteType ?: 4}"
     }
     Surface(
-        color = scheme.surfaceContainer,
+        color = if (dragging) scheme.surfaceContainerHighest else scheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
+        modifier = modifier.then(
+            if (dragging) Modifier.border(1.5.dp, scheme.primary.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+            else Modifier,
+        ),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(14.dp),
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -1024,11 +1071,24 @@ private fun CustomSourceRow(
                     )
                 }
             }
-            IconButton(onClick = onEdit, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Rounded.Edit, "编辑", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.Edit, "编辑", tint = scheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.Rounded.Delete, "删除", tint = scheme.error, modifier = Modifier.size(20.dp))
+            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.Delete, "删除", tint = scheme.error, modifier = Modifier.size(19.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(width = 34.dp, height = 42.dp)
+                    .then(dragModifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.DragIndicator,
+                    contentDescription = "拖动排序",
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

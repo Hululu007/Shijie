@@ -224,6 +224,27 @@ object ModernIcons {
             solid { circle(12f, 7.7f, 1.25f) }
         }
     }
+
+    /** 置顶：顶线 + 向上箭头 */
+    val PinTop: ImageVector by lazy {
+        icon("PinTop") {
+            line {
+                moveTo(5.5f, 5.5f); lineTo(18.5f, 5.5f)
+                moveTo(12f, 19f); lineTo(12f, 9f)
+                moveTo(8f, 13f); lineTo(12f, 9f); lineTo(16f, 13f)
+            }
+        }
+    }
+
+    /** 拖动排序手柄：两条等宽横线 */
+    val DragHandle: ImageVector by lazy {
+        icon("DragHandle") {
+            line(2f) {
+                moveTo(6f, 9.5f); lineTo(18f, 9.5f)
+                moveTo(6f, 14.5f); lineTo(18f, 14.5f)
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 绘制工具
