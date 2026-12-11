@@ -107,6 +107,7 @@ import com.github.tvbox.osc.mobile.data.live.LiveViewModel
 import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
@@ -175,8 +176,9 @@ fun LiveScreen(
     }
 
     val backgroundPlayback = PlaybackPrefs.backgroundPlay
-    DisposableEffect(player, backgroundPlayback, state.playback != null) {
-        if (backgroundPlayback && state.playback != null) {
+    val shouldRunBackgroundService = backgroundPlayback && state.playback != null && !state.loading && state.revision == revision
+    DisposableEffect(player, shouldRunBackgroundService) {
+        if (shouldRunBackgroundService) {
             BackgroundPlaybackService.enable(
                 context,
                 player,
@@ -329,10 +331,11 @@ fun LiveScreen(
     )
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusBarBg = MaterialTheme.colorScheme.background
     val showPlayer = state.hasConfig && (state.hasData || state.playback != null)
-    // 播放器顶在状态栏下，状态栏铺白底 + 深色图标
+    // 播放器顶在状态栏下，非壁纸模式下状态栏随主题底色并匹配图标明暗
     if (!wallpaperActive && !immersive && state.hasConfig && (showPlayer || state.loading)) {
-        SystemBarIconClaim(lightIcons = false)
+        SystemBarIconClaim(lightIcons = statusBarBg.isDarkTone())
     }
 
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -376,7 +379,7 @@ fun LiveScreen(
                         Modifier
                             .fillMaxWidth()
                             .height(statusTop)
-                            .then(if (wallpaperActive) Modifier else Modifier.background(Color.White)),
+                            .then(if (wallpaperActive) Modifier else Modifier.background(statusBarBg)),
                     )
                     val strip: @Composable () -> Unit = {
                         ChannelStrip(
@@ -788,7 +791,7 @@ private fun LoadingSkeleton(statusTop: Dp, configName: String, wallpaperActive: 
             Modifier
                 .fillMaxWidth()
                 .height(statusTop)
-                .then(if (wallpaperActive) Modifier else Modifier.background(Color.White)),
+                .then(if (wallpaperActive) Modifier else Modifier.background(scheme.background)),
         )
         // 横屏时 16:9 占位按屏高收窄，不顶出屏幕
         val landscape = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape

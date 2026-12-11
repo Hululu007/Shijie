@@ -12,13 +12,111 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import com.github.tvbox.osc.mobile.MainActivity
 import com.github.tvbox.osc.mobile.ui.live.LivePlayer
+
+internal class BackgroundServiceStateMachine {
+    enum class StartDecision {
+        START_FOREGROUND_SERVICE,
+        REFRESH_RUNNING,
+        WAIT_FOR_PENDING_START,
+    }
+
+    enum class DisableDecision {
+        IGNORE,
+        DEFER_UNTIL_STARTED,
+        STOP_RUNNING,
+    }
+
+    var pendingForegroundStart: Boolean = false
+        private set
+    var inForeground: Boolean = false
+        private set
+    var hasServiceInstance: Boolean = false
+        private set
+    var hasActiveTarget: Boolean = false
+        private set
+
+    fun onEnable(): StartDecision {
+        hasActiveTarget = true
+        return when {
+            pendingForegroundStart -> StartDecision.WAIT_FOR_PENDING_START
+            hasServiceInstance && inForeground -> StartDecision.REFRESH_RUNNING
+            else -> {
+                pendingForegroundStart = true
+                StartDecision.START_FOREGROUND_SERVICE
+            }
+        }
+    }
+
+    fun onStartForegroundServiceFailed() {
+        pendingForegroundStart = false
+        hasActiveTarget = false
+    }
+
+    fun onDisable(): DisableDecision {
+        hasActiveTarget = false
+        return when {
+            pendingForegroundStart -> DisableDecision.DEFER_UNTIL_STARTED
+            hasServiceInstance || inForeground -> DisableDecision.STOP_RUNNING
+            else -> DisableDecision.IGNORE
+        }
+    }
+
+    fun onServiceCreated() {
+        hasServiceInstance = true
+        inForeground = false
+    }
+
+    fun needsForegroundPromotion(action: String?, startAction: String, stopAction: String): Boolean =
+        pendingForegroundStart ||
+            (action == startAction && !inForeground) ||
+            (action != stopAction && hasActiveTarget && !inForeground)
+
+    fun onPromotedToForeground() {
+        inForeground = true
+        pendingForegroundStart = false
+    }
+
+    fun onPromoteFailed() {
+        inForeground = false
+        pendingForegroundStart = false
+    }
+
+    fun shouldStopAfterCommand(isStopAction: Boolean): Boolean =
+        !pendingForegroundStart && (isStopAction || !hasActiveTarget)
+
+    fun canStopNow(forceStop: Boolean): Boolean {
+        if (pendingForegroundStart) return false
+        if (!forceStop && hasActiveTarget) return false
+        return true
+    }
+
+    fun onStoppedFromForeground(): Boolean {
+        val wasForeground = inForeground
+        inForeground = false
+        return wasForeground
+    }
+
+    fun onServiceDestroyed() {
+        hasServiceInstance = false
+        inForeground = false
+    }
+
+    fun reset() {
+        pendingForegroundStart = false
+        inForeground = false
+        hasServiceInstance = false
+        hasActiveTarget = false
+    }
+}
 
 internal class BackgroundPlaybackService : Service() {
     private lateinit var mediaSession: MediaSessionCompat
@@ -27,7 +125,10 @@ internal class BackgroundPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        service = this
+        synchronized(stateLock) {
+            service = this
+            lifecycle.onServiceCreated()
+        }
         createNotificationChannel()
         mediaSession = MediaSessionCompat(this, "KoreplayPlayback").apply {
             setFlags(
@@ -48,20 +149,25 @@ internal class BackgroundPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        val needsForeground = synchronized(stateLock) {
+            lifecycle.needsForegroundPromotion(action, ACTION_START, ACTION_STOP)
+        }
+        if (needsForeground) {
+            promoteToForeground()
+        }
+        when (action) {
             ACTION_TOGGLE -> activePlayer()?.togglePlay()
             ACTION_NEXT -> nextEpisode?.invoke()
             ACTION_PREVIOUS -> previousEpisode?.invoke()
             ACTION_STOP -> stopPlayback()
         }
-        if (intent?.action == ACTION_STOP) {
-            return START_NOT_STICKY
+        val shouldStop = synchronized(stateLock) {
+            lifecycle.shouldStopAfterCommand(isStopAction = action == ACTION_STOP)
         }
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        if (shouldStop) {
+            stopServiceNow(startId = startId, forceStop = action == ACTION_STOP)
+            return START_NOT_STICKY
         }
         refreshNotification()
         return START_NOT_STICKY
@@ -75,13 +181,71 @@ internal class BackgroundPlaybackService : Service() {
             mediaSession.isActive = false
             mediaSession.release()
         }
-        if (service === this) service = null
+        synchronized(stateLock) {
+            if (service === this) {
+                service = null
+                lifecycle.onServiceDestroyed()
+            }
+        }
         super.onDestroy()
+    }
+
+    private fun promoteToForeground() {
+        val notification = buildNotification()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            synchronized(stateLock) {
+                lifecycle.onPromotedToForeground()
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to promote background playback service to foreground", e)
+            synchronized(stateLock) {
+                lifecycle.onPromoteFailed()
+            }
+        }
+    }
+
+    private fun stopServiceNow(startId: Int? = null, forceStop: Boolean = false) {
+        val wasForeground = synchronized(stateLock) {
+            if (!lifecycle.canStopNow(forceStop = forceStop)) return
+            lifecycle.onStoppedFromForeground()
+        }
+        mainHandler.removeCallbacks(refresh)
+        if (wasForeground) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        if (startId != null) {
+            stopSelf(startId)
+        } else {
+            stopSelf()
+        }
+    }
+
+    internal fun stopIfIdle() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stopServiceNow(startId = null, forceStop = false)
+        } else {
+            mainHandler.post { stopServiceNow(startId = null, forceStop = false) }
+        }
+    }
+
+    internal fun refreshFromOwner() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            refreshNotification()
+        } else {
+            mainHandler.post(refresh)
+        }
     }
 
     private fun refreshNotification() {
         mainHandler.removeCallbacks(refresh)
         if (!::mediaSession.isInitialized) return
+        val inFg = synchronized(stateLock) { lifecycle.inForeground }
+        if (!inFg) return
         val player = activePlayer() ?: return
         val actions = PlaybackStateCompat.ACTION_PLAY or
             PlaybackStateCompat.ACTION_PAUSE or
@@ -121,7 +285,7 @@ internal class BackgroundPlaybackService : Service() {
             it.pause()
             it.disableBackground()
         }
-        stopSelf()
+        stopIfIdle()
     }
 
     private fun buildNotification(): Notification {
@@ -192,6 +356,7 @@ internal class BackgroundPlaybackService : Service() {
             fun togglePlay() { if (playing) pause() else play() }
         }
 
+        private const val TAG = "BackgroundPlaybackSvc"
         private const val CHANNEL_ID = "background_playback"
         private const val NOTIFICATION_ID = 2101
         private const val ACTION_START = "com.koreplay.mobile.playback.START"
@@ -200,6 +365,8 @@ internal class BackgroundPlaybackService : Service() {
         private const val ACTION_PREVIOUS = "com.koreplay.mobile.playback.PREVIOUS"
         private const val ACTION_STOP = "com.koreplay.mobile.playback.STOP"
 
+        private val stateLock = Any()
+        private val lifecycle = BackgroundServiceStateMachine()
         @Volatile private var service: BackgroundPlaybackService? = null
         @Volatile private var player: PlayerSession? = null
         @Volatile private var target: Target? = null
@@ -207,8 +374,7 @@ internal class BackgroundPlaybackService : Service() {
         @Volatile private var nextEpisode: (() -> Unit)? = null
 
         fun enable(context: Context, session: PlayerSession, previous: () -> Unit, next: () -> Unit) {
-            player = session
-            target = Target(
+            val nextTarget = Target(
                 owner = session,
                 currentTitle = { session.title },
                 isPlaying = { session.playing },
@@ -219,12 +385,12 @@ internal class BackgroundPlaybackService : Service() {
                 seekTo = session::seekTo,
                 disableBackground = { session.updateBackgroundPlayback(false) },
             )
-            start(context, previous, next)
+            start(context, playerSession = session, nextTarget = nextTarget, previous = previous, next = next)
         }
 
         fun enable(context: Context, session: LivePlayer, title: () -> String, previous: () -> Unit, next: () -> Unit) {
-            player = null
-            target = Target(
+            val appContext = context.applicationContext
+            val nextTarget = Target(
                 owner = session,
                 currentTitle = title,
                 isPlaying = { session.playing },
@@ -235,20 +401,56 @@ internal class BackgroundPlaybackService : Service() {
                 seekTo = session::seekTo,
                 disableBackground = {
                     PlaybackPrefs.backgroundPlay = false
-                    disable(context, session)
+                    disable(appContext, session)
                 },
                 live = true,
             )
-            start(context, previous, next)
+            start(context, playerSession = null, nextTarget = nextTarget, previous = previous, next = next)
         }
 
-        private fun start(context: Context, previous: () -> Unit, next: () -> Unit) {
-            previousEpisode = previous
-            nextEpisode = next
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, BackgroundPlaybackService::class.java).setAction(ACTION_START),
-            )
+        private fun start(
+            context: Context,
+            playerSession: PlayerSession?,
+            nextTarget: Target,
+            previous: () -> Unit,
+            next: () -> Unit,
+        ) {
+            val appContext = context.applicationContext
+            val running: BackgroundPlaybackService?
+            val decision: BackgroundServiceStateMachine.StartDecision
+            synchronized(stateLock) {
+                player = playerSession
+                target = nextTarget
+                previousEpisode = previous
+                nextEpisode = next
+                decision = lifecycle.onEnable()
+                running = service
+            }
+            when (decision) {
+                BackgroundServiceStateMachine.StartDecision.REFRESH_RUNNING -> {
+                    running?.refreshFromOwner()
+                }
+                BackgroundServiceStateMachine.StartDecision.WAIT_FOR_PENDING_START -> Unit
+                BackgroundServiceStateMachine.StartDecision.START_FOREGROUND_SERVICE -> {
+                    try {
+                        ContextCompat.startForegroundService(
+                            appContext,
+                            Intent(appContext, BackgroundPlaybackService::class.java).setAction(ACTION_START),
+                        )
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Failed to start background playback foreground service", e)
+                        synchronized(stateLock) {
+                            if (target === nextTarget) {
+                                player = null
+                                target = null
+                                previousEpisode = null
+                                nextEpisode = null
+                            }
+                            lifecycle.onStartForegroundServiceFailed()
+                        }
+                    }
+                }
+            }
         }
 
         fun disable(context: Context, session: PlayerSession) {
@@ -260,12 +462,23 @@ internal class BackgroundPlaybackService : Service() {
         }
 
         private fun disableOwner(context: Context, owner: Any) {
-            if (target?.owner !== owner) return
-            player = null
-            target = null
-            previousEpisode = null
-            nextEpisode = null
-            context.stopService(Intent(context, BackgroundPlaybackService::class.java))
+            val running: BackgroundPlaybackService?
+            val decision: BackgroundServiceStateMachine.DisableDecision
+            synchronized(stateLock) {
+                if (target?.owner !== owner) return
+                player = null
+                target = null
+                previousEpisode = null
+                nextEpisode = null
+                decision = lifecycle.onDisable()
+                running = service
+            }
+            if (decision == BackgroundServiceStateMachine.DisableDecision.STOP_RUNNING) {
+                running?.stopIfIdle()
+                    ?: context.applicationContext.stopService(
+                        Intent(context.applicationContext, BackgroundPlaybackService::class.java),
+                    )
+            }
         }
 
         private fun activePlayer(): Target? = target

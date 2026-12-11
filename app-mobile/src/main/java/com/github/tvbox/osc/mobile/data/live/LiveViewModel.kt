@@ -43,6 +43,7 @@ data class LiveUiState(
     val variantIndex: Int = 0,
     val darkLogo: Boolean = false,
     val supportsCatchup: Boolean = false,
+    val revision: Int = -1,
 ) {
     val channel: LiveChannel? get() = groups.getOrNull(playGroup)?.channels?.getOrNull(playChannel)
     val playingGroup: LiveGroup? get() = groups.getOrNull(playGroup)
@@ -130,8 +131,8 @@ class LiveViewModel : ViewModel() {
     fun ensureLoaded() {
         val current = LiveConfigStore.current
         if (current == null) {
-            _state.update { LiveUiState(hasConfig = false) }
             loadedRevision = LiveConfigStore.revision.value
+            _state.update { LiveUiState(hasConfig = false, revision = loadedRevision) }
             return
         }
         if (loadedRevision == LiveConfigStore.revision.value && (_state.value.hasData || _state.value.loading)) return
@@ -142,7 +143,7 @@ class LiveViewModel : ViewModel() {
         loadedRevision = LiveConfigStore.revision.value
         val entry = LiveConfigStore.current
         if (entry == null) {
-            _state.update { LiveUiState(hasConfig = false) }
+            _state.update { LiveUiState(hasConfig = false, revision = loadedRevision) }
             return
         }
         loadJob?.cancel()
@@ -152,9 +153,24 @@ class LiveViewModel : ViewModel() {
         val darkLogo = savedDarkLogo(entry.url, LiveConfigStore.variantIndex(entry))
         _state.update {
             if (switching) {
-                LiveUiState(loading = true, hasConfig = true, configName = entry.name, pendingConfigId = it.pendingConfigId, darkLogo = darkLogo)
+                LiveUiState(
+                    loading = true,
+                    hasConfig = true,
+                    configName = entry.name,
+                    pendingConfigId = it.pendingConfigId,
+                    darkLogo = darkLogo,
+                    revision = loadedRevision,
+                )
             } else {
-                it.copy(loading = true, error = "", hasConfig = true, configName = entry.name, notice = "", darkLogo = darkLogo)
+                it.copy(
+                    loading = true,
+                    error = "",
+                    hasConfig = true,
+                    configName = entry.name,
+                    notice = "",
+                    darkLogo = darkLogo,
+                    revision = loadedRevision,
+                )
             }
         }
         loadJob = viewModelScope.launch {
@@ -173,6 +189,7 @@ class LiveViewModel : ViewModel() {
                 darkLogo = it.darkLogo,
                 variants = it.variants,
                 variantIndex = it.variantIndex,
+                revision = it.revision,
             )
         }
     }
@@ -197,6 +214,7 @@ class LiveViewModel : ViewModel() {
                 darkLogo = savedDarkLogo(entry.url, index),
                 variants = it.variants,
                 variantIndex = index,
+                revision = it.revision,
             )
         }
         loadJob = viewModelScope.launch {
@@ -244,6 +262,7 @@ class LiveViewModel : ViewModel() {
                 variants = result.variants,
                 variantIndex = result.variantIndex,
                 darkLogo = savedDarkLogo(entry.url, result.variantIndex),
+                revision = loadedRevision,
             )
         }
         playChannel(g, c, rememberedLine(groups[g].channels.getOrNull(c)))
