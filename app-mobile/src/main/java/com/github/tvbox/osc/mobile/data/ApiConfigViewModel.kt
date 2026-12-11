@@ -173,6 +173,21 @@ class ApiConfigViewModel : ViewModel() {
         }
     }
 
+    fun reorderCustomSources(
+        orderedKeys: List<String>,
+        onDone: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val changed = withContext(Dispatchers.IO) {
+                LocalScriptSourceStore.reorderRecordsByKeys(orderedKeys)
+            }
+            if (changed && _activeUrl.value == LocalScriptSourceStore.aggregateApi()) {
+                ApiConfig.get().reorderSources(orderedKeys)
+            }
+            onDone(changed)
+        }
+    }
+
     /** 扫描本地 Koreplay/peekpro_sources 目录并同步 .py/.js 站源。 */
     fun syncLocalScriptSources(
         activity: Activity,

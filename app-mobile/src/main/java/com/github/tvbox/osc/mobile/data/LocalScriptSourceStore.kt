@@ -236,11 +236,10 @@ object LocalScriptSourceStore {
     }
 
     @Synchronized
-    fun deleteRecord(id: String): Boolean {
+    fun deleteRecord(id: String, directory: File = managedDirectory()): Boolean {
         val current = records()
         val target = current.firstOrNull { it.id == id } ?: return false
         val merged = current.filterNot { it.id == id }
-        val directory = managedDirectory()
         deleteManagedScriptFile(target, merged, directory)
         if (merged.isEmpty()) {
             Hawk.put(STORAGE_KEY, "[]")
@@ -250,6 +249,78 @@ object LocalScriptSourceStore {
             rebuildAggregate(merged, directory)
         }
         return true
+    }
+
+    @Synchronized
+    fun deleteRecordByKey(key: String, directory: File = managedDirectory()): Boolean {
+        val target = records().firstOrNull { it.key == key } ?: return false
+        return deleteRecord(target.id, directory)
+    }
+
+    fun recordByKey(key: String): Record? = records().firstOrNull { it.key == key }
+
+    fun isLocalScriptByKey(key: String): Boolean = recordByKey(key)?.path?.isNotBlank() == true
+
+    @Synchronized
+    fun reorderRecordsByKeys(orderedKeys: List<String>, directory: File = managedDirectory()): Boolean {
+        val current = records()
+        val reordered = reorderByKeys(current, orderedKeys)
+        if (reordered.map { it.id } == current.map { it.id }) return false
+        saveRecords(reordered)
+        rebuildAggregate(reordered, directory)
+        return true
+    }
+
+    @Synchronized
+    fun pinRecordByKey(key: String, directory: File = managedDirectory()): Boolean {
+        val current = records()
+        val pinned = pinByKey(current, key)
+        if (pinned.map { it.id } == current.map { it.id }) return false
+        saveRecords(pinned)
+        rebuildAggregate(pinned, directory)
+        return true
+    }
+
+    @Synchronized
+    fun moveRecord(fromIndex: Int, toIndex: Int, directory: File = managedDirectory()): Boolean {
+        val current = records()
+        val moved = moveRecordAt(current, fromIndex, toIndex)
+        if (moved.map { it.id } == current.map { it.id }) return false
+        saveRecords(moved)
+        rebuildAggregate(moved, directory)
+        return true
+    }
+
+    internal fun reorderByKeys(current: List<Record>, orderedKeys: List<String>): List<Record> {
+        if (current.size <= 1 || orderedKeys.isEmpty()) return current
+        val byKey = current.associateBy { it.key }
+        val reordered = ArrayList<Record>(current.size)
+        val seen = HashSet<String>(current.size)
+        for (key in orderedKeys) {
+            val record = byKey[key] ?: continue
+            if (seen.add(record.key)) reordered += record
+        }
+        for (record in current) {
+            if (seen.add(record.key)) reordered += record
+        }
+        return reordered
+    }
+
+    internal fun pinByKey(current: List<Record>, key: String): List<Record> {
+        val index = current.indexOfFirst { it.key == key }
+        if (index <= 0) return current
+        val result = ArrayList<Record>(current.size)
+        result += current[index]
+        current.forEachIndexed { i, record -> if (i != index) result += record }
+        return result
+    }
+
+    internal fun moveRecordAt(current: List<Record>, fromIndex: Int, toIndex: Int): List<Record> {
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return current
+        val result = current.toMutableList()
+        val moved = result.removeAt(fromIndex)
+        result.add(toIndex, moved)
+        return result
     }
 
     @Synchronized

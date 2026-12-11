@@ -13,6 +13,7 @@ import com.github.tvbox.osc.mobile.cache.CacheStats
 import com.github.tvbox.osc.mobile.data.live.LiveConfigStore
 import com.github.tvbox.osc.util.DefaultConfig
 import com.github.tvbox.osc.util.HawkConfig
+import com.github.tvbox.osc.util.HistoryHelper
 import com.github.tvbox.osc.viewmodel.SourceViewModel
 import com.google.gson.JsonParser
 import com.orhanobut.hawk.Hawk
@@ -111,6 +112,8 @@ class HomeViewModel : ViewModel() {
     private val listMutex = Mutex()
     /** UI 末尾监听和首屏自动补页可能同时回调，补页入口必须不可重入。 */
     private val loadMoreMutex = Mutex()
+    /** 串行落盘自定义站源的排序、置顶和删除，防止连续操作写盘乱序。 */
+    private val customSitePersistMutex = Mutex()
 
     private class Feed(
         val page: Int,
@@ -143,7 +146,7 @@ class HomeViewModel : ViewModel() {
             if (!snapshotOnScreen) _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
 
             if (Hawk.get(HawkConfig.API_URL, "").isBlank()) {
-                _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList()) }
+                _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList(), canManageSites = false) }
                 _configurationReady.value = true
                 return@load
             }
@@ -311,6 +314,133 @@ class HomeViewModel : ViewModel() {
         startHomeLoad { loadHome() }
     }
 
+    /** 仅自定义站源：按新顺序原地重排内存站点并串行写盘，不中断当前首页内容。 */
+    fun reorderCustomSites(orderedKeys: List<String>) {
+        if (!canManageCustomSites() || orderedKeys.isEmpty()) return
+        if (!ApiConfig.get().reorderSources(orderedKeys)) return
+        _state.update { it.copy(sites = sitesOf(), canManageSites = true) }
+        val snapshotKeys = ApiConfig.get().getSwitchSourceBeanList().map { it.key }
+        viewModelScope.launch {
+            customSitePersistMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    LocalScriptSourceStore.reorderRecordsByKeys(snapshotKeys)
+                }
+            }
+        }
+    }
+
+    /** 仅自定义站源：把指定站源置顶到首位。 */
+    fun pinCustomSite(key: String) {
+        if (!canManageCustomSites() || key.isBlank()) return
+        val current = ApiConfig.get().getSwitchSourceBeanList().map { it.key }
+        val index = current.indexOf(key)
+        if (index <= 0) return
+        val reordered = buildList(current.size) {
+            add(key)
+            current.forEach { if (it != key) add(it) }
+        }
+        reorderCustomSites(reordered)
+        val name = ApiConfig.get().getSource(key)?.name.orEmpty()
+        if (name.isNotBlank()) _actionMessage.value = "已置顶「$name」"
+    }
+
+    /** 仅自定义站源：删除指定站源及托管脚本；删掉当前源自动切到相邻源，删空自动切往其他接口。 */
+    fun deleteCustomSite(activity: Activity, key: String, onEmptied: () -> Unit = {}) {
+        if (!canManageCustomSites() || key.isBlank()) return
+        val currentSites = _state.value.sites
+        val removedIndex = currentSites.indexOfFirst { it.key == key }
+        val removedName = currentSites.getOrNull(removedIndex)?.name
+            ?: ApiConfig.get().getSource(key)?.name
+            ?: key
+        val wasActive = key == _state.value.sourceKey
+        val fallbackKey = if (removedIndex >= 0) {
+            currentSites.getOrNull(removedIndex + 1)?.key
+                ?: currentSites.getOrNull(removedIndex - 1)?.key
+        } else {
+            currentSites.firstOrNull { it.key != key }?.key
+        }
+
+        viewModelScope.launch {
+            val (deleted, remainingCount) = customSitePersistMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    val ok = LocalScriptSourceStore.deleteRecordByKey(key)
+                    ok to LocalScriptSourceStore.records().size
+                }
+            }
+            if (!deleted) return@launch
+
+            if (remainingCount == 0) {
+                val aggregateUrl = LocalScriptSourceStore.aggregateApi()
+                val remainingLines = Hawk.get(HawkConfig.API_LINE_LIST, ArrayList<String>())
+                    .filter { it.isNotBlank() && HistoryHelper.getApiLineUrl(it) != aggregateUrl }
+                Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(remainingLines))
+                ApiConfig.get().clearAllSources()
+                onEmptied()
+                val nextUrl = remainingLines.firstOrNull()?.let { HistoryHelper.getApiLineUrl(it) }.orEmpty()
+                if (nextUrl.isBlank()) {
+                    invalidateHomeLoad()
+                    Hawk.put(HawkConfig.API_URL, "")
+                    Hawk.put(HawkConfig.HOME_API, "")
+                    loadedApiUrl = ""
+                    shownSnapshot = null
+                    _state.update {
+                        it.copy(
+                            phase = LoadPhase.NeedApi,
+                            message = "",
+                            sourceKey = "",
+                            sourceName = "",
+                            sites = emptyList(),
+                            canManageSites = false,
+                            classes = emptyList(),
+                            items = emptyList(),
+                            recommend = emptyList(),
+                            sections = emptyMap(),
+                        )
+                    }
+                    _actionMessage.value = "已删除「$removedName」，自定义站源已清空"
+                } else {
+                    Hawk.put(HawkConfig.API_URL, nextUrl)
+                    Hawk.put(
+                        HawkConfig.HOME_API,
+                        Hawk.get("api_home_${com.github.tvbox.osc.mobile.node.NodeJsApiStore.md5(nextUrl)}", ""),
+                    )
+                    _actionMessage.value = "已删除「$removedName」，已切换到其他接口"
+                    load(activity, force = true)
+                }
+                return@launch
+            }
+
+            ApiConfig.get().removeSource(key)
+            val updatedSites = sitesOf()
+            if (wasActive) {
+                val nextBean = fallbackKey?.let { ApiConfig.get().getSource(it) }
+                    ?: ApiConfig.get().getSwitchSourceBeanList().firstOrNull()
+                if (nextBean != null) {
+                    ApiConfig.get().setSourceBean(nextBean)
+                    _state.update { it.copy(sites = updatedSites, canManageSites = canManageCustomSites()) }
+                    _actionMessage.value = "已删除「$removedName」，已切换到「${nextBean.name}」"
+                    startHomeLoad { loadHome() }
+                } else {
+                    _state.update {
+                        it.copy(
+                            phase = LoadPhase.Error,
+                            message = "没有可用的首页源",
+                            sites = updatedSites,
+                            canManageSites = canManageCustomSites(),
+                        )
+                    }
+                    _actionMessage.value = "已删除「$removedName」"
+                }
+            } else {
+                _state.update { it.copy(sites = updatedSites, canManageSites = canManageCustomSites()) }
+                _actionMessage.value = "已删除「$removedName」"
+            }
+        }
+    }
+
+    private fun canManageCustomSites(apiUrl: String = Hawk.get(HawkConfig.API_URL, "")): Boolean =
+        LocalScriptSourceStore.isAggregate(apiUrl)
+
     /** Refresh a running source list after editing its web configuration.
      * Initial loading and interface activation already own loadHome(); starting
      * it again here duplicates the first source's home request.
@@ -320,19 +450,19 @@ class HomeViewModel : ViewModel() {
         if (active.isEmpty()) return
         val sites = sitesOf()
         if (loadedApiUrl != active || _state.value.phase == LoadPhase.Loading) {
-            _state.update { it.copy(sites = sites) }
+            _state.update { it.copy(sites = sites, canManageSites = false) }
             return
         }
         val currentKey = _state.value.sourceKey
         val current = ApiConfig.get().getSource(currentKey)
         if (current != null && ApiConfig.isNodeJsSource(current) && loadedApiUrl == active) {
             ApiConfig.get().setSourceBean(current)
-            _state.update { it.copy(sites = sites) }
+            _state.update { it.copy(sites = sites, canManageSites = false) }
             return
         }
         val nodeSite = com.github.tvbox.osc.mobile.node.NodeJsApiStore.preferredSource() ?: return
         ApiConfig.get().setSourceBean(nodeSite)
-        _state.update { it.copy(sites = sites) }
+        _state.update { it.copy(sites = sites, canManageSites = false) }
         startHomeLoad { loadHome() }
     }
 
@@ -416,11 +546,12 @@ class HomeViewModel : ViewModel() {
         val bean = ApiConfig.get().homeSourceBean
         homeRequestSourceKey = bean.key
         val sites = sitesOf()
+        val manageable = canManageCustomSites(requestApiUrl)
         if (bean.key.isBlank()) {
             sourcesReady = false
             if (keepSnapshot(requestApiUrl)) return
             shownSnapshot = null
-            _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites) }
+            _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites, canManageSites = manageable) }
             return
         }
 
@@ -434,6 +565,7 @@ class HomeViewModel : ViewModel() {
             _state.update {
                 it.copy(
                     sites = sites,
+                    canManageSites = manageable,
                     sourceName = bean.name,
                     apiLogo = ApiConfig.get().logo.orEmpty().ifEmpty { it.apiLogo },
                     canGoBack = false,
@@ -595,6 +727,7 @@ class HomeViewModel : ViewModel() {
                 phase = LoadPhase.Loading,
                 message = "",
                 sites = sites,
+                canManageSites = canManageCustomSites(),
                 sourceKey = key,
                 sourceName = name,
                 apiLogo = ApiConfig.get().logo.orEmpty(),
@@ -667,6 +800,7 @@ class HomeViewModel : ViewModel() {
                 phase = LoadPhase.Ready,
                 message = "",
                 sites = sites,
+                canManageSites = canManageCustomSites(snapshot.apiUrl),
                 sourceKey = snapshot.sourceKey,
                 sourceName = snapshot.sourceName,
                 apiLogo = snapshot.apiLogo,

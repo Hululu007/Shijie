@@ -57,6 +57,8 @@ data class HomeUiState(
     val sourceName: String = "",
     val apiLogo: String = "",
     val sites: List<SiteItem> = emptyList(),
+    /** 当前接口为本地自定义站源时为 true，首页站源弹窗允许排序、置顶与删除 */
+    val canManageSites: Boolean = false,
     val classes: List<CategoryItem> = emptyList(),
     val selectedTypeId: String = "",
     val canGoBack: Boolean = false,

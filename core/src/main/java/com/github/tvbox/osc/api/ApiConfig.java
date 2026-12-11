@@ -1684,6 +1684,67 @@ public class ApiConfig {
         }
     }
 
+    /** 按给定 key 顺序原地重排站点，并刷新搜索源缓存。 */
+    public boolean reorderSources(List<String> orderedKeys) {
+        if (orderedKeys == null || orderedKeys.isEmpty()) {
+            return false;
+        }
+        synchronized (this) {
+            if (sourceBeanList.size() <= 1) {
+                return false;
+            }
+            LinkedHashMap<String, SourceBean> reordered = new LinkedHashMap<>(sourceBeanList.size());
+            for (String key : orderedKeys) {
+                SourceBean bean = sourceBeanList.get(key);
+                if (bean != null && !reordered.containsKey(key)) {
+                    reordered.put(key, bean);
+                }
+            }
+            for (Map.Entry<String, SourceBean> entry : sourceBeanList.entrySet()) {
+                if (!reordered.containsKey(entry.getKey())) {
+                    reordered.put(entry.getKey(), entry.getValue());
+                }
+            }
+            List<String> before = new ArrayList<>(sourceBeanList.keySet());
+            List<String> after = new ArrayList<>(reordered.keySet());
+            if (before.equals(after)) {
+                return false;
+            }
+            sourceBeanList.clear();
+            sourceBeanList.putAll(reordered);
+            searchSourceBeanList = new ArrayList<>();
+            return true;
+        }
+    }
+
+    /** 从当前内存站点列表移除指定 key，并刷新搜索源缓存。 */
+    public boolean removeSource(String key) {
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+        synchronized (this) {
+            SourceBean removed = sourceBeanList.remove(key);
+            if (removed == null) {
+                return false;
+            }
+            searchSourceBeanList = new ArrayList<>();
+            if (mHomeSource != null && key.equals(mHomeSource.getKey())) {
+                mHomeSource = null;
+            }
+            return true;
+        }
+    }
+
+    /** 清空全部站点与当前首页站源（例如删除最后一个自定义站源且无其他接口时）。 */
+    public void clearAllSources() {
+        synchronized (this) {
+            com.github.tvbox.osc.viewmodel.SourceViewModel.clearRuntimeCache();
+            sourceBeanList.clear();
+            searchSourceBeanList = new ArrayList<>();
+            mHomeSource = null;
+        }
+    }
+
     public void warmSearchSpiders() {
         final ArrayList<SourceBean> sources = new ArrayList<>(sourceBeanList.values());
         final SourceBean home = getHomeSourceBean();
