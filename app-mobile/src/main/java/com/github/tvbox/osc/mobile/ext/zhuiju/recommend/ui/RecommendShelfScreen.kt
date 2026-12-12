@@ -1,0 +1,1677 @@
+package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendCatalog
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfArchetype
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfDef
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfStyle
+import com.github.tvbox.osc.mobile.ui.adaptive.adaptiveColumns
+import com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance
+import com.github.tvbox.osc.mobile.ui.adaptive.posterColumns
+import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
+import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
+import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * 原生浅/深双主题 + 竖屏/横屏独立定制的画廊级二级页：
+ *
+ * 竖屏（Portrait）：
+ * 1. WIDESCREEN_GALLERY：#1 宽幕官方 Logo 领衔 + 2 列 16:9 纯净剧照网格
+ * 2. DOUBAN_GALLERY：3 列无边框悬浮海报画廊
+ * 3. STUDIO_PORTAL：厂牌头幕 + 3 列纯净海报网格
+ *
+ * 横屏（Landscape / Split）：彻底摒弃拉伸竖屏，为宽屏重新构建三种空间布局：
+ * 1. WIDESCREEN_GALLERY：单行紧凑顶栏 + 左右分栏电影焦点卡（左 56% 宽幕剧照 / 右 44% 简介元信息，高度锁控在 208dp）+ 下方 3-4 列 16:9 剧照矩阵
+ * 2. DOUBAN_GALLERY：左固定编辑侧栏（返回键 + 3 卡扇形封面预览 + 标题导语）+ 右 5 列全高无边框海报墙
+ * 3. STUDIO_PORTAL：
+ *    - 流媒体厂牌：左全高沉浸品牌立柱（背图光爆 + 返回键 + 品牌字标）+ 右 5 列纯净海报库
+ *    - 电影 / 动漫：单行紧凑顶栏 + 6 列全宽影院海报墙（一屏直览 12 部作品）
+ */
+@Composable
+internal fun RecommendShelfScreen(
+    shelf: ShelfDef,
+    studioBackdrop: String? = null,
+    bottomInset: PaddingValues,
+    onBack: () -> Unit,
+    onOpen: (RecommendItem) -> Unit,
+) {
+    val c = Prism.colors
+    val layout = windowLayout()
+    val landscape = layout.landscape
+    val useSplit = layout.split
+    val accent = Color(shelf.accent)
+    val horizontalPad = if (landscape) 26.dp else 16.dp
+    val archetype = shelf.archetype
+    val isStudioBanner = shelf.style == ShelfStyle.STUDIO_PORTAL
+
+    // 横屏分栏模式（左侧独立编辑栏/品牌立柱自带返回键，无需再叠全宽顶栏占垂直高度）
+    val usesLeftRail = useSplit && (archetype == ShelfArchetype.DOUBAN_GALLERY || isStudioBanner)
+
+    val pager = remember(shelf.key) {
+        ShelfPager<RecommendItem>(keyOf = { it.id }) { page ->
+            RecommendCatalog.load(
+                shelf, page = page, pageSize = 24,
+                withLogo = page == 0 && archetype == ShelfArchetype.WIDESCREEN_GALLERY,
+                logoLimit = 6,
+            )?.let { ShelfBatch(it.items, it.hasMore) }
+        }
+    }
+    val items = pager.items
+    val loading = !pager.initialized
+    val loadingMore = pager.initialized && pager.loading
+    val scope = rememberCoroutineScope()
+    val playedEntrance = remember(shelf.key) { HashSet<Int>() }
+
+    val stageEnter = remember(shelf.key) { Animatable(0f) }
+    LaunchedEffect(shelf.key) {
+        stageEnter.snapTo(0f)
+        when (archetype) {
+            ShelfArchetype.STUDIO_PORTAL -> stageEnter.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 240f))
+            ShelfArchetype.WIDESCREEN_GALLERY -> stageEnter.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
+            ShelfArchetype.DOUBAN_GALLERY -> stageEnter.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+        }
+    }
+
+    LaunchedEffect(pager) { pager.load() }
+
+    suspend fun loadNextPage() { if (pager.initialized) pager.load() }
+
+    val heroArt = studioBackdrop?.takeIf { it.isNotBlank() }
+        ?: items.firstOrNull()?.let { it.fullBackdropPath.ifEmpty { it.fullPosterPath } }
+
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val topClearance = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } + 6.dp
+    else if (landscape) 66.dp else 104.dp
+    val bottomClearance = bottomNavClearance(96.dp + bottomInset.calculateBottomPadding())
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(c.canvas)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+    ) {
+        ArchetypePrismBackdrop(
+            archetype = archetype,
+            accent = accent,
+            artUrl = heroArt,
+            enterProgress = stageEnter.value,
+        )
+
+        val contentModifier = Modifier
+            .fillMaxSize()
+            .tabContentPadding()
+            .graphicsLayer {
+                val p = stageEnter.value
+                alpha = p
+                when (archetype) {
+                    ShelfArchetype.STUDIO_PORTAL -> {
+                        val s = 0.95f + 0.05f * p
+                        scaleX = s
+                        scaleY = s
+                    }
+                    ShelfArchetype.WIDESCREEN_GALLERY -> translationX = (1f - p) * 48f
+                    ShelfArchetype.DOUBAN_GALLERY -> translationY = (1f - p) * 36f
+                }
+            }
+
+        when {
+            // 横屏左右分栏（豆瓣榜单 / 典藏片单 / 流媒体厂牌）
+            usesLeftRail -> {
+                LandscapeSplitPosterLayout(
+                    shelf = shelf,
+                    isBrandMonolith = isStudioBanner,
+                    studioBackdrop = studioBackdrop,
+                    items = items,
+                    loading = loading,
+                    accent = accent,
+                    bottomClearance = bottomClearance,
+                    loadingMore = loadingMore,
+                    playedEntrance = playedEntrance,
+                    onBack = onBack,
+                    onLoadMore = { loadNextPage() },
+                    onOpen = onOpen,
+                    modifier = contentModifier,
+                )
+            }
+            loading -> {
+                ArchetypeLoadingSkeleton(
+                    archetype = archetype,
+                    landscape = landscape,
+                    horizontalPad = horizontalPad,
+                    topClearance = topClearance,
+                )
+            }
+            items.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("暂无可展示内容", color = c.textSecondary, fontSize = 14.sp)
+                }
+            }
+            archetype == ShelfArchetype.WIDESCREEN_GALLERY -> {
+                WidescreenBackdropGallery(
+                    items = items,
+                    accent = accent,
+                    landscape = landscape,
+                    horizontalPad = horizontalPad,
+                    topClearance = topClearance,
+                    bottomClearance = bottomClearance,
+                    loadingMore = loadingMore,
+                    playedEntrance = playedEntrance,
+                    onLoadMore = { loadNextPage() },
+                    onOpen = onOpen,
+                    modifier = contentModifier,
+                )
+            }
+            archetype == ShelfArchetype.DOUBAN_GALLERY -> {
+                DoubanFramedGallery(
+                    items = items,
+                    accent = accent,
+                    landscape = landscape,
+                    horizontalPad = horizontalPad,
+                    topClearance = topClearance,
+                    bottomClearance = bottomClearance,
+                    loadingMore = loadingMore,
+                    playedEntrance = playedEntrance,
+                    onLoadMore = { loadNextPage() },
+                    onOpen = onOpen,
+                    modifier = contentModifier,
+                )
+            }
+            else -> {
+                StudioCleanPosterGallery(
+                    shelf = shelf,
+                    studioBackdrop = studioBackdrop,
+                    items = items,
+                    accent = accent,
+                    landscape = landscape,
+                    horizontalPad = horizontalPad,
+                    topClearance = topClearance,
+                    bottomClearance = bottomClearance,
+                    loadingMore = loadingMore,
+                    playedEntrance = playedEntrance,
+                    onLoadMore = { loadNextPage() },
+                    onOpen = onOpen,
+                    modifier = contentModifier,
+                )
+            }
+        }
+
+        if (pager.error || pager.needsContinue) {
+            Text(
+                text = if (pager.error) "加载失败 · 点击重试" else "继续加载更多",
+                color = c.textPrimary,
+                fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .tabContentPadding()
+                    .padding(bottom = bottomClearance + 8.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(c.surface)
+                    .border(0.6.dp, c.hairline, RoundedCornerShape(24.dp))
+                    .clickable { scope.launch { pager.load(manual = true) } }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        }
+        // 非分栏模式显示悬浮极简顶栏（横屏为紧凑单行顶栏，竖屏保留双行呼吸顶栏）
+        if (!usesLeftRail) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { headerHeightPx = it.height }
+                    .background(
+                        Brush.verticalGradient(
+                            0f to c.canvas.copy(alpha = 0.95f),
+                            0.78f to c.canvas.copy(alpha = 0.80f),
+                            1f to Color.Transparent,
+                        ),
+                    )
+                    .tabContentPadding()
+                    .statusBarsPadding()
+                    .padding(horizontal = horizontalPad, vertical = if (landscape) 8.dp else 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PrismGlassCircleButton(hazeState = null, onClick = onBack, size = if (landscape) 36.dp else 38.dp) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = c.textPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    if (landscape) {
+                        // 横屏紧凑单行：标题 · 副标题 与右侧数量同一基线，绝不浪费竖向高度
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = shelf.title,
+                                color = c.textPrimary,
+                                fontSize = 18.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.25).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (shelf.subtitle.isNotBlank()) {
+                                Text(
+                                    text = "  ·  ${shelf.subtitle}",
+                                    color = c.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                        }
+                        if (items.isNotEmpty()) {
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "已加载 ${items.size} 部",
+                                color = c.textMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    } else {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = shelf.title,
+                                color = c.textPrimary,
+                                fontSize = if (isStudioBanner) 17.sp else 19.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.25).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (shelf.subtitle.isNotBlank()) {
+                                Spacer(Modifier.height(1.dp))
+                                Text(
+                                    text = shelf.subtitle,
+                                    color = c.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 横屏专属左右分栏布局（Apple TV+ / iPadOS 画廊范式）：
+ * - 左侧固定 238dp：
+ *   - 厂牌模式：全高沉浸品牌立柱（剧照背图 + 品牌色流光 + 左上角毛玻璃返回 + 底部品牌字标）
+ *   - 豆瓣 / 典藏模式：通透编辑侧栏（返回键 + 3 卡扇形封面缩略 + 醒目标题 + 品牌细线 + 副标题 + 数量）
+ * - 右侧全高滚动：自适应 4-6 列（1920x1080 稳居 5 列）无边框 2:3 海报墙，顶边直通状态栏下沿，一屏直览两整排以上！
+ */
+@Composable
+private fun LandscapeSplitPosterLayout(
+    shelf: ShelfDef,
+    isBrandMonolith: Boolean,
+    studioBackdrop: String?,
+    items: List<RecommendItem>,
+    loading: Boolean,
+    accent: Color,
+    bottomClearance: Dp,
+    loadingMore: Boolean,
+    playedEntrance: MutableSet<Int>,
+    onBack: () -> Unit,
+    onLoadMore: suspend () -> Unit,
+    onOpen: (RecommendItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Prism.colors
+    val isDouban = shelf.archetype == ShelfArchetype.DOUBAN_GALLERY
+
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
+        if (isBrandMonolith) {
+            LandscapeStudioMonolithRail(
+                shelf = shelf,
+                backdropUrl = studioBackdrop ?: items.firstOrNull()?.heroArtUrl(),
+                itemCount = items.size,
+                accent = accent,
+                onBack = onBack,
+            )
+        } else {
+            LandscapeEditorialRail(
+                shelf = shelf,
+                previewPosters = items.take(3).map { it.fullPosterPath.ifEmpty { it.fullBackdropPath } }.filter { it.isNotEmpty() },
+                itemCount = items.size,
+                accent = accent,
+                onBack = onBack,
+            )
+            // 柔和渐隐竖向分割线
+            Box(
+                modifier = Modifier
+                    .padding(vertical = 22.dp)
+                    .width(0.75.dp)
+                    .fillMaxHeight()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.14f to c.hairline,
+                            0.86f to c.hairline,
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
+        // 右侧全高画廊舞台
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        ) {
+            val gridHPad = 20.dp
+            val cols = posterColumns(
+                available = (maxWidth - gridHPad * 2).coerceAtLeast(320.dp),
+                portrait = 3,
+                cell = 112.dp,
+            ).coerceIn(4, 6)
+
+            when {
+                loading -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = gridHPad, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        repeat(3) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                repeat(cols) {
+                                    PrismShimmer(
+                                        Modifier.weight(1f).aspectRatio(2f / 3f),
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                items.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无可展示内容", color = c.textSecondary, fontSize = 14.sp)
+                    }
+                }
+                else -> {
+                    val gridState = rememberLazyGridState()
+                    ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(cols),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = gridHPad,
+                            end = 24.dp,
+                            top = 14.dp,
+                            bottom = bottomClearance,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(items, key = { idx, it -> "ls_${shelf.key}_${idx}_${it.id}" }) { idx, item ->
+                            ArchetypeStaggerEntrance(index = idx, archetype = shelf.archetype, cols = cols, played = playedEntrance) {
+                                if (isDouban) {
+                                    DoubanBorderlessPosterCard(item = item, onClick = { onOpen(item) })
+                                } else {
+                                    StudioPosterTile(item = item, onClick = { onOpen(item) })
+                                }
+                            }
+                        }
+                        if (loadingMore) {
+                            item(span = { GridItemSpan(cols) }) {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 横屏左侧固定编辑栏（豆瓣榜单 / 典藏片单 / 热播综艺） */
+@Composable
+private fun LandscapeEditorialRail(
+    shelf: ShelfDef,
+    previewPosters: List<String>,
+    itemCount: Int,
+    accent: Color,
+    onBack: () -> Unit,
+) {
+    val c = Prism.colors
+    Column(
+        modifier = Modifier
+            .width(236.dp)
+            .fillMaxHeight()
+            .padding(start = 24.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
+    ) {
+        // 顶部返回 + 分类眉标
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PrismGlassCircleButton(hazeState = null, onClick = onBack, size = 36.dp) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = c.textPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+        Text(
+            text = if (shelf.source is com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfSource.DoubanDoulist) "国产招牌剧场" else "精选片单",
+            color = c.textSecondary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // 3 卡精致扇形海报预览（与首页口碑典藏呼应，无任何贴纸）
+        if (previewPosters.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(142.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                val p0 = previewPosters.getOrNull(0)
+                val p1 = previewPosters.getOrNull(1) ?: p0
+                val p2 = previewPosters.getOrNull(2) ?: p1
+                val cardShape = RoundedCornerShape(10.dp)
+                if (p2 != null) {
+                    AsyncImage(
+                        model = rememberPicModelFade(p2),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .padding(start = 66.dp)
+                            .width(80.dp)
+                            .height(120.dp)
+                            .graphicsLayer {
+                                rotationZ = 10f
+                                translationY = 8f
+                            }
+                            .shadow(6.dp, cardShape, spotColor = c.shadowSpot)
+                            .clip(cardShape)
+                            .background(c.surfaceAlt)
+                            .border(0.5.dp, c.hairline, cardShape),
+                    )
+                }
+                if (p1 != null) {
+                    AsyncImage(
+                        model = rememberPicModelFade(p1),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .padding(start = 34.dp)
+                            .width(84.dp)
+                            .height(126.dp)
+                            .graphicsLayer {
+                                rotationZ = 4f
+                                translationY = 3f
+                            }
+                            .shadow(8.dp, cardShape, spotColor = c.shadowSpot)
+                            .clip(cardShape)
+                            .background(c.surfaceAlt)
+                            .border(0.5.dp, c.hairline, cardShape),
+                    )
+                }
+                if (p0 != null) {
+                    AsyncImage(
+                        model = rememberPicModelFade(p0),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(90.dp)
+                            .height(134.dp)
+                            .graphicsLayer { rotationZ = -3f }
+                            .shadow(12.dp, cardShape, spotColor = c.shadowSpot)
+                            .clip(cardShape)
+                            .background(c.surfaceAlt)
+                            .border(0.7.dp, Color.White.copy(alpha = if (c.isDark) 0.22f else 0.72f), cardShape),
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+
+        // 标题 + 细品牌色饰条 + 副标题
+        Text(
+            text = shelf.title,
+            color = c.textPrimary,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.ExtraBold,
+            lineHeight = 29.sp,
+            letterSpacing = (-0.4).sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(9.dp))
+        Box(
+            modifier = Modifier
+                .width(28.dp)
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(accent),
+        )
+        if (shelf.subtitle.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = shelf.subtitle,
+                color = c.textSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        if (itemCount > 0) {
+            Text(
+                text = "已加载 $itemCount 部精选",
+                color = c.textMuted,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+/** 横屏左侧流媒体厂牌全高沉浸立柱（Netflix / Apple TV+ / HBO / Disney+ 等） */
+@Composable
+private fun LandscapeStudioMonolithRail(
+    shelf: ShelfDef,
+    backdropUrl: String?,
+    itemCount: Int,
+    accent: Color,
+    onBack: () -> Unit,
+) {
+    val c = Prism.colors
+    val shape = RoundedCornerShape(22.dp)
+
+    Box(
+        modifier = Modifier
+            .width(252.dp)
+            .fillMaxHeight()
+            .padding(start = 24.dp, end = 6.dp, top = 14.dp, bottom = 22.dp)
+            .shadow(if (c.isDark) 10.dp else 16.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
+            .clip(shape)
+            .background(Color(0xFF10131C))
+            .border(0.8.dp, accent.copy(alpha = 0.36f), shape),
+    ) {
+        if (!backdropUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = rememberPicModelFade(backdropUrl),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.44f },
+            )
+        }
+        // 底部沉浸暗幕 + 顶部品牌光晕
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to accent.copy(alpha = 0.30f),
+                        0.38f to Color(0x660E1018),
+                        0.72f to Color(0xD60C0E16),
+                        1f to Color(0xFA0A0C12),
+                    ),
+                ),
+        )
+
+        // 左上角深色毛玻璃返回按钮
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(14.dp)
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.40f))
+                .border(0.7.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "返回",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        // 底部品牌字标与导语
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+        ) {
+            Text(
+                text = if (shelf.source is com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfSource.Company) "STUDIO ARCHIVE" else "STREAMING STUDIO",
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.6.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            BrandLogo(
+                shelf = shelf,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                tint = Color.White,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = shelf.title,
+                color = Color.White,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(30.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+            if (shelf.subtitle.isNotBlank()) {
+                Spacer(Modifier.height(9.dp))
+                Text(
+                    text = shelf.subtitle,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (itemCount > 0) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "$itemCount 部原厂剧目",
+                    color = Color.White.copy(alpha = 0.52f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 原型 1：Emby 宽幕剧照画廊
+ * - 竖屏：#1 全宽 16:9 Logo 领衔卡 + 2 列纯净 16:9 剧照网格
+ * - 横屏：#1 左右分栏影院焦点卡（210dp 黄金高度，绝不撑爆整屏！）+ 自适应 3-4 列 16:9 剧照网格
+ */
+@Composable
+private fun WidescreenBackdropGallery(
+    items: List<RecommendItem>,
+    accent: Color,
+    landscape: Boolean,
+    horizontalPad: Dp,
+    topClearance: Dp,
+    bottomClearance: Dp,
+    loadingMore: Boolean,
+    playedEntrance: MutableSet<Int>,
+    onLoadMore: suspend () -> Unit,
+    onOpen: (RecommendItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val cols = if (landscape) {
+            adaptiveColumns(
+                available = (maxWidth - horizontalPad * 2).coerceAtLeast(480.dp),
+                minCell = 232.dp,
+                spacing = 14.dp,
+                min = 3,
+                max = 4,
+            )
+        } else {
+            2
+        }
+        val gridState = rememberLazyGridState()
+        ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(cols),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = horizontalPad,
+                end = horizontalPad,
+                top = topClearance,
+                bottom = bottomClearance,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(if (landscape) 14.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (landscape) 18.dp else 16.dp),
+        ) {
+            items.firstOrNull()?.let { lead ->
+                item(key = "ws_lead_${lead.id}", span = { GridItemSpan(cols) }) {
+                    ArchetypeStaggerEntrance(index = 0, archetype = ShelfArchetype.WIDESCREEN_GALLERY, cols = cols, played = playedEntrance) {
+                        if (landscape) {
+                            WidescreenLandscapeLeadFeature(
+                                item = lead,
+                                accent = accent,
+                                onClick = { onOpen(lead) },
+                            )
+                        } else {
+                            WidescreenLeadFeature(item = lead, onClick = { onOpen(lead) })
+                        }
+                    }
+                }
+            }
+            val rest = items.drop(1)
+            itemsIndexed(rest, key = { idx, it -> "ws_${idx}_${it.id}" }) { idx, item ->
+                ArchetypeStaggerEntrance(index = idx + 1, archetype = ShelfArchetype.WIDESCREEN_GALLERY, cols = cols, played = playedEntrance) {
+                    WidescreenCleanTile(item = item, onClick = { onOpen(item) })
+                }
+            }
+            if (loadingMore) {
+                item(span = { GridItemSpan(cols) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 横屏宽幕页专属：左右分栏影院焦点卡（左 54% 纯净 16:9 剧照+Logo / 右 46% 标题评分简介，高度锁控在 208dp） */
+@Composable
+private fun WidescreenLandscapeLeadFeature(
+    item: RecommendItem,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val c = Prism.colors
+    val meta = remember(item.id) { parseItemMeta(item) }
+    val cardShape = RoundedCornerShape(20.dp)
+    val art = item.heroArtUrl()
+    val logo = item.fullLogoPath
+    var logoFailed by remember(item.id, logo) { mutableStateOf(false) }
+    val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(208.dp)
+            .prismPressScale(0.99f)
+            .shadow(if (c.isDark) 10.dp else 14.dp, cardShape, spotColor = c.shadowSpot)
+            .clip(cardShape)
+            .background(c.surface)
+            .border(0.65.dp, c.hairline, cardShape)
+            .clickable(onClick = onClick),
+    ) {
+        // 左侧宽幕剧照（带右下渐融 + 官方透明 Logo）
+        Box(
+            modifier = Modifier
+                .weight(0.54f)
+                .fillMaxHeight()
+                .background(c.surfaceAlt),
+        ) {
+            AsyncImage(
+                model = rememberPicModelFade(art),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (logo.isNotEmpty() && !logoFailed) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.50f to Color.Transparent,
+                                1f to Color(0xC2080A10),
+                            ),
+                        ),
+                )
+                AsyncImage(
+                    model = rememberPicModelFade(logo),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomStart,
+                    onError = { logoFailed = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .fillMaxWidth(0.60f)
+                        .heightIn(max = 46.dp),
+                )
+            }
+        }
+
+        // 右侧清爽编排信息区
+        Column(
+            modifier = Modifier
+                .weight(0.46f)
+                .fillMaxHeight()
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = "FEATURED · NO.1",
+                color = accent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = item.title,
+                color = c.textPrimary,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 26.sp,
+                letterSpacing = (-0.3).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (score != null) {
+                    Icon(Icons.Rounded.Star, null, tint = c.gold, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = String.format(Locale.US, "%.1f", score),
+                        color = c.gold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                val metaText = buildList {
+                    if (meta.year.isNotEmpty()) add(meta.year)
+                    if (meta.genres.isNotEmpty()) add(meta.genres.take(2).joinToString(" / "))
+                    else if (meta.region.isNotEmpty()) add(meta.region)
+                }.joinToString(" · ")
+                if (metaText.isNotEmpty()) {
+                    Text(
+                        text = if (score != null) "  ·  $metaText" else metaText,
+                        color = c.textSecondary,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            val blurb = item.description?.trim()?.takeIf { it.isNotBlank() } ?: meta.heroLine()
+            if (blurb.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = blurb,
+                    color = c.textSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.5.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
+    val c = Prism.colors
+    val meta = remember(item.id) { parseItemMeta(item) }
+    val shape = RoundedCornerShape(18.dp)
+    val art = item.heroArtUrl()
+    val logo = item.fullLogoPath
+    var logoFailed by remember(item.id, logo) { mutableStateOf(false) }
+    val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .prismPressScale(0.985f)
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .shadow(if (c.isDark) 10.dp else 14.dp, shape, spotColor = c.shadowSpot)
+                .clip(shape)
+                .background(c.surfaceAlt)
+                .border(0.6.dp, c.hairline, shape),
+        ) {
+            AsyncImage(
+                model = rememberPicModelFade(art),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (logo.isNotEmpty() && !logoFailed) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.52f to Color.Transparent,
+                                1f to Color(0xBD090A10),
+                            ),
+                        ),
+                )
+                AsyncImage(
+                    model = rememberPicModelFade(logo),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomStart,
+                    onError = { logoFailed = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .fillMaxWidth(0.58f)
+                        .heightIn(max = 44.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = item.title,
+                color = c.textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (score != null) {
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Rounded.Star, null, tint = c.gold, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(String.format(Locale.US, "%.1f", score), color = c.gold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        val blurb = item.description?.trim()?.takeIf { it.isNotBlank() } ?: meta.heroLine()
+        if (blurb.isNotBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = blurb,
+                color = c.textSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
+    val c = Prism.colors
+    val meta = remember(item.id) { parseItemMeta(item) }
+    val shape = RoundedCornerShape(13.dp)
+    val art = item.heroArtUrl()
+    val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .prismPressScale()
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .shadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
+                .clip(shape)
+                .background(c.surfaceAlt)
+                .border(0.55.dp, c.hairline, shape),
+        ) {
+            AsyncImage(
+                model = rememberPicModelFade(art),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = item.title,
+            color = c.textPrimary,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        val sub = buildList {
+            if (meta.year.isNotEmpty()) add(meta.year)
+            if (score != null) add(String.format(Locale.US, "★ %.1f", score))
+        }.joinToString(" · ")
+        Text(
+            text = sub.ifEmpty { " " },
+            color = c.textMuted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * 原型 2：豆瓣口碑画廊（竖屏 3 列悬浮海报；横屏走上方 LandscapeSplitPosterLayout 左右分栏）
+ */
+@Composable
+private fun DoubanFramedGallery(
+    items: List<RecommendItem>,
+    accent: Color,
+    landscape: Boolean,
+    horizontalPad: Dp,
+    topClearance: Dp,
+    bottomClearance: Dp,
+    loadingMore: Boolean,
+    playedEntrance: MutableSet<Int>,
+    onLoadMore: suspend () -> Unit,
+    onOpen: (RecommendItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cols = if (landscape) 5 else 3
+    val gridState = rememberLazyGridState()
+    ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(cols),
+        state = gridState,
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            start = horizontalPad,
+            end = horizontalPad,
+            top = topClearance,
+            bottom = bottomClearance,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        itemsIndexed(items, key = { idx, it -> "db_${idx}_${it.id}" }) { idx, item ->
+            ArchetypeStaggerEntrance(index = idx, archetype = ShelfArchetype.DOUBAN_GALLERY, cols = cols, played = playedEntrance) {
+                DoubanBorderlessPosterCard(item = item, onClick = { onOpen(item) })
+            }
+        }
+        if (loadingMore) {
+            item(span = { GridItemSpan(cols) }) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
+                }
+            }
+        }
+    }
+}
+
+/** 无白框、无贴纸的纯净悬浮海报卡 */
+@Composable
+private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit) {
+    val c = Prism.colors
+    val meta = remember(item.id) { parseItemMeta(item) }
+    val posterShape = RoundedCornerShape(12.dp)
+    val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
+    val isDouban = item.doubanRating != null && item.doubanRating > 0
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .prismPressScale()
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .shadow(if (c.isDark) 6.dp else 10.dp, posterShape, spotColor = c.shadowSpot)
+                .clip(posterShape)
+                .background(c.surfaceAlt)
+                .border(0.55.dp, c.hairline, posterShape),
+        ) {
+            AsyncImage(
+                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = item.title,
+            color = c.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (meta.year.isNotEmpty()) {
+                Text(
+                    text = meta.year,
+                    color = c.textMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
+            if (score != null) {
+                if (meta.year.isNotEmpty()) {
+                    Text(" · ", color = c.textMuted, fontSize = 11.sp)
+                }
+                if (!isDouban) {
+                    Icon(Icons.Rounded.Star, null, tint = c.gold, modifier = Modifier.size(11.dp))
+                    Spacer(Modifier.width(2.dp))
+                }
+                Text(
+                    text = if (isDouban) String.format(Locale.US, "%.1f分", score) else String.format(Locale.US, "%.1f", score),
+                    color = if (isDouban) c.doubanJade else c.gold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            } else if (meta.year.isEmpty()) {
+                Text(" ", fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+/**
+ * 原型 3：电影 / 动漫 / 厂牌纯净海报墙
+ * - 竖屏：3 列（厂牌带品牌头幕）
+ * - 横屏电影/动漫：自适应 6 列影院级全宽海报墙（1920x1080 一屏直览 12 部！）
+ * - 横屏厂牌：走上方 LandscapeSplitPosterLayout 左品牌立柱 + 右 5 列海报库
+ */
+@Composable
+private fun StudioCleanPosterGallery(
+    shelf: ShelfDef,
+    studioBackdrop: String?,
+    items: List<RecommendItem>,
+    accent: Color,
+    landscape: Boolean,
+    horizontalPad: Dp,
+    topClearance: Dp,
+    bottomClearance: Dp,
+    loadingMore: Boolean,
+    playedEntrance: MutableSet<Int>,
+    onLoadMore: suspend () -> Unit,
+    onOpen: (RecommendItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val cols = if (landscape) {
+            posterColumns(
+                available = (maxWidth - horizontalPad * 2).coerceAtLeast(520.dp),
+                portrait = 3,
+                cell = 118.dp,
+            ).coerceIn(5, 7)
+        } else {
+            3
+        }
+        val gridState = rememberLazyGridState()
+        ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
+
+        val showBrandBanner = shelf.style == ShelfStyle.STUDIO_PORTAL && !landscape
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(cols),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = horizontalPad,
+                end = horizontalPad,
+                top = topClearance,
+                bottom = bottomClearance,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(if (landscape) 13.dp else 11.dp),
+            verticalArrangement = Arrangement.spacedBy(if (landscape) 18.dp else 16.dp),
+        ) {
+            if (showBrandBanner) {
+                item(key = "studio_banner", span = { GridItemSpan(cols) }) {
+                    StudioBrandHeroBanner(
+                        shelf = shelf,
+                        backdropUrl = studioBackdrop ?: items.firstOrNull()?.heroArtUrl(),
+                        accent = accent,
+                    )
+                }
+            }
+            itemsIndexed(items, key = { idx, it -> "stp_${idx}_${it.id}" }) { idx, item ->
+                ArchetypeStaggerEntrance(index = idx, archetype = ShelfArchetype.STUDIO_PORTAL, cols = cols, played = playedEntrance) {
+                    StudioPosterTile(item = item, onClick = { onOpen(item) })
+                }
+            }
+            if (loadingMore) {
+                item(span = { GridItemSpan(cols) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(22.dp), color = accent, strokeWidth = 2.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioBrandHeroBanner(
+    shelf: ShelfDef,
+    backdropUrl: String?,
+    accent: Color,
+) {
+    val c = Prism.colors
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(138.dp)
+            .shadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
+            .clip(shape)
+            .background(Color(0xFF13151F))
+            .border(0.7.dp, accent.copy(alpha = 0.35f), shape),
+    ) {
+        if (!backdropUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = rememberPicModelFade(backdropUrl),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.34f },
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0f to Color(0xEB10121B),
+                        0.58f to Color(0x9E10121B),
+                        1f to accent.copy(alpha = 0.28f),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            BrandLogo(
+                shelf = shelf,
+                modifier = Modifier.width(148.dp).height(34.dp),
+                tint = Color.White,
+            )
+            Text(
+                text = shelf.title,
+                color = Color.White,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.4).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (shelf.subtitle.isNotBlank()) {
+                Text(
+                    text = shelf.subtitle,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioPosterTile(item: RecommendItem, onClick: () -> Unit) {
+    val c = Prism.colors
+    val meta = remember(item.id) { parseItemMeta(item) }
+    val shape = RoundedCornerShape(12.dp)
+    val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .prismPressScale()
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .shadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
+                .clip(shape)
+                .background(c.surfaceAlt)
+                .border(0.55.dp, c.hairline, shape),
+        ) {
+            AsyncImage(
+                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = item.title,
+            color = c.textPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        val sub = buildList {
+            if (meta.year.isNotEmpty()) add(meta.year)
+            if (score != null) add(String.format(Locale.US, "★ %.1f", score))
+        }.joinToString(" · ")
+        Text(
+            text = sub.ifEmpty { " " },
+            color = c.textMuted,
+            fontSize = 10.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ArchetypePrismBackdrop(
+    archetype: ShelfArchetype,
+    accent: Color,
+    artUrl: String?,
+    enterProgress: Float,
+) {
+    val c = Prism.colors
+    Box(Modifier.fillMaxSize()) {
+        if (!artUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = rememberPicModelFade(artUrl),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(240.dp)
+                    .graphicsLayer { alpha = (if (c.isDark) 0.20f else 0.10f) * enterProgress },
+            )
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawRect(
+                Brush.verticalGradient(
+                    0f to c.canvas.copy(alpha = if (c.isDark) 0.55f else 0.78f),
+                    0.32f to c.canvas.copy(alpha = 0.96f),
+                    1f to c.canvas,
+                ),
+            )
+            val glowAlpha = if (c.isDark) 0.30f else 0.14f
+            when (archetype) {
+                ShelfArchetype.STUDIO_PORTAL -> {
+                    val r = w * (0.30f + 0.72f * enterProgress)
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(accent.copy(alpha = glowAlpha * enterProgress), Color.Transparent),
+                            Offset(w * 0.5f, h * 0.06f),
+                            r,
+                        ),
+                        radius = r,
+                        center = Offset(w * 0.5f, h * 0.06f),
+                    )
+                }
+                ShelfArchetype.WIDESCREEN_GALLERY -> {
+                    drawRect(
+                        Brush.horizontalGradient(
+                            listOf(accent.copy(alpha = glowAlpha * 0.65f * enterProgress), Color.Transparent),
+                            startX = 0f,
+                            endX = w * 0.85f,
+                        ),
+                    )
+                }
+                ShelfArchetype.DOUBAN_GALLERY -> {
+                    val r = w * 0.88f
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(accent.copy(alpha = glowAlpha * 0.70f * enterProgress), Color.Transparent),
+                            Offset(w * 0.84f, h * 0.08f),
+                            r,
+                        ),
+                        radius = r,
+                        center = Offset(w * 0.84f, h * 0.08f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchetypeStaggerEntrance(
+    index: Int,
+    archetype: ShelfArchetype,
+    cols: Int,
+    played: MutableSet<Int>,
+    content: @Composable () -> Unit,
+) {
+    // 仅对首屏前 10 张卡片播放入场动效，且每张只播一次，滚动翻页/回滑时零空白闪烁！
+    if (index >= 10 || index in played) {
+        content()
+        return
+    }
+    val anim = remember(index) { Animatable(0f) }
+    LaunchedEffect(index) {
+        val delayMs = when (archetype) {
+            ShelfArchetype.STUDIO_PORTAL -> {
+                val r = index / cols.coerceAtLeast(1)
+                val c = index % cols.coerceAtLeast(1)
+                ((r + c) * 26L).coerceAtMost(180L)
+            }
+            ShelfArchetype.WIDESCREEN_GALLERY -> (index * 30L).coerceAtMost(180L)
+            ShelfArchetype.DOUBAN_GALLERY -> ((index / cols.coerceAtLeast(1)) * 45L).coerceAtMost(180L)
+        }
+        if (delayMs > 0) delay(delayMs)
+        anim.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 340f))
+        played.add(index)
+    }
+    val p = anim.value
+    Box(
+        modifier = Modifier.graphicsLayer {
+            alpha = p
+            when (archetype) {
+                ShelfArchetype.STUDIO_PORTAL -> {
+                    val s = 0.88f + 0.12f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - p) * 18f
+                }
+                ShelfArchetype.WIDESCREEN_GALLERY -> {
+                    rotationY = (1f - p) * -10f
+                    translationX = (1f - p) * 28f
+                    cameraDistance = 14f * density
+                }
+                ShelfArchetype.DOUBAN_GALLERY -> {
+                    val s = 0.94f + 0.06f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - p) * 30f
+                }
+            }
+        },
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun ArchetypeLoadingSkeleton(
+    archetype: ShelfArchetype,
+    landscape: Boolean,
+    horizontalPad: Dp,
+    topClearance: Dp,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .tabContentPadding()
+            .padding(start = horizontalPad, end = horizontalPad, top = topClearance),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        when (archetype) {
+            ShelfArchetype.WIDESCREEN_GALLERY -> {
+                if (landscape) {
+                    PrismShimmer(Modifier.fillMaxWidth().height(208.dp), RoundedCornerShape(20.dp))
+                } else {
+                    PrismShimmer(Modifier.fillMaxWidth().aspectRatio(16f / 9f), RoundedCornerShape(18.dp))
+                }
+                val cols = if (landscape) 3 else 2
+                repeat(2) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        repeat(cols) {
+                            PrismShimmer(Modifier.weight(1f).aspectRatio(16f / 9f), RoundedCornerShape(13.dp))
+                        }
+                    }
+                }
+            }
+            else -> {
+                val cols = if (landscape) 6 else 3
+                repeat(3) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        repeat(cols) {
+                            PrismShimmer(Modifier.weight(1f).aspectRatio(2f / 3f), RoundedCornerShape(12.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Observe both visible position and item count, so a still-near-end grid loads subsequent pages. */
+@Composable
+private fun ShelfLoadMoreEffect(
+    state: LazyGridState,
+    itemCount: Int,
+    columns: Int,
+    onLoadMore: suspend () -> Unit,
+) {
+    val count by rememberUpdatedState(itemCount)
+    val cols by rememberUpdatedState(columns)
+    val load by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(state) {
+        snapshotFlow {
+            val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            count to (count > 0 && last >= count - cols * 2)
+        }.collect { (_, nearEnd) -> if (nearEnd) load() }
+    }
+}

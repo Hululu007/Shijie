@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.review
 
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -141,6 +142,8 @@ object DoubanLocal {
         for (channel in CHANNELS) {
             try {
                 return@withContext getJson(buildUrl(channel, path, query), refererFor(type, id)) to channel
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: DoubanHttpException) {
                 last = e
                 if (e.status == 404) break
@@ -161,7 +164,7 @@ object DoubanLocal {
     private fun JSONObject?.o(key: String): JSONObject? = this?.optJSONObject(key)
     private fun JSONObject?.a(key: String): JSONArray? = this?.optJSONArray(key)
     private fun toInt(value: String, fallback: Int = 0): Int =
-        Regex("^-?\\d+").find(value.trim())?.value?.toIntOrNull() ?: fallback
+        parsePaginationInt(value, fallback) ?: fallback
     private fun JSONObject?.i(key: String): Int = toInt(s(key))
 
     private val ENTITIES = mapOf(
@@ -246,6 +249,41 @@ object DoubanLocal {
     private fun page(json: JSONObject, start: Int, size: Int, total: Int, items: JSONArray, channel: String) = json
         .put("ok", true).put("channel", channel).put("start", start).put("count", items.length())
         .put("total", total).put("totalText", formatCount(total)).put("hasMore", start + size < total).put("items", items)
+
+    private data class RawCollectionRange(
+        val json: JSONObject,
+        val rows: JSONArray,
+        val total: Int,
+        val hasMore: Boolean,
+        val channel: String,
+    )
+
+    /** Keep page-number callers aligned even when an endpoint caps a requested raw range. */
+    private suspend fun collectionRange(
+        path: String,
+        query: Map<String, Any?>,
+        arrayKey: String,
+        start: Int,
+        count: Int,
+        type: String = "",
+    ): RawCollectionRange {
+        var first: JSONObject? = null
+        var channel = ""
+        val range = loadOffsetRange(start, count) { offset, limit ->
+            val (json, sourceChannel) = doubanJson(path, query + mapOf("start" to offset, "count" to limit.coerceAtMost(30)), type = type)
+            if (first == null) first = json
+            channel = sourceChannel
+            val rows = json.a(arrayKey) ?: throw DoubanHttpException(502, "豆瓣分页缺少 $arrayKey")
+            OffsetPageChunk(
+                (0 until rows.length()).map { rows.opt(it) ?: JSONObject.NULL },
+                parsePaginationInt(json.s("total"))?.takeIf { it >= 0 && (rows.length() == 0 || it > 0) },
+            )
+        }
+        return RawCollectionRange(
+            first ?: JSONObject(), JSONArray(range.items),
+            range.total ?: (start + range.items.size), range.hasMore, channel,
+        )
+    }
 
     // ==================== 条目匹配算法 ====================
 
@@ -371,6 +409,59 @@ object DoubanLocal {
             val (json, channel) = doubanJson(path, type = t, id = subjectId)
             if (!json.has("id")) throw DoubanHttpException(502, "豆瓣详情为空")
             normalizeSubject(json, subjectId, channel)
+        }
+    }
+
+    private fun parseDurationSeconds(runtime: String): Int {
+        val parts = runtime.trim().split(":").mapNotNull { it.trim().toIntOrNull() }
+        return when (parts.size) {
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            2 -> parts[0] * 60 + parts[1]
+            1 -> parts[0]
+            else -> 0
+        }.coerceAtLeast(0)
+    }
+
+    /** 拉取豆瓣条目预告片/花絮列表（签名 MP4 时效较短，缓存 180 秒，正式预告片优先） */
+    suspend fun trailers(id: String, type: String?): JSONObject {
+        val subjectId = id.trim()
+        if (subjectId.isEmpty()) throw DoubanHttpException(400, "缺少 id")
+        val t = normalizeType(type.orEmpty()).ifEmpty { "tv" }
+        val path = "/$t/${enc(subjectId)}/trailers"
+        return cached("trailers:$path", 180) {
+            val (json, channel) = doubanJson(path, type = t, id = subjectId)
+            val raw = json.a("trailers") ?: JSONArray()
+            val list = mutableListOf<Pair<Boolean, JSONObject>>()
+            for (i in 0 until raw.length()) {
+                val it = raw.optJSONObject(i) ?: continue
+                val videoUrl = it.s("video_url")
+                if (!videoUrl.startsWith("http://") && !videoUrl.startsWith("https://")) continue
+                val tid = it.s("id").ifEmpty { i.toString() }
+                val typeCode = it.s("type")
+                val typeName = oneLine(it.s("type_name"))
+                val title = oneLine(it.s("title")).ifEmpty { typeName.ifEmpty { "豆瓣预告片" } }
+                val runtime = it.s("runtime")
+                val isOfficialTrailer = typeCode.equals("A", ignoreCase = true) || typeName.contains("预告") || title.contains("预告")
+                val obj = JSONObject()
+                    .put("id", tid)
+                    .put("title", title)
+                    .put("type", typeCode)
+                    .put("typeName", typeName)
+                    .put("coverUrl", it.s("cover_url"))
+                    .put("runtime", runtime)
+                    .put("durationSeconds", parseDurationSeconds(runtime))
+                    .put("videoUrl", videoUrl)
+                list += (isOfficialTrailer to obj)
+            }
+            val ordered = JSONArray()
+            list.filter { it.first }.forEach { ordered.put(it.second) }
+            list.filterNot { it.first }.forEach { ordered.put(it.second) }
+            JSONObject()
+                .put("ok", true)
+                .put("channel", channel)
+                .put("id", subjectId)
+                .put("type", t)
+                .put("trailers", ordered)
         }
     }
 
@@ -574,6 +665,8 @@ object DoubanLocal {
                             item.put("imdbId", d.s("imdbId"))
                             if (d.s("originalTitle").isNotEmpty()) item.put("originalTitle", d.s("originalTitle"))
                             if ((d.a("aka")?.length() ?: 0) > 0) item.put("aka", d.a("aka"))
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             item.put("imdbId", "")
                         }
@@ -586,21 +679,121 @@ object DoubanLocal {
     suspend fun hot(collection: String, start: Int, count: Int, withImdb: Boolean): JSONObject {
         val name = collection.trim().ifEmpty { "tv_hot" }
         if (!Regex("^[a-z0-9_]{2,40}$").matches(name)) throw DoubanHttpException(400, "榜单名不合法")
-        val size = count.coerceIn(1, 30)
+        val size = count.coerceAtLeast(1)
         val st = start.coerceAtLeast(0)
         val payload = cached("hot:$name:$st:$size", 900) {
-            val (json, channel) = doubanJson("/subject_collection/$name/items", mapOf("start" to st, "count" to size, "playable" to 0))
+            val range = collectionRange("/subject_collection/$name/items", mapOf("playable" to 0), "subject_collection_items", st, size)
+            val json = range.json
             val items = JSONArray()
-            val arr = json.a("subject_collection_items") ?: JSONArray()
+            val arr = range.rows
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i)?.let(::normalizeHotItem) ?: continue
                 if (item.s("id").isNotEmpty() && item.s("title").isNotEmpty()) items.put(item)
             }
             val label = oneLine(json.o("subject_collection").s("name")).ifEmpty { HOT_LABELS[name] ?: name }
-            page(JSONObject().put("collection", name).put("label", label), st, size, json.i("total"), items, channel)
+            page(JSONObject().put("collection", name).put("label", label), st, size, range.total, items, range.channel)
+                .put("hasMore", range.hasMore)
         }
         if (withImdb) attachImdb(payload.a("items"))
         return payload
+    }
+
+    /** 拉取豆瓣片单（迷雾剧场 / 白夜剧场 / X剧场 / 恋恋剧场 / 芒果季风等），默认把已播有评分的正片排在待播剧前面 */
+    suspend fun doulist(
+        doulistId: String,
+        start: Int = 0,
+        count: Int = 24,
+        prioritizeRated: Boolean = true,
+    ): JSONObject {
+        val id = doulistId.trim()
+        if (!Regex("^[0-9]{4,16}$").matches(id)) throw DoubanHttpException(400, "片单 ID 不合法")
+        val st = start.coerceAtLeast(0)
+        val size = count.coerceAtLeast(1)
+        // Fill the exact raw range if the upstream caps count; ranking never changes offsets.
+        return cached("doulist:$id:$st:$size:$prioritizeRated", 900) {
+            val range = collectionRange("/doulist/$id/items", emptyMap(), "items", st, size)
+            val arr = range.rows
+            val parsed = mutableListOf<JSONObject>()
+            for (i in 0 until arr.length()) {
+                val it = arr.optJSONObject(i) ?: continue
+                val targetId = it.s("target_id").ifEmpty { it.s("id") }
+                val title = oneLine(it.s("title"))
+                if (targetId.isEmpty() || title.isEmpty()) continue
+                val uri = it.s("uri").ifEmpty { it.s("url") }
+                val type = normalizeType(it.s("type")).ifEmpty { typeFromUri(uri) }.ifEmpty { "tv" }
+                val sub = oneLine(it.s("subtitle")).ifEmpty { oneLine(it.s("card_subtitle")) }
+                val yr = yearOf(it.s("year")).ifEmpty { yearOf(sub) }
+                val poster = pickImage(
+                    it.s("cover_url"),
+                    it.o("pic").s("large"),
+                    it.o("pic").s("normal"),
+                )
+                val obj = JSONObject()
+                    .put("id", targetId)
+                    .put("type", type)
+                    .put("title", title)
+                    .put("year", yr)
+                    .put("originalTitle", "")
+                    .put("poster", poster)
+                    .put("rating", rating(it.o("rating")))
+                    .put("cardSubtitle", sub)
+                    .put("episodesInfo", "")
+                    .put("aka", JSONArray())
+                    .put("url", uri)
+                parsed += obj
+            }
+            val ordered = if (prioritizeRated && st == 0) {
+                val (rated, unrated) = parsed.partition { (it.optJSONObject("rating")?.optDouble("value") ?: 0.0) > 0.0 }
+                (rated + unrated)
+            } else {
+                parsed
+            }
+            val items = JSONArray()
+            ordered.forEach { items.put(it) }
+            page(JSONObject().put("doulistId", id), st, size, range.total, items, range.channel)
+                .put("hasMore", range.hasMore)
+        }
+    }
+
+    /** 豆瓣多标签推荐（支持按国内流媒体平台、形式、类型、地区与排序实时拉取剧集/电影/综艺/国漫） */
+    suspend fun recommend(
+        kind: String,
+        tags: String,
+        sort: String = "T",
+        start: Int = 0,
+        count: Int = 24,
+    ): JSONObject {
+        val ep = if (kind == "movie") "movie" else "tv"
+        val cleanTags = tags.trim()
+        val cleanSort = if (sort in setOf("T", "U", "S", "R")) sort else "T"
+        val st = start.coerceAtLeast(0)
+        val size = count.coerceAtLeast(1)
+        return cached("rec:$ep:$cleanTags:$cleanSort:$st:$size", 900) {
+            val range = collectionRange(
+                "/$ep/recommend",
+                mapOf(
+                    "refresh" to 0,
+                    "selected_categories" to "{}",
+                    "uncollect" to "false",
+                    "tags" to cleanTags,
+                    "sort" to cleanSort,
+                ),
+                arrayKey = "items", start = st, count = size, type = ep,
+            )
+            val arr = range.rows
+            val items = JSONArray()
+            for (i in 0 until arr.length()) {
+                val raw = arr.optJSONObject(i) ?: continue
+                val rawType = normalizeType(raw.s("type")).ifEmpty { typeFromUri(raw.s("uri")) }
+                if (rawType.isEmpty() || (ep == "movie" && rawType != "movie") || (ep == "tv" && rawType !in setOf("tv", "show"))) {
+                    continue
+                }
+                val item = normalizeHotItem(raw)
+                if (item.s("id").isNotEmpty() && item.s("title").isNotEmpty()) items.put(item)
+            }
+            page(JSONObject().put("kind", ep).put("tags", cleanTags).put("sort", cleanSort), st, size, range.total, items, range.channel)
+                .put("hasMore", range.hasMore)
+        }
     }
 
     /** 探活：能拿到搜索建议就算通 */

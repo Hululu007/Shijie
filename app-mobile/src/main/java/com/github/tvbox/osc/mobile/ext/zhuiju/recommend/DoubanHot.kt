@@ -5,6 +5,7 @@ import android.util.Log
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbItem
 import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -126,6 +127,7 @@ data class DoubanHotPage(
 data class RecommendItem(
     val id: String,
     val tmdbId: Int? = null,
+    val doubanId: String? = null,
     val type: String = "tv",
     val mediaType: String = "douban",
     val title: String,
@@ -133,6 +135,7 @@ data class RecommendItem(
     val posterPath: String,
     val backdropPath: String,
     val rating: Double? = null,
+    val doubanRating: Double? = null,
     val genreTitle: String? = null,
     val subTitle: String? = null,
     val episodesInfo: String? = null,
@@ -151,7 +154,7 @@ data class RecommendItem(
         get() = if (backdropPath.startsWith("http")) backdropPath else TmdbApi.getImageUrl(backdropPath, "w1280")
 
     val fullLogoPath: String
-        get() = TmdbApi.getImageUrl(TmdbStore.lockedLogo(tmdbId, isMovie) ?: logoPath, "original")
+        get() = TmdbApi.getImageUrl(TmdbStore.lockedLogo(tmdbId, isMovie) ?: logoPath, "w500")
 }
 
 /** 豆瓣热播榜分区定义 */
@@ -199,8 +202,59 @@ object DoubanHotApi {
         return try {
             val data = com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal.hot(collection, start, count, withImdb = true)
             if (data.optBoolean("ok", false)) DoubanHotPage.fromJson(data) else null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "$collection 请求失败: ${e.message}")
+            null
+        }
+    }
+
+    /** 拉取豆瓣片单（剧场/专题合集） */
+    suspend fun fetchDoulist(
+        doulistId: String,
+        start: Int = 0,
+        count: Int = 24,
+        prioritizeRated: Boolean = true,
+    ): DoubanHotPage? {
+        if (doulistId.isBlank()) return null
+        return try {
+            val data = com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal.doulist(
+                doulistId = doulistId,
+                start = start,
+                count = count,
+                prioritizeRated = prioritizeRated,
+            )
+            if (data.optBoolean("ok", false)) DoubanHotPage.fromJson(data) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "doulist $doulistId 请求失败: ${e.message}")
+            null
+        }
+    }
+
+    /** 按豆瓣标签+排序拉取剧集/电影/综艺/国漫（国内流媒体平台及类型精选主源） */
+    suspend fun fetchRecommend(
+        kind: String,
+        tags: String,
+        sort: String = "T",
+        start: Int = 0,
+        count: Int = 24,
+    ): DoubanHotPage? {
+        return try {
+            val data = com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal.recommend(
+                kind = kind,
+                tags = tags,
+                sort = sort,
+                start = start,
+                count = count,
+            )
+            if (data.optBoolean("ok", false)) DoubanHotPage.fromJson(data) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "recommend($kind,$tags,$sort) 请求失败: ${e.message}")
             null
         }
     }
@@ -286,11 +340,16 @@ object DoubanHotMapper {
         return null
     }
 
-    /** 搜索关键词：中文名 → 原名 → 又名（去掉「(港)」这类后缀，最多三个） */
+    /** 搜索关键词：中文名 → 去季数后缀名 → 原名 → 又名（最多四个，大幅提高国产剧/综艺 TMDB 命中率） */
     private fun searchKeywords(item: DoubanHotItem): List<String> {
         fun clean(value: String) = value
             .replace(Regex("""[（(][^）)]*[）)]"""), " ")
             .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        fun stripSeason(value: String) = value
+            .replace(Regex("""\s*第[一二三四五六七八九十百\d]+[季部期].*$"""), "")
+            .replace(Regex("""\s*\d+$"""), "")
             .trim()
 
         val keywords = mutableListOf<String>()
@@ -301,9 +360,10 @@ object DoubanHotMapper {
             keywords.add(text)
         }
         add(item.title)
+        add(stripSeason(clean(item.title)))
         add(item.originalTitle)
         for (name in item.aka) {
-            if (keywords.size >= 3) break
+            if (keywords.size >= 4) break
             add(name)
         }
         return keywords
@@ -316,21 +376,69 @@ object DoubanHotMapper {
         null
     }
 
-    /** 年份差越小越优先，其次评分高的 */
+    /** 年份差越小越优先，且必须通过严格片名相似度门槛，杜绝把综艺/新剧误匹配成完全无关的番剧 */
     private fun pickBest(results: List<TmdbItem>, item: DoubanHotItem): TmdbItem? {
         val targetYear = item.year.toIntOrNull()
+        val queryNorms = buildList {
+            fun norm(s: String) = s.lowercase()
+                .replace(Regex("[（(][^）)]*[）)]"), "")
+                .replace(Regex("第[一二三四五六七八九十百\\d]+[季部期].*$"), "")
+                .replace(Regex("[\\s\\p{P}\\p{S}·，。！？：；、‘’“”《》【】（）()\\[\\]<>_-]+"), "")
+                .trim()
+            val t = norm(item.title)
+            if (t.isNotEmpty()) add(t)
+            val tNoDigit = t.replace(Regex("\\d+$"), "")
+            if (tNoDigit.length >= 2 && tNoDigit != t) add(tNoDigit)
+            val o = norm(item.originalTitle)
+            if (o.isNotEmpty()) add(o)
+            item.aka.forEach { a -> val n = norm(a); if (n.isNotEmpty()) add(n) }
+        }.distinct()
+        if (queryNorms.isEmpty()) return null
+
+        fun normCandidate(s: String?) = s.orEmpty().lowercase()
+            .replace(Regex("[（(][^）)]*[）)]"), "")
+            .replace(Regex("第[一二三四五六七八九十百\\d]+[季部期].*$"), "")
+            .replace(Regex("[\\s\\p{P}\\p{S}·，。！？：；、‘’“”《》【】（）()\\[\\]<>_-]+"), "")
+            .trim()
+
         var best: TmdbItem? = null
         var bestScore = Double.NEGATIVE_INFINITY
         for (result in results) {
-            var score = (result.voteAverage ?: 0.0) / 10
+            val candNorms = listOf(
+                normCandidate(result.displayTitle),
+                normCandidate(result.displayOriginalName),
+            ).filter { it.isNotEmpty() }.distinct()
+
+            var titleScore = -1.0
+            var exactTitle = false
+            for (q in queryNorms) {
+                for (c in candNorms) {
+                    when {
+                        q == c -> { titleScore = maxOf(titleScore, 100.0); exactTitle = true }
+                        q.length >= 2 && c.length >= 2 && (c.startsWith(q) || q.startsWith(c)) -> {
+                            val ratio = minOf(q.length, c.length).toDouble() / maxOf(q.length, c.length)
+                            if (ratio >= 0.65) titleScore = maxOf(titleScore, 70.0 * ratio)
+                        }
+                        q.length >= 3 && c.length >= 3 && (c.contains(q) || q.contains(c)) -> {
+                            val ratio = minOf(q.length, c.length).toDouble() / maxOf(q.length, c.length)
+                            if (ratio >= 0.65) titleScore = maxOf(titleScore, 55.0 * ratio)
+                        }
+                    }
+                }
+            }
+            // 严格门槛：片名不匹配直接拒绝，宁可走豆瓣原生详情也不乱张冠李戴
+            if (titleScore < 40.0) continue
+
             val date = result.date.orEmpty()
             val hitYear = if (date.length >= 4) date.substring(0, 4).toIntOrNull() else null
+            var score = titleScore + (result.voteAverage ?: 0.0) / 10.0
             if (targetYear != null && hitYear != null) {
                 val diff = Math.abs(targetYear - hitYear)
+                if (!exactTitle && diff > 2) continue
                 score += when {
-                    diff == 0 -> 5.0
-                    diff == 1 -> 2.0
-                    else -> -diff.toDouble()
+                    diff == 0 -> 12.0
+                    diff == 1 -> 5.0
+                    else -> -diff.toDouble() * 3.0
                 }
             }
             if (score > bestScore) {
@@ -341,22 +449,32 @@ object DoubanHotMapper {
         return best
     }
 
-    /** 返回 (logoPath, thumbnailPath)：中文 logo 优先；缩略图优先挑和主图不同的一张 */
+    /** 返回 (logoPath, cleanPortraitOrBackdropPath)：中文 logo 优先；优先挑无字剧照/无字竖海报 */
     private suspend fun imagesOf(tmdbId: Int, isMovie: Boolean, mainPaths: List<String>): Pair<String, String>? = try {
-        val images = if (isMovie) TmdbApi.getMovieImages(tmdbId) else TmdbApi.getTvImages(tmdbId)
+        val images = if (isMovie) TmdbApi.getMovieImages(tmdbId, allLanguages = true) else TmdbApi.getTvImages(tmdbId, allLanguages = true)
         val logo = images.logos
             .sortedByDescending { image ->
                 val language = image.iso639_1?.lowercase().orEmpty()
-                (image.voteAverage ?: 0.0) + when (language) {
-                    "zh", "zh-cn" -> 100.0
-                    "en" -> 50.0
-                    "" -> 10.0
+                (image.voteAverage ?: 0.0) + when {
+                    language == "zh" || language == "zh-cn" -> 120.0
+                    language.startsWith("zh") -> 100.0
+                    language == "en" -> 50.0
+                    language.isEmpty() -> 15.0
                     else -> 0.0
                 }
             }
             .firstOrNull()
-        val candidates = (images.backdrops.mapNotNull { it.filePath } + images.posters.mapNotNull { it.filePath })
-            .filter { it.isNotEmpty() }
+        val textlessPoster = images.posters
+            .filter { it.iso639_1.isNullOrBlank() && !it.filePath.isNullOrBlank() }
+            .maxByOrNull { it.voteAverage ?: 0.0 }
+            ?.filePath
+        val textlessBackdrop = images.backdrops
+            .filter { it.iso639_1.isNullOrBlank() && !it.filePath.isNullOrBlank() }
+            .maxByOrNull { it.voteAverage ?: 0.0 }
+            ?.filePath
+        val candidates = listOfNotNull(textlessPoster, textlessBackdrop) +
+            (images.backdrops.mapNotNull { it.filePath } + images.posters.mapNotNull { it.filePath })
+                .filter { it.isNotEmpty() }
         val distinct = candidates.firstOrNull { it !in mainPaths } ?: candidates.firstOrNull().orEmpty()
         Pair(logo?.filePath.orEmpty(), distinct)
     } catch (e: Exception) {
@@ -364,21 +482,23 @@ object DoubanHotMapper {
         null
     }
 
-    /** 有 TMDB 数据就用它的海报/logo，标题仍用豆瓣中文名 */
+    /** 匹配到 TMDB 时保留豆瓣原本海报（不篡改首页卡片海报），仅补充 TMDB ID、横图、字标与简介 */
     private fun fromTmdb(item: DoubanHotItem, tmdb: DoubanHotTmdb): RecommendItem = RecommendItem(
         id = "tmdb_${tmdb.id}",
         tmdbId = tmdb.id,
+        doubanId = item.id,
         type = if (item.isMovie) "movie" else "tv",
         mediaType = "tmdb",
         title = item.title.ifEmpty { tmdb.title },
-        year = tmdb.year.ifEmpty { item.year },
-        posterPath = tmdb.posterPath.ifEmpty { item.poster },
+        year = item.year.ifEmpty { tmdb.year },
+        posterPath = item.poster.ifEmpty { tmdb.posterPath },
         backdropPath = tmdb.backdropPath.ifEmpty { item.poster },
         rating = when {
-            tmdb.rating > 0 -> tmdb.rating
             item.rating > 0 -> item.rating
+            tmdb.rating > 0 -> tmdb.rating
             else -> null
         },
+        doubanRating = item.rating.takeIf { it > 0 },
         genreTitle = item.subtitle.ifEmpty { tmdb.year },
         subTitle = item.cardSubtitle,
         episodesInfo = item.episodesInfo.ifEmpty { null },
@@ -388,9 +508,10 @@ object DoubanHotMapper {
         thumbnailPath = tmdb.thumbnailPath.ifEmpty { null },
     )
 
-    /** 没匹配到 TMDB 也要能显示：用豆瓣的海报和评分 */
+    /** 没匹配到 TMDB 也要能显示：用豆瓣的海报和评分，并保留豆瓣 ID 供统一详情页使用 */
     private fun fromDouban(item: DoubanHotItem): RecommendItem = RecommendItem(
         id = "douban_${item.id}",
+        doubanId = item.id,
         type = if (item.isMovie) "movie" else "tv",
         mediaType = "douban",
         title = item.title,
@@ -398,6 +519,7 @@ object DoubanHotMapper {
         posterPath = item.poster,
         backdropPath = item.poster,
         rating = item.rating.takeIf { it > 0 },
+        doubanRating = item.rating.takeIf { it > 0 },
         genreTitle = item.subtitle.ifEmpty { item.year },
         subTitle = item.cardSubtitle,
         episodesInfo = item.episodesInfo.ifEmpty { null },
@@ -410,7 +532,7 @@ object DoubanHotMapCache {
 
     private const val TAG = "DoubanHot"
 
-    private const val STORAGE_KEY = "douban_hot_tmdb_map"
+    private const val STORAGE_KEY = "douban_hot_tmdb_map_v2"
     private const val MAX_ENTRIES = 400
 
     private fun readAll(): MutableMap<String, JSONObject> = try {

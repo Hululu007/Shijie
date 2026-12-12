@@ -6,16 +6,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.DoubanHotApi
-import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.DoubanHotMapper
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.EntryDef
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendCatalog
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfDef
+import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfStyle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
-/**
- * 推荐页状态：
- * 数据放在 ViewModel 里，切 Tab / 进详情回来不重新加载渲染。
- */
 class RecommendViewModel : ViewModel() {
 
     var bannerItems by mutableStateOf<List<RecommendItem>>(emptyList())
@@ -23,51 +23,125 @@ class RecommendViewModel : ViewModel() {
     var bannerLoading by mutableStateOf(true)
         private set
     var bannerIndex by mutableIntStateOf(0)
+        private set
     var hotError by mutableStateOf("")
         private set
+
+    var mainModules by mutableStateOf<List<ShelfDef>>(emptyList())
+        private set
+    var collectorDecks by mutableStateOf<List<ShelfDef>>(emptyList())
+        private set
+    var theaterDecks by mutableStateOf<List<ShelfDef>>(emptyList())
+        private set
+    var companies by mutableStateOf<List<EntryDef>>(emptyList())
+        private set
+    var studios by mutableStateOf<List<EntryDef>>(emptyList())
+        private set
+
     var sectionItems by mutableStateOf<Map<String, List<RecommendItem>>>(emptyMap())
         private set
 
+    var studioBackdrops by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    val tmdbReady: Boolean get() = RecommendCatalog.tmdbReady
+
     private var loadJob: Job? = null
+    private var studioJob: Job? = null
 
-    /** 8s 自动轮换 + 手动切换：在 VM 里读自己的最新 index，避免闭包捕获旧值 */
-    fun nextBanner() {
-        val size = bannerItems.size
-        if (size > 1) bannerIndex = (bannerIndex + 1) % size
-    }
-
-    fun prevBanner() {
-        val size = bannerItems.size
-        if (size > 1) bannerIndex = (bannerIndex - 1 + size) % size
+    fun selectBanner(index: Int) {
+        if (bannerItems.isNotEmpty()) bannerIndex = index.coerceIn(0, bannerItems.size - 1)
     }
 
     fun loadAll(force: Boolean = false) {
-        // 已有数据且非强制刷新：切回页面不重拉（对应 KeepAlive）
         if (!force && (loadJob?.isActive == true || bannerItems.isNotEmpty())) return
+        loadJob?.cancel()
+        studioJob?.cancel()
         loadJob = viewModelScope.launch {
             bannerLoading = true
             hotError = ""
-            // 轮播先拿，第一屏先出来
-            val tvHot = DoubanHotApi.fetch(DoubanHotApi.tvHot, count = 6, logoCount = 6)
-            bannerItems = DoubanHotMapper.mapAll(tvHot?.items.orEmpty(), withLogo = true)
+            if (force) {
+                sectionItems = emptyMap()
+                studioBackdrops = emptyMap()
+            }
+            val mods = RecommendCatalog.mainModules()
+            val decks = RecommendCatalog.collectorDecks
+            val theaters = RecommendCatalog.theaterDecks
+            val compList = RecommendCatalog.visibleCompanies()
+            val studioList = RecommendCatalog.studios
+            mainModules = mods
+            collectorDecks = decks
+            theaterDecks = theaters
+            companies = compList
+            studios = studioList
+
+            // 主视觉优先挑有宽幅剧照的高热条目，并并发拉满 TMDB 官方透明 Logo + 无字 16:9 剧照
+            val heroPage = RecommendCatalog.load(RecommendCatalog.hero, pageSize = 10, withLogo = true, logoLimit = 8)
+            val heroPool = heroPage?.items.orEmpty()
+            val preferredHero = heroPool.filter { it.hasCleanBackdrop() }.ifEmpty { heroPool }
+            bannerItems = preferredHero.take(7)
+            bannerIndex = 0
             bannerLoading = false
-            // 分区分批取，一批到了就填一批，避免几十个上游请求同时打过去
-            val bannerKeys = bannerItems.flatMap { listOf(it.id, "${it.title}|${it.year.orEmpty()}") }.toSet()
-            var loadedCount = if (tvHot != null) 1 else 0
-            DoubanHotApi.sectionDefs.chunked(3).forEach { batch ->
-                val pages = batch.map { DoubanHotApi.fetch(it.collection, count = 12) }
-                batch.forEachIndexed { index, def ->
-                    val page = pages.getOrNull(index) ?: return@forEachIndexed
-                    loadedCount++
-                    val mapped = DoubanHotMapper.mapAll(page.items).filter { item ->
-                        !bannerKeys.contains(item.id) && !bannerKeys.contains("${item.title}|${item.year.orEmpty()}")
+
+            preloadEntryBackdrops(compList + studioList)
+
+            val heroKeys = bannerKeysOf(bannerItems)
+            var okCount = if (bannerItems.isNotEmpty()) 1 else 0
+            okCount += loadBatch(mods, heroKeys)
+            okCount += loadBatch(decks, emptySet())
+            okCount += loadBatch(theaters, emptySet())
+
+            if (okCount == 0) hotError = "暂时无法连接豆瓣与 TMDB，请检查网络后重试"
+        }
+    }
+
+    private suspend fun loadBatch(targets: List<ShelfDef>, heroKeys: Set<String>): Int {
+        var loaded = 0
+        targets.chunked(3).forEach { batch ->
+            val pages = batch.map { def ->
+                viewModelScope.async {
+                    val needLogos = def.style == ShelfStyle.LOGO_BACKDROP
+                    val size = if (def.style == ShelfStyle.FAN_DECK) 5 else 14
+                    def to RecommendCatalog.load(def, pageSize = size, withLogo = needLogos, logoLimit = 8)
+                }
+            }.awaitAll()
+            val next = sectionItems.toMutableMap()
+            pages.forEach { (def, page) ->
+                if (page != null) {
+                    loaded++
+                    next[def.key] = when (def.style) {
+                        ShelfStyle.FAN_DECK -> page.items
+                        else -> excludeItems(page.items, heroKeys).ifEmpty { page.items }
                     }
-                    sectionItems = sectionItems + (def.collection to mapped)
                 }
             }
-            if (loadedCount == 0) {
-                hotError = "豆瓣服务连不上，或服务端还没更新（热播榜要 /hot 接口）"
+            sectionItems = next
+        }
+        return loaded
+    }
+
+    private fun preloadEntryBackdrops(entries: List<EntryDef>) {
+        if (entries.isEmpty()) return
+        studioJob = viewModelScope.launch {
+            entries.chunked(4).forEach { batch ->
+                val results = batch.map { entry ->
+                    async {
+                        val page = RecommendCatalog.load(entry.shelf, page = 0, pageSize = 3)
+                        val art = page?.items?.firstOrNull { it.hasCleanBackdrop() }?.fullBackdropPath
+                            ?: page?.items?.firstOrNull()?.let { it.fullBackdropPath.ifEmpty { it.fullPosterPath } }.orEmpty()
+                        entry.key to art
+                    }
+                }.awaitAll()
+                val next = studioBackdrops.toMutableMap()
+                results.forEach { (k, url) -> if (url.isNotEmpty()) next[k] = url }
+                studioBackdrops = next
             }
         }
     }
 }
+
+fun bannerKeysOf(banner: List<RecommendItem>): Set<String> =
+    banner.flatMap { listOf(it.id, "${it.title}|${it.year.orEmpty()}") }.toSet()
+
+fun excludeItems(items: List<RecommendItem>, keys: Set<String>): List<RecommendItem> =
+    items.filter { !keys.contains(it.id) && !keys.contains("${it.title}|${it.year.orEmpty()}") }

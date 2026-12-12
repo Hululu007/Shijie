@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanReviewService
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuthState
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktConfig
@@ -85,7 +84,7 @@ import java.util.Locale
 private val TraktRed = Color(0xFFED1C24)
 
 /**
- * 设置 → 追更与剧评：Trakt 账号（连接 / 同步 / 断开）、豆瓣连接测试、Trakt 中转地址。
+ * 设置 → 追更与剧评：Trakt 账号（连接 / 同步 / 断开）、Trakt 中转地址。
  * 视觉和设置页其他二级页同一套分组卡片；宽屏时分组自动排成左右两栏（SettingsPage 的 columns 版式）。
  */
 @Composable
@@ -105,7 +104,6 @@ fun ZhuijuSettingsScreen(onBack: () -> Unit) {
 
     SettingsPage(title = "追更与剧评", onBack = onBack) {
         TraktGroup(auth, sync, onDisconnect = { confirmDisconnect = true })
-        ReviewGroup()
         SettingsGroup("网络") {
             SettingsRow(
                 title = "Trakt 中转地址",
@@ -387,36 +385,6 @@ private fun relativeTime(at: Long): String {
         diff < 3600_000 -> "${diff / 60_000} 分钟前"
         diff < 24 * 3600_000 -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
         else -> SimpleDateFormat("M月d日", Locale.getDefault()).format(Date(at))
-    }
-}
-
-// ---------------------------------------------------------------- 剧评
-
-@Composable
-private fun ReviewGroup() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var testing by remember { mutableStateOf(false) }
-
-    SettingsGroup("豆瓣剧评", footer = "本机直接请求豆瓣（rexxar 优先，失败自动转 frodo 签名通道），无需部署服务。") {
-        SettingsRow(
-            title = "测试豆瓣连接",
-            icon = Icons.Rounded.Sync,
-            iconColor = SettingsTint.Green,
-            enabled = !testing,
-            divider = false,
-            onClick = {
-                testing = true
-                scope.launch {
-                    val ok = DoubanReviewService.ping()
-                    testing = false
-                    Toast.makeText(context, if (ok) "连接正常" else "连接失败", Toast.LENGTH_SHORT).show()
-                }
-            },
-            trailing = if (testing) {
-                { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = settingsAccent()) }
-            } else null,
-        )
     }
 }
 
