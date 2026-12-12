@@ -112,7 +112,7 @@ class MobileApp : App() {
 
     override fun onPreferencesReady() {
         // 清掉旧版「豆瓣剧评服务地址」配置：剧评已改为本机直连豆瓣
-        com.github.tvbox.osc.mobile.ext.zhuiju.settings.ServiceConfig.purgeLegacy()
+        com.github.tvbox.osc.mobile.extension.purgeLegacyExtensionPreferences()
         // 点播/直播默认 SurfaceView 渲染，可在「设置 → 播放设置」改成 TextureView
         // （短剧自己指定 TextureView，不受影响）
         if (!Hawk.contains(HawkConfig.PLAY_RENDER)) Hawk.put(HawkConfig.PLAY_RENDER, 1)

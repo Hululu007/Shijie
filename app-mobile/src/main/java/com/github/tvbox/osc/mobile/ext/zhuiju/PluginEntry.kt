@@ -42,6 +42,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.data.ZhuijuSourceSnapshot
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui.RecommendScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.review.ui.DoubanReviewDetailScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.review.ui.DoubanReviewTab
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal
 import com.github.tvbox.osc.mobile.ext.zhuiju.settings.RecommendSettingScreen
 import com.github.tvbox.osc.mobile.ext.zhuiju.settings.RecommendStore
 import com.github.tvbox.osc.mobile.ext.zhuiju.trakt.TraktAuth
@@ -53,6 +54,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.ui.follow.ZhuijuTmdbPanel
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.week.ZhuijuWeekScreen
 import com.github.tvbox.osc.mobile.extension.DeepLinkHandler
 import com.github.tvbox.osc.mobile.extension.DetailTab
+import com.github.tvbox.osc.mobile.extension.DoubanDataSource
 import com.github.tvbox.osc.mobile.extension.ExtensionNavigator
 import com.github.tvbox.osc.mobile.extension.ExtensionPage
 import com.github.tvbox.osc.mobile.extension.ExtensionRegistry
@@ -78,6 +80,13 @@ class PluginEntry : MobileExtension {
         ZhuijuFollowStore.cleanupLegacy()
         TraktAuth.init()
         TraktSync.init()
+        registry.doubanDataSource(object : DoubanDataSource {
+            override val userAgent: String get() = DoubanLocal.USER_AGENT
+            override suspend fun search(keyword: String, year: String?, isMovie: Boolean?, limit: Int) =
+                DoubanLocal.search(keyword, year, isMovie, limit)
+            override suspend fun subject(id: String, type: String?) = DoubanLocal.subject(id, type)
+            override suspend fun trailers(id: String, type: String?) = DoubanLocal.trailers(id, type)
+        })
 
         registry.page(ExtensionPage(ZhuijuPages.SETTINGS) { onBack -> ZhuijuSettingsScreen(onBack = onBack) })
         // 外部浏览器授权跳回：koreplay://trakt/callback?code=…&state=…

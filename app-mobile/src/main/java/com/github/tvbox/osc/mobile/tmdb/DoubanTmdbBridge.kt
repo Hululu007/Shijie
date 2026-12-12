@@ -1,6 +1,6 @@
 package com.github.tvbox.osc.mobile.tmdb
 
-import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal
+import com.github.tvbox.osc.mobile.extension.MobileExtensions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +95,8 @@ internal object DoubanTmdbBridge {
         }
         val key = cacheKey(tmdbId, isMovie)
         memory[key]?.let { return if (it === NO_MATCH) null else it as DoubanSubjectMatch }
+        // Missing optional metadata is not a failed match and must not be cached as one.
+        if (MobileExtensions.registry.doubanDataSource == null) return null
 
         val existing = inflight[key]
         if (existing != null) return existing.await()
@@ -136,7 +138,8 @@ internal object DoubanTmdbBridge {
         )
         return withContext(Dispatchers.IO) {
             runCatching {
-                val subj = DoubanLocal.subject(seed.doubanId, seed.type)
+                val source = MobileExtensions.registry.doubanDataSource ?: return@withContext fallback
+                val subj = source.subject(seed.doubanId, seed.type)
                 val ratingObj = subj.optJSONObject("rating")
                 val value = ratingObj?.optDouble("value", 0.0)?.takeIf { !it.isNaN() && it > 0.0 } ?: fallback.rating
                 val count = ratingObj?.optLong("count", 0L)?.takeIf { it > 0L }
@@ -162,7 +165,8 @@ internal object DoubanTmdbBridge {
         }.getOrNull() ?: return null
         if (title.isEmpty()) return null
 
-        val searchJson = DoubanLocal.search(title, year.takeIf { it.length == 4 }, isMovie, limit = 5)
+        val source = MobileExtensions.registry.doubanDataSource ?: return null
+        val searchJson = source.search(title, year.takeIf { it.length == 4 }, isMovie, limit = 5)
         val matched = searchJson.optJSONObject("matched") ?: return null
         val id = matched.optString("id").trim()
         if (id.isEmpty()) return null

@@ -181,6 +181,7 @@ class ExtensionRegistry {
     private val playSources = ArrayList<() -> PlaySourcePreference?>()
     private val deepLinks = ArrayList<DeepLinkHandler>()
     private val starts = ArrayList<(android.content.Context) -> Unit>()
+    private val doubanSources = ArrayList<DoubanDataSource>()
 
     fun settingsEntry(entry: SettingsEntry) { settings += entry }
     fun page(page: ExtensionPage) { pages += page }
@@ -189,6 +190,8 @@ class ExtensionRegistry {
     fun tmdbAction(action: TmdbAction) { tmdb += action }
     fun playbackListener(listener: PlaybackListener) { playback += listener }
     fun playSource(provider: () -> PlaySourcePreference?) { playSources += provider }
+    fun doubanDataSource(source: DoubanDataSource) { doubanSources += source }
+    val doubanDataSource: DoubanDataSource? get() = doubanSources.firstOrNull()
     /** 登记外部回调链接的处理（见 [DeepLinkHandler]） */
     fun deepLink(handler: DeepLinkHandler) { deepLinks += handler }
 
@@ -230,5 +233,6 @@ class ExtensionRegistry {
         playSources += other.playSources
         deepLinks += other.deepLinks
         starts += other.starts
+        doubanSources += other.doubanSources
     }
 }

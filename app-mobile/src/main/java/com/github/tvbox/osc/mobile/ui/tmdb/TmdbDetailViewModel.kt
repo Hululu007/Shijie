@@ -26,6 +26,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.tmdb.DoubanDetailFallbackStore
 import com.github.tvbox.osc.mobile.tmdb.DoubanFallbackSeed
+import com.github.tvbox.osc.mobile.extension.MobileExtensions
 import com.github.tvbox.osc.mobile.tmdb.TmdbAggregateCredits
 import com.github.tvbox.osc.mobile.tmdb.TmdbCastMember
 import com.github.tvbox.osc.mobile.tmdb.TmdbCredits
@@ -228,7 +229,7 @@ class TmdbDetailViewModel : ViewModel() {
         }
     }
 
-    /** 豆瓣未匹配到 TMDB 时，直接用本地 DoubanLocal 资料填充原生 TmdbDetailUiState，样式与功能完全统一 */
+    /** 豆瓣未匹配到 TMDB 时，通过已安装扩展的资料填充原生详情。 */
     private fun loadFromDoubanFallback(syntheticId: Int) {
         val seed = DoubanDetailFallbackStore.get(syntheticId)
         if (seed == null) {
@@ -253,9 +254,10 @@ class TmdbDetailViewModel : ViewModel() {
             actors = emptyList(),
         )
         viewModelScope.launch {
+            val source = MobileExtensions.registry.doubanDataSource ?: return@launch
             val subj = runCatching {
                 withContext(Dispatchers.IO) {
-                    com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal.subject(seed.doubanId, seed.type)
+                    source.subject(seed.doubanId, seed.type)
                 }
             }.getOrNull() ?: return@launch
 

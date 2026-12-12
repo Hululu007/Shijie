@@ -2,7 +2,7 @@ package com.github.tvbox.osc.mobile.tmdb
 
 import android.util.Log
 import com.github.tvbox.osc.mobile.data.network.awaitTextResponse
-import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal
+import com.github.tvbox.osc.mobile.extension.MobileExtensions
 import com.github.tvbox.osc.util.OkGoHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -91,7 +91,8 @@ internal object ImdbTrailers {
 
     private suspend fun doubanTrailers(tmdbId: Int, isMovie: Boolean): List<ImdbTrailer> {
         val match = DoubanTmdbBridge.resolve(tmdbId, isMovie) ?: return emptyList()
-        val json = runCatching { DoubanLocal.trailers(match.id, match.type) }.getOrNull() ?: return emptyList()
+        val source = MobileExtensions.registry.doubanDataSource ?: return emptyList()
+        val json = runCatching { source.trailers(match.id, match.type) }.getOrNull() ?: return emptyList()
         val arr = json.optJSONArray("trailers") ?: return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
@@ -194,7 +195,7 @@ internal object ImdbTrailers {
                     label = "豆瓣高清",
                     headers = mapOf(
                         "Referer" to referer,
-                        "User-Agent" to DoubanLocal.USER_AGENT,
+                        "User-Agent" to (MobileExtensions.registry.doubanDataSource?.userAgent ?: "Koreplay/DoubanTrailers"),
                     ),
                 ),
             )
@@ -208,7 +209,8 @@ internal object ImdbTrailers {
     private suspend fun resolveFreshDoubanTrailerUrl(trailer: ImdbTrailer): String? {
         val sid = trailer.doubanSubjectId ?: return null
         val tid = trailer.videoId.removePrefix("db_${sid}_")
-        val json = runCatching { DoubanLocal.trailers(sid, trailer.doubanType) }.getOrNull() ?: return null
+        val source = MobileExtensions.registry.doubanDataSource ?: return null
+        val json = runCatching { source.trailers(sid, trailer.doubanType) }.getOrNull() ?: return null
         val arr = json.optJSONArray("trailers") ?: return null
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
