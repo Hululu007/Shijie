@@ -89,6 +89,17 @@ object TmdbApi {
     private val detailEndpoints = Regex("/(?:movie/[0-9]+(?:/videos)?|tv/[0-9]+(?:/videos|/season/[0-9]+)?|person/[0-9]+)")
     private val detailQueryKeys = setOf("language", "append_to_response", "include_image_language")
 
+    /** Typed brand metadata requests; no arbitrary endpoint is accepted. */
+    internal suspend fun companyLogo(companyId: Int): String? {
+        require(companyId > 0)
+        return request("/company/$companyId").optStringOrNull("logo_path")
+    }
+
+    internal suspend fun networkLogo(networkId: Int): String? {
+        require(networkId > 0)
+        return request("/network/$networkId").optStringOrNull("logo_path")
+    }
+
     /** 清掉全部 TMDB 本地缓存（存储页「TMDB 资料」） */
     fun clearCache() = TmdbResponseCache.clear()
 
@@ -365,6 +376,25 @@ object TmdbApi {
 
     suspend fun getPopularTv(page: Int = 1) =
         TmdbListResponse.fromJson(request("/tv/popular", mapOf("page" to page.toString())))
+
+    // ---------- 发现（按厂商 / 语言 / 评分 / 年代筛选） ----------
+    /**
+     * /discover/{tv|movie}。[filters] 直接透传 TMDB 参数，例如
+     * with_networks、with_original_language、with_genres、vote_average.gte、vote_count.gte、
+     * first_air_date.gte、primary_release_date.gte、sort_by。
+     */
+    suspend fun discover(isMovie: Boolean, filters: Map<String, String> = emptyMap(), page: Int = 1): TmdbListResponse {
+        val query = LinkedHashMap<String, String?>()
+        query["sort_by"] = "popularity.desc"
+        query["include_adult"] = "false"
+        filters.forEach { (k, v) -> if (v.isNotBlank()) query[k] = v }
+        query["page"] = page.toString()
+        return TmdbListResponse.fromJson(request(if (isMovie) "/discover/movie" else "/discover/tv", query))
+    }
+
+    suspend fun discoverTv(filters: Map<String, String> = emptyMap(), page: Int = 1) = discover(false, filters, page)
+
+    suspend fun discoverMovie(filters: Map<String, String> = emptyMap(), page: Int = 1) = discover(true, filters, page)
 
     // ---------- 人物 ----------
     suspend fun getPersonDetail(personId: Int): TmdbPersonDetail {

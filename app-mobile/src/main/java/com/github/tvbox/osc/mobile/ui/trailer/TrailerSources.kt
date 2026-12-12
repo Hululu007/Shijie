@@ -52,7 +52,7 @@ internal suspend fun ImdbTrailer.playableSources(
     context: Context,
     allowCached: Boolean = true,
 ): List<ImdbTrailerSource> = withContext(Dispatchers.IO) {
-    if (allowCached && usesTrailerMediaCache()) {
+    if (allowCached && !isDouban && usesTrailerMediaCache()) {
         val cached = try {
             ImdbTrailerMediaCache.completeSources(context, videoId)
         } catch (failure: IllegalStateException) {
@@ -70,5 +70,6 @@ internal suspend fun ImdbTrailer.playableSources(
 
 // The Exo source factory consumes this format hint. IJK removes it from its header map.
 internal fun ImdbTrailerSource.playerHeaders(): MutableMap<String, String> = mutableMapOf<String, String>().apply {
+    headers.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) put(k, v) }
     if (mimeType.isNotBlank()) put(ExoMediaSourceHelper.HEADER_FORMAT, mimeType)
 }

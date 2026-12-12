@@ -24,9 +24,15 @@ import com.github.tvbox.osc.mobile.data.playbackHistoryInfo
 import com.github.tvbox.osc.mobile.data.recordEpisode
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
+import com.github.tvbox.osc.mobile.tmdb.DoubanDetailFallbackStore
+import com.github.tvbox.osc.mobile.tmdb.DoubanFallbackSeed
 import com.github.tvbox.osc.mobile.tmdb.TmdbAggregateCredits
+import com.github.tvbox.osc.mobile.tmdb.TmdbCastMember
 import com.github.tvbox.osc.mobile.tmdb.TmdbCredits
+import com.github.tvbox.osc.mobile.tmdb.TmdbCrewMember
 import com.github.tvbox.osc.mobile.tmdb.TmdbExternalIds
+import com.github.tvbox.osc.mobile.tmdb.TmdbGenre
+import com.github.tvbox.osc.mobile.tmdb.TmdbImage
 import com.github.tvbox.osc.mobile.tmdb.TmdbImages
 import com.github.tvbox.osc.mobile.tmdb.TmdbItem
 import com.github.tvbox.osc.mobile.tmdb.TmdbKeywords
@@ -195,7 +201,11 @@ class TmdbDetailViewModel : ViewModel() {
 
     fun load() {
         val id = tmdbId
-        if (id <= 0) return
+        if (id == 0) return
+        if (id < 0) {
+            loadFromDoubanFallback(id)
+            return
+        }
         _state.update { TmdbDetailUiState(loading = true) }
         viewModelScope.launch {
             try {
@@ -215,6 +225,167 @@ class TmdbDetailViewModel : ViewModel() {
             } catch (e: Exception) {
                 _state.update { it.copy(error = e.message ?: e.toString(), loading = false) }
             }
+        }
+    }
+
+    /** 豆瓣未匹配到 TMDB 时，直接用本地 DoubanLocal 资料填充原生 TmdbDetailUiState，样式与功能完全统一 */
+    private fun loadFromDoubanFallback(syntheticId: Int) {
+        val seed = DoubanDetailFallbackStore.get(syntheticId)
+        if (seed == null) {
+            _state.update { TmdbDetailUiState(loading = false, error = "未找到条目资料") }
+            return
+        }
+        // 先用已知的豆瓣海报/片名/评分立即首屏渲染，避免闪烁
+        applyDoubanState(
+            syntheticId = syntheticId,
+            seed = seed,
+            title = seed.title,
+            overview = seed.intro,
+            poster = seed.poster,
+            date = seed.year,
+            vote = seed.rating,
+            voteCount = null,
+            runtime = null,
+            episodesCount = null,
+            genres = seed.genres,
+            tagline = seed.episodesInfo.takeIf { it.isNotBlank() },
+            directors = emptyList(),
+            actors = emptyList(),
+        )
+        viewModelScope.launch {
+            val subj = runCatching {
+                withContext(Dispatchers.IO) {
+                    com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal.subject(seed.doubanId, seed.type)
+                }
+            }.getOrNull() ?: return@launch
+
+            fun jsonList(arr: JSONArray?): List<String> = if (arr == null) emptyList() else buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+            val ratingObj = subj.optJSONObject("rating")
+            val ratingVal = ratingObj?.optDouble("value", 0.0)?.takeIf { !it.isNaN() && it > 0.0 } ?: seed.rating
+            val ratingCount = ratingObj?.optInt("count", 0)?.takeIf { it > 0 }
+            val durations = jsonList(subj.optJSONArray("durations"))
+            val runtimeMin = durations.firstOrNull()?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() }
+            val epCount = subj.optInt("episodesCount", 0).takeIf { it > 0 }
+            val epInfo = subj.optString("episodesInfo").trim().ifEmpty { seed.episodesInfo }
+            val relDate = subj.optString("releaseDate").trim().ifEmpty { subj.optString("year").trim() }.ifEmpty { seed.year }
+            val poster = subj.optString("poster").trim().ifEmpty { seed.poster }
+            val intro = subj.optString("intro").trim().ifEmpty { seed.intro }
+            val genres = jsonList(subj.optJSONArray("genres")).ifEmpty { seed.genres }
+            val directors = jsonList(subj.optJSONArray("directors"))
+            val actors = jsonList(subj.optJSONArray("actors"))
+
+            applyDoubanState(
+                syntheticId = syntheticId,
+                seed = seed,
+                title = subj.optString("title").trim().ifEmpty { seed.title },
+                overview = intro,
+                poster = poster,
+                date = relDate,
+                vote = ratingVal,
+                voteCount = ratingCount,
+                runtime = runtimeMin,
+                episodesCount = epCount,
+                genres = genres,
+                tagline = epInfo.takeIf { it.isNotBlank() },
+                directors = directors,
+                actors = actors,
+            )
+        }
+    }
+
+    private fun applyDoubanState(
+        syntheticId: Int,
+        seed: DoubanFallbackSeed,
+        title: String,
+        overview: String,
+        poster: String,
+        date: String,
+        vote: Double?,
+        voteCount: Int?,
+        runtime: Int?,
+        episodesCount: Int?,
+        genres: List<String>,
+        tagline: String?,
+        directors: List<String>,
+        actors: List<String>,
+    ) {
+        val tmdbGenres = genres.mapIndexed { idx, name -> TmdbGenre(id = idx + 1, name = name) }
+        val posterImg = poster.takeIf { it.isNotBlank() }?.let {
+            TmdbImage(filePath = it, aspectRatio = 0.67, height = null, width = null, voteAverage = vote, voteCount = voteCount, iso3166_1 = null, iso639_1 = "zh")
+        }
+        val images = TmdbImages(
+            backdrops = listOfNotNull(posterImg),
+            posters = listOfNotNull(posterImg),
+            logos = emptyList(),
+        )
+        val credits = TmdbCredits(
+            cast = actors.mapIndexed { idx, name ->
+                TmdbCastMember(id = 0, name = name, character = null, profilePath = null, order = idx)
+            },
+            crew = directors.map { name ->
+                TmdbCrewMember(id = 0, name = name, job = "导演", department = "Directing", profilePath = null)
+            },
+        )
+        val movieDetail = if (isMovie) {
+            TmdbMovieDetail(
+                id = syntheticId,
+                title = title,
+                overview = overview.ifBlank { null },
+                posterPath = poster.ifBlank { null },
+                backdropPath = poster.ifBlank { null },
+                releaseDate = date.ifBlank { null },
+                voteAverage = vote,
+                voteCount = voteCount,
+                runtime = runtime,
+                genres = tmdbGenres,
+                productionCompanies = emptyList(),
+                tagline = tagline,
+                homepage = null,
+            )
+        } else null
+        val tvDetail = if (!isMovie) {
+            TmdbTvDetail(
+                id = syntheticId,
+                name = title,
+                overview = overview.ifBlank { null },
+                posterPath = poster.ifBlank { null },
+                backdropPath = poster.ifBlank { null },
+                firstAirDate = date.ifBlank { null },
+                voteAverage = vote,
+                voteCount = voteCount,
+                episodeRunTime = listOfNotNull(runtime),
+                genres = tmdbGenres,
+                productionCompanies = emptyList(),
+                tagline = tagline,
+                homepage = null,
+                numberOfSeasons = if (episodesCount != null) 1 else null,
+                numberOfEpisodes = episodesCount,
+                seasons = emptyList(),
+            )
+        } else null
+
+        landscapePaths = listOfNotNull(poster.takeIf { it.isNotBlank() })
+        cleanBackdrops = landscapePaths
+        portraitPaths = landscapePaths
+        hasRefreshableArtwork = false
+
+        _state.update {
+            TmdbDetailUiState(
+                loading = false,
+                movie = movieDetail,
+                tv = tvDetail,
+                credits = credits,
+                images = images,
+                backdropPath = poster.ifBlank { null },
+                landscapeBackdropPath = poster.ifBlank { null },
+                posterPath = poster.ifBlank { null },
+                logoPath = null,
+            )
         }
     }
 

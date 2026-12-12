@@ -57,8 +57,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import org.json.JSONArray
+import com.github.tvbox.osc.mobile.tmdb.DoubanTmdbBridge
 import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -284,7 +287,12 @@ private fun HeroInfo(
     val apiKey = if (TmdbStore.style2Enabled) TmdbStore.mdbListKey else ""
     val ratings = remember(tmdbId, isMovie, apiKey) { mutableStateOf(JSONArray()) }
     LaunchedEffect(tmdbId, isMovie, apiKey) {
-        if (tmdbId != null && apiKey.isNotBlank()) ratings.value = MdbListRatings.load(tmdbId, isMovie, apiKey)
+        val id = tmdbId ?: return@LaunchedEffect
+        coroutineScope {
+            val mdbJob = async { if (id > 0 && apiKey.isNotBlank()) MdbListRatings.load(id, isMovie, apiKey) else JSONArray() }
+            val dbJob = async { DoubanTmdbBridge.ratingItem(id, isMovie) }
+            ratings.value = DoubanTmdbBridge.mergeWithDouban(mdbJob.await(), dbJob.await(), state.vote.takeIf { id > 0 })
+        }
     }
     val hasRatings = ratings.value.length() > 0
     BoxWithConstraints(modifier) {
@@ -639,7 +647,7 @@ private fun CastShelf(state: TmdbDetailUiState, onOpenPerson: (Int) -> Unit) {
     LazyRow(contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
         items(cast, key = { it.id }) { actor ->
             Column(
-                Modifier.width(92.dp).pressable(RoundedCornerShape(12.dp)) { onOpenPerson(actor.id) },
+                Modifier.width(92.dp).pressable(RoundedCornerShape(12.dp)) { if (actor.id > 0) onOpenPerson(actor.id) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AvatarImage(url = TmdbApi.getImageUrl(actor.profilePath, "w185"), size = 84, name = actor.name)

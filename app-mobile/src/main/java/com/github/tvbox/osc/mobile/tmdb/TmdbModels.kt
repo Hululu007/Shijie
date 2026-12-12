@@ -18,6 +18,8 @@ data class TmdbItem(
     val voteCount: Int?,
     val mediaType: String?,
     val genreIds: List<Int>?,
+    val originalLanguage: String? = null,
+    val popularity: Double? = null,
 ) {
     val displayTitle: String get() = title ?: name ?: "未知"
     val date: String? get() = releaseDate ?: firstAirDate
@@ -39,6 +41,8 @@ data class TmdbItem(
             voteCount = if (json.has("vote_count") && !json.isNull("vote_count")) json.optInt("vote_count") else null,
             mediaType = json.optStringOrNull("media_type"),
             genreIds = json.optJSONArray("genre_ids")?.let { arr -> List(arr.length()) { arr.optInt(it) } },
+            originalLanguage = json.optStringOrNull("original_language"),
+            popularity = json.optDoubleOrNull("popularity"),
         )
     }
 }

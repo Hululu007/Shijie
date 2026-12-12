@@ -60,7 +60,7 @@ internal object TmdbResponseCache {
             endpoint.startsWith("/imdb/trailers/") -> Policy(HOUR, usable)
             endpoint.startsWith("/trending/") || endpoint.endsWith("/popular") -> Policy(3 * HOUR, 7 * DAY)
             endpoint.contains("/season/") && !endpoint.endsWith("/images") -> Policy(minOf(user, 12 * HOUR), usable)
-            endpoint.startsWith("/mdblist/") || TV_DETAIL.matches(endpoint) -> Policy(minOf(user, DAY), usable)
+            endpoint.startsWith("/mdblist/") || endpoint.startsWith("/douban/match/") || TV_DETAIL.matches(endpoint) -> Policy(minOf(user, DAY), usable)
             else -> Policy(user, usable)
         }
     }

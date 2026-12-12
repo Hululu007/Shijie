@@ -146,7 +146,7 @@ internal fun TmdbDetailScreen(
         openAction?.let { action ->
             val ctx = com.github.tvbox.osc.mobile.extension.TmdbPanelContext(
                 title = state.title, vodId = vodRef?.vodId, sourceKey = vodRef?.sourceKey,
-                tmdbId = tmdbId, year = state.date?.take(4).orEmpty(), isMovie = isMovie,
+                tmdbId = tmdbId.coerceAtLeast(0), year = state.date?.take(4).orEmpty(), isMovie = isMovie,
                 dismiss = { openAction = null }, showOverlay = { content -> panelOverlay = content },
             ).apply { hasSheetHeader = sharedSheet }
             if (portraitSheet) {
@@ -173,7 +173,7 @@ internal fun TmdbDetailScreen(
     var trailers by remember(tmdbId, isMovie, style2) { mutableStateOf(emptyList<ImdbTrailer>()) }
     var selectedTrailer by remember(tmdbId, isMovie, style2) { mutableStateOf<ImdbTrailer?>(null) }
     LaunchedEffect(tmdbId, isMovie, style2) {
-        if (style2) ImdbTrailers.list(tmdbId, isMovie).collect { trailers = it }
+        if (style2 && tmdbId != 0) ImdbTrailers.list(tmdbId, isMovie).collect { trailers = it }
     }
     val tints by vm.tints.collectAsStateWithLifecycle()
     selectedTrailer?.let { trailer ->
@@ -1011,7 +1011,7 @@ private fun CastList(state: TmdbDetailUiState, onOpenPerson: (Int) -> Unit) {
                 Column(
                     Modifier
                         .width(100.dp)
-                        .clickable { onOpenPerson(actor.id) },
+                        .clickable(enabled = actor.id > 0) { onOpenPerson(actor.id) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     AvatarImage(
@@ -1089,7 +1089,7 @@ private fun CrewList(state: TmdbDetailUiState, onOpenPerson: (Int) -> Unit) {
                 Column(
                     Modifier
                         .width(100.dp)
-                        .clickable { onOpenPerson(member.id) },
+                        .clickable(enabled = member.id > 0) { onOpenPerson(member.id) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     AvatarImage(

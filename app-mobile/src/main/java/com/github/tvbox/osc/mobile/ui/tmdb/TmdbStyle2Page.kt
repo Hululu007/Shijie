@@ -107,6 +107,7 @@ import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.data.AppDataManager
 import com.github.tvbox.osc.mobile.extension.TmdbAction
+import com.github.tvbox.osc.mobile.tmdb.DoubanTmdbBridge
 import com.github.tvbox.osc.mobile.tmdb.ImdbParentalGuide
 import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
@@ -130,6 +131,8 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -217,6 +220,7 @@ internal fun TmdbStyle2Page(
 
     LaunchedEffect(tmdbId, isMovie) {
         rawMedia = null
+        if (tmdbId <= 0) return@LaunchedEffect
         try {
             val endpoint = "/" + (if (isMovie) "movie" else "tv") + "/" + tmdbId
             val media = TmdbApi.detailSupplement(
@@ -235,7 +239,21 @@ internal fun TmdbStyle2Page(
         } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
     }
     LaunchedEffect(tmdbId, isMovie, TmdbStore.mdbListKey) {
-        ratings = MdbListRatings.load(tmdbId, isMovie, TmdbStore.mdbListKey)
+        val mdbKey = TmdbStore.mdbListKey
+        val cachedMdb = if (tmdbId > 0) MdbListRatings.cachedAll(tmdbId, isMovie, mdbKey)?.let {
+            if (it.length() > 0) it else null
+        } else null
+        val cachedDb = DoubanTmdbBridge.cachedRatingItem(tmdbId, isMovie)
+        if (cachedDb != null && cachedMdb == null) {
+            ratings = DoubanTmdbBridge.mergeWithDouban(JSONArray(), cachedDb, state.vote.takeIf { tmdbId > 0 })
+        }
+        coroutineScope {
+            val mdbJob = async { if (tmdbId > 0) MdbListRatings.load(tmdbId, isMovie, mdbKey) else JSONArray() }
+            val dbJob = async { DoubanTmdbBridge.ratingItem(tmdbId, isMovie) }
+            val mdb = mdbJob.await()
+            val db = dbJob.await()
+            ratings = DoubanTmdbBridge.mergeWithDouban(mdb, db, state.vote.takeIf { tmdbId > 0 })
+        }
     }
     LaunchedEffect(tmdbId, isMovie, state.externalIds?.imdbId) {
         state.externalIds?.imdbId?.takeIf(String::isNotBlank)?.let { parentalGuide = ImdbParentalGuide.load(it) }
@@ -537,7 +555,14 @@ internal fun TmdbStyle2Page(
                             Text(overview, color = Color.White.copy(alpha = .92f), fontSize = 12.5.sp, lineHeight = 20.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth()
                                     .padding(top = if (compact) 6.dp else 10.dp).height(40.dp).clickable { synopsisOpen = true })
-                            Style2HeroRatings(ratings, state.vote, landscape, compact)
+                            val heroRatings = remember(ratings, state.vote, tmdbId) {
+                                if (ratings.length() == 1 && ratings.optJSONObject(0)?.optString("source") == "douban" &&
+                                    tmdbId > 0 && (state.vote ?: 0.0) > 0.0
+                                ) {
+                                    DoubanTmdbBridge.mergeWithDouban(JSONArray(), ratings.optJSONObject(0), state.vote)
+                                } else ratings
+                            }
+                            Style2HeroRatings(heroRatings, state.vote, landscape, compact)
                             if (landscape) heroActions()
                         }
                     }

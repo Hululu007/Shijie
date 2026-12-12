@@ -35,7 +35,11 @@ internal object TrailerArtwork {
                 }
             } catch (_: IOException) { /* A missing cache file can be downloaded again. */ }
         }
-        val request = Request.Builder().url(url).header("Accept", "image/jpeg,image/webp,image/png").build()
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "image/jpeg,image/webp,image/png")
+            .apply { if (url.contains("doubanio.com", ignoreCase = true)) header("Referer", "https://m.douban.com/") }
+            .build()
         val image = client.newCall(request).execute().use { response ->
             val body = response.body() ?: return null
             if (!response.isSuccessful || body.contentLength() > MAX_BYTES) return null

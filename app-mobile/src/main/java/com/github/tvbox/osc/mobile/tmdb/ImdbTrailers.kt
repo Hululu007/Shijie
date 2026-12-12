@@ -2,7 +2,9 @@ package com.github.tvbox.osc.mobile.tmdb
 
 import android.util.Log
 import com.github.tvbox.osc.mobile.data.network.awaitTextResponse
+import com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal
 import com.github.tvbox.osc.util.OkGoHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -28,9 +30,20 @@ internal data class ImdbTrailer(
     val title: String,
     val thumbnailUrl: String?,
     val durationSeconds: Int?,
-)
+    val directUrl: String? = null,
+    val doubanSubjectId: String? = null,
+    val doubanType: String? = null,
+) {
+    val isDouban: Boolean get() = videoId.startsWith("db_")
+}
 
-internal data class ImdbTrailerSource(val url: String, val mimeType: String, val height: Int?, val label: String? = null)
+internal data class ImdbTrailerSource(
+    val url: String,
+    val mimeType: String,
+    val height: Int?,
+    val label: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+)
 
 internal object ImdbTrailers {
     private val titleIdPattern = Regex("tt[0-9]+")
@@ -48,13 +61,62 @@ internal object ImdbTrailers {
     }
 
     fun list(tmdbId: Int, isMovie: Boolean): Flow<List<ImdbTrailer>> = flow {
-        if (tmdbId <= 0) return@flow
-        val ids = if (isMovie) TmdbApi.getMovieExternalIds(tmdbId) else TmdbApi.getTvExternalIds(tmdbId)
-        val titleId = ids.imdbId ?: return@flow
-        if (titleIdPattern.matches(titleId)) emitAll(gallery(titleId) { after -> cachedPage(titleId, after) })
+        if (tmdbId == 0) return@flow
+        var emittedImdb = false
+        if (tmdbId > 0) {
+            try {
+                val ids = if (isMovie) TmdbApi.getMovieExternalIds(tmdbId) else TmdbApi.getTvExternalIds(tmdbId)
+                val titleId = ids.imdbId
+                if (titleId != null && titleIdPattern.matches(titleId)) {
+                    gallery(titleId) { after -> cachedPage(titleId, after) }.collect { batch ->
+                        if (batch.isNotEmpty()) {
+                            emittedImdb = true
+                            emit(batch)
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ImdbTrailers", "Unable to load IMDb trailer gallery for TMDB $tmdbId, trying Douban fallback", error)
+            }
+        }
+        if (!emittedImdb) {
+            val fallback = doubanTrailers(tmdbId, isMovie)
+            if (fallback.isNotEmpty()) emit(fallback)
+        }
     }.catch { error ->
         Log.w("ImdbTrailers", "Unable to load trailer gallery for TMDB $tmdbId", error)
     }.flowOn(Dispatchers.IO)
+
+    private suspend fun doubanTrailers(tmdbId: Int, isMovie: Boolean): List<ImdbTrailer> {
+        val match = DoubanTmdbBridge.resolve(tmdbId, isMovie) ?: return emptyList()
+        val json = runCatching { DoubanLocal.trailers(match.id, match.type) }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONArray("trailers") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val videoUrl = obj.optString("videoUrl").trim()
+                if (videoUrl.isEmpty()) continue
+                val tid = obj.optString("id").trim().ifEmpty { i.toString() }
+                val title = obj.optString("title").trim().ifEmpty { "豆瓣预告片" }
+                val cover = obj.optString("coverUrl").trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                val dur = obj.optInt("durationSeconds", 0).takeIf { it > 0 }
+                add(
+                    ImdbTrailer(
+                        videoId = "db_${match.id}_$tid",
+                        titleId = "db_${match.id}",
+                        title = title,
+                        thumbnailUrl = cover,
+                        durationSeconds = dur,
+                        directUrl = videoUrl,
+                        doubanSubjectId = match.id,
+                        doubanType = match.type,
+                    ),
+                )
+            }
+        }
+    }
 
     // Publish each page before requesting the next. The home preview only needs the first item.
     internal fun gallery(titleId: String, readPage: suspend (String?) -> JSONObject): Flow<List<ImdbTrailer>> = flow {
@@ -116,10 +178,45 @@ internal object ImdbTrailers {
     }
 
     suspend fun sources(trailer: ImdbTrailer): List<ImdbTrailerSource> = withContext(Dispatchers.IO) {
+        if (trailer.isDouban) {
+            val freshUrl = resolveFreshDoubanTrailerUrl(trailer) ?: trailer.directUrl.orEmpty()
+            if (freshUrl.isBlank()) return@withContext emptyList()
+            val referer = if (!trailer.doubanType.isNullOrBlank() && !trailer.doubanSubjectId.isNullOrBlank()) {
+                "https://m.douban.com/${trailer.doubanType}/${trailer.doubanSubjectId}/"
+            } else {
+                "https://m.douban.com/"
+            }
+            return@withContext listOf(
+                ImdbTrailerSource(
+                    url = freshUrl,
+                    mimeType = "video/mp4",
+                    height = 720,
+                    label = "豆瓣高清",
+                    headers = mapOf(
+                        "Referer" to referer,
+                        "User-Agent" to DoubanLocal.USER_AGENT,
+                    ),
+                ),
+            )
+        }
         if (!videoIdPattern.matches(trailer.videoId)) return@withContext emptyList()
         val request = Request.Builder().url("https://www.imdb.com/video/embed/${trailer.videoId}/?autoplay=false&width=640")
             .header("Accept", "text/html").header("User-Agent", "Koreplay/IMDbTrailers").build()
         embedSources(trailer.videoId, requestText(request))
+    }
+
+    private suspend fun resolveFreshDoubanTrailerUrl(trailer: ImdbTrailer): String? {
+        val sid = trailer.doubanSubjectId ?: return null
+        val tid = trailer.videoId.removePrefix("db_${sid}_")
+        val json = runCatching { DoubanLocal.trailers(sid, trailer.doubanType) }.getOrNull() ?: return null
+        val arr = json.optJSONArray("trailers") ?: return null
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("id") == tid) {
+                return obj.optString("videoUrl").trim().takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
     }
 
     internal fun embedSources(videoId: String, html: String): List<ImdbTrailerSource> {

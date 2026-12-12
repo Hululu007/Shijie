@@ -61,7 +61,7 @@ internal fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: B
                 val item = items.optJSONObject(index) ?: return@repeat
                 val source = item.optString("source")
                 val value = item.opt("value") as? Number ?: return@repeat
-                val suffix = if (item.optBoolean("normalized")) "%" else when (source) { "imdb", "tmdb", "letterboxd" -> ""; else -> "%" }
+                val suffix = if (item.optBoolean("normalized")) "%" else when (source) { "douban", "imdb", "tmdb", "letterboxd" -> ""; else -> "%" }
                 val votes = item.optLong("votes", -1)
                 add(HeroRating(source, JSONObject.numberToString(value), suffix,
                     if (votes >= 0) "${formatter.format(votes)} ${if (votes == 1L) "vote" else "votes"}" else ""))
@@ -83,7 +83,7 @@ internal fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: B
                     val sourceStyle = textStyle.copy(fontSize = (9 * scale).sp, lineHeight = (17 * scale).sp)
                     val voteStyle = textStyle.copy(fontSize = (9 * scale).sp, lineHeight = (11 * scale).sp)
                     return ratings.map { rating ->
-                        val mark = if (sprite != null && ratingTiles[rating.source] != null) (15 * scale).dp.roundToPx()
+                        val mark = if (rating.source == "douban" || (sprite != null && ratingTiles[rating.source] != null)) (15 * scale).dp.roundToPx()
                             else measurer.measure(rating.source, sourceStyle, softWrap = false, maxLines = 1).size.width
                         val score = measurer.measure(rating.score(scale), scoreStyle, softWrap = false, maxLines = 1).size.width
                         val votes = measurer.measure(rating.votes, voteStyle, softWrap = false, maxLines = 1).size.width
@@ -121,7 +121,9 @@ internal fun Style2HeroRatings(items: JSONArray, tmdbVote: Double?, landscape: B
                     .padding(horizontal = with(density) { fit.padding.toDp() }), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(horizontalArrangement = Arrangement.spacedBy((3 * scale).dp), verticalAlignment = Alignment.CenterVertically) {
                         val tile = ratingTiles[rating.source]
-                        if (sprite != null && tile != null) {
+                        if (rating.source == "douban") {
+                            DoubanLogoBadge((15 * scale).dp)
+                        } else if (sprite != null && tile != null) {
                             Canvas(Modifier.size((15 * scale).dp)) {
                                 drawImage(sprite, srcOffset = IntOffset(tile * sprite.height, 0), srcSize = IntSize(sprite.height, sprite.height),
                                     dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
