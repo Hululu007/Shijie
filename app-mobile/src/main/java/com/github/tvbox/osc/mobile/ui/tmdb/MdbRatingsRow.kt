@@ -34,10 +34,13 @@ import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val DOUBAN_TILE = -1
+
 private data class Mark(val name: String, val suffix: String, val tile: Int? = null, val abbreviation: String = name)
 
 // The positions correspond to the six marks shared with the portrait detail page.
 private val marks = mapOf(
+    "douban" to Mark("豆瓣", "/10", DOUBAN_TILE, abbreviation = "豆"),
     "imdb" to Mark("IMDb", "/10", 0), "trakt" to Mark("Trakt", "%", 1),
     "tmdb" to Mark("TMDB", "%", 2), "letterboxd" to Mark("Letterboxd", "/5", 3),
     "tomatoes" to Mark("烂番茄影评人", "%", 4), "popcorn" to Mark("烂番茄观众", "%", 5),
@@ -153,10 +156,10 @@ internal fun MdbRatingsRow(
                 val innerGap = 3.dp.roundToPx()
                 ratings.indices.map { index ->
                     val (mark, text) = ratings[index]
-                    val markWidth = if (mark.tile == null || sprite == null) {
-                        measurer.measure(mark.abbreviation, size.badgeStyle, softWrap = false).size.width
-                    } else {
+                    val markWidth = if (mark.tile == DOUBAN_TILE || (mark.tile != null && sprite != null)) {
                         size.icon.dp.roundToPx()
+                    } else {
+                        measurer.measure(mark.abbreviation, size.badgeStyle, softWrap = false).size.width
                     }
                     val scoreWidth = measurer.measure(text, size.style, softWrap = false).size.width
                     // 留 1px 容差避免文字像素取整导致换行/裁切
@@ -213,10 +216,10 @@ internal fun MdbRatingsRow(
 @Composable
 private fun RatingMark(mark: Mark, sizing: RatingSize, badgeStyle: TextStyle, sprite: ImageBitmap?) {
     val tile = mark.tile
-    if (tile == null || sprite == null) {
-        BasicText(mark.abbreviation, style = badgeStyle, maxLines = 1, softWrap = false)
-    } else {
-        Canvas(Modifier.size(sizing.icon.dp)) {
+    when {
+        tile == DOUBAN_TILE -> DoubanLogoBadge(sizing.icon.dp)
+        tile == null || sprite == null -> BasicText(mark.abbreviation, style = badgeStyle, maxLines = 1, softWrap = false)
+        else -> Canvas(Modifier.size(sizing.icon.dp)) {
             drawImage(sprite, srcOffset = IntOffset(tile * sprite.height, 0), srcSize = IntSize(sprite.height, sprite.height),
                 dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
         }

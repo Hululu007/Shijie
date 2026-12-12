@@ -1,15 +1,55 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.R
 import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
 import java.io.IOException
 import java.io.InputStream
+
+/** 豆瓣官方翠绿圆角「豆」字徽标，尺寸与 IMDb / Trakt / TMDB 评分图标完全对齐。 */
+@Composable
+internal fun DoubanLogoBadge(size: Dp, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(size * 0.24f)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Color(0xFF00B51D)),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = "豆",
+            style = TextStyle(
+                color = Color.White,
+                fontSize = (size.value * 0.64f).sp,
+                lineHeight = (size.value * 0.72f).sp,
+                fontWeight = FontWeight.ExtraBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
 
 @Composable
 internal fun rememberRatingMarks(): ImageBitmap? {
