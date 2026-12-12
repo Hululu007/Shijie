@@ -1,7 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.review
 
 import android.util.Log
-import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ServiceConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -354,59 +353,23 @@ data class DoubanReviewSearchResult(
     }
 }
 
-/** 剧评服务客户端，地址来自设置页高级配置的 douban_review_service_base */
+/** 剧评数据：本地直连豆瓣（DoubanLocal），不再依赖自建服务 */
 object DoubanReviewService {
 
     private const val TAG = "DoubanReview"
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .build()
+
+    private suspend fun call(path: String, block: suspend () -> JSONObject): JSONObject? = try {
+        block().takeIf { it.optBoolean("ok", false) }
+    } catch (e: Exception) {
+        Log.w(TAG, "$path 请求失败: ${e.message}")
+        null
     }
 
-    val available: Boolean get() = ServiceConfig.doubanReviewBase.isNotEmpty()
-
-    /** base 里可能带 ?key=xxx，这里统一并进查询串；图片直链统一让服务端代取（proxy=1） */
-    private fun endpoint(path: String, query: Map<String, String>, proxy: Boolean = true): String {
-        val merged = if (proxy) query + mapOf("proxy" to "1") else query
-        val queryPart = merged.entries.joinToString("&") { (k, v) ->
-            "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
-        }
-        val base = ServiceConfig.doubanReviewBase
-        return if (base.contains('?')) "${base.trimEnd('/')}&$queryPart" else "${base.trimEnd('/')}$path?$queryPart"
-    }
-
-    private suspend fun getJson(path: String, query: Map<String, String>, proxy: Boolean = true): JSONObject? =
-        withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder().url(endpoint(path, query, proxy)).get().build()
-                client.newCall(request).execute().use { response ->
-                    val body = response.body()?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "$path 返回异常: HTTP ${response.code()}")
-                        return@use null
-                    }
-                    val data = JSONObject(body)
-                    if (data.optBoolean("ok", false)) data else null
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "$path 请求失败: ${e.message}")
-                null
-            }
-        }
-
-    /** 按标题匹配豆瓣条目，服务端已经打好分 */
+    /** 按标题匹配豆瓣条目（本地打分） */
     suspend fun search(keyword: String, year: String? = null, isMovie: Boolean? = null, limit: Int = 8): DoubanReviewSearchResult? {
         val text = keyword.trim()
         if (text.isEmpty()) return null
-        val query = buildMap {
-            put("wd", text)
-            if (!year.isNullOrBlank()) put("year", year.trim())
-            if (isMovie != null) put("isMovie", if (isMovie) "1" else "0")
-            put("limit", "$limit")
-        }
-        val data = getJson("/search", query) ?: return null
+        val data = call("/search") { DoubanLocal.search(text, year, isMovie, limit) } ?: return null
         return DoubanReviewSearchResult.fromJson(data)
     }
 
@@ -414,11 +377,7 @@ object DoubanReviewService {
     suspend fun subject(id: String, type: String? = null): DoubanReviewSubject? {
         val text = id.trim()
         if (text.isEmpty()) return null
-        val query = buildMap {
-            put("id", text)
-            if (!type.isNullOrBlank()) put("type", type.trim())
-        }
-        val data = getJson("/subject", query) ?: return null
+        val data = call("/subject") { DoubanLocal.subject(text, type) } ?: return null
         return DoubanReviewSubject.fromJson(data)
     }
 
@@ -426,14 +385,7 @@ object DoubanReviewService {
     suspend fun interests(id: String, type: String? = null, start: Int = 0, count: Int = 20): DoubanShortCommentPage? {
         val text = id.trim()
         if (text.isEmpty()) return null
-        val query = buildMap {
-            put("id", text)
-            if (!type.isNullOrBlank()) put("type", type.trim())
-            put("start", "$start")
-            put("count", "$count")
-            put("order", "hot")
-        }
-        val data = getJson("/interests", query) ?: return null
+        val data = call("/interests") { DoubanLocal.interests(text, type, start, count, "hot") } ?: return null
         return DoubanShortCommentPage.fromJson(data)
     }
 
@@ -441,13 +393,7 @@ object DoubanReviewService {
     suspend fun reviews(id: String, type: String? = null, start: Int = 0, count: Int = 20): DoubanReviewPage? {
         val text = id.trim()
         if (text.isEmpty()) return null
-        val query = buildMap {
-            put("id", text)
-            if (!type.isNullOrBlank()) put("type", type.trim())
-            put("start", "$start")
-            put("count", "$count")
-        }
-        val data = getJson("/reviews", query) ?: return null
+        val data = call("/reviews") { DoubanLocal.reviews(text, type, start, count) } ?: return null
         return DoubanReviewPage.fromJson(data)
     }
 
@@ -455,7 +401,7 @@ object DoubanReviewService {
     suspend fun review(id: String): DoubanReviewItem? {
         val text = id.trim()
         if (text.isEmpty()) return null
-        val data = getJson("/review", mapOf("id" to text)) ?: return null
+        val data = call("/review") { DoubanLocal.review(text) } ?: return null
         return DoubanReviewItem.fromJson(data)
     }
 
@@ -463,25 +409,12 @@ object DoubanReviewService {
     suspend fun comments(reviewId: String, start: Int = 0, count: Int = 20): DoubanReviewCommentPage? {
         val text = reviewId.trim()
         if (text.isEmpty()) return null
-        val data = getJson("/review/comments", mapOf("id" to text, "start" to "$start", "count" to "$count")) ?: return null
+        val data = call("/review/comments") { DoubanLocal.reviewComments(text, start, count) } ?: return null
         return DoubanReviewCommentPage.fromJson(data)
     }
 
-    /** 探活，用于设置页测试地址 */
-    suspend fun ping(): Boolean {
-        if (!available) return false
-        return withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder().url(endpoint("/health", emptyMap(), proxy = false)).get().build()
-                client.newCall(request).execute().use { response ->
-                    response.isSuccessful && JSONObject(response.body()?.string().orEmpty()).optBoolean("ok", false)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "探活失败: ${e.message}")
-                false
-            }
-        }
-    }
+    /** 探活，用于设置页测试豆瓣连通性 */
+    suspend fun ping(): Boolean = DoubanLocal.ping()
 }
 
 /** 用户确认过的豆瓣匹配，key 为 sourceKey:vodId */

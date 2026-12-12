@@ -85,7 +85,7 @@ import java.util.Locale
 private val TraktRed = Color(0xFFED1C24)
 
 /**
- * 设置 → 追更与剧评：Trakt 账号（连接 / 同步 / 断开）、剧评服务地址、Trakt 中转地址。
+ * 设置 → 追更与剧评：Trakt 账号（连接 / 同步 / 断开）、豆瓣连接测试、Trakt 中转地址。
  * 视觉和设置页其他二级页同一套分组卡片；宽屏时分组自动排成左右两栏（SettingsPage 的 columns 版式）。
  */
 @Composable
@@ -396,53 +396,27 @@ private fun relativeTime(at: Long): String {
 private fun ReviewGroup() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var base by rememberSaveable { mutableStateOf(ServiceConfig.doubanReviewBase) }
     var testing by remember { mutableStateOf(false) }
-    val dirty = ServiceConfig.normalize(base) != ServiceConfig.doubanReviewBase
 
-    fun save(): Boolean {
-        val text = base.trim()
-        if (text.isNotEmpty() && !text.startsWith("http://") && !text.startsWith("https://")) {
-            Toast.makeText(context, "地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
-            return false
-        }
-        ServiceConfig.doubanReviewBase = text
-        return true
-    }
-
-    SettingsGroup("豆瓣剧评", footer = "详情页「剧评」页签的数据来源，留空关闭。") {
-        SettingsBlock(divider = false) {
-            SettingsTextField(
-                value = base,
-                onValueChange = { base = it },
-                placeholder = "https://",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (testing) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = settingsAccent())
-                    Spacer(Modifier.width(12.dp))
-                } else {
-                    SettingsTopAction("测试", enabled = base.isNotBlank(), onClick = {
-                        if (save()) {
-                            testing = true
-                            scope.launch {
-                                val ok = DoubanReviewService.ping()
-                                testing = false
-                                Toast.makeText(context, if (ok) "连接正常" else "连接失败", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    })
+    SettingsGroup("豆瓣剧评", footer = "本机直接请求豆瓣（rexxar 优先，失败自动转 frodo 签名通道），无需部署服务。") {
+        SettingsRow(
+            title = "测试豆瓣连接",
+            icon = Icons.Rounded.Sync,
+            iconColor = SettingsTint.Green,
+            enabled = !testing,
+            divider = false,
+            onClick = {
+                testing = true
+                scope.launch {
+                    val ok = DoubanReviewService.ping()
+                    testing = false
+                    Toast.makeText(context, if (ok) "连接正常" else "连接失败", Toast.LENGTH_SHORT).show()
                 }
-                SettingsTopAction("保存", enabled = dirty, onClick = {
-                    if (save()) Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
-                })
-            }
-        }
+            },
+            trailing = if (testing) {
+                { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = settingsAccent()) }
+            } else null,
+        )
     }
 }
 

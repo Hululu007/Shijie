@@ -47,13 +47,6 @@ class RecommendViewModel : ViewModel() {
         loadJob = viewModelScope.launch {
             bannerLoading = true
             hotError = ""
-            if (!DoubanHotApi.available) {
-                bannerItems = emptyList()
-                sectionItems = emptyMap()
-                hotError = "高级配置里还没填豆瓣剧评服务地址"
-                bannerLoading = false
-                return@launch
-            }
             // 轮播先拿，第一屏先出来
             val tvHot = DoubanHotApi.fetch(DoubanHotApi.tvHot, count = 6, logoCount = 6)
             bannerItems = DoubanHotMapper.mapAll(tvHot?.items.orEmpty(), withLogo = true)

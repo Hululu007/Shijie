@@ -3,27 +3,18 @@ package com.github.tvbox.osc.mobile.ext.zhuiju.settings
 import com.orhanobut.hawk.Hawk
 
 /**
- * 追剧扩展的远程服务地址（设置页 → 高级配置）。现在只剩豆瓣剧评：douban_review_service_base。
- * 追更改为 Trakt + TMDB，不再需要自建服务；壳子弹幕地址属于播放器，留在界面插件（ui.settings.DanmakuServiceConfig）。
+ * 追剧扩展已不再依赖任何自建服务：豆瓣剧评由 DoubanLocal 本机直连，追更走 Trakt + TMDB。
+ * 这里只负责清掉旧版本留下的配置（原豆瓣剧评服务地址），启动时调用一次即可。
  */
 object ServiceConfig {
 
-    private const val KEY_DOUBAN_REVIEW_BASE = "douban_review_service_base"
+    /** 旧版「豆瓣剧评服务地址」，已废弃 */
+    private const val LEGACY_KEY_DOUBAN_REVIEW_BASE = "douban_review_service_base"
 
-    /** 去空白、去末尾斜杠；空返回空串 */
-    fun normalize(raw: String): String = raw.trim().trimEnd('/')
-
-    private fun load(key: String): String = Hawk.get(key, "").trim()
-
-    private fun store(key: String, value: String) {
-        val normalized = normalize(value)
-        if (normalized.isEmpty()) Hawk.delete(key) else Hawk.put(key, normalized)
+    /** 删除废弃的配置项；键不存在时无副作用，可重复调用 */
+    fun purgeLegacy() {
+        runCatching {
+            if (Hawk.contains(LEGACY_KEY_DOUBAN_REVIEW_BASE)) Hawk.delete(LEGACY_KEY_DOUBAN_REVIEW_BASE)
+        }
     }
-
-    /** 豆瓣剧评服务地址（/search /subject /interests /reviews /review） */
-    var doubanReviewBase: String
-        get() = load(KEY_DOUBAN_REVIEW_BASE)
-        set(value) = store(KEY_DOUBAN_REVIEW_BASE, value)
-
-    val doubanReviewAvailable: Boolean get() = doubanReviewBase.isNotEmpty()
 }

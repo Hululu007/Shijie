@@ -4,7 +4,6 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import android.util.Log
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbItem
-import com.github.tvbox.osc.mobile.ext.zhuiju.settings.ServiceConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -163,16 +162,10 @@ data class DoubanHotSectionDef(
     val color: Long,
 )
 
-/** 豆瓣热播榜，走高级配置里的豆瓣剧评服务 /hot 接口 */
+/** 豆瓣热播榜，本地直连豆瓣（DoubanLocal.hot），TMDB 映射交给 DoubanHotMapper */
 object DoubanHotApi {
 
     private const val TAG = "DoubanHot"
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
-    }
 
     const val tvHot = "tv_hot"
     const val domestic = "tv_domestic"
@@ -194,47 +187,18 @@ object DoubanHotApi {
         DoubanHotSectionDef(movieHot, "热播电影", "豆瓣新片榜", 0xFFFFD700),
     )
 
-    val available: Boolean get() = ServiceConfig.doubanReviewAvailable
-
-    private fun endpoint(path: String, query: Map<String, String>): String {
-        val merged = query + mapOf("proxy" to "1")
-        val queryPart = merged.entries.joinToString("&") { (k, v) ->
-            "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
-        }
-        val base = ServiceConfig.doubanReviewBase
-        return if (base.contains('?')) "${base.trimEnd('/')}&$queryPart" else "${base.trimEnd('/')}$path?$queryPart"
-    }
-
-    /** 取热播榜；map=1 让服务端顺便映射 TMDB，logo=N 让轮播条目带文字 logo */
+    /** 取热播榜并补 IMDb；logoCount 保留参数兼容，logo 由 DoubanHotMapper(withLogo) 取 */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun fetch(
         collection: String,
         start: Int = 0,
         count: Int = 18,
         logoCount: Int = 0,
-    ): DoubanHotPage? = withContext(Dispatchers.IO) {
-        if (!available || collection.isEmpty()) return@withContext null
-        try {
-            val url = endpoint(
-                "/hot",
-                buildMap {
-                    put("collection", collection)
-                    put("start", "$start")
-                    put("count", "$count")
-                    put("imdb", "1")
-                    put("map", "1")
-                    if (logoCount > 0) put("logo", "$logoCount")
-                },
-            )
-            val request = Request.Builder().url(url).get().build()
-            client.newCall(request).execute().use { response ->
-                val body = response.body()?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "$collection 返回异常: HTTP ${response.code()}")
-                    return@use null
-                }
-                val data = JSONObject(body)
-                if (data.optBoolean("ok", false)) DoubanHotPage.fromJson(data) else null
-            }
+    ): DoubanHotPage? {
+        if (collection.isEmpty()) return null
+        return try {
+            val data = com.github.tvbox.osc.mobile.ext.zhuiju.review.DoubanLocal.hot(collection, start, count, withImdb = true)
+            if (data.optBoolean("ok", false)) DoubanHotPage.fromJson(data) else null
         } catch (e: Exception) {
             Log.w(TAG, "$collection 请求失败: ${e.message}")
             null
