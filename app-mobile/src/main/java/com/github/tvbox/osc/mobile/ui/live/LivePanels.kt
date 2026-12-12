@@ -260,7 +260,7 @@ private fun ChannelList(
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
-        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         items(channelCount, key = { i ->
@@ -286,7 +286,7 @@ private fun ChannelList(
                     height = if (dense) 28.dp else 32.dp,
                     dark = state.darkLogo,
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (channel.numberLabel.isNotEmpty()) {
@@ -301,14 +301,15 @@ private fun ChannelList(
                         Text(
                             channel.name,
                             color = if (current) palette.accent else palette.text,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
+                            letterSpacing = (-0.2).sp,
                             fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (channel.urls.size > 1) {
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             TinyTag("${channel.urls.size}线", palette.textHint)
                         }
                         if (channel.catchup != null) {
@@ -333,7 +334,7 @@ private fun ChannelList(
                     PlayingBars(palette.accent)
                 }
                 val favorite = state.favoriteKey(group, index) in state.favoriteKeys
-                IconButton(onClick = { onToggleFavorite(group, index) }) {
+                IconButton(onClick = { onToggleFavorite(group, index) }, modifier = Modifier.size(36.dp)) {
                     Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         if (favorite) "取消收藏${channel.name}" else "收藏${channel.name}",
                         tint = if (favorite) palette.accent else palette.textHint, modifier = Modifier.size(20.dp))
