@@ -819,7 +819,7 @@ public class ApiConfig {
             sb.setGenre(DefaultConfig.safeJsonString(obj, "genre", ""));
             sb.setHide(DefaultConfig.safeJsonInt(obj, "hide", 0));
             sb.setHeader(DefaultConfig.safeJsonString(obj, "header", ""));
-            if (firstSite == null) firstSite = sb;
+            if (firstSite == null || (firstSite.getHide() == 1 && sb.getHide() != 1)) firstSite = sb;
             sourceBeanList.put(siteKey, sb);
         }
         if (sourceBeanList != null && sourceBeanList.size() > 0) {
@@ -1667,7 +1667,12 @@ public class ApiConfig {
                 continue;
             }
             if (obj.has("hide") && obj.get("hide").isJsonPrimitive() && obj.get("hide").getAsInt() == 1) {
-                continue;
+                // Hidden Node push handlers still serve the home push entry.
+                SourceBean source = new SourceBean();
+                source.setKey(key);
+                source.setApi(obj.get("api").getAsString().trim());
+                source.setPush(DefaultConfig.safeJsonInt(obj, "push", 0));
+                if (!source.isPush()) continue;
             }
             target.put(key, obj);
         }

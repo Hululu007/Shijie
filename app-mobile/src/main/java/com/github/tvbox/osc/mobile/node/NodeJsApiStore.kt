@@ -86,6 +86,7 @@ object NodeJsApiStore {
             .filter { com.github.tvbox.osc.api.ApiConfig.isNodeJsSource(it) }
         val saved = Hawk.get(HawkConfig.HOME_API, "").orEmpty().removePrefix("nodejs_")
         return nodes.firstOrNull { saved.isNotEmpty() && it.key.removePrefix("nodejs_") == saved }
+            ?: nodes.firstOrNull { it.hide != 1 }
             ?: nodes.firstOrNull()
     }
 

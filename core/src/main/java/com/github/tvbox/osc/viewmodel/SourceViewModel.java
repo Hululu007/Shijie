@@ -321,7 +321,7 @@ public class SourceViewModel extends ViewModel {
         }
 
         final int type = sourceBean.getType();
-        if (type == 3) {
+        if (usesSpider(sourceBean)) {
             Runnable waitResponse = new Runnable() {
                 @Override
                 public void run() {
@@ -547,7 +547,7 @@ public class SourceViewModel extends ViewModel {
         }
         trace("list", homeSourceBean, "开始", "method=categoryContent id=" + safe(sortData.id) + " page=" + page + " filters=" + sortData.filterSelect);
         int type = homeSourceBean.getType();
-        if (type == 3) {
+        if (usesSpider(homeSourceBean)) {
             Future<?> task = spThreadPool.submit(new Runnable() {
                 @Override
                 public void run() {
@@ -707,7 +707,7 @@ public class SourceViewModel extends ViewModel {
         final HashMap<String, String> extendParams = filters == null ? new HashMap<>() : new HashMap<>(filters);
         final int type = sourceBean.getType();
         trace("list", sourceBean, "开始", "method=categoryContent id=" + id + " page=" + pg + " filters=" + extendParams);
-        if (type == 3) {
+        if (usesSpider(sourceBean)) {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -818,7 +818,7 @@ public class SourceViewModel extends ViewModel {
 //    homeVideoContent
     void getHomeRecList(SourceBean sourceBean, ArrayList<String> ids, HomeRecCallback callback) {
         int type = sourceBean.getType();
-        if (type == 3) {
+        if (usesSpider(sourceBean)) {
             Runnable waitResponse = new Runnable() {
                 @Override
                 public void run() {
@@ -950,7 +950,7 @@ public class SourceViewModel extends ViewModel {
         }
         trace("detail", sourceBean, "开始", "type=" + sourceBean.getType() + " id=" + safe(id));
         int type = sourceBean.getType();
-        if (type == 3) {
+        if (usesSpider(sourceBean)) {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -1108,7 +1108,7 @@ public class SourceViewModel extends ViewModel {
             actionResult.postValue(null);
             return;
         }
-        if (sourceBean.getType() == 3) {
+        if (usesSpider(sourceBean)) {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -1151,7 +1151,7 @@ public class SourceViewModel extends ViewModel {
         }
         int type = sourceBean.getType();
         trace("search", sourceBean, "开始", "method=searchContent wd=" + safe(wd) + " quick=false requestTag=" + requestTag);
-        if (type == 3) {
+        if (usesSpider(sourceBean)) {
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
                 String search = sp.searchContent(wd, false);
@@ -1264,7 +1264,7 @@ public class SourceViewModel extends ViewModel {
         }
         int type = sourceBean.getType();
         trace("quick-search", sourceBean, "开始", "method=searchContent wd=" + safe(wd) + " quick=true");
-        if (type == 3) {
+        if (usesSpider(sourceBean)) {
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
                 String search = sp.searchContent(wd, true);
@@ -1391,7 +1391,7 @@ public class SourceViewModel extends ViewModel {
         JSONObject pushFallbackResult = sourceBean.isPush() && isDirectPushVideo(requestUrl)
                 ? createDirectPlayResult(url, pushUrl, progressKey, subtitleKey, playFlag) : null;
         int type = sourceBean.getType();
-        if (type == 3) {
+        if (usesSpider(sourceBean)) {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -1595,6 +1595,11 @@ public class SourceViewModel extends ViewModel {
             th.printStackTrace();
         }
         return result;
+    }
+
+    /** Node 的 type 是服务端爬虫类型，所有 /spider/ 源都通过 NodeSpider 的 POST 协议调用。 */
+    private static boolean usesSpider(SourceBean sourceBean) {
+        return sourceBean != null && (sourceBean.getType() == 3 || ApiConfig.isNodeJsSource(sourceBean));
     }
 
     private boolean isPushFallback(String sourceKey, SourceBean sourceBean) {
@@ -1994,7 +1999,7 @@ public class SourceViewModel extends ViewModel {
         }
         AbsXml data = null;
         try {
-        if (source.getType() == 3) {
+        if (usesSpider(source)) {
             List<String> ids = new ArrayList<>();
             ids.add(url);
             data = json(null, ApiConfig.get().getCSP(source).detailContent(ids), source.getKey());
