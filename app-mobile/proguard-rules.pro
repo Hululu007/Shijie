@@ -289,8 +289,8 @@
 -keep class com.github.tvbox.osc.mobile.extension.** { *; }
 
 # Released UI 1.0.12 calls this host method even when the current UI no longer does.
-# Keep the Flow overload available across independent host/UI upgrades.
--keep class kotlinx.coroutines.flow.FlowKt {
+# Keep only the member so R8 preserves the released facade's class shape.
+-keepclassmembers class kotlinx.coroutines.flow.FlowKt {
     public static java.lang.Object emitAll(kotlinx.coroutines.flow.FlowCollector, kotlinx.coroutines.flow.Flow, kotlin.coroutines.Continuation);
 }
 
