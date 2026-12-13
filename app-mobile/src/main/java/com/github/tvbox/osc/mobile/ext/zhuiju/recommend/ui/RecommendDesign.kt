@@ -76,6 +76,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfDef
 import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
+import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.isDark
 import dev.chrisbanes.haze.HazeInput
@@ -311,6 +312,7 @@ internal fun EmbySectionHeader(
     onMore: (() -> Unit)? = null,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -321,7 +323,7 @@ internal fun EmbySectionHeader(
             Text(
                 text = title,
                 color = c.textPrimary,
-                fontSize = 19.sp,
+                fontSize = if (tabletLandscape) 22.sp else 19.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.25).sp,
                 maxLines = 1,
@@ -332,7 +334,7 @@ internal fun EmbySectionHeader(
                 Text(
                     text = subtitle,
                     color = c.textMuted,
-                    fontSize = 11.5.sp,
+                    fontSize = if (tabletLandscape) 13.sp else 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -349,14 +351,14 @@ internal fun EmbySectionHeader(
                 Text(
                     text = "全部",
                     color = c.textSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = if (tabletLandscape) 14.sp else 12.5.sp,
                     fontWeight = FontWeight.Medium,
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
                     tint = c.textSecondary,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(if (tabletLandscape) 18.dp else 16.dp),
                 )
             }
         }
@@ -372,6 +374,7 @@ internal fun EmbyLogoBackdropCard(
     modifier: Modifier = Modifier,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(16.dp)
     val art = item.heroArtUrl()
@@ -427,7 +430,7 @@ internal fun EmbyLogoBackdropCard(
                         onError = { logoFailed = true },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 38.dp),
+                            .heightIn(max = if (tabletLandscape) 42.dp else 38.dp),
                     )
                 } else {
                     Text(
@@ -449,7 +452,7 @@ internal fun EmbyLogoBackdropCard(
             Text(
                 text = item.title,
                 color = c.textPrimary,
-                fontSize = 13.5.sp,
+                fontSize = if (tabletLandscape) 15.5.sp else 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -464,7 +467,7 @@ internal fun EmbyLogoBackdropCard(
                 Text(
                     text = rightMeta,
                     color = c.textSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = if (tabletLandscape) 13.sp else 11.5.sp,
                     maxLines = 1,
                 )
             }
@@ -481,6 +484,7 @@ internal fun EmbyPurePosterCard(
     modifier: Modifier = Modifier,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(13.dp)
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
@@ -511,7 +515,7 @@ internal fun EmbyPurePosterCard(
         Text(
             text = item.title,
             color = c.textPrimary,
-            fontSize = 13.sp,
+            fontSize = if (tabletLandscape) 15.5.sp else 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -524,7 +528,7 @@ internal fun EmbyPurePosterCard(
         Text(
             text = sub.ifEmpty { " " },
             color = c.textMuted,
-            fontSize = 11.sp,
+            fontSize = if (tabletLandscape) 13.sp else 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -540,6 +544,7 @@ internal fun EmbyStoryStillCard(
     modifier: Modifier = Modifier,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(14.dp)
     val art = item.fullBackdropPath.ifEmpty { item.fullPosterPath }
@@ -577,7 +582,7 @@ internal fun EmbyStoryStillCard(
             Text(
                 text = item.title,
                 color = c.textPrimary,
-                fontSize = 14.sp,
+                fontSize = if (tabletLandscape) 15.5.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -588,7 +593,7 @@ internal fun EmbyStoryStillCard(
                 Text(
                     text = if (isDouban) String.format(Locale.US, "豆瓣 %.1f", score) else String.format(Locale.US, "★ %.1f", score),
                     color = if (isDouban) c.doubanJade else c.gold,
-                    fontSize = 11.5.sp,
+                    fontSize = if (tabletLandscape) 13.sp else 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -598,7 +603,7 @@ internal fun EmbyStoryStillCard(
         Text(
             text = summary.ifEmpty { " " },
             color = c.textSecondary,
-            fontSize = 11.5.sp,
+            fontSize = if (tabletLandscape) 13.sp else 11.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -616,9 +621,12 @@ internal fun FanSpreadDeckCard(
     modifier: Modifier = Modifier,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val accent = Color(shelf.accent)
     val shape = RoundedCornerShape(20.dp)
     val top3 = items.take(3)
+    val miniWidth = if (tabletLandscape) 82.dp else 72.dp
+    val miniHeight = if (tabletLandscape) 118.dp else 104.dp
 
     val bgBrush = if (c.isDark) {
         val tintBg = lerp(Color(0xFF151722), accent, 0.13f)
@@ -630,8 +638,8 @@ internal fun FanSpreadDeckCard(
 
     Box(
         modifier = modifier
-            .width(204.dp)
-            .height(216.dp)
+            .width(if (tabletLandscape) 224.dp else 204.dp)
+            .height(if (tabletLandscape) 236.dp else 216.dp)
             .prismPressScale()
             .shadow(if (c.isDark) 6.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.18f), spotColor = c.shadowSpot)
             .clip(shape)
@@ -654,21 +662,23 @@ internal fun FanSpreadDeckCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = if (tabletLandscape) 16.dp else 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(114.dp),
+                    .height(if (tabletLandscape) 126.dp else 114.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (top3.size >= 2) {
                     FanMiniPoster(
                         url = top3[1].fullPosterPath.ifEmpty { top3[1].fullBackdropPath },
+                        width = miniWidth,
+                        height = miniHeight,
                         modifier = Modifier
-                            .offset(x = (-40).dp, y = 8.dp)
+                            .offset(x = if (tabletLandscape) (-46).dp else (-40).dp, y = 8.dp)
                             .graphicsLayer {
                                 rotationZ = -10f
                                 scaleX = 0.84f
@@ -680,8 +690,10 @@ internal fun FanSpreadDeckCard(
                 if (top3.size >= 3) {
                     FanMiniPoster(
                         url = top3[2].fullPosterPath.ifEmpty { top3[2].fullBackdropPath },
+                        width = miniWidth,
+                        height = miniHeight,
                         modifier = Modifier
-                            .offset(x = 40.dp, y = 8.dp)
+                            .offset(x = if (tabletLandscape) 46.dp else 40.dp, y = 8.dp)
                             .graphicsLayer {
                                 rotationZ = 10f
                                 scaleX = 0.84f
@@ -693,11 +705,13 @@ internal fun FanSpreadDeckCard(
                 if (top3.isNotEmpty()) {
                     FanMiniPoster(
                         url = top3[0].fullPosterPath.ifEmpty { top3[0].fullBackdropPath },
+                        width = miniWidth,
+                        height = miniHeight,
                         elevated = true,
                         accent = accent,
                     )
                 } else {
-                    PrismShimmer(Modifier.width(72.dp).height(104.dp), RoundedCornerShape(10.dp))
+                    PrismShimmer(Modifier.width(miniWidth).height(miniHeight), RoundedCornerShape(10.dp))
                 }
             }
 
@@ -708,7 +722,7 @@ internal fun FanSpreadDeckCard(
                 Text(
                     text = shelf.title,
                     color = c.textPrimary,
-                    fontSize = 15.5.sp,
+                    fontSize = if (tabletLandscape) 17.sp else 15.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -725,7 +739,7 @@ internal fun FanSpreadDeckCard(
                 Text(
                     text = leaderLine,
                     color = c.textSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = if (tabletLandscape) 13.sp else 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -737,6 +751,8 @@ internal fun FanSpreadDeckCard(
 @Composable
 private fun FanMiniPoster(
     url: String,
+    width: Dp = 72.dp,
+    height: Dp = 104.dp,
     modifier: Modifier = Modifier,
     elevated: Boolean = false,
     accent: Color = Color.White,
@@ -745,8 +761,8 @@ private fun FanMiniPoster(
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .width(72.dp)
-            .height(104.dp)
+            .width(width)
+            .height(height)
             .shadow(if (elevated) 14.dp else 6.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(c.surfaceAlt)
@@ -774,14 +790,15 @@ internal fun PrismStudioTile(
     modifier: Modifier = Modifier,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val accent = Color(entry.accent)
     val tint = Color(entry.surfaceTint)
     val shape = RoundedCornerShape(15.dp)
 
     Box(
         modifier = modifier
-            .width(156.dp)
-            .height(84.dp)
+            .width(if (tabletLandscape) 180.dp else 156.dp)
+            .height(if (tabletLandscape) 96.dp else 84.dp)
             .prismPressScale()
             .shadow(if (c.isDark) 6.dp else 10.dp, shape, ambientColor = accent.copy(alpha = 0.24f), spotColor = c.shadowSpot)
             .clip(shape)
@@ -820,7 +837,7 @@ internal fun PrismStudioTile(
             Text(
                 text = entry.name,
                 color = Color.White,
-                fontSize = 17.sp,
+                fontSize = if (tabletLandscape) 19.sp else 17.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.2).sp,
                 maxLines = 1,
@@ -828,7 +845,7 @@ internal fun PrismStudioTile(
             Text(
                 text = entry.subtitle,
                 color = Color.White.copy(alpha = 0.68f),
-                fontSize = 11.sp,
+                fontSize = if (tabletLandscape) 12.5.sp else 11.sp,
                 maxLines = 1,
             )
         }
@@ -847,14 +864,15 @@ internal fun CompanyUniverseCard(
     modifier: Modifier = Modifier,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val accent = Color(entry.accent)
     val tint = Color(entry.surfaceTint)
     val shape = RoundedCornerShape(17.dp)
 
     Box(
         modifier = modifier
-            .width(184.dp)
-            .height(102.dp)
+            .width(if (tabletLandscape) 212.dp else 184.dp)
+            .height(if (tabletLandscape) 116.dp else 102.dp)
             .prismPressScale()
             .shadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
             .clip(shape)
@@ -911,7 +929,7 @@ internal fun CompanyUniverseCard(
                 Text(
                     text = entry.nativeTag,
                     color = Color.White.copy(alpha = 0.62f),
-                    fontSize = 9.sp,
+                    fontSize = if (tabletLandscape) 10.5.sp else 9.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.2.sp,
                     maxLines = 1,
@@ -921,7 +939,7 @@ internal fun CompanyUniverseCard(
             Text(
                 text = entry.name,
                 color = Color.White,
-                fontSize = 18.sp,
+                fontSize = if (tabletLandscape) 20.sp else 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.3).sp,
                 maxLines = 1,
@@ -930,7 +948,7 @@ internal fun CompanyUniverseCard(
             Text(
                 text = entry.subtitle,
                 color = Color.White.copy(alpha = 0.76f),
-                fontSize = 10.5.sp,
+                fontSize = if (tabletLandscape) 12.5.sp else 10.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

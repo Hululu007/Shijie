@@ -449,11 +449,13 @@ private fun LandscapeSplitPosterLayout(
                 .fillMaxHeight(),
         ) {
             val gridHPad = 20.dp
+            val maxCols = if (windowLayout().widthDp >= 1_600) 6 else 5
+            val minCols = if (maxWidth < 520.dp) 3 else 4
             val cols = posterColumns(
                 available = (maxWidth - gridHPad * 2).coerceAtLeast(320.dp),
                 portrait = 3,
-                cell = 112.dp,
-            ).coerceIn(4, 6)
+                cell = 136.dp,
+            ).coerceIn(minCols, maxCols)
 
             when {
                 loading -> {
@@ -530,6 +532,7 @@ private fun LandscapeEditorialRail(
     onBack: () -> Unit,
 ) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     Box(
         modifier = Modifier
             .width(244.dp)
@@ -608,7 +611,7 @@ private fun LandscapeEditorialRail(
                     Text(
                         text = if (shelf.source is com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfSource.DoubanDoulist) "国产招牌剧场" else "精选片单",
                         color = if (c.isDark) Color.White.copy(alpha = 0.90f) else c.textPrimary,
-                        fontSize = 12.sp,
+                        fontSize = if (tabletLandscape) 14.sp else 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -669,7 +672,7 @@ private fun LandscapeEditorialRail(
                     Text(
                         text = "部作品",
                         color = if (c.isDark) Color.White.copy(alpha = 0.82f) else c.textSecondary,
-                        fontSize = 12.sp,
+                        fontSize = if (tabletLandscape) 13.sp else 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(bottom = 6.dp),
                     )
@@ -1216,6 +1219,7 @@ private fun WidescreenLandscapeLeadFeature(
 @Composable
 private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(18.dp)
     val art = item.heroArtUrl()
@@ -1279,7 +1283,7 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
             Text(
                 text = item.title,
                 color = c.textPrimary,
-                fontSize = 16.sp,
+                fontSize = if (tabletLandscape) 19.sp else 16.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1289,7 +1293,7 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.Rounded.Star, null, tint = c.gold, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(3.dp))
-                Text(String.format(Locale.US, "%.1f", score), color = c.gold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(String.format(Locale.US, "%.1f", score), color = c.gold, fontSize = if (tabletLandscape) 14.sp else 12.5.sp, fontWeight = FontWeight.Bold)
             }
         }
         val blurb = item.description?.trim()?.takeIf { it.isNotBlank() } ?: meta.heroLine()
@@ -1298,7 +1302,7 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
             Text(
                 text = blurb,
                 color = c.textSecondary,
-                fontSize = 12.sp,
+                fontSize = if (tabletLandscape) 14.sp else 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 2.dp),
@@ -1310,6 +1314,7 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
 @Composable
 private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(13.dp)
     val art = item.heroArtUrl()
@@ -1342,7 +1347,7 @@ private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
         Text(
             text = item.title,
             color = c.textPrimary,
-            fontSize = 13.5.sp,
+            fontSize = if (tabletLandscape) 15.5.sp else 13.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1355,7 +1360,7 @@ private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
         Text(
             text = sub.ifEmpty { " " },
             color = c.textMuted,
-            fontSize = 11.sp,
+            fontSize = if (tabletLandscape) 13.sp else 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1415,6 +1420,7 @@ private fun DoubanFramedGallery(
 @Composable
 private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val posterShape = RoundedCornerShape(12.dp)
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
@@ -1446,7 +1452,7 @@ private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit)
         Text(
             text = item.title,
             color = c.textPrimary,
-            fontSize = 13.sp,
+            fontSize = if (tabletLandscape) 16.sp else 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1460,27 +1466,27 @@ private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit)
                 Text(
                     text = meta.year,
                     color = c.textMuted,
-                    fontSize = 11.sp,
+                    fontSize = if (tabletLandscape) 14.sp else 11.sp,
                     maxLines = 1,
                 )
             }
             if (score != null) {
                 if (meta.year.isNotEmpty()) {
-                    Text(" · ", color = c.textMuted, fontSize = 11.sp)
+                    Text(" · ", color = c.textMuted, fontSize = if (tabletLandscape) 14.sp else 11.sp)
                 }
                 if (!isDouban) {
-                    Icon(Icons.Rounded.Star, null, tint = c.gold, modifier = Modifier.size(11.dp))
-                    Spacer(Modifier.width(2.dp))
+                    Icon(Icons.Rounded.Star, null, tint = c.gold, modifier = Modifier.size(if (tabletLandscape) 13.dp else 11.dp))
+                    Spacer(Modifier.width(if (tabletLandscape) 3.dp else 2.dp))
                 }
                 Text(
                     text = if (isDouban) String.format(Locale.US, "%.1f分", score) else String.format(Locale.US, "%.1f", score),
                     color = if (isDouban) c.doubanJade else c.gold,
-                    fontSize = 11.sp,
+                    fontSize = if (tabletLandscape) 14.sp else 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
             } else if (meta.year.isEmpty()) {
-                Text(" ", fontSize = 11.sp)
+                Text(" ", fontSize = if (tabletLandscape) 14.sp else 11.sp)
             }
         }
     }
@@ -1509,12 +1515,13 @@ private fun StudioCleanPosterGallery(
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier) {
+        val tabletLandscape = landscape && windowLayout().wide
         val cols = if (landscape) {
             posterColumns(
                 available = (maxWidth - horizontalPad * 2).coerceAtLeast(520.dp),
                 portrait = 3,
-                cell = 118.dp,
-            ).coerceIn(5, 7)
+                cell = if (tabletLandscape) 132.dp else 118.dp,
+            ).coerceIn(5, if (tabletLandscape) 6 else 7)
         } else {
             3
         }
@@ -1637,6 +1644,7 @@ private fun StudioBrandHeroBanner(
 @Composable
 private fun StudioPosterTile(item: RecommendItem, onClick: () -> Unit) {
     val c = Prism.colors
+    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(12.dp)
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
@@ -1667,7 +1675,7 @@ private fun StudioPosterTile(item: RecommendItem, onClick: () -> Unit) {
         Text(
             text = item.title,
             color = c.textPrimary,
-            fontSize = 12.5.sp,
+            fontSize = if (tabletLandscape) 16.sp else 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1680,7 +1688,7 @@ private fun StudioPosterTile(item: RecommendItem, onClick: () -> Unit) {
         Text(
             text = sub.ifEmpty { " " },
             color = c.textMuted,
-            fontSize = 10.5.sp,
+            fontSize = if (tabletLandscape) 14.sp else 10.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

@@ -260,7 +260,9 @@ internal fun EmbyLandscapeHero(
     onSelect: (Int) -> Unit,
     onOpen: (RecommendItem) -> Unit,
 ) {
-    val screenH = LocalConfiguration.current.screenHeightDp
+    val configuration = LocalConfiguration.current
+    val screenH = configuration.screenHeightDp
+    val tabletLandscape = configuration.screenWidthDp >= 600 && configuration.screenWidthDp > configuration.screenHeightDp
     val stageH = (screenH * 0.44f).coerceIn(200f, 286f).dp
     val cardShape = RoundedCornerShape(20.dp)
 
@@ -334,6 +336,7 @@ internal fun EmbyLandscapeHero(
                         height = stageH,
                         width = cardWidth,
                         atmosphere = atmosphere,
+                        tabletLandscape = tabletLandscape,
                         onClick = { onOpen(item) },
                     )
                 }
@@ -355,6 +358,7 @@ private fun LandscapeHeroTile(
     height: Dp,
     width: Dp,
     atmosphere: PrismAtmosphere,
+    tabletLandscape: Boolean,
     onClick: () -> Unit,
 ) {
     val c = Prism.colors
@@ -417,7 +421,7 @@ private fun LandscapeHeroTile(
                 Text(
                     text = line,
                     color = Color.White.copy(alpha = 0.90f),
-                    fontSize = 10.5.sp,
+                    fontSize = if (tabletLandscape) 12.5.sp else 10.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
