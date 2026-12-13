@@ -31,8 +31,12 @@ final class HdrUpgradeOutput extends ForwardingExtractorOutput {
   private final BdmvTsPayloadReaderFactory payloadReaderFactory;
   private final Map<Integer, DolbyVisionCombiningTrackOutput> dolbyVisionOutputsByPid;
 
-  HdrUpgradeOutput(ExtractorOutput output, BdmvTsPayloadReaderFactory payloadReaderFactory) {
+  @Nullable private final BdmvTsExtractor.Profile7Policy policy;
+
+  HdrUpgradeOutput(ExtractorOutput output, BdmvTsPayloadReaderFactory payloadReaderFactory,
+      @Nullable BdmvTsExtractor.Profile7Policy policy) {
     super(output);
+    this.policy = policy;
     this.payloadReaderFactory = payloadReaderFactory;
     dolbyVisionOutputsByPid = new HashMap<>();
   }
@@ -92,7 +96,7 @@ final class HdrUpgradeOutput extends ForwardingExtractorOutput {
     }
     TrackOutput upstream = super.track(baseContext.pid, C.TRACK_TYPE_VIDEO);
     DolbyVisionCombiningTrackOutput output =
-        new DolbyVisionCombiningTrackOutput(upstream, enhancementContext);
+        new DolbyVisionCombiningTrackOutput(upstream, enhancementContext, policy);
     dolbyVisionOutputsByPid.put(baseContext.pid, output);
     dolbyVisionOutputsByPid.put(enhancementContext.pid, output);
     return output;

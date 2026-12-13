@@ -1,6 +1,8 @@
 package xyz.doikki.videoplayer.exo;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.content.res.AssetFileDescriptor;
 import android.util.Log;
 import android.view.Surface;
@@ -44,6 +46,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import xyz.doikki.videoplayer.player.AbstractPlayer;
 import xyz.doikki.videoplayer.player.PlaybackEventLog;
@@ -51,6 +55,12 @@ import xyz.doikki.videoplayer.player.VideoViewManager;
 import xyz.doikki.videoplayer.util.PlayerUtils;
 
 public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
+
+    private static final ExecutorService ISO_PROBE_EXECUTOR = Executors.newFixedThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "exo-iso-probe");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     protected Context mAppContext;
     protected ExoPlayer mInternalPlayer;
@@ -77,10 +87,14 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     private boolean mRetriedVideoSoftware;
     private int mAudioDecodeMode;
     private int mVideoDecodeMode;
+    protected int dolbyVisionOutputPolicy;
     private final MobilePlaybackDiagnostics mDiagnostics = new MobilePlaybackDiagnostics();
     private String mExternalPgsUri;
     private boolean mSelectExternalPgs;
     private boolean mIsIsoSource;
+    private boolean mIsoProbePending;
+    private long mIsoProbeGeneration;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private boolean mRendererDecisionsLogged;
 
     public interface SeamlessTransitionListener {
@@ -119,7 +133,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mRenderersFactory == null) {
             mRenderersFactory = new DefaultRenderersFactory(mAppContext)
                     .setEnableDecoderFallback(true)
-                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
+                    // Keep MediaCodec first, as in FongMi/TV. Decoder extensions remain available
+                    // when explicitly selected or when the platform renderer cannot handle a track.
+                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
         }
         if (mTrackSelector == null) {
             MobileDecodeTrackSelector selector = new MobileDecodeTrackSelector(mAppContext);
@@ -153,7 +169,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         }
     }
 
-    public final Map<String, String> getPlaybackDiagnostics() { return mDiagnostics.snapshot(); }
+    public final Map<String, String> getPlaybackDiagnostics() { return mDiagnostics.snapshot(mInternalPlayer); }
 
     public final List<MediaChapter> getDiscChapters() {
         return mInternalPlayer == null ? Collections.emptyList() : mInternalPlayer.getCurrentMediaChapters();
@@ -315,9 +331,13 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
         if (mTrackSelector instanceof MobileDecodeTrackSelector) {
             ((MobileDecodeTrackSelector) mTrackSelector).resetDecisionLog();
         }
-        mMediaSource = mMediaSourceHelper.getMediaSource(path, copyHeaders(currentHeaders));
+        mIsoProbeGeneration++;
+        mIsoProbePending = false;
+        mMediaSource = mMediaSourceHelper.getPlaybackSource(path, copyHeaders(currentHeaders), dolbyVisionOutputPolicy);
         mIsIsoSource = mMediaSource instanceof androidx.media3.exoplayer.source.iso.IsoMediaSource;
-        PlaybackEventLog.log("设置播放源，容器类型 " + (mIsIsoSource ? "ISO/BDMV" : "常规"));
+        String container = mIsIsoSource ? "ISO/BDMV"
+                : mMediaSourceHelper.shouldProbeForIso(path, currentHeaders) ? "原盘签名探测中" : "常规";
+        PlaybackEventLog.log("设置播放源，容器类型 " + container);
         // FFmpeg 能力自检：结果进事件流水，远程用户无需 logcat 即可反馈软解故障原因
         FfmpegSelfCheck.run();
     }
@@ -351,19 +371,55 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void stop() {
         if (mInternalPlayer == null)
             return;
+        if (mIsoProbePending) {
+            mIsoProbeGeneration++;
+            mIsoProbePending = false;
+            mIsPreparing = false;
+        }
         mInternalPlayer.stop();
     }
 
     @Override
     public void prepareAsync() {
-        if (mInternalPlayer == null)
-            return;
-        if (mMediaSource == null) return;
+        if (mInternalPlayer == null || mMediaSource == null) return;
         if (mSpeedPlaybackParameters != null) {
             mInternalPlayer.setPlaybackParameters(mSpeedPlaybackParameters);
         }
         mIsPreparing = true;
         resetRenderingState();
+        if (currentPlayPath != null
+                && mMediaSourceHelper.shouldProbeForIso(currentPlayPath, currentHeaders)) {
+            if (mIsoProbePending) return;
+            mIsoProbePending = true;
+            final long generation = ++mIsoProbeGeneration;
+            final String path = currentPlayPath;
+            final Map<String, String> headers = copyHeaders(currentHeaders);
+            ISO_PROBE_EXECUTOR.execute(() -> {
+                boolean isIso = mMediaSourceHelper.isIsoDiscImage(path, headers);
+                mMainHandler.post(() -> {
+                    if (generation != mIsoProbeGeneration || mInternalPlayer == null) return;
+                    mIsoProbePending = false;
+                    if (isIso) {
+                        Map<String, String> isoHeaders = copyHeaders(headers);
+                        isoHeaders.put(ExoMediaSourceHelper.HEADER_FORMAT, "iso");
+                        mMediaSource = mMediaSourceHelper.getPlaybackSource(path, isoHeaders, dolbyVisionOutputPolicy);
+                        if (mExternalPgsUri != null) {
+                            mMediaSource = mMediaSourceHelper.withPgsSubtitle(
+                                    mMediaSource, mExternalPgsUri, copyHeaders(headers));
+                        }
+                    }
+                    mIsIsoSource = isIso;
+                    PlaybackEventLog.log("原盘签名探测完成：" + (isIso ? "识别为 ISO/UDF" : "非 ISO，按常规容器播放"));
+                    prepareResolvedSource();
+                });
+            });
+            return;
+        }
+        prepareResolvedSource();
+    }
+
+    private void prepareResolvedSource() {
+        if (mInternalPlayer == null || mMediaSource == null) return;
         mInternalPlayer.setMediaSource(mMediaSource, isLive() ? C.TIME_UNSET : getStartPosition());
         markStartPositionApplied();
         mInternalPlayer.prepare();
@@ -371,6 +427,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void reset() {
+        mIsoProbeGeneration++;
+        mIsoProbePending = false;
         resetRenderingState();
         if (mInternalPlayer != null) {
             mInternalPlayer.stop();
@@ -422,6 +480,8 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     @Override
     public void release() {
+        mIsoProbeGeneration++;
+        mIsoProbePending = false;
         if (mInternalPlayer != null) {
             mInternalPlayer.removeListener(this);
             mInternalPlayer.release();

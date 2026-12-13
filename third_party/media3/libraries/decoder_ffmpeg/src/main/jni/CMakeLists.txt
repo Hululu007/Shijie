@@ -120,3 +120,5 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
     target_link_options(ffmpegJNI PRIVATE "-Wl,-Bsymbolic")
 endif()
 
+
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../libdovi" koreDovi)

@@ -66,9 +66,17 @@ public final class MobileDecodeTrackSelector extends DefaultTrackSelector {
     @Override
     protected boolean isPreferredRenderer(RendererCapabilities renderer, TrackGroup group, int support) {
         if (group.type != C.TRACK_TYPE_AUDIO && group.type != C.TRACK_TYPE_VIDEO) return false;
-        if (renderer.getTrackType() != group.type || support != C.FORMAT_HANDLED) return false;
+        if (renderer.getTrackType() != group.type) return false;
         int mode = group.type == C.TRACK_TYPE_VIDEO ? videoMode : audioMode;
-        return mode == SOFTWARE ? isFfmpeg(renderer) : !isFfmpeg(renderer);
+        return shouldPreferRenderer(renderer.getName(), group.type, mode, support);
+    }
+
+    static boolean shouldPreferRenderer(String rendererName, int trackType, int mode, int support) {
+        String suffix = trackType == C.TRACK_TYPE_VIDEO ? "VideoRenderer" : "AudioRenderer";
+        if (mode == SOFTWARE) {
+            return support >= C.FORMAT_EXCEEDS_CAPABILITIES && rendererName.equals("Ffmpeg" + suffix);
+        }
+        return support == C.FORMAT_HANDLED && rendererName.equals("MediaCodec" + suffix);
     }
 
     /** Appends one line per renderer/group decision; supportsFormat is queried lazily. */

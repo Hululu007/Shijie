@@ -79,6 +79,9 @@ final class BdmvSourceHelper {
     }
     ConcatenatingMediaSource2.Builder builder = new ConcatenatingMediaSource2.Builder();
     builder.setMediaItem(mediaItem);
+    Object tag = mediaItem.localConfiguration == null ? null : mediaItem.localConfiguration.tag;
+    BdmvTsExtractor.Profile7Policy policy = tag instanceof BdmvTsExtractor.Profile7Policy
+        ? (BdmvTsExtractor.Profile7Policy) tag : null;
     boolean anyAdded = false;
     for (PlayItem item : main.playItems) {
       ClpiInfo clipInfo = clipInfos.get(item.clipName);
@@ -134,7 +137,7 @@ final class BdmvSourceHelper {
           () ->
               new Extractor[] {
                 new BdmvTsExtractor(
-                    clipInfo, capturedStartM2ts, capturedInTimeTicks, capturedDurationUs)
+                    clipInfo, capturedStartM2ts, capturedInTimeTicks, capturedDurationUs, policy)
               };
       ProgressiveMediaSource.Factory psFactory =
           new ProgressiveMediaSource.Factory(clipFactory, bdmvFactory);

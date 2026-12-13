@@ -35,6 +35,14 @@ import java.util.List;
 
 public final class BdmvTsExtractor implements Extractor {
 
+  /** Per-source policy for dual-layer Profile 7 discs. */
+  public interface Profile7Policy {
+    enum Mode { NATIVE, PROFILE_81, HDR10 }
+    Mode select(androidx.media3.common.Format baseFormat, int level);
+    @Nullable byte[] convert(byte[] enhancement);
+  }
+
+  @Nullable private final Profile7Policy policy;
   private final TsExtractor delegate;
   @Nullable private final IndexSeekMap epSeekMap;
   private final BdmvTsPayloadReaderFactory payloadReaderFactory;
@@ -43,6 +51,13 @@ public final class BdmvTsExtractor implements Extractor {
 
   public BdmvTsExtractor(
       @Nullable ClpiInfo clipInfo, long startM2ts, long inTimeTicks, long durationUs) {
+    this(clipInfo, startM2ts, inTimeTicks, durationUs, null);
+  }
+
+  public BdmvTsExtractor(
+      @Nullable ClpiInfo clipInfo, long startM2ts, long inTimeTicks, long durationUs,
+      @Nullable Profile7Policy policy) {
+    this.policy = policy;
     payloadReaderFactory = new BdmvTsPayloadReaderFactory(clipInfo);
     delegate =
         new TsExtractor(
@@ -172,7 +187,7 @@ public final class BdmvTsExtractor implements Extractor {
   @Override
   public void init(@NonNull ExtractorOutput output) {
     hdrUpgradeOutput =
-        hdrDynamicRangeType > 0 ? new HdrUpgradeOutput(output, payloadReaderFactory) : null;
+        hdrDynamicRangeType > 0 ? new HdrUpgradeOutput(output, payloadReaderFactory, policy) : null;
     ExtractorOutput hdrOutput = hdrUpgradeOutput != null ? hdrUpgradeOutput : output;
     if (epSeekMap != null) {
       delegate.init(

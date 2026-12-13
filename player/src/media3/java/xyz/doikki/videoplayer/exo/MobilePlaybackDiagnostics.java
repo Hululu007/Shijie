@@ -1,17 +1,21 @@
 package xyz.doikki.videoplayer.exo;
 
 import android.util.Log;
+import android.os.SystemClock;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary;
+import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import xyz.doikki.videoplayer.player.PlaybackEventLog;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /** Playback evidence without logging source URLs, cookies or request headers. */
@@ -22,15 +26,48 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
     private String recovery = "";
     private String audioTrackInfo = "未识别到音轨";
     private int droppedFrames;
+    private long offsetSampleCount;
+    private long processingOffsetTotalUs;
+    private long lastFrameStatsRealtimeMs;
+    private long recentFrameWindowStartMs;
+    private int windowStartRenderedCount;
+    private int latestRenderedFps;
     @Nullable private Format videoFormat;
+    @Nullable private DecoderCounters videoDecoderCounters;
 
     public void reset() {
         videoDecoder = audioDecoder = "等待初始化";
         error = recovery = "";
         audioTrackInfo = "未识别到音轨";
         droppedFrames = 0;
+        offsetSampleCount = 0;
+        processingOffsetTotalUs = 0;
+        lastFrameStatsRealtimeMs = 0;
+        recentFrameWindowStartMs = 0;
+        windowStartRenderedCount = 0;
+        latestRenderedFps = 0;
         videoFormat = null;
+        videoDecoderCounters = null;
         PlaybackEventLog.clear();
+    }
+
+    @Override
+    public void onVideoEnabled(EventTime time, DecoderCounters counters) {
+        videoDecoderCounters = counters;
+        recentFrameWindowStartMs = SystemClock.elapsedRealtime();
+        windowStartRenderedCount = counters.renderedOutputBufferCount;
+        latestRenderedFps = -1;
+    }
+
+    @Override
+    public void onVideoDisabled(EventTime time, DecoderCounters counters) {
+        videoDecoderCounters = counters;
+    }
+
+    @Override
+    public void onVideoCodecError(EventTime time, Exception error) {
+        PlaybackEventLog.log("视频编解码器告警 " + error.getClass().getSimpleName());
+        Log.w("Koreplay-codec", "video codec warning: " + error.getClass().getSimpleName());
     }
 
     @Override
@@ -68,6 +105,15 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
     @Override
     public void onDroppedVideoFrames(EventTime time, int count, long elapsed) {
         droppedFrames += count;
+    }
+
+    @Override
+    public void onVideoFrameProcessingOffset(EventTime time, long totalProcessingOffsetUs, int frameCount) {
+        if (frameCount <= 0) return;
+        long now = SystemClock.elapsedRealtime();
+        offsetSampleCount += frameCount;
+        processingOffsetTotalUs += totalProcessingOffsetUs;
+        lastFrameStatsRealtimeMs = now;
     }
 
     @Override
@@ -155,7 +201,7 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
         return builder.length() == 0 ? "未知" : builder.toString();
     }
 
-    public Map<String, String> snapshot() {
+    public Map<String, String> snapshot(@Nullable Player player) {
         Map<String, String> info = new LinkedHashMap<>();
         info.put("播放内核", "Media3 1.11.1 / FongMi 3c2cbe8 / Koreplay 1");
         info.put("视频解码器", videoDecoder);
@@ -168,9 +214,56 @@ public final class MobilePlaybackDiagnostics implements AnalyticsListener {
             if (videoFormat.colorInfo != null) info.put("色彩信息", videoFormat.colorInfo.toString());
         }
         info.put("视频丢帧", String.valueOf(droppedFrames));
+        if (offsetSampleCount > 0) {
+            info.put("平均帧处理偏移", String.format(Locale.ROOT, "%.2f ms/frame",
+                    processingOffsetTotalUs / (double) offsetSampleCount / 1000d));
+            if (lastFrameStatsRealtimeMs > 0
+                    && SystemClock.elapsedRealtime() - lastFrameStatsRealtimeMs > 3000) {
+                info.put("帧处理回调", "超过 3 秒未更新");
+            }
+        }
+        DecoderCounters counters = videoDecoderCounters;
+        if (counters != null) {
+            counters.ensureUpdated();
+            long now = SystemClock.elapsedRealtime();
+            long elapsed = now - recentFrameWindowStartMs;
+            if (elapsed >= 1000) {
+                int rendered = counters.renderedOutputBufferCount - windowStartRenderedCount;
+                latestRenderedFps = (int) Math.round(rendered * 1000d / elapsed);
+                windowStartRenderedCount = counters.renderedOutputBufferCount;
+                recentFrameWindowStartMs = now;
+            }
+            info.put("解码器输入帧", String.valueOf(counters.queuedInputBufferCount));
+            info.put("视频渲染帧数", String.valueOf(counters.renderedOutputBufferCount));
+            info.put("采样区间渲染帧率", latestRenderedFps < 0 ? "采集中" : latestRenderedFps + " fps");
+            info.put("解码器丢弃帧", String.valueOf(counters.droppedBufferCount));
+            info.put("最大连续丢帧", String.valueOf(counters.maxConsecutiveDroppedBufferCount));
+            if (counters.videoFrameProcessingOffsetCount > 0) {
+                info.put("解码器平均处理偏移", String.format(Locale.ROOT, "%.2f ms/frame",
+                        counters.totalVideoFrameProcessingOffsetUs
+                                / (double) counters.videoFrameProcessingOffsetCount / 1000d));
+            }
+        }
+        if (player != null) {
+            info.put("播放位置", player.getCurrentPosition() + " ms");
+            info.put("已缓冲时长", player.getTotalBufferedDuration() + " ms");
+            info.put("播放器状态", playbackStateName(player.getPlaybackState())
+                    + (player.isPlaying() ? " / 正在出流" : " / 未出流"));
+            info.put("正在加载", String.valueOf(player.isLoading()));
+        }
         if (!recovery.isEmpty()) info.put("解码恢复", recovery);
         if (!error.isEmpty()) info.put("最近错误", error);
         return info;
+    }
+
+    private static String playbackStateName(int state) {
+        switch (state) {
+            case Player.STATE_IDLE: return "IDLE";
+            case Player.STATE_BUFFERING: return "BUFFERING";
+            case Player.STATE_READY: return "READY";
+            case Player.STATE_ENDED: return "ENDED";
+            default: return "UNKNOWN(" + state + ")";
+        }
     }
 
     private static String describeFfmpegState() {

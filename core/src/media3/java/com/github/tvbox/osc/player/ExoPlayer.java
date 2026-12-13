@@ -62,6 +62,7 @@ public class ExoPlayer extends ExoMediaPlayer {
         this.shortDramaLoadControl = shortDramaLoadControl;
         setLoadControl(shortDramaLoadControl != null ? shortDramaLoadControl : buildLoadControl());
         if (shortDramaLoadControl != null) setPlayWhenPrepared(false);
+        dolbyVisionOutputPolicy = Hawk.get(DV_OUTPUT_KEY, DolbyVisionOutputPolicy.AUTO);
         setRenderersFactory(buildRenderersFactory(context));
         LOG.i(shortDramaLoadControl != null ? "echo-exo-short-drama-load-control" : "echo-exo-default-load-control");
         memory = AudioTrackMemory.getInstance(context);
@@ -126,9 +127,6 @@ public class ExoPlayer extends ExoMediaPlayer {
         } else if (mode == 2) {
             builder.setBufferDurationsMs(60_000, 180_000, 3_000, 6_000)
                     .setTargetBufferBytes(64 * 1024 * 1024);
-        } else {
-            // Preserve the previous ExoPlayer 2 thresholds; Media3 changed its defaults.
-            builder.setBufferDurationsMs(50_000, 50_000, 2_500, 5_000);
         }
         return builder.build();
     }
@@ -136,7 +134,7 @@ public class ExoPlayer extends ExoMediaPlayer {
     private RenderersFactory buildRenderersFactory(Context context) {
         return new DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true)
-                .setDolbyVisionOutputPolicy(Hawk.get(DV_OUTPUT_KEY, DolbyVisionOutputPolicy.AUTO))
+                .setDolbyVisionOutputPolicy(dolbyVisionOutputPolicy)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
     }
 

@@ -20,6 +20,9 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.DataReader;
 import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.CodecSpecificDataUtil;
+import androidx.media3.extractor.iso.bdmv.BdmvTsExtractor.Profile7Policy;
 import androidx.media3.common.util.ParsableByteArray;
 import androidx.media3.extractor.TrackOutput;
 import java.io.ByteArrayOutputStream;
@@ -50,7 +53,14 @@ final class DolbyVisionCombiningTrackOutput {
   private int lastSentFormatRevision;
   private boolean lastSentDolbyVisionFormat;
 
-  DolbyVisionCombiningTrackOutput(TrackOutput output, BdmvStreamContext enhancementContext) {
+  @Nullable private final Profile7Policy policy;
+  @Nullable private Profile7Policy.Mode mode;
+  private final int dvLevel;
+
+  DolbyVisionCombiningTrackOutput(TrackOutput output, BdmvStreamContext enhancementContext,
+      @Nullable Profile7Policy policy) {
+    this.policy = policy;
+    dvLevel = enhancementContext.dvLevel;
     enhancementContext.markCombinedDolbyVisionEnhancementLayer();
     this.output = output;
     dolbyVisionOutput = new HdrTrackOutput(output, enhancementContext);
@@ -106,13 +116,52 @@ final class DolbyVisionCombiningTrackOutput {
   }
 
   private void writeSample(Sample baseSample, @Nullable Sample enhancementSample) {
+    if (policy != null && baseFormat != null && baseSample.cryptoData == null) {
+      if (mode == null) {
+        int level = dvLevel > 0 ? dvLevel : HdrTrackOutput.dvLevelFromCodecs(baseFormat.codecs);
+        mode = policy.select(baseFormat, level);
+        if (mode == Profile7Policy.Mode.PROFILE_81) {
+          byte[] config = CodecSpecificDataUtil.buildDolbyVisionInitializationData(8, level, 1, 0);
+          Format converted = baseFormat.buildUpon()
+              .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
+              .setCodecs(CodecSpecificDataUtil.buildDolbyVisionCodecString(8, level))
+              .setInitializationData(CodecSpecificDataUtil.setDolbyVisionCsd(
+                  baseFormat.initializationData, config)).build();
+          convertedFormat = converted;
+        }
+      }
+      if (mode != Profile7Policy.Mode.NATIVE) {
+        byte[] rpu = null;
+        if (mode == Profile7Policy.Mode.PROFILE_81 && enhancementSample != null) {
+          rpu = policy.convert(enhancementSample.data);
+          if (rpu == null) {
+            mode = Profile7Policy.Mode.HDR10;
+            android.util.Log.w("Bdmv", "Profile 7 conversion failed, using HDR10 base layer");
+          }
+        }
+        // Never send enhancement slices or their parameter sets to the HEVC decoder.
+        boolean converted = mode == Profile7Policy.Mode.PROFILE_81;
+        if (lastSentFormatRevision != formatRevision || lastSentDolbyVisionFormat != converted) {
+          output.format(converted ? java.util.Objects.requireNonNull(convertedFormat) : baseFormat);
+          lastSentFormatRevision = formatRevision;
+          lastSentDolbyVisionFormat = converted;
+        }
+        writeData(baseSample, rpu);
+        return;
+      }
+    }
     ensureOutputFormat(/* dolbyVision= */ enhancementSample != null);
+    writeData(baseSample, enhancementSample == null ? null : enhancementSample.data);
+  }
+
+  @Nullable private Format convertedFormat;
+
+  private void writeData(Sample baseSample, @Nullable byte[] extra) {
     output.sampleData(new ParsableByteArray(baseSample.data), baseSample.data.length);
     int size = baseSample.data.length;
-    if (enhancementSample != null) {
-      output.sampleData(
-          new ParsableByteArray(enhancementSample.data), enhancementSample.data.length);
-      size += enhancementSample.data.length;
+    if (extra != null) {
+      output.sampleData(new ParsableByteArray(extra), extra.length);
+      size += extra.length;
     }
     output.sampleMetadata(
         baseSample.timeUs, baseSample.flags, size, /* offset= */ 0, baseSample.cryptoData);
@@ -181,6 +230,8 @@ final class DolbyVisionCombiningTrackOutput {
     public void format(@NonNull Format format) {
       if (isBaseLayer) {
         baseFormat = format;
+        mode = null;
+        convertedFormat = null;
       } else {
         enhancementFormat = format;
       }

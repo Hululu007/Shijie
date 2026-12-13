@@ -9,6 +9,8 @@ import androidx.media3.common.FileTypes;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Format;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.exoplayer.source.iso.IsoMediaSource;
 import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.extractor.Extractor;
@@ -28,16 +30,21 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
 import okhttp3.OkHttpClient;
 
+import xyz.doikki.videoplayer.player.PlaybackEventLog;
+
 public final class ExoMediaSourceHelper {
     public static final String HEADER_FORMAT = "TVBox-Format";
     private static final int TYPE_UNKNOWN = -1;
     static final int TYPE_ISO = 100;
+    private static final long ISO_DESCRIPTOR_OFFSET = 16L * 2048L;
+    private static final int ISO_DESCRIPTOR_PROBE_LENGTH = 3 * 2048;
 
     private static volatile ExoMediaSourceHelper sInstance;
 
@@ -91,7 +98,7 @@ public final class ExoMediaSourceHelper {
         if (preloadKey != null && !preloadKey.isEmpty()) {
             merged.put(NextEpisodeMediaCache.HEADER_CACHE_KEY, preloadKey);
         }
-        MediaSource video = buildMediaSource(uri, merged, false, inferContentType(uri, merged), mediaId);
+        MediaSource video = buildMediaSource(uri, merged, false, inferContentType(uri, merged), mediaId, 0);
         if (externalPgsUri != null && !externalPgsUri.trim().isEmpty()) {
             video = withPgsSubtitle(video, externalPgsUri.trim(), merged);
         }
@@ -103,7 +110,11 @@ public final class ExoMediaSourceHelper {
     }
 
     private MediaSource getMediaSource(String uri, Map<String, String> headers, boolean isCache, int contentType) {
-        return buildMediaSource(uri, headers, isCache, contentType, null);
+        return buildMediaSource(uri, headers, isCache, contentType, null, 0);
+    }
+
+    MediaSource getPlaybackSource(String uri, Map<String, String> headers, int outputPolicy) {
+        return buildMediaSource(uri, headers, false, inferContentType(uri, headers), null, outputPolicy);
     }
 
     private MediaSource buildMediaSource(
@@ -111,7 +122,7 @@ public final class ExoMediaSourceHelper {
             Map<String, String> headers,
             boolean isCache,
             int contentType,
-            @androidx.annotation.Nullable String mediaId) {
+            @androidx.annotation.Nullable String mediaId, int outputPolicy) {
         Uri contentUri = Uri.parse(uri);
         if ("rtmp".equals(contentUri.getScheme())) {
             return new ProgressiveMediaSource.Factory(new RtmpDataSource.Factory())
@@ -132,11 +143,15 @@ public final class ExoMediaSourceHelper {
         boolean usePreloadCache = !isCache && contentType != TYPE_ISO
                 && preloadKey != null && !preloadKey.isEmpty()
                 && NextEpisodeMediaCache.get(mAppContext).hasCachedData(preloadKey);
+        boolean useGenericDiskCache = shouldUseGenericDiskCache(isCache, contentType, contentUri);
+        if (contentType == TYPE_ISO && isRemoteHttpUri(contentUri)) {
+            PlaybackEventLog.log("远程 ISO 原盘：绕过通用磁盘缓存，使用直连数据源");
+        }
         DataSource.Factory factory;
         if (usePreloadCache) {
             factory = NextEpisodeMediaCache.get(mAppContext)
                     .readOnlyCacheFactory(preloadKey, getDataSourceFactory(headers));
-        } else if (isCache) {
+        } else if (useGenericDiskCache) {
             factory = getCacheDataSourceFactory(headers);
         } else {
             factory = getDataSourceFactory(headers);
@@ -146,7 +161,8 @@ public final class ExoMediaSourceHelper {
         switch (contentType) {
             case TYPE_ISO:
                 source = new IsoMediaSource.Factory(factory).createMediaSource(
-                        buildMediaItem(contentUri, mediaId, MimeTypes.VIDEO_ISO, null));
+                        buildMediaItem(contentUri, mediaId, MimeTypes.VIDEO_ISO, null).buildUpon()
+                                .setTag(new DiscDolbyVision(mAppContext, outputPolicy)).build());
                 break;
             case C.TYPE_DASH:
                 source = new DashMediaSource.Factory(factory)
@@ -214,6 +230,97 @@ public final class ExoMediaSourceHelper {
         }
     }
 
+    /**
+     * Some Node spider download endpoints hide the original ISO filename behind an opaque token
+     * and expose only a loopback {@code /.bin} URL. Probe just the ISO volume descriptors for
+     * those endpoints before handing the source to Media3's normal progressive extractors.
+     */
+    public boolean shouldProbeForIso(String value, Map<String, String> headers) {
+        if (inferFormatContentType(headers) != TYPE_UNKNOWN) return false;
+        Uri uri = Uri.parse(value);
+        return isOpaqueNodeDownloadUri(uri);
+    }
+
+    /** Reads only the ISO volume descriptor sectors; no whole-file download or main-thread I/O. */
+    public boolean isIsoDiscImage(String value, Map<String, String> headers) {
+        DataSource source = getDataSourceFactory(headers).createDataSource();
+        try {
+            source.open(new DataSpec.Builder()
+                    .setUri(Uri.parse(value))
+                    .setPosition(ISO_DESCRIPTOR_OFFSET)
+                    .setLength(ISO_DESCRIPTOR_PROBE_LENGTH)
+                    .build());
+            byte[] descriptors = new byte[ISO_DESCRIPTOR_PROBE_LENGTH];
+            int total = 0;
+            while (total < descriptors.length) {
+                int count = source.read(descriptors, total, descriptors.length - total);
+                if (count == C.RESULT_END_OF_INPUT) break;
+                total += count;
+            }
+            return isIsoVolumeDescriptor(descriptors, total);
+        } catch (IOException error) {
+            android.util.Log.i("Tvbox-runtime", "echo-exo ISO signature probe failed: " + error.getClass().getSimpleName());
+            return false;
+        } finally {
+            try {
+                source.close();
+            } catch (IOException ignored) {
+                // The bounded signature probe is best-effort; closing must not block fallback.
+            }
+        }
+    }
+
+    /** Package-independent signature check for ISO-9660 and UDF volume descriptor sequences. */
+    public static boolean isIsoVolumeDescriptor(byte[] data, int length) {
+        if (data == null || length < 2 * 2048) return false;
+        if (hasDescriptorId(data, length, 1, "CD001")) return true;
+        // UDF volume recognition sequence: BEA01, NSR02/NSR03, TEA01.
+        return hasDescriptorId(data, length, 1, "BEA01")
+                && (hasDescriptorId(data, length, 2049, "NSR02")
+                    || hasDescriptorId(data, length, 2049, "NSR03"));
+    }
+
+    private static boolean hasDescriptorId(byte[] data, int length, int offset, String id) {
+        if (offset < 0 || offset + id.length() > length) return false;
+        for (int i = 0; i < id.length(); i++) {
+            if (data[offset + i] != (byte) id.charAt(i)) return false;
+        }
+        return true;
+    }
+
+    static boolean isRemoteHttpUri(Uri uri) {
+        String scheme = uri.getScheme();
+        return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+    }
+
+    /**
+     * Remote ISO disk images use sparse random-access reads rather than ordinary progressive access.
+     * Until the specialized ISO cache behavior can be verified, keep remote ISO reads on the
+     * upstream data source instead of applying the generic write-through cache. Other sources
+     * retain the existing opt-in disk-cache behavior.
+     */
+    static boolean shouldUseGenericDiskCache(boolean requested, int contentType, Uri uri) {
+        return requested && !(contentType == TYPE_ISO && isRemoteHttpUri(uri));
+    }
+
+    private static boolean isOpaqueNodeDownloadUri(Uri uri) {
+        String path = uri.getPath();
+        return "http".equalsIgnoreCase(uri.getScheme())
+                && isLoopbackHost(uri.getHost())
+                && path != null
+                && path.toLowerCase(Locale.ROOT).startsWith("/spider/")
+                && path.toLowerCase(Locale.ROOT).contains("/proxy/")
+                && path.toLowerCase(Locale.ROOT).contains("/src/down/")
+                && path.toLowerCase(Locale.ROOT).endsWith("/.bin");
+    }
+
+    private static boolean isLoopbackHost(String host) {
+        return "127.0.0.1".equalsIgnoreCase(host)
+                || "localhost".equalsIgnoreCase(host)
+                || "::1".equals(host)
+                || "[::1]".equalsIgnoreCase(host);
+    }
+
     private int inferDataUriType(String uri) {
         int end = uri.indexOf(';');
         if (end < 0) end = uri.indexOf(',');
@@ -267,8 +374,10 @@ public final class ExoMediaSourceHelper {
 
     /** Only an unidentified HTTP endpoint may hide an HLS manifest behind a progressive URL. */
     boolean canRetryAsHls(String uri, Map<String, String> headers) {
-        if (inferFormatContentType(headers) != TYPE_UNKNOWN || isProgressiveUri(uri)) return false;
-        String scheme = Uri.parse(uri).getScheme();
+        Uri parsedUri = Uri.parse(uri);
+        if (inferFormatContentType(headers) != TYPE_UNKNOWN || isProgressiveUri(uri)
+                || isOpaqueNodeDownloadUri(parsedUri)) return false;
+        String scheme = parsedUri.getScheme();
         return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
                 && inferContentType(uri, headers) == C.TYPE_OTHER;
     }

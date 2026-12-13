@@ -30,13 +30,15 @@ public final class IsoDataSource extends BaseDataSource {
   private static final int TS_PACKET_SIZE = 188;
   private static final int M2TS_PACKET_SIZE = 192;
   private static final int M2TS_HEADER_SIZE = M2TS_PACKET_SIZE - TS_PACKET_SIZE;
+  // Coalesce packet reads so remote ISO playback does not call the upstream source once per packet.
+  private static final int M2TS_BUFFER_SIZE = M2TS_PACKET_SIZE * 256;
 
   private static final int SACD_SECTOR_SIZE = 2048;
   private static final int SACD_HEADER_SIZE = 4;
   private static final int SACD_PAYLOAD_SIZE = SACD_SECTOR_SIZE - SACD_HEADER_SIZE;
   private static final long ZERO_FILLED_EXTENT_OFFSET = -1;
 
-  private final byte[] m2tsBuf = new byte[M2TS_PACKET_SIZE];
+  private final byte[] m2tsBuf = new byte[M2TS_BUFFER_SIZE];
   private final byte[] sacdBuf = new byte[SACD_SECTOR_SIZE];
   private final DataSource upstream;
   private final long[] extentByteOffsets;
@@ -50,6 +52,7 @@ public final class IsoDataSource extends BaseDataSource {
   private long bytesRemaining;
   private int m2tsBufPos;
   private int m2tsBufLimit;
+  private int m2tsRemainder;
   private int sacdBufPos;
   private int sacdBufLimit;
   private boolean upstreamOpened;
@@ -147,6 +150,7 @@ public final class IsoDataSource extends BaseDataSource {
     }
     m2tsBufPos = 0;
     m2tsBufLimit = 0;
+    m2tsRemainder = 0;
     sacdBufPos = 0;
     sacdBufLimit = 0;
     openedDataSpec = dataSpec;
@@ -160,12 +164,8 @@ public final class IsoDataSource extends BaseDataSource {
     }
     opened = true;
     transferStarted(dataSpec);
-    if (stripM2tsHeaders && packetOffset > 0) {
-      int got = readFully(m2tsBuf, M2TS_PACKET_SIZE);
-      if (got == M2TS_PACKET_SIZE) {
-        m2tsBufPos = M2TS_HEADER_SIZE + (int) packetOffset;
-        m2tsBufLimit = M2TS_PACKET_SIZE;
-      }
+    if (stripM2tsHeaders && packetOffset > 0 && fillM2tsBuffer()) {
+      m2tsBufPos = M2TS_HEADER_SIZE + (int) packetOffset;
     } else if (stripSacdHeaders && packetOffset > 0) {
       int got = readFully(sacdBuf, SACD_SECTOR_SIZE);
       if (got == SACD_SECTOR_SIZE) {
@@ -189,8 +189,7 @@ public final class IsoDataSource extends BaseDataSource {
     if (stripM2tsHeaders) {
       while (totalRead < toRead) {
         if (m2tsBufPos >= m2tsBufLimit) {
-          int got = readFully(m2tsBuf, M2TS_PACKET_SIZE);
-          if (got < M2TS_PACKET_SIZE) {
+          if (!fillM2tsBuffer()) {
             if (bytesRemaining > TS_PACKET_SIZE) {
               throw new IOException(
                   "Unexpected end of M2TS stream: " + bytesRemaining + " bytes remaining");
@@ -198,9 +197,13 @@ public final class IsoDataSource extends BaseDataSource {
             break;
           }
           m2tsBufPos = M2TS_HEADER_SIZE;
-          m2tsBufLimit = M2TS_PACKET_SIZE;
         }
-        int available = m2tsBufLimit - m2tsBufPos;
+        int packetOffset = m2tsBufPos % M2TS_PACKET_SIZE;
+        if (packetOffset < M2TS_HEADER_SIZE) {
+          m2tsBufPos += M2TS_HEADER_SIZE - packetOffset;
+          packetOffset = M2TS_HEADER_SIZE;
+        }
+        int available = Math.min(m2tsBufLimit - m2tsBufPos, M2TS_PACKET_SIZE - packetOffset);
         int copy = Math.min(toRead - totalRead, available);
         System.arraycopy(m2tsBuf, m2tsBufPos, buffer, offset + totalRead, copy);
         m2tsBufPos += copy;
@@ -267,6 +270,59 @@ public final class IsoDataSource extends BaseDataSource {
         transferEnded();
       }
     }
+  }
+
+  /** Fills a multi-packet buffer while allowing the upstream read to return partial chunks. */
+  private boolean fillM2tsBuffer() throws IOException {
+    int total = m2tsRemainder;
+    if (total > 0) {
+      System.arraycopy(m2tsBuf, m2tsBufLimit, m2tsBuf, 0, total);
+    }
+    m2tsRemainder = 0;
+    while (total < M2TS_PACKET_SIZE) {
+      int read = readRawChunk(m2tsBuf, total, m2tsBuf.length - total);
+      if (read == C.RESULT_END_OF_INPUT) {
+        break;
+      }
+      total += read;
+    }
+
+    int completeBytes = total - total % M2TS_PACKET_SIZE;
+    m2tsRemainder = total - completeBytes;
+    m2tsBufPos = 0;
+    m2tsBufLimit = completeBytes;
+    return completeBytes >= M2TS_PACKET_SIZE;
+  }
+
+  /** Reads one raw chunk without waiting for the entire packet buffer to fill. */
+  private int readRawChunk(byte[] buffer, int offset, int length) throws IOException {
+    if (length == 0 || rawReadPosition >= rawReadEnd) {
+      return C.RESULT_END_OF_INPUT;
+    }
+    if (currentExtentBytesRemaining == 0) {
+      openExtentForCurrentPosition();
+    }
+    int toRead =
+        (int)
+            Math.min(
+                Math.min((long) length, currentExtentBytesRemaining),
+                rawReadEnd - rawReadPosition);
+    int read;
+    if (currentExtentIsZeroFilled) {
+      Arrays.fill(buffer, offset, offset + toRead, (byte) 0);
+      read = toRead;
+    } else {
+      read = upstream.read(buffer, offset, toRead);
+    }
+    if (read == C.RESULT_END_OF_INPUT) {
+      return C.RESULT_END_OF_INPUT;
+    }
+    if (read == 0) {
+      throw new IOException("ISO upstream made no read progress");
+    }
+    rawReadPosition += read;
+    currentExtentBytesRemaining -= read;
+    return read;
   }
 
   private int readFully(byte[] buf, int length) throws IOException {
