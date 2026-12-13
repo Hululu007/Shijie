@@ -61,8 +61,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,8 +84,28 @@ import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.sin
 import java.util.Locale
+
+private enum class ShelfEntranceMotion {
+    CENTER_DEAL,
+    SHUTTER_REVEAL,
+    ORBITAL,
+    RISING,
+    LIGHT_RAIL;
+
+    companion object {
+        /** Stable per shelf across sessions and orientations. */
+        fun forShelf(key: String): ShelfEntranceMotion {
+            val index = (key.hashCode() and Int.MAX_VALUE) % values().size
+            return values()[index]
+        }
+    }
+}
 
 /**
  * 原生浅/深双主题 + 竖屏/横屏独立定制的画廊级二级页：
@@ -114,6 +137,9 @@ internal fun RecommendShelfScreen(
     val accent = Color(shelf.accent)
     val horizontalPad = if (landscape) 26.dp else 16.dp
     val archetype = shelf.archetype
+    val entranceMotion = remember(shelf.key) { ShelfEntranceMotion.forShelf(shelf.key) }
+    val motionFactor = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.motion.factor
+    val motionEnabled = motionFactor > 0f
     val isStudioBanner = shelf.style == ShelfStyle.STUDIO_PORTAL
 
     // 横屏分栏模式（左侧独立编辑栏/品牌立柱自带返回键，无需再叠全宽顶栏占垂直高度）
@@ -134,13 +160,32 @@ internal fun RecommendShelfScreen(
     val scope = rememberCoroutineScope()
     val playedEntrance = remember(shelf.key) { HashSet<Int>() }
 
-    val stageEnter = remember(shelf.key) { Animatable(0f) }
-    LaunchedEffect(shelf.key) {
-        stageEnter.snapTo(0f)
-        when (archetype) {
-            ShelfArchetype.STUDIO_PORTAL -> stageEnter.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 240f))
-            ShelfArchetype.WIDESCREEN_GALLERY -> stageEnter.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
-            ShelfArchetype.DOUBAN_GALLERY -> stageEnter.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+    val stageEnter = remember(shelf.key) { Animatable(if (motionEnabled) 0f else 1f) }
+    val dealDeckAlpha = remember(shelf.key) { Animatable(0f) }
+    var dealDeckPlayed by remember(shelf.key) { mutableStateOf(false) }
+    LaunchedEffect(shelf.key, motionFactor, entranceMotion) {
+        if (!motionEnabled) {
+            stageEnter.snapTo(1f)
+        } else {
+            stageEnter.snapTo(0f)
+            val duration = (360f * motionFactor).toInt().coerceAtLeast(1)
+            when (entranceMotion) {
+                ShelfEntranceMotion.CENTER_DEAL -> stageEnter.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
+                ShelfEntranceMotion.SHUTTER_REVEAL -> stageEnter.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
+                ShelfEntranceMotion.ORBITAL -> stageEnter.animateTo(1f, spring(dampingRatio = 0.76f, stiffness = 260f))
+                ShelfEntranceMotion.RISING -> stageEnter.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
+                ShelfEntranceMotion.LIGHT_RAIL -> stageEnter.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    LaunchedEffect(shelf.key, loading, items.isEmpty(), motionFactor) {
+        if (motionEnabled && entranceMotion == ShelfEntranceMotion.CENTER_DEAL && !loading && items.isNotEmpty() && !dealDeckPlayed) {
+            dealDeckPlayed = true
+            dealDeckAlpha.snapTo(1f)
+            delay((110L * motionFactor).toLong())
+            dealDeckAlpha.animateTo(0f, tween((340f * motionFactor).toInt().coerceAtLeast(1)))
+        } else if (!motionEnabled) {
+            dealDeckAlpha.snapTo(0f)
         }
     }
 
@@ -176,14 +221,26 @@ internal fun RecommendShelfScreen(
             .graphicsLayer {
                 val p = stageEnter.value
                 alpha = p
-                when (archetype) {
-                    ShelfArchetype.STUDIO_PORTAL -> {
-                        val s = 0.95f + 0.05f * p
+                when (entranceMotion) {
+                    ShelfEntranceMotion.CENTER_DEAL -> {
+                        scaleX = 0.985f + 0.015f * p
+                        scaleY = 0.985f + 0.015f * p
+                    }
+                    ShelfEntranceMotion.SHUTTER_REVEAL -> {
+                        val direction = if ((shelf.key.hashCode() and 1) == 0) -1f else 1f
+                        translationX = (1f - p) * direction * 26f
+                    }
+                    ShelfEntranceMotion.ORBITAL -> {
+                        val s = 0.965f + 0.035f * p
                         scaleX = s
                         scaleY = s
+                        rotationZ = (1f - p) * 0.5f
                     }
-                    ShelfArchetype.WIDESCREEN_GALLERY -> translationX = (1f - p) * 48f
-                    ShelfArchetype.DOUBAN_GALLERY -> translationY = (1f - p) * 36f
+                    ShelfEntranceMotion.RISING -> translationY = (1f - p) * 24f
+                    ShelfEntranceMotion.LIGHT_RAIL -> {
+                        val direction = if ((shelf.key.hashCode() and 1) == 0) 1f else -1f
+                        translationX = (1f - p) * direction * 24f
+                    }
                 }
             }
 
@@ -203,6 +260,8 @@ internal fun RecommendShelfScreen(
                     onBack = onBack,
                     onLoadMore = { loadNextPage() },
                     onOpen = onOpen,
+                    entranceMotion = entranceMotion,
+                    motionFactor = motionFactor,
                     modifier = contentModifier,
                 )
             }
@@ -221,6 +280,7 @@ internal fun RecommendShelfScreen(
             }
             archetype == ShelfArchetype.WIDESCREEN_GALLERY -> {
                 WidescreenBackdropGallery(
+                    entranceKey = shelf.key,
                     items = items,
                     accent = accent,
                     landscape = landscape,
@@ -229,6 +289,8 @@ internal fun RecommendShelfScreen(
                     bottomClearance = bottomClearance,
                     loadingMore = loadingMore,
                     playedEntrance = playedEntrance,
+                    entranceMotion = entranceMotion,
+                    motionFactor = motionFactor,
                     onLoadMore = { loadNextPage() },
                     onOpen = onOpen,
                     modifier = contentModifier,
@@ -236,6 +298,7 @@ internal fun RecommendShelfScreen(
             }
             archetype == ShelfArchetype.DOUBAN_GALLERY -> {
                 DoubanFramedGallery(
+                    entranceKey = shelf.key,
                     items = items,
                     accent = accent,
                     landscape = landscape,
@@ -244,6 +307,8 @@ internal fun RecommendShelfScreen(
                     bottomClearance = bottomClearance,
                     loadingMore = loadingMore,
                     playedEntrance = playedEntrance,
+                    entranceMotion = entranceMotion,
+                    motionFactor = motionFactor,
                     onLoadMore = { loadNextPage() },
                     onOpen = onOpen,
                     modifier = contentModifier,
@@ -261,6 +326,8 @@ internal fun RecommendShelfScreen(
                     bottomClearance = bottomClearance,
                     loadingMore = loadingMore,
                     playedEntrance = playedEntrance,
+                    entranceMotion = entranceMotion,
+                    motionFactor = motionFactor,
                     onLoadMore = { loadNextPage() },
                     onOpen = onOpen,
                     modifier = contentModifier,
@@ -281,6 +348,15 @@ internal fun RecommendShelfScreen(
                     .border(0.6.dp, c.hairline, RoundedCornerShape(24.dp))
                     .clickable { scope.launch { pager.load(manual = true) } }
                     .padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        }
+        if (dealDeckAlpha.value > 0.01f) {
+            CardDealPosterStack(
+                items = items.take(3),
+                accent = accent,
+                landscape = landscape,
+                alpha = dealDeckAlpha.value,
+                modifier = Modifier.align(Alignment.Center),
             )
         }
         // 非分栏模式显示悬浮极简顶栏（横屏为紧凑单行顶栏，竖屏保留双行呼吸顶栏）
@@ -395,6 +471,8 @@ private fun LandscapeSplitPosterLayout(
     bottomClearance: Dp,
     loadingMore: Boolean,
     playedEntrance: MutableSet<Int>,
+    entranceMotion: ShelfEntranceMotion,
+    motionFactor: Float,
     onBack: () -> Unit,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
@@ -500,7 +578,7 @@ private fun LandscapeSplitPosterLayout(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         itemsIndexed(items, key = { idx, it -> "ls_${shelf.key}_${idx}_${it.id}" }) { idx, item ->
-                            ArchetypeStaggerEntrance(index = idx, archetype = shelf.archetype, cols = cols, played = playedEntrance) {
+                            ArchetypeStaggerEntrance(index = idx, entranceKey = shelf.key, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
                                 if (isDouban) {
                                     DoubanBorderlessPosterCard(item = item, onClick = { onOpen(item) })
                                 } else {
@@ -1008,6 +1086,7 @@ private fun LandscapeStudioMonolithRail(
  */
 @Composable
 private fun WidescreenBackdropGallery(
+    entranceKey: String,
     items: List<RecommendItem>,
     accent: Color,
     landscape: Boolean,
@@ -1016,6 +1095,8 @@ private fun WidescreenBackdropGallery(
     bottomClearance: Dp,
     loadingMore: Boolean,
     playedEntrance: MutableSet<Int>,
+    entranceMotion: ShelfEntranceMotion,
+    motionFactor: Float,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -1050,7 +1131,7 @@ private fun WidescreenBackdropGallery(
         ) {
             items.firstOrNull()?.let { lead ->
                 item(key = "ws_lead_${lead.id}", span = { GridItemSpan(cols) }) {
-                    ArchetypeStaggerEntrance(index = 0, archetype = ShelfArchetype.WIDESCREEN_GALLERY, cols = cols, played = playedEntrance) {
+                    ArchetypeStaggerEntrance(index = 0, entranceKey = entranceKey, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
                         if (landscape) {
                             WidescreenLandscapeLeadFeature(
                                 item = lead,
@@ -1065,7 +1146,7 @@ private fun WidescreenBackdropGallery(
             }
             val rest = items.drop(1)
             itemsIndexed(rest, key = { idx, it -> "ws_${idx}_${it.id}" }) { idx, item ->
-                ArchetypeStaggerEntrance(index = idx + 1, archetype = ShelfArchetype.WIDESCREEN_GALLERY, cols = cols, played = playedEntrance) {
+                ArchetypeStaggerEntrance(index = idx + 1, entranceKey = entranceKey, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
                     WidescreenCleanTile(item = item, onClick = { onOpen(item) })
                 }
             }
@@ -1372,6 +1453,7 @@ private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
  */
 @Composable
 private fun DoubanFramedGallery(
+    entranceKey: String,
     items: List<RecommendItem>,
     accent: Color,
     landscape: Boolean,
@@ -1380,6 +1462,8 @@ private fun DoubanFramedGallery(
     bottomClearance: Dp,
     loadingMore: Boolean,
     playedEntrance: MutableSet<Int>,
+    entranceMotion: ShelfEntranceMotion,
+    motionFactor: Float,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -1402,7 +1486,7 @@ private fun DoubanFramedGallery(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         itemsIndexed(items, key = { idx, it -> "db_${idx}_${it.id}" }) { idx, item ->
-            ArchetypeStaggerEntrance(index = idx, archetype = ShelfArchetype.DOUBAN_GALLERY, cols = cols, played = playedEntrance) {
+            ArchetypeStaggerEntrance(index = idx, entranceKey = entranceKey, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
                 DoubanBorderlessPosterCard(item = item, onClick = { onOpen(item) })
             }
         }
@@ -1510,6 +1594,8 @@ private fun StudioCleanPosterGallery(
     bottomClearance: Dp,
     loadingMore: Boolean,
     playedEntrance: MutableSet<Int>,
+    entranceMotion: ShelfEntranceMotion,
+    motionFactor: Float,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -1553,7 +1639,7 @@ private fun StudioCleanPosterGallery(
                 }
             }
             itemsIndexed(items, key = { idx, it -> "stp_${idx}_${it.id}" }) { idx, item ->
-                ArchetypeStaggerEntrance(index = idx, archetype = ShelfArchetype.STUDIO_PORTAL, cols = cols, played = playedEntrance) {
+                ArchetypeStaggerEntrance(index = idx, entranceKey = shelf.key, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
                     StudioPosterTile(item = item, onClick = { onOpen(item) })
                 }
             }
@@ -1767,57 +1853,167 @@ private fun ArchetypePrismBackdrop(
 }
 
 @Composable
+private fun CardDealPosterStack(
+    items: List<RecommendItem>,
+    accent: Color,
+    landscape: Boolean,
+    alpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    if (items.isEmpty()) return
+    val cardWidth = if (landscape) 68.dp else 56.dp
+    val cardHeight = if (landscape) 100.dp else 84.dp
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = modifier
+            .size(width = cardWidth + 34.dp, height = cardHeight + 24.dp)
+            .graphicsLayer {
+                this.alpha = alpha
+                scaleX = 0.96f + alpha * 0.04f
+                scaleY = 0.96f + alpha * 0.04f
+            },
+    ) {
+        items.forEachIndexed { index, item ->
+            val middle = (items.lastIndex / 2f)
+            val fan = index - middle
+            val art = item.fullPosterPath.ifEmpty { item.fullBackdropPath }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(width = cardWidth, height = cardHeight)
+                    .offset(x = (fan * 13f).dp, y = (-fan * 8f).dp)
+                    .graphicsLayer {
+                        rotationZ = fan * 8f
+                    }
+                    .shadow(18.dp, shape, spotColor = accent.copy(alpha = 0.48f))
+                    .clip(shape)
+                    .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.72f), Color(0xFF111827), Color(0xFF080B12))))
+                    .border(1.dp, Color.White.copy(alpha = 0.72f), shape),
+            ) {
+                if (art.isNotBlank()) {
+                    AsyncImage(
+                        model = rememberPicModelFade(art),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.06f),
+                            0.55f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.74f),
+                        ),
+                    ),
+                )
+                Box(
+                    Modifier.align(Alignment.Center).size(17.dp).clip(CircleShape)
+                        .background(accent.copy(alpha = 0.88f))
+                        .border(1.dp, Color.White.copy(alpha = 0.84f), CircleShape),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ArchetypeStaggerEntrance(
     index: Int,
-    archetype: ShelfArchetype,
+    entranceKey: String,
+    entranceMotion: ShelfEntranceMotion,
     cols: Int,
     played: MutableSet<Int>,
+    motionFactor: Float,
     content: @Composable () -> Unit,
 ) {
-    // 仅对首屏前 10 张卡片播放入场动效，且每张只播一次，滚动翻页/回滑时零空白闪烁！
-    if (index >= 10 || index in played) {
+    // 只给首屏前 10 张牌编排入场，后续加载和滚动回收不重复播放。
+    if (index >= 10 || index in played || motionFactor <= 0f) {
         content()
         return
     }
-    val anim = remember(index) { Animatable(0f) }
-    LaunchedEffect(index) {
-        val delayMs = when (archetype) {
-            ShelfArchetype.STUDIO_PORTAL -> {
-                val r = index / cols.coerceAtLeast(1)
-                val c = index % cols.coerceAtLeast(1)
-                ((r + c) * 26L).coerceAtMost(180L)
-            }
-            ShelfArchetype.WIDESCREEN_GALLERY -> (index * 30L).coerceAtMost(180L)
-            ShelfArchetype.DOUBAN_GALLERY -> ((index / cols.coerceAtLeast(1)) * 45L).coerceAtMost(180L)
+    val anim = remember(entranceKey, index, entranceMotion) { Animatable(0f) }
+    var cardCenter by remember(entranceKey, index) { mutableStateOf<Offset?>(null) }
+    val viewportSize = LocalWindowInfo.current.containerSize
+    val viewportCenter = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+    LaunchedEffect(entranceKey, index, entranceMotion, motionFactor) {
+        snapshotFlow { cardCenter }.filterNotNull().first()
+        val row = index / cols.coerceAtLeast(1)
+        val column = index % cols.coerceAtLeast(1)
+        val stagger = when (entranceMotion) {
+            ShelfEntranceMotion.CENTER_DEAL -> index * 28L
+            ShelfEntranceMotion.SHUTTER_REVEAL -> row * 74L + (column % 2) * 18L
+            ShelfEntranceMotion.ORBITAL -> index * 22L
+            ShelfEntranceMotion.RISING -> row * 64L + column * 12L
+            ShelfEntranceMotion.LIGHT_RAIL -> row * 72L + column * 16L
         }
+        val delayMs = (stagger * motionFactor).toLong().coerceAtMost((260f * motionFactor).toLong())
         if (delayMs > 0) delay(delayMs)
-        anim.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = 340f))
+        if (entranceMotion == ShelfEntranceMotion.CENTER_DEAL || entranceMotion == ShelfEntranceMotion.ORBITAL) {
+            anim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f / motionFactor))
+        } else {
+            anim.animateTo(1f, tween((330f * motionFactor).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing))
+        }
         played.add(index)
     }
     val p = anim.value
     Box(
-        modifier = Modifier.graphicsLayer {
-            alpha = p
-            when (archetype) {
-                ShelfArchetype.STUDIO_PORTAL -> {
-                    val s = 0.88f + 0.12f * p
-                    scaleX = s
-                    scaleY = s
-                    translationY = (1f - p) * 18f
-                }
-                ShelfArchetype.WIDESCREEN_GALLERY -> {
-                    rotationY = (1f - p) * -10f
-                    translationX = (1f - p) * 28f
-                    cameraDistance = 14f * density
-                }
-                ShelfArchetype.DOUBAN_GALLERY -> {
-                    val s = 0.94f + 0.06f * p
-                    scaleX = s
-                    scaleY = s
-                    translationY = (1f - p) * 30f
-                }
+        modifier = Modifier
+            .onGloballyPositioned { coordinates ->
+                val origin = coordinates.positionInWindow()
+                cardCenter = origin + Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
             }
-        },
+            .graphicsLayer {
+                val remaining = 1f - p
+                val target = cardCenter
+                val row = index / cols.coerceAtLeast(1)
+                val column = index % cols.coerceAtLeast(1)
+                alpha = if (entranceMotion == ShelfEntranceMotion.LIGHT_RAIL) (p * 1.2f).coerceIn(0f, 1f) else p
+                when (entranceMotion) {
+                    ShelfEntranceMotion.CENTER_DEAL -> {
+                        val centerDelta = target?.let { viewportCenter - it } ?: Offset.Zero
+                        translationX = centerDelta.x * remaining
+                        translationY = centerDelta.y * remaining
+                        scaleX = 0.62f + 0.38f * p
+                        scaleY = 0.62f + 0.38f * p
+                        rotationY = (if (index % 2 == 0) 1f else -1f) * 58f * remaining
+                        rotationZ = (if (index % 2 == 0) -1f else 1f) * 6f * remaining
+                        cameraDistance = 18f * density
+                    }
+                    ShelfEntranceMotion.SHUTTER_REVEAL -> {
+                        val sign = if (column < cols / 2f) -1f else 1f
+                        translationX = sign * 20f * density * remaining
+                        scaleX = 0.74f + 0.26f * p
+                        rotationY = sign * 72f * remaining
+                        cameraDistance = 20f * density
+                    }
+                    ShelfEntranceMotion.ORBITAL -> {
+                        val centerDelta = target?.let { viewportCenter - it } ?: Offset.Zero
+                        val angle = Math.toRadians((index * 53 % 360).toDouble())
+                        val radius = 74f * density
+                        translationX = (centerDelta.x * 0.20f + cos(angle).toFloat() * radius) * remaining
+                        translationY = (centerDelta.y * 0.20f + sin(angle).toFloat() * radius) * remaining
+                        scaleX = 0.70f + 0.30f * p
+                        scaleY = 0.70f + 0.30f * p
+                        rotationZ = (if (index % 2 == 0) 1f else -1f) * 26f * remaining
+                    }
+                    ShelfEntranceMotion.RISING -> {
+                        translationY = 118f * density * remaining
+                        translationX = sin(index * 0.62f) * 12f * density * remaining
+                        scaleX = 0.86f + 0.14f * p
+                        scaleY = 0.86f + 0.14f * p
+                        rotationX = -18f * remaining
+                        cameraDistance = 22f * density
+                    }
+                    ShelfEntranceMotion.LIGHT_RAIL -> {
+                        val sign = if (row % 2 == 0) -1f else 1f
+                        translationX = sign * 112f * density * remaining
+                        translationY = 15f * density * remaining
+                        rotationY = -sign * 15f * remaining
+                        cameraDistance = 18f * density
+                    }
+                }
+            },
     ) {
         content()
     }

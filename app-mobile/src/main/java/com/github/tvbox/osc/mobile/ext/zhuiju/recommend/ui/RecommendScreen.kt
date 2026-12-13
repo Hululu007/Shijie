@@ -2,6 +2,8 @@ package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,6 +64,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 
 /**
  * 追剧推荐页 · 原生浅/深双主题自适应 Emby 影院画廊：
@@ -126,6 +129,7 @@ fun RecommendScreen(
         if (activeShelf != null) lastShelf = activeShelf
 
         SystemBarIconClaim(lightIcons = c.isDark)
+        val motionFactor = LocalThemeConfig.current.motion.factor
 
         val activeHero = vm.bannerItems.getOrNull(vm.bannerIndex)
         val atmosphere = rememberPrismAtmosphere(activeHero?.heroArtUrl())
@@ -293,8 +297,8 @@ fun RecommendScreen(
             BackHandler(enabled = activeShelf != null) { activeShelf = null }
             AnimatedVisibility(
                 visible = activeShelf != null,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(160)),
+                enter = if (motionFactor > 0f) fadeIn(tween((180f * motionFactor).toInt().coerceAtLeast(1))) else EnterTransition.None,
+                exit = if (motionFactor > 0f) fadeOut(tween((160f * motionFactor).toInt().coerceAtLeast(1))) else ExitTransition.None,
             ) {
                 lastShelf?.let { (shelf, backdrop) ->
                     RecommendShelfScreen(
