@@ -57,6 +57,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfStyle
 import com.github.tvbox.osc.mobile.tmdb.DoubanDetailFallbackStore
 import com.github.tvbox.osc.mobile.tmdb.DoubanFallbackSeed
 import com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop
+import com.github.tvbox.osc.mobile.ui.adaptive.LocalSetAppNavigationHidden
 import com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
@@ -80,6 +81,10 @@ fun RecommendScreen(
     LaunchedEffect(Unit) { vm.loadAll() }
 
     var activeShelf by remember { mutableStateOf<Pair<ShelfDef, String?>?>(null) }
+    val setAppNavigationHidden = LocalSetAppNavigationHidden.current
+    LaunchedEffect(activeShelf != null, setAppNavigationHidden) {
+        setAppNavigationHidden(activeShelf != null)
+    }
 
     val openItem: (RecommendItem) -> Unit = { item ->
         val id = item.tmdbId

@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -153,7 +155,7 @@ internal fun RecommendShelfScreen(
     val density = LocalDensity.current
     val topClearance = if (headerHeightPx > 0) with(density) { headerHeightPx.toDp() } + 6.dp
     else if (landscape) 66.dp else 104.dp
-    val bottomClearance = bottomNavClearance(96.dp + bottomInset.calculateBottomPadding())
+    val bottomClearance = bottomNavClearance(16.dp + bottomInset.calculateBottomPadding())
 
     Box(
         Modifier
@@ -410,6 +412,7 @@ private fun LandscapeSplitPosterLayout(
             LandscapeStudioMonolithRail(
                 shelf = shelf,
                 backdropUrl = studioBackdrop ?: items.firstOrNull()?.heroArtUrl(),
+                previewPosters = items.take(4).map { it.fullPosterPath.ifEmpty { it.fullBackdropPath } }.filter { it.isNotEmpty() },
                 itemCount = items.size,
                 accent = accent,
                 onBack = onBack,
@@ -417,7 +420,7 @@ private fun LandscapeSplitPosterLayout(
         } else {
             LandscapeEditorialRail(
                 shelf = shelf,
-                previewPosters = items.take(3).map { it.fullPosterPath.ifEmpty { it.fullBackdropPath } }.filter { it.isNotEmpty() },
+                previewPosters = items.take(6).map { it.fullPosterPath.ifEmpty { it.fullBackdropPath } }.filter { it.isNotEmpty() },
                 itemCount = items.size,
                 accent = accent,
                 onBack = onBack,
@@ -527,143 +530,338 @@ private fun LandscapeEditorialRail(
     onBack: () -> Unit,
 ) {
     val c = Prism.colors
-    Column(
+    Box(
         modifier = Modifier
-            .width(236.dp)
+            .width(244.dp)
             .fillMaxHeight()
-            .padding(start = 24.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
+            .background(if (c.isDark) Color(0xFF0A0E18) else c.canvas),
     ) {
-        // 顶部返回 + 分类眉标
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PrismGlassCircleButton(hazeState = null, onClick = onBack, size = 36.dp) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = c.textPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-        Text(
-            text = if (shelf.source is com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfSource.DoubanDoulist) "国产招牌剧场" else "精选片单",
-            color = c.textSecondary,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-        )
+        previewPosters.firstOrNull()?.let { backdrop ->
+            AsyncImage(
+                model = rememberPicModelFade(backdrop),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (c.isDark) 0.14f else 0.055f },
+            )
         }
-
-        Spacer(Modifier.height(22.dp))
-
-        // 3 卡精致扇形海报预览（与首页口碑典藏呼应，无任何贴纸）
-        if (previewPosters.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(142.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                val p0 = previewPosters.getOrNull(0)
-                val p1 = previewPosters.getOrNull(1) ?: p0
-                val p2 = previewPosters.getOrNull(2) ?: p1
-                val cardShape = RoundedCornerShape(10.dp)
-                if (p2 != null) {
-                    AsyncImage(
-                        model = rememberPicModelFade(p2),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .padding(start = 66.dp)
-                            .width(80.dp)
-                            .height(120.dp)
-                            .graphicsLayer {
-                                rotationZ = 10f
-                                translationY = 8f
-                            }
-                            .shadow(6.dp, cardShape, spotColor = c.shadowSpot)
-                            .clip(cardShape)
-                            .background(c.surfaceAlt)
-                            .border(0.5.dp, c.hairline, cardShape),
-                    )
-                }
-                if (p1 != null) {
-                    AsyncImage(
-                        model = rememberPicModelFade(p1),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .padding(start = 34.dp)
-                            .width(84.dp)
-                            .height(126.dp)
-                            .graphicsLayer {
-                                rotationZ = 4f
-                                translationY = 3f
-                            }
-                            .shadow(8.dp, cardShape, spotColor = c.shadowSpot)
-                            .clip(cardShape)
-                            .background(c.surfaceAlt)
-                            .border(0.5.dp, c.hairline, cardShape),
-                    )
-                }
-                if (p0 != null) {
-                    AsyncImage(
-                        model = rememberPicModelFade(p0),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .width(90.dp)
-                            .height(134.dp)
-                            .graphicsLayer { rotationZ = -3f }
-                            .shadow(12.dp, cardShape, spotColor = c.shadowSpot)
-                            .clip(cardShape)
-                            .background(c.surfaceAlt)
-                            .border(0.7.dp, Color.White.copy(alpha = if (c.isDark) 0.22f else 0.72f), cardShape),
-                    )
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-        }
-
-        // 标题 + 细品牌色饰条 + 副标题
-        Text(
-            text = shelf.title,
-            color = c.textPrimary,
-            fontSize = 23.sp,
-            fontWeight = FontWeight.ExtraBold,
-            lineHeight = 29.sp,
-            letterSpacing = (-0.4).sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(9.dp))
         Box(
-            modifier = Modifier
-                .width(28.dp)
-                .height(3.dp)
-                .clip(CircleShape)
-                .background(accent),
+            Modifier.fillMaxSize().background(
+                if (c.isDark) {
+                    Brush.verticalGradient(
+                        0f to Color(0xAA080C16),
+                        0.38f to Color(0xCC0A0E18),
+                        1f to Color(0xFF090C14),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0f to c.canvas.copy(alpha = 0.34f),
+                        0.48f to c.canvas.copy(alpha = 0.70f),
+                        1f to c.canvas.copy(alpha = 0.93f),
+                    )
+                },
+            ),
         )
-        if (shelf.subtitle.isNotBlank()) {
-            Spacer(Modifier.height(10.dp))
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width * 0.82f, size.height * 0.38f)
+            val radius = size.minDimension * 0.38f
+            drawCircle(
+                color = accent.copy(alpha = if (c.isDark) 0.10f else 0.045f),
+                radius = radius,
+                center = center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+            drawCircle(
+                color = accent.copy(alpha = if (c.isDark) 0.07f else 0.025f),
+                radius = radius * 1.24f,
+                center = center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+            drawLine(
+                color = if (c.isDark) accent.copy(alpha = 0.18f) else c.hairline,
+                start = Offset(size.width - 1.dp.toPx(), 0f),
+                end = Offset(size.width - 1.dp.toPx(), size.height),
+                strokeWidth = 1.dp.toPx(),
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxSize().padding(start = 22.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = if (shelf.source is com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfSource.DoubanDoulist) "国产招牌剧场" else "精选片单",
+                        color = if (c.isDark) Color.White.copy(alpha = 0.90f) else c.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            CuratedPosterWall(
+                posters = previewPosters,
+                accent = accent,
+                modifier = Modifier.fillMaxWidth().height(218.dp),
+            )
+            Spacer(Modifier.height(17.dp))
             Text(
-                text = shelf.subtitle,
-                color = c.textSecondary,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
-                maxLines = 3,
+                text = shelf.title,
+                color = if (c.isDark) Color.White else c.textPrimary,
+                fontSize = 23.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 29.sp,
+                letterSpacing = (-0.4).sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(accent, accent.copy(alpha = 0.16f)))),
+            )
+            if (shelf.subtitle.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = shelf.subtitle,
+                    color = c.textSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+            if (itemCount > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        text = itemCount.toString().padStart(2, '0'),
+                        color = accent,
+                        fontSize = 48.sp,
+                        lineHeight = 48.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-2).sp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "部作品",
+                        color = if (c.isDark) Color.White.copy(alpha = 0.82f) else c.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+            }
         }
+    }
+}
 
-        Spacer(Modifier.weight(1f))
-
-        if (itemCount > 0) {
-            Text(
-                text = "已加载 $itemCount 部精选",
-                color = c.textMuted,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
+/** A compact contact wall built from real covers, giving curated lists a distinct identity. */
+@Composable
+private fun CuratedPosterWall(
+    posters: List<String>,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val c = Prism.colors
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    if (c.isDark) {
+                        listOf(Color(0xFF101827), accent.copy(alpha = 0.24f), Color(0xFF10111B))
+                    } else {
+                        listOf(c.surface, accent.copy(alpha = 0.10f), c.surfaceAlt)
+                    },
+                ),
+            )
+            .border(0.8.dp, if (c.isDark) accent.copy(alpha = 0.24f) else accent.copy(alpha = 0.14f), shape),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width * 0.52f, size.height * 0.50f)
+            val radius = size.minDimension * 0.44f
+            drawCircle(
+                color = accent.copy(alpha = if (c.isDark) 0.13f else 0.07f),
+                radius = radius,
+                center = center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+            drawLine(
+                color = if (c.isDark) Color.White.copy(alpha = 0.10f) else c.hairline,
+                start = Offset(14.dp.toPx(), size.height - 12.dp.toPx()),
+                end = Offset(size.width - 14.dp.toPx(), 12.dp.toPx()),
+                strokeWidth = 1.dp.toPx(),
             )
         }
+        val rows = posters.take(6).chunked(3)
+        if (rows.isEmpty()) {
+            // Keep the illuminated frame as the empty state without adding a text label.
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            ) {
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row.forEachIndexed { index, poster ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(0.70f)
+                                    .graphicsLayer {
+                                        rotationZ = when (index) {
+                                            0 -> -1.5f
+                                            2 -> 1.5f
+                                            else -> 0f
+                                        }
+                                    }
+                                    .shadow(7.dp, RoundedCornerShape(8.dp), spotColor = c.shadowSpot)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(
+                                        0.7.dp,
+                                        if (c.isDark) Color.White.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.82f),
+                                        RoundedCornerShape(8.dp),
+                                    ),
+                            ) {
+                                AsyncImage(
+                                    model = rememberPicModelFade(poster),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Three real covers form a compact, layered collection cover with soft studio lighting. */
+@Composable
+private fun LayeredPosterShowcase(
+    posters: List<String>,
+    accent: Color,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val c = Prism.colors
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF0C1320),
+                        accent.copy(alpha = if (dark) 0.34f else 0.25f),
+                        Color(0xFF10111B),
+                    ),
+                ),
+            )
+            .border(0.8.dp, accent.copy(alpha = 0.40f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width * 0.5f, size.height * 0.56f)
+            val radius = size.minDimension * 0.38f
+            drawCircle(
+                color = accent.copy(alpha = 0.22f),
+                radius = radius,
+                center = center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.06f),
+                radius = radius * 1.24f,
+                center = center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+        }
+        val first = posters.getOrNull(0)
+        val second = posters.getOrNull(1)
+        val third = posters.getOrNull(2)
+        if (third != null) {
+            PosterWallCover(third, width = 82.dp, height = 124.dp, rotation = 10f, x = 52.dp, dark = dark)
+        }
+        if (second != null) {
+            PosterWallCover(second, width = 86.dp, height = 130.dp, rotation = -10f, x = (-52).dp, dark = dark)
+        }
+        if (first != null) {
+            PosterWallCover(first, width = 108.dp, height = 162.dp, rotation = 0f, x = 0.dp, dark = dark, primary = true)
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("COLLECTION", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("精选片单", color = c.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PosterWallCover(
+    url: String,
+    width: Dp,
+    height: Dp,
+    rotation: Float,
+    x: Dp,
+    dark: Boolean,
+    primary: Boolean = false,
+) {
+    val c = Prism.colors
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = Modifier
+            .align(Alignment.Center)
+            .offset(x = x, y = if (primary) 0.dp else 3.dp)
+            .graphicsLayer { rotationZ = rotation }
+            .shadow(if (primary) 13.dp else 7.dp, shape, spotColor = c.shadowSpot)
+            .clip(shape)
+            .background(c.surfaceAlt)
+            .border(
+                width = if (primary) 1.dp else 0.6.dp,
+                color = Color.White.copy(alpha = if (dark) 0.32f else if (primary) 0.92f else 0.70f),
+                shape = shape,
+            )
+            .size(width, height),
+    ) {
+        AsyncImage(
+            model = rememberPicModelFade(url),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -672,6 +870,7 @@ private fun LandscapeEditorialRail(
 private fun LandscapeStudioMonolithRail(
     shelf: ShelfDef,
     backdropUrl: String?,
+    previewPosters: List<String>,
     itemCount: Int,
     accent: Color,
     onBack: () -> Unit,
@@ -714,6 +913,17 @@ private fun LandscapeStudioMonolithRail(
                 ),
         )
 
+        LayeredPosterShowcase(
+            posters = previewPosters,
+            accent = accent,
+            dark = true,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(start = 12.dp, end = 12.dp, top = 56.dp)
+                .fillMaxWidth()
+                .height(202.dp),
+        )
+
         // 左上角深色毛玻璃返回按钮
         Box(
             modifier = Modifier
@@ -741,26 +951,18 @@ private fun LandscapeStudioMonolithRail(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 22.dp),
         ) {
-            Text(
-                text = if (shelf.source is com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfSource.Company) "STUDIO ARCHIVE" else "STREAMING STUDIO",
-                color = Color.White.copy(alpha = 0.62f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.6.sp,
-            )
-            Spacer(Modifier.height(10.dp))
             BrandLogo(
                 shelf = shelf,
-                modifier = Modifier.fillMaxWidth().height(40.dp),
+                modifier = Modifier.fillMaxWidth().height(34.dp),
                 tint = Color.White,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = shelf.title,
                 color = Color.White,
-                fontSize = 24.sp,
+                fontSize = 23.sp,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.5).sp,
+                letterSpacing = (-0.35).sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -786,7 +988,7 @@ private fun LandscapeStudioMonolithRail(
             if (itemCount > 0) {
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "$itemCount 部原厂剧目",
+                    text = "$itemCount 部馆藏作品",
                     color = Color.White.copy(alpha = 0.52f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,

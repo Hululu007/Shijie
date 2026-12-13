@@ -117,6 +117,9 @@ val LocalNavRailEndInset = compositionLocalOf { 0.dp }
 val LocalBottomNavigationInset = compositionLocalOf<Dp?> { null }
 val LocalTabPaddingApplied = compositionLocalOf { false }
 
+/** Lets a tab request an immersive detail state from the host navigation shell. */
+val LocalSetAppNavigationHidden = compositionLocalOf<(Boolean) -> Unit> { {} }
+
 /**
  * Tab 页内容区的左右让位：有侧边导航时左边让出导航栏、右边让出挖孔/三键导航，
  * 没有侧边导航时只让安全区。背景不要挂这个，挂在内容层上。

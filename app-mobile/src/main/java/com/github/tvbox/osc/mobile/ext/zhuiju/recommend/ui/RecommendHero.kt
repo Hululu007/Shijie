@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +24,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -47,7 +53,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
@@ -62,7 +67,6 @@ import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
-import kotlin.math.absoluteValue
 
 private const val HERO_AUTO_MS = 6000L
 
@@ -242,7 +246,7 @@ internal fun EmbyPortraitHero(
 /**
  * 横屏宽幕沉浸画廊轮播（Apple TV+ / Infuse Theater 级宽屏范式）：
  * - 彻底摒弃旧版「左侧死黑拼接块 + 右下缩略图挡画面」设计
- * - 真交互 HorizontalPager：主画面 100% 满幅无接缝高清剧照，左右两侧对称自然露出前/后一张影院画幅
+ * - 两张并列海报按单张宽度逐项滑动：右卡平移到左位，下一张从右侧补入
  * - 仅在左下文字落点铺设柔和暗羽化保护官方透明 PNG Logo 与元信息，右侧与上半画面 100% 通透明亮
  * - 拖拽即时暂停自动轮播，底部居中极简胶囊指示点，浅/深双主题通透协调
  */
@@ -256,191 +260,172 @@ internal fun EmbyLandscapeHero(
     onSelect: (Int) -> Unit,
     onOpen: (RecommendItem) -> Unit,
 ) {
-    val c = Prism.colors
     val screenH = LocalConfiguration.current.screenHeightDp
-    val stageH = (screenH * 0.56f).coerceIn(256f, 340f).dp
-    val cardShape = RoundedCornerShape(22.dp)
+    val stageH = (screenH * 0.44f).coerceIn(200f, 286f).dp
+    val cardShape = RoundedCornerShape(20.dp)
 
     if (items.isEmpty()) {
         if (loading) {
-            PrismShimmer(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = horizontalPad)
-                    .height(stageH),
-                shape = cardShape,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPad),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                repeat(2) { PrismShimmer(Modifier.weight(1f).height(stageH), cardShape) }
+            }
         }
         return
     }
 
-    val pager = rememberPagerState(
-        initialPage = index.coerceIn(0, items.lastIndex),
-        pageCount = { items.size },
-    )
+    val loopItems = remember(items) { if (items.size > 1) items + items.take(2) else items }
+    val railState = rememberLazyListState(initialFirstVisibleItemIndex = index.coerceIn(0, items.lastIndex))
+    val snap = rememberSnapFlingBehavior(railState, snapPosition = SnapPosition.Start)
+    var settledIndex by remember(items) { mutableIntStateOf(index.coerceIn(0, items.lastIndex)) }
     val scope = rememberCoroutineScope()
-    val isDragged by pager.interactionSource.collectIsDraggedAsState()
 
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.collect { settled ->
-            if (settled in items.indices) onSelect(settled)
+    LaunchedEffect(railState, items.size) {
+        snapshotFlow { railState.firstVisibleItemIndex to railState.isScrollInProgress }
+            .collect { (firstIndex, scrolling) ->
+                if (!scrolling) {
+                    if (firstIndex >= items.size) {
+                        railState.scrollToItem(0)
+                        settledIndex = 0
+                        onSelect(0)
+                    } else {
+                        settledIndex = firstIndex.coerceIn(0, items.lastIndex)
+                        onSelect(settledIndex)
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(index, items.size) {
+        val target = index.coerceIn(0, items.lastIndex)
+        if (!railState.isScrollInProgress && railState.firstVisibleItemIndex != target) {
+            railState.scrollToItem(target)
         }
     }
 
-    LaunchedEffect(pager.settledPage, isDragged, items.size) {
-        if (items.size <= 1 || isDragged) return@LaunchedEffect
+    LaunchedEffect(settledIndex, railState.isScrollInProgress, items.size) {
+        if (items.size <= 1 || railState.isScrollInProgress) return@LaunchedEffect
         delay(HERO_AUTO_MS)
-        val next = (pager.settledPage + 1) % items.size
-        pager.animateScrollToPage(next, animationSpec = tween(560))
+        val next = (settledIndex + 1).coerceAtMost(items.size)
+        railState.animateScrollToItem(next)
     }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val peekPad = (maxWidth * 0.085f).coerceIn(52.dp, 124.dp)
-            HorizontalPager(
-                state = pager,
-                contentPadding = PaddingValues(horizontal = peekPad),
-                pageSpacing = 16.dp,
-                beyondViewportPageCount = 2,
-                modifier = Modifier.fillMaxWidth(),
-            ) { page ->
-                val slide = items[page]
-                val meta = remember(slide.id) { parseItemMeta(slide) }
-                val score = slide.doubanRating?.takeIf { it > 0 } ?: slide.rating?.takeIf { it > 0 }
-                val isDouban = slide.doubanRating != null && slide.doubanRating > 0
-                val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(stageH)
-                        .graphicsLayer {
-                            val s = 1f - offset * 0.065f
-                            scaleX = s
-                            scaleY = s
-                            alpha = 1f - offset * 0.44f
-                        }
-                        .shadow(
-                            elevation = if (c.isDark) 12.dp else 18.dp,
-                            shape = cardShape,
-                            ambientColor = atmosphere.primaryGlow.copy(alpha = if (c.isDark) 0.24f else 0.28f),
-                            spotColor = c.shadowSpot,
-                        )
-                        .clip(cardShape)
-                        .background(Color(0xFF12151E))
-                        .border(
-                            width = 0.7.dp,
-                            color = Color.White.copy(alpha = if (c.isDark) 0.16f else 0.30f),
-                            shape = cardShape,
-                        )
-                        .clickable {
-                            if (page == pager.currentPage) onOpen(slide)
-                            else scope.launch { pager.animateScrollToPage(page, animationSpec = tween(460)) }
-                        },
-                ) {
-                    // 100% 满幅宽幕剧照，绝无左右拼接黑边与断层线
-                    AsyncImage(
-                        model = rememberPicModelFade(slide.heroArtUrl()),
-                        contentDescription = slide.title,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.TopCenter,
-                        modifier = Modifier.fillMaxSize(),
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val cardWidth = ((maxWidth - horizontalPad * 2 - 14.dp) / 2).coerceAtLeast(100.dp)
+            LazyRow(
+                state = railState,
+                flingBehavior = snap,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPad).clipToBounds(),
+                contentPadding = PaddingValues(0.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(
+                    items = loopItems,
+                    key = { itemIndex, item -> if (itemIndex < items.size) item.id else "hero_loop_" + itemIndex + "_" + item.id },
+                ) { _, item ->
+                    LandscapeHeroTile(
+                        item = item,
+                        height = stageH,
+                        width = cardWidth,
+                        atmosphere = atmosphere,
+                        onClick = { onOpen(item) },
                     )
-
-                    // 克制柔光暗幕：仅柔和承托左下 Logo 与一行简介，保留右上与主体 100% 通透画质
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.42f to Color.Transparent,
-                                    0.74f to Color(0x96080A12),
-                                    1f to Color(0xDE080A12),
-                                ),
-                            )
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to Color(0x9E080A12),
-                                    0.38f to Color(0x4A080A12),
-                                    0.64f to Color.Transparent,
-                                ),
-                            ),
-                    )
-
-                    // 左下角电影级排版：官方透明 Logo + 极简元信息 + 单行看点
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth(0.56f)
-                            .padding(start = 28.dp, end = 16.dp, bottom = 22.dp),
-                    ) {
-                        EmbyHeroLogoOrTitle(item = slide, landscape = true)
-                        Spacer(Modifier.height(9.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (score != null) {
-                                if (isDouban) {
-                                    Text(
-                                        text = String.format(Locale.US, "豆瓣 %.1f", score),
-                                        color = Color(0xFF42D185),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                } else {
-                                    Icon(Icons.Rounded.Star, null, tint = Color(0xFFF5BD55), modifier = Modifier.size(13.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f", score),
-                                        color = Color(0xFFF5BD55),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                            val line = listOfNotNull(
-                                meta.year.takeIf { it.isNotEmpty() },
-                                meta.genres.take(2).joinToString(" / ").takeIf { it.isNotEmpty() },
-                            ).joinToString("  ·  ")
-                            if (line.isNotEmpty()) {
-                                if (score != null) Text("  ·  ", color = Color.White.copy(alpha = 0.48f), fontSize = 12.sp)
-                                Text(
-                                    text = line,
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        slide.description?.trim()?.takeIf { it.isNotBlank() }?.let { desc ->
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                text = desc,
-                                color = Color.White.copy(alpha = 0.80f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
                 }
             }
         }
 
         Spacer(Modifier.height(10.dp))
-
         EmbyDotIndicators(
             count = items.size,
-            activeIndex = pager.currentPage,
-            onSelect = { target -> scope.launch { pager.animateScrollToPage(target, animationSpec = tween(440)) } },
+            activeIndex = settledIndex,
+            onSelect = { target -> scope.launch { railState.animateScrollToItem(target) } },
         )
     }
 }
 
+@Composable
+private fun LandscapeHeroTile(
+    item: RecommendItem,
+    height: Dp,
+    width: Dp,
+    atmosphere: PrismAtmosphere,
+    onClick: () -> Unit,
+) {
+    val c = Prism.colors
+    val cardShape = RoundedCornerShape(20.dp)
+    val meta = remember(item.id) { parseItemMeta(item) }
+    val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
+    val isDouban = item.doubanRating != null && item.doubanRating > 0
+
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .shadow(
+                elevation = if (c.isDark) 11.dp else 16.dp,
+                shape = cardShape,
+                ambientColor = atmosphere.primaryGlow.copy(alpha = if (c.isDark) 0.22f else 0.26f),
+                spotColor = c.shadowSpot,
+            )
+            .clip(cardShape)
+            .background(Color(0xFF12151E))
+            .border(0.7.dp, Color.White.copy(alpha = if (c.isDark) 0.16f else 0.32f), cardShape)
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = rememberPicModelFade(item.heroArtUrl()),
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.50f to Color.Transparent,
+                    0.78f to Color(0x94080A12),
+                    1f to Color(0xD8080A12),
+                ),
+            ).background(
+                Brush.horizontalGradient(
+                    0f to Color(0x52080A12),
+                    0.40f to Color.Transparent,
+                ),
+            ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.82f)
+                .padding(start = 18.dp, end = 12.dp, bottom = 15.dp),
+        ) {
+            EmbyHeroLogoOrTitle(item = item, landscape = true)
+            val line = listOfNotNull(
+                score?.let { if (isDouban) "豆瓣 " + String.format(Locale.US, "%.1f", it) else "★ " + String.format(Locale.US, "%.1f", it) },
+                meta.year.takeIf { it.isNotEmpty() },
+                meta.genres.take(2).joinToString(" / ").takeIf { it.isNotEmpty() },
+            ).joinToString("  ·  ")
+            if (line.isNotEmpty()) {
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = line,
+                    color = Color.White.copy(alpha = 0.90f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
 @Composable
 private fun EmbyHeroLogoOrTitle(item: RecommendItem, landscape: Boolean) {
     val logo = item.fullLogoPath
@@ -453,7 +438,7 @@ private fun EmbyHeroLogoOrTitle(item: RecommendItem, landscape: Boolean) {
             alignment = Alignment.BottomStart,
             onError = { logoFailed = true },
             modifier = if (landscape) {
-                Modifier.fillMaxWidth(0.74f).heightIn(max = 62.dp)
+                Modifier.fillMaxWidth(0.54f).heightIn(max = 38.dp)
             } else {
                 // Constrain both axes, not only height: wide wordmarks must stay small too.
                 Modifier.fillMaxWidth(0.46f).height(34.dp)
@@ -463,7 +448,7 @@ private fun EmbyHeroLogoOrTitle(item: RecommendItem, landscape: Boolean) {
         Text(
             text = item.title,
             color = Color.White,
-            fontSize = if (landscape) 28.sp else 19.sp,
+            fontSize = if (landscape) 21.sp else 19.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.4).sp,
             maxLines = 1,

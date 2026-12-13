@@ -78,8 +78,10 @@ class RecommendViewModel : ViewModel() {
             // 主视觉优先挑有宽幅剧照的高热条目，并并发拉满 TMDB 官方透明 Logo + 无字 16:9 剧照
             val heroPage = RecommendCatalog.load(RecommendCatalog.hero, pageSize = 10, withLogo = true, logoLimit = 8)
             val heroPool = heroPage?.items.orEmpty()
-            val preferredHero = heroPool.filter { it.hasCleanBackdrop() }.ifEmpty { heroPool }
-            bannerItems = preferredHero.take(7)
+            val cleanHero = heroPool.filter { it.hasCleanBackdrop() }
+            val heroCandidates = (cleanHero + heroPool.filterNot { it.hasCleanBackdrop() }).distinctBy { it.id }
+            val heroCount = heroCandidates.size.coerceAtMost(10).let { it - (it % 2) }
+            bannerItems = heroCandidates.take(heroCount)
             bannerIndex = 0
             bannerLoading = false
 

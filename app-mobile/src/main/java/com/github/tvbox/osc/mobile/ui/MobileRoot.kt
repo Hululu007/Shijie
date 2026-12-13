@@ -958,9 +958,14 @@ fun MobileRoot() {
                     NavPosition.BOTTOM -> false
                     NavPosition.SIDE -> shellWindow.wide || shellWindow.landscape
                 }
+                var hideAppNavigation by remember(tab.key) { mutableStateOf(false) }
+                val setAppNavigationHidden: (Boolean) -> Unit = remember(tab.key) {
+                    { hidden -> hideAppNavigation = hidden }
+                }
                 val density = LocalDensity.current
                 val imeVisible = WindowInsets.ime.getBottom(density) > 0
-                val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible && !(homeSubPage && tab == Tab.Home)
+                val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible &&
+                    !(homeSubPage && tab == Tab.Home) && !hideAppNavigation
                 val endRail = customNav && navigationConfig.railOnRight
                 val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
                 val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset(ignoreVisibility = true) else 0.dp
@@ -1015,6 +1020,7 @@ fun MobileRoot() {
                     com.github.tvbox.osc.mobile.ui.home.rfw.LocalRfwHomeVisible provides (page == Page.Tabs && tab == Tab.Home && tmdbStack.isEmpty()),
                     LocalNavRailEndInset provides railEndInset,
                     LocalBottomNavigationInset provides bottomInset,
+                    LocalSetAppNavigationHidden provides setAppNavigationHidden,
                 ) {
                 Box(Modifier.fillMaxSize()) {
                 Column(
