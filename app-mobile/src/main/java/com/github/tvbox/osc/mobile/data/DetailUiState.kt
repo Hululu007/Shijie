@@ -169,6 +169,7 @@ data class PlayRequest(
     val preloadHitSummary: String = "",
     /** 非空表示 Media3 播放器已无缝过渡到该集，DetailScreen 监听到后不再重复调用 session.play()。 */
     val adoptedSeamlessToken: String? = null,
+    val externalSubtitles: List<ExternalSubtitle> = emptyList(),
 )
 
 /** 详情页 TMDB 匹配信息（剧情 Tab / 播放器 logo / 头部元数据用） */

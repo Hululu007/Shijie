@@ -271,6 +271,9 @@ public class ExoPlayer extends ExoMediaPlayer {
 
     public void setOnCuesListener(OnCuesListener listener) {
         onCuesListener = listener;
+        if (listener != null && mInternalPlayer != null) {
+            listener.onCues(mInternalPlayer.getCurrentCues().cues);
+        }
     }
 
     public void setInternalSubtitleDelay(int milliseconds) {

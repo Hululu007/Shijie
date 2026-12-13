@@ -422,7 +422,16 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
     }
     PanelDivider()
     val tracks = session.tracks(TrackKind.Subtitle)
-    if (tracks.isEmpty()) {
+    val external = session.externalTextTracks
+    external.forEachIndexed { index, track ->
+        PanelRow(title = track.label.ifBlank { "外挂字幕 ${index + 1}" },
+            selected = session.subtitleOn && track.url == session.externalSubtitleUrl) {
+            session.selectExternalSubtitle(track.url)
+            onDismiss()
+        }
+        if (index != external.lastIndex || tracks.isNotEmpty()) PanelDivider()
+    }
+    if (tracks.isEmpty() && external.isEmpty()) {
         Text(
             text = "这个视频没有内挂字幕",
             fontSize = 12.sp,
@@ -431,8 +440,8 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
         )
     } else {
         tracks.forEachIndexed { index, track ->
-            PanelRow(title = track.label(), selected = track.selected && session.subtitleOn) {
-                session.showSubtitle(true)
+            PanelRow(title = track.label(), selected = track.selected && session.subtitleOn &&
+                external.none { it.url == session.externalSubtitleUrl }) {
                 session.selectTrack(TrackKind.Subtitle, track)
                 onDismiss()
             }

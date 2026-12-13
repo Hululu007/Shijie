@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import com.github.tvbox.osc.api.DanmakuApi
 import com.github.tvbox.osc.bean.DanmuSearchResult
 import com.github.tvbox.osc.cache.CacheManager
+import com.github.tvbox.osc.mobile.data.ExternalSubtitle
 import com.github.tvbox.osc.mobile.data.PlayRequest
 import com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot
 import com.github.tvbox.osc.mobile.data.SeamlessQueueDriver
@@ -99,6 +100,15 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     private val subtitleView = SimpleSubtitleView(context)
     internal val exoSubtitleView = MobileSubtitleView(context)
     private var subtitleGeneration = 0
+    internal var externalSubtitleUrl by mutableStateOf("")
+        private set
+    internal val externalTextTracks: List<ExternalSubtitle>
+        get() = request?.let { active ->
+            active.externalSubtitles.ifEmpty {
+                if (active.subtitle.isBlank()) emptyList() else listOf(ExternalSubtitle(active.subtitle))
+            }.filterNot { isPgsSubtitle(it.url) }
+        }.orEmpty()
+    private var audioModeOverridden = false
     private var subtitleColorValue = android.graphics.Color.WHITE
     private var boundSubtitlePlayer: Any? = null
     private var danmuController: DanmuController? = null
@@ -527,6 +537,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         lyricLines = parseLrc(request.lrc)
         currentLyric = ""
         nextLyric = lyricLines.firstOrNull()?.text.orEmpty()
+        audioModeOverridden = false
         audioOnly = request.audioOnly || isAudioUrl(request.url)
         applyAudioOnlyView()
         message = ""
@@ -845,6 +856,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     fun selectTrack(kind: TrackKind, bean: TrackInfoBean) {
         val player = videoView.mediaPlayer ?: return
         val at = videoView.currentPosition
+        val wasPlaying = videoView.isPlaying
         val key = MD5.string2MD5(request?.url.orEmpty())
         updateWatchTime(playing = false)
         player.pause()
@@ -852,11 +864,17 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             ijkAvailable && player is IjkMediaPlayer -> player.setTrack(bean.trackId, key)
             media3Available && player is ExoPlayer -> player.setTrack(bean, key)
         }
-        if (kind == TrackKind.Subtitle) showSubtitle(true)
+        if (kind == TrackKind.Subtitle) {
+            externalSubtitleUrl = ""
+            subtitleView.reset()
+            subtitleOn = true
+            updateSubtitleVisibility()
+        }
         main.postDelayed({
             updateWatchTime(playing = false)
+            if (videoView.mediaPlayer !== player) return@postDelayed
             player.seekTo(at)
-            player.start()
+            if (wasPlaying) player.start()
         }, 200)
     }
 
@@ -864,7 +882,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     fun showSubtitle(show: Boolean) {
         subtitleOn = show
         updateSubtitleVisibility()
-        if (show && request?.subtitle.isNullOrBlank()) {
+        if (show && externalSubtitleUrl.isBlank()) {
             val internal = tracks(TrackKind.Subtitle)
             if (internal.isNotEmpty() && !beanSelected(internal)) {
                 selectTrack(TrackKind.Subtitle, internal.first())
@@ -1511,15 +1529,18 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         val firstBind = boundSubtitlePlayer !== player
         boundSubtitlePlayer = player
         subtitleView.bindToMediaPlayer(player)
-        val external = request?.subtitle.orEmpty()
-        val externalPgs = media3Available && player is ExoPlayer && isPgsSubtitle(external)
-        if (external.isNotBlank() && !externalPgs) {
-            exoSubtitleView.visibility = View.GONE
-            subtitleView.setSubtitlePath(external)
-            subtitleOn = true
-            subtitleView.visibility = View.VISIBLE
-            return
+        if (firstBind) {
+            externalSubtitleUrl = request?.subtitle.orEmpty()
+            if (!audioModeOverridden && media3Available && player is ExoPlayer) {
+                val info = player.trackInfo
+                audioOnly = request?.audioOnly == true || isAudioUrl(request?.url.orEmpty()) ||
+                    (info.audio.isNotEmpty() && info.video.isEmpty())
+                applyAudioOnlyView()
+            }
         }
+        val external = externalSubtitleUrl
+        val externalPgs = media3Available && player is ExoPlayer && isPgsSubtitle(external)
+        if (external.isNotBlank() && !externalPgs && firstBind) selectExternalSubtitle(external)
         if (ijkAvailable && player is IjkMediaPlayer) {
             player.setOnTimedTextListener { _, text ->
                 val body = text?.text ?: return@setOnTimedTextListener
@@ -1541,7 +1562,15 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             if (externalPgs) player.setExternalPgsSubtitle(external)
         }
         val internal = tracks(TrackKind.Subtitle).isNotEmpty()
-        if (firstBind) subtitleOn = internal || externalPgs
+        if (firstBind) subtitleOn = internal || external.isNotBlank()
+        updateSubtitleVisibility()
+    }
+
+    internal fun selectExternalSubtitle(url: String) {
+        externalSubtitleUrl = url
+        subtitleView.text = ""
+        subtitleView.setSubtitlePath(url)
+        subtitleOn = true
         updateSubtitleVisibility()
     }
 
@@ -1550,7 +1579,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     private fun updateSubtitleVisibility() {
         val useExo = media3Available && videoView.mediaPlayer is ExoPlayer &&
-            (request?.subtitle.isNullOrBlank() || isPgsSubtitle(request?.subtitle.orEmpty()))
+            (externalSubtitleUrl.isBlank() || isPgsSubtitle(externalSubtitleUrl))
         exoSubtitleView.visibility = if (subtitleOn && useExo) View.VISIBLE else View.GONE
         subtitleView.visibility = if (subtitleOn && !useExo) View.VISIBLE else View.GONE
     }
@@ -1558,6 +1587,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     private fun clearSubtitleOutput() {
         subtitleGeneration++
         boundSubtitlePlayer = null
+        externalSubtitleUrl = ""
+        subtitleOn = false
+        subtitleView.reset()
         exoSubtitleView.clear()
         exoSubtitleView.visibility = View.GONE
         subtitleView.text = ""
@@ -1599,6 +1631,10 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     }
 
     private fun syncVideoSize() {
+        if (audioOnly) {
+            exoSubtitleView.setVideoGeometry(0, 0, scale)
+            return
+        }
         val size = videoView.videoSize
         if (size != null && size.size >= 2 && size[1] > 0) {
             val aspect = size[0].toFloat() / size[1]
@@ -1691,14 +1727,18 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     /** 纯音频模式 */
     fun toggleAudioOnly() {
+        audioModeOverridden = true
         audioOnly = !audioOnly
         applyAudioOnlyView()
     }
 
     /** 纯音频时连画面层一起收起：SurfaceView 不受 alpha 影响 */
     private fun applyAudioOnlyView() {
+        host.setBackgroundColor(if (audioOnly) android.graphics.Color.TRANSPARENT else android.graphics.Color.BLACK)
+        danmakuView.alpha = if (audioOnly) 0f else 1f
         videoView.alpha = if (audioOnly) 0f else 1f
         videoView.setRenderViewVisible(!audioOnly)
+        syncVideoSize()
     }
 
     private fun isAudioUrl(raw: String): Boolean {

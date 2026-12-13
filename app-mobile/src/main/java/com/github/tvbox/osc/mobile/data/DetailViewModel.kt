@@ -913,6 +913,7 @@ class DetailViewModel : ViewModel() {
             qualities.forEach { add(it.url) }
         }
         val expiresAtMs = PlayUrlExpiry.computeExpiresAtMs(candidateUrls, System.currentTimeMillis())
+        val subtitles = com.github.tvbox.osc.mobile.data.parseExternalSubtitles(result)
         val request = PlayRequest(
             historyApi = sourceInfo.historyApi,
             title = "${sourceInfo.name} · ${episode.name}",
@@ -921,7 +922,8 @@ class DetailViewModel : ViewModel() {
             danmaku = result.optString("danmaku").ifBlank {
                 result.optJSONObject("extra")?.optString("danmaku").orEmpty()
             },
-            subtitle = subtitleUrl(result),
+            subtitle = subtitles.firstOrNull()?.url.orEmpty(),
+            externalSubtitles = subtitles,
             poster = result.optString("pic").ifBlank {
                 result.optString("cover").ifBlank { extra?.optString("pic").orEmpty() }
             },
@@ -1168,17 +1170,6 @@ class DetailViewModel : ViewModel() {
     }
 
     /** 解析结果里的外挂字幕地址，字段在不同源里叫法不一 */
-    private fun subtitleUrl(json: JSONObject): String {
-        json.optString("subtitle").takeIf { it.isNotBlank() }?.let { return it }
-        val list = json.optJSONArray("subtitles") ?: return ""
-        for (i in 0 until list.length()) {
-            val item = list.optJSONObject(i) ?: continue
-            val url = item.optString("url")
-            if (url.isNotBlank()) return url
-        }
-        return ""
-    }
-
     private data class EpisodeVisualMeta(
         val subtitle: String = "",
         val desc: String = "",

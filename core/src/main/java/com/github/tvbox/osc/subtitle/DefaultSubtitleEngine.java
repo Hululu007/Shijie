@@ -59,6 +59,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
     private Handler mWorkHandler;
     @Nullable
     private List<Subtitle> mSubtitles;
+    private int loadGeneration;
     private UIRenderTask mUIRenderTask;
     private AbstractPlayer mMediaPlayer;
     private OnSubtitlePreparedListener mOnSubtitlePreparedListener;
@@ -83,9 +84,11 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
             return;
         }
 
+        final int generation = loadGeneration;
         SubtitleLoader.loadSubtitle(path, new SubtitleLoader.Callback() {
             @Override
             public void onSuccess(final SubtitleLoadSuccessResult subtitleLoadSuccessResult) {
+                if (generation != loadGeneration) return;
                 if (subtitleLoadSuccessResult == null) {
                     Log.d(TAG, "onSuccess: subtitleLoadSuccessResult is null.");
                     return;
@@ -199,6 +202,7 @@ public class DefaultSubtitleEngine implements SubtitleEngine {
 
     @Override
     public void reset() {
+        loadGeneration++;
         stop();
         mSubtitles = null;
         mUIRenderTask = null;

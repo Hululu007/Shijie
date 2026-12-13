@@ -1,6 +1,10 @@
 package com.github.tvbox.osc.subtitle;
 
 import android.net.Uri;
+import androidx.media3.extractor.text.SubtitleParser;
+import androidx.media3.extractor.text.webvtt.WebvttParser;
+import com.github.tvbox.osc.subtitle.model.Subtitle;
+import com.github.tvbox.osc.subtitle.model.Time;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.Log;
@@ -23,6 +27,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.io.Reader;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
@@ -185,7 +190,7 @@ public class SubtitleLoader {
         }
         String content = new String(bytes, "UTF-8");
         SubtitleLoadSuccessResult result = new SubtitleLoadSuccessResult();
-        result.timedTextObject = loadAndParse(new ByteArrayInputStream(bytes), fileName);
+        result.timedTextObject = loadAndParse(bytes, fileName);
         result.fileName = fileName;
         result.content = content;
         result.subtitlePath = dataPath;
@@ -213,7 +218,6 @@ public class SubtitleLoader {
         String encoding = detector.getDetectedCharset();
         if (TextUtils.isEmpty(encoding)) encoding = "UTF-8";
         String content = new String(bytes, encoding);
-        InputStream is = new ByteArrayInputStream(content.getBytes());
         String filename = "";
         String contentDispostion = response.header("content-disposition", "");
         String[] cd = contentDispostion.split(";");
@@ -239,7 +243,7 @@ public class SubtitleLoader {
             filePath = URLDecoder.decode(filePath);
         }
         SubtitleLoadSuccessResult subtitleLoadSuccessResult = new SubtitleLoadSuccessResult();
-        subtitleLoadSuccessResult.timedTextObject = loadAndParse(is, filePath);
+        subtitleLoadSuccessResult.timedTextObject = loadAndParse(content.getBytes(StandardCharsets.UTF_8), filePath);
         subtitleLoadSuccessResult.fileName = filePath;
         subtitleLoadSuccessResult.content = content;
         subtitleLoadSuccessResult.subtitlePath = remoteSubtitlePath;
@@ -262,17 +266,16 @@ public class SubtitleLoader {
         // ASCII-only and short UTF-8 subtitle files may not produce a detected charset.
         if (TextUtils.isEmpty(encoding)) encoding = "UTF-8";
         String content = new String(bytes, encoding);
-        InputStream is = new ByteArrayInputStream(content.getBytes());
         String filePath = file.getPath();
         SubtitleLoadSuccessResult subtitleLoadSuccessResult = new SubtitleLoadSuccessResult();
-        subtitleLoadSuccessResult.timedTextObject = loadAndParse(is, filePath);
+        subtitleLoadSuccessResult.timedTextObject = loadAndParse(content.getBytes(StandardCharsets.UTF_8), filePath);
         String fileName = filePath.substring(filePath.lastIndexOf("/") + 1);
         subtitleLoadSuccessResult.fileName = fileName;
         subtitleLoadSuccessResult.subtitlePath = localSubtitlePath;
         return subtitleLoadSuccessResult;
     }
 
-    private static TimedTextObject loadAndParse(final InputStream is, final String filePath)
+    private static TimedTextObject loadAndParse(final byte[] bytes, final String filePath)
             throws IOException, FatalParsingException {
         String fileName = filePath.substring(filePath.lastIndexOf("/") + 1);
         String ext = "";
@@ -280,7 +283,27 @@ public class SubtitleLoader {
             ext = fileName.substring(fileName.lastIndexOf("."));
         }
         Log.d(TAG, "parse: name = " + fileName + ", ext = " + ext);
-        Reader reader = new UnicodeReader(is); //处理有BOM头的utf8
+        String header = new String(bytes, 0, Math.min(bytes.length, 9), StandardCharsets.UTF_8);
+        if (".vtt".equalsIgnoreCase(ext) || header.startsWith("WEBVTT") || header.startsWith("\uFEFFWEBVTT")) {
+            TimedTextObject result = new TimedTextObject();
+            new WebvttParser().parse(bytes, SubtitleParser.OutputOptions.allCues(), group -> {
+                StringBuilder text = new StringBuilder();
+                for (androidx.media3.common.text.Cue cue : group.cues) {
+                    if (TextUtils.isEmpty(cue.text)) continue;
+                    if (text.length() > 0) text.append("<br />");
+                    text.append(TextUtils.htmlEncode(cue.text.toString()));
+                }
+                if (text.length() == 0) return;
+                Subtitle line = new Subtitle();
+                line.start = new Time((int) (group.startTimeUs / 1000));
+                line.end = new Time((int) (group.endTimeUs / 1000));
+                line.content = text.toString();
+                result.captions.put(line.start.mseconds, line);
+            });
+            result.built = true;
+            return result;
+        }
+        Reader reader = new UnicodeReader(new ByteArrayInputStream(bytes)); //处理有BOM头的utf8
         InputStream newInputStream = new ReaderInputStream(reader, Charset.defaultCharset());
         if (".srt".equalsIgnoreCase(ext)) {
             return new FormatSRT().parseFile(fileName, newInputStream);

@@ -362,7 +362,6 @@ fun PlayerHost(
     val statusTop = if (fullscreen) overlayInsets.asPaddingValues().calculateTopPadding()
         else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 纯音频画面层只保留歌词；播放器操作栏仍显示原有标题。
     val playerTitle = title
 
     Box(
@@ -370,17 +369,15 @@ fun PlayerHost(
             .background(Color.Black)
             .testTag(if (fullscreen) "playerFullscreen" else "playerInline"),
     ) {
-        AndroidView(factory = { session.host }, modifier = Modifier.fillMaxSize())
-
-        // 纯音频没有视频渲染层：用播放响应里的封面（优先）或详情页海报铺底，
-        // 同时把当前 LRC 行叠在封面上，避免播放器进入黑屏状态。
+        // Keep the cover behind the Android subtitle views, including bitmap cues.
         if (started && session.audioOnly) {
             AudioVisualLayer(
                 poster = session.mediaPoster.ifBlank { poster },
-                lyric = session.currentLyric,
-                nextLyric = session.nextLyric,
+                lyric = if (session.subtitleOn) "" else session.currentLyric,
+                nextLyric = if (session.subtitleOn) "" else session.nextLyric,
             )
         }
+        AndroidView(factory = { session.host }, modifier = Modifier.fillMaxSize())
 
         GestureLayer(
             session = session,
