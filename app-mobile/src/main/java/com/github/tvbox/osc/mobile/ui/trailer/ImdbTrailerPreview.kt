@@ -46,6 +46,8 @@ import xyz.doikki.videoplayer.render.RenderViewFactory
 
 private const val PREVIEW_DWELL_MS = 1_500L
 private const val PREVIEW_STALL_MS = 15_000L
+private const val PREVIEW_CROP_SCAN_MS = 8_000L
+private const val PREVIEW_FADE_MS = 280L
 
 internal object TrailerQuality {
     private val playedHeights = LruCache<String, Int>(128)
@@ -75,12 +77,13 @@ internal object TrailerQuality {
 internal fun ImdbTrailerPreview(
     trailer: ImdbTrailer?, active: Boolean, modifier: Modifier = Modifier,
     muted: Boolean = true, onFrameVisible: (Boolean) -> Unit = {}, onFinished: () -> Unit = {},
-    paused: Boolean = false,
+    paused: Boolean = false, fadeIn: Boolean = true,
 ) {
     if (!active || !TmdbStore.trailerAutoplayEnabled) return
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val currentMuted by rememberUpdatedState(muted)
+    val currentFadeIn by rememberUpdatedState(fadeIn)
     val currentTrailer by rememberUpdatedState(trailer)
     val frameVisible by rememberUpdatedState(onFrameVisible)
     val finished by rememberUpdatedState(onFinished)
@@ -105,7 +108,7 @@ internal fun ImdbTrailerPreview(
                         TrailerQuality.orderedIndices(clip.videoId, sources).any { index ->
                             val source = sources[index]
                             try {
-                                playPreviewSource(context, source, playbackActive, { view = it }) { height ->
+                                playPreviewSource(context, source, playbackActive, { view = it }, { currentFadeIn }) { height ->
                                     TrailerQuality.onFirstFrame(clip.videoId, source, height)
                                     showingFrame = true
                                     view?.setMute(currentMuted || !playbackActive.value)
@@ -144,6 +147,7 @@ private suspend fun playPreviewSource(
     source: ImdbTrailerSource,
     playbackActive: StateFlow<Boolean>,
     show: (VideoView<AbstractPlayer>?) -> Unit,
+    fadeIn: () -> Boolean,
     onFirstFrame: (Int) -> Unit,
 ): Boolean = coroutineScope {
     if (source.cacheOnly && !usesTrailerMediaCache()) return@coroutineScope false
@@ -193,6 +197,7 @@ private suspend fun playPreviewSource(
                 if (state == VideoView.STATE_ERROR || state == VideoView.STATE_PLAYBACK_COMPLETED) {
                     frame.complete(false)
                     completion.complete(state == VideoView.STATE_PLAYBACK_COMPLETED)
+                    renderView?.finishCropScan()
                 }
             }
         })
@@ -203,11 +208,17 @@ private suspend fun playPreviewSource(
             playbackActive.collect { playing -> if (playing) player.resume() else player.pause() }
         }
         if (awaitPreviewResult(frame, playbackActive) != true) return@coroutineScope false
-        // Start TextureView's draws only after the decoder has its output, then inspect
-        // a few frames while the poster still covers the preview.
+        // TextureView needs to draw to deliver samples. Keep the poster visible until
+        // the crop has been locked, including when the opening logo delays detection.
         player.alpha = .01f
-        withTimeoutOrNull(1_500) { renderView?.cropReady?.await() }
-        player.alpha = 1f
+        renderView?.let { render ->
+            awaitPreviewResult(render.cropReady, playbackActive, PREVIEW_CROP_SCAN_MS)
+            render.finishCropScan()
+        }
+        playbackActive.first { it }
+        if (completion.isCompleted) return@coroutineScope false
+        if (fadeIn()) player.animate().alpha(1f).setDuration(PREVIEW_FADE_MS).start()
+        else player.alpha = 1f
         onFirstFrame(player.videoSize[1])
         // A stalled decoder can keep a carousel waiting even after it delivered its first frame.
         var lastPosition = player.currentPosition
@@ -226,6 +237,7 @@ private suspend fun playPreviewSource(
         return@coroutineScope false
     } finally {
         playbackControl?.cancel()
+        player.animate().cancel()
         show(null)
         player.clearOnStateChangeListeners()
         player.release()
@@ -233,9 +245,11 @@ private suspend fun playPreviewSource(
 }
 
 /** Paused time must not count as a failed or stalled stream. */
-private suspend fun <T> awaitPreviewResult(result: Deferred<T>, playbackActive: StateFlow<Boolean>): T? {
+private suspend fun <T> awaitPreviewResult(
+    result: Deferred<T>, playbackActive: StateFlow<Boolean>, timeoutMs: Long = PREVIEW_STALL_MS,
+): T? {
     var elapsed = 0L
-    while (elapsed < PREVIEW_STALL_MS) {
+    while (elapsed < timeoutMs) {
         if (result.isCompleted) return result.await()
         playbackActive.first { it }
         val start = SystemClock.elapsedRealtime()

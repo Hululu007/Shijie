@@ -4,6 +4,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -421,11 +423,18 @@ internal fun TmdbStyle2Page(
         // One background continues beneath the body so images and previews share the same soft seam.
         val heroBackdrop: @Composable (Modifier, Dp) -> Unit = { modifier, width ->
             Box(modifier) {
+                val videoVisible = previewHasFrame && !heroListState.isScrollInProgress
+                val artworkAlpha by animateFloatAsState(
+                    targetValue = if (videoVisible) 0f else 1f,
+                    animationSpec = if (videoVisible) tween(280) else snap(),
+                    label = "style2HeroArtworkAlpha",
+                )
                 if (previewTrailer != null) key(heroUrl) {
                     val viewportPx = with(density) { screenHeight.roundToPx() }
                     val visibleHeight = minOf(heroViewportHeightPx - scroll.value, viewportPx)
                     ImdbTrailerPreview(previewTrailer, active = previewEnabled,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (previewHasFrame && !heroListState.isScrollInProgress) 1f else 0f }, muted = previewMuted,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (heroListState.isScrollInProgress) 0f else 1f },
+                        muted = previewMuted, fadeIn = slides.isEmpty(),
                         paused = overlayOpen || heroListState.isScrollInProgress || scroll.isScrollInProgress ||
                             (heroViewportHeightPx > 0 && visibleHeight < minOf(heroViewportHeightPx, viewportPx) * .75f), onFrameVisible = { previewHasFrame = it })
                 }
@@ -433,7 +442,7 @@ internal fun TmdbStyle2Page(
                 // owns dragging. Alpha hides only its artwork, without removing input.
                 if (slides.isNotEmpty()) LazyRow(state = heroListState,
                     modifier = Modifier.fillMaxSize().testTag("tmdb-style2-hero-pager")
-                        .graphicsLayer { alpha = if (previewHasFrame && !heroListState.isScrollInProgress) 0f else 1f },
+                        .graphicsLayer { alpha = artworkAlpha },
                     flingBehavior = rememberSnapFlingBehavior(heroListState)) {
                     itemsIndexed(slides, key = { _, item -> item.path }) { _, item ->
                         val imageUrl = TmdbApi.getImageUrl(item.path, if (item.poster) "w780" else "w1280")
