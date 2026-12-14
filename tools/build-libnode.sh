@@ -92,7 +92,7 @@ PY
   --dest-cpu=$ARCH \
   --cross-compiling \
   --shared \
-  --with-intl=none \
+  --with-intl=full-icu \
   --openssl-no-asm \
   --without-npm \
   --without-corepack \

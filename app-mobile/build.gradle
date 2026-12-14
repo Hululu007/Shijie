@@ -344,6 +344,16 @@ def syncChangelog = tasks.register('syncChangelog') {
         logger.lifecycle("更新日志：同步 $count 条提交")
     }
 }
+def verifyArm64Node = tasks.register('verifyArm64Node') {
+    def reference = file('prebuilt/libnode/arm64-v8a/libnode.so')
+    def packaged = file('src/main/jniLibs/arm64-v8a/libnode.so')
+    inputs.files(reference, packaged)
+    doLast {
+        if (java.nio.file.Files.mismatch(reference.toPath(), packaged.toPath()) != -1L) {
+            throw new GradleException('ARM64 Node 运行库与完整 ICU 版本不一致，请按 prebuilt/libnode/README.md 恢复。')
+        }
+    }
+}
 tasks.matching { it.name in ['preBuild', 'preUniversalDebugBuild', 'preUniversalReleaseBuild'] }.configureEach {
-    dependsOn syncChangelog
+    dependsOn syncChangelog, verifyArm64Node
 }
