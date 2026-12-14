@@ -18,6 +18,7 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
+import com.github.tvbox.osc.mobile.data.PlaybackHistory
 import com.github.tvbox.osc.mobile.data.DetailViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
@@ -107,7 +108,6 @@ class BackgroundEpisodePlaybackTest {
                     onLoadRecommend = {},
                     onQuickSearch = {},
                     onOpenItem = {},
-                    onHistoryProgress = vm::updateHistoryProgress,
                 )
             }
         }
@@ -249,6 +249,100 @@ class BackgroundEpisodePlaybackTest {
         assertEquals(listOf("episode-1", "episode-2"), server.playRequests.toList())
     }
 
+    private fun readHistory() = kotlinx.coroutines.runBlocking {
+        PlaybackHistory.read(RoomDataManger.currentHistoryApi(), sourceKey, "show")
+    }
+
+    @Test fun checkpointReachesRoomBeforePlayerRelease() {
+        val deadline = SystemClock.elapsedRealtime() + 16_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if ((readHistory()?.playPosition ?: 0L) >= 5_000L) return
+            SystemClock.sleep(200L)
+        }
+        throw AssertionError("No playback checkpoint while playing")
+    }
+
+    @Test fun unstartedAndSupersededSessionsCannotOverwriteHistory() {
+        val request = checkNotNull(vm.state.value.inlinePlay)
+        instrumentation.runOnMainSync { checkNotNull(activePlayer()).stopForSwitch() }
+        val old = PlaybackHistory.Session(request)
+        old.start()
+        old.save(7_000L, 30_000L)
+        val next = PlaybackHistory.Session(request.copy(historyEntry = VodInfo().also {
+            it.id = "show"
+            it.name = "后台测试剧"
+            it.sourceKey = sourceKey
+            it.playFlag = request.historyEntry!!.playFlag
+            it.playIndex = 1
+            it.watchedEpisodeName = "第2集"
+        }))
+        next.save(0, 0)
+        assertEquals(7_000L, checkNotNull(readHistory()).playPosition)
+        next.start()
+        next.save(3_000L, 30_000L)
+        old.save(0, 30_000L)
+        assertEquals(3_000L, checkNotNull(readHistory()).playPosition)
+        val replay = PlaybackHistory.Session(request)
+        replay.start()
+        replay.save(9_000L, 30_000L)
+        old.save(1_000L, 30_000L)
+        assertEquals(9_000L, checkNotNull(readHistory()).playPosition)
+    }
+
+    @Test fun progressSurvivesStopAndDoesNotLeakIntoNextEpisode() {
+        instrumentation.runOnMainSync { checkNotNull(activePlayer()).seekTo(12_000L) }
+        await("Seek failed") { activePlayer()!!.videoView.currentPosition >= 12_000L }
+        instrumentation.runOnMainSync { checkNotNull(activePlayer()).stopForSwitch() }
+        val first = checkNotNull(readHistory())
+        assertEquals(0, first.playIndex)
+        assertTrue(first.playPosition >= 12_000L)
+        instrumentation.runOnMainSync { vm.play(1) }
+        awaitEpisode(1)
+        val next = checkNotNull(readHistory())
+        assertEquals(1, next.playIndex)
+        assertEquals("第2集", next.watchedEpisodeName)
+        assertTrue(next.playPosition < 5_000L)
+    }
+
+    @Test fun failedResolutionKeepsLastPlayableEpisodeAndPosition() {
+        server.failedEpisode = "episode-3"
+        instrumentation.runOnMainSync { checkNotNull(activePlayer()).seekTo(11_000L) }
+        await("Seek failed") { activePlayer()!!.videoView.currentPosition >= 11_000L }
+        instrumentation.runOnMainSync {
+            checkNotNull(activePlayer()).stopForSwitch()
+            vm.play(2)
+        }
+        await("Expected a failed resolution") {
+            "episode-3" in server.playRequests && !vm.state.value.resolving
+        }
+        val saved = checkNotNull(readHistory())
+        assertEquals(0, saved.playIndex)
+        assertTrue(saved.playPosition >= 11_000L)
+    }
+
+    @Test fun reopeningAfterReorderUsesEpisodeNameAndRoomPosition() {
+        instrumentation.runOnMainSync {
+            Hawk.put("mobile_resume_progress", true)
+            checkNotNull(activePlayer()).seekTo(13_000L)
+        }
+        await("Seek failed") { activePlayer()!!.videoView.currentPosition >= 13_000L }
+        server.order = listOf(3, 2, 1)
+        instrumentation.runOnMainSync {
+            checkNotNull(activePlayer()).stopForSwitch()
+            vm.open(
+                VodItem("show", "后台测试剧", "", "", 2026, "电视剧", "", sourceKey, ""),
+                "后台切集测试", {}, { throw AssertionError(it) },
+                resumeFlag = "test", resumeIndex = 0, requestedAutoplay = true,
+            )
+        }
+        await("Did not resume the original episode after reordering") {
+            vm.state.value.playingEpisodeIndex == 2 && activePlayer()?.playing == true &&
+                activePlayer()!!.videoView.currentPosition >= 13_000L
+        }
+        assertEquals("episode-1", server.playRequests.last())
+        assertEquals(2, checkNotNull(readHistory()).playIndex)
+    }
+
     private fun awaitEpisode(index: Int) {
         await("Episode ${index + 1} did not start before reopening the detail page") {
             val session = activePlayer()
@@ -291,6 +385,8 @@ class BackgroundEpisodePlaybackTest {
         private val workers = Executors.newCachedThreadPool()
         val port get() = socket.localPort
         val playRequests = CopyOnWriteArrayList<String>()
+        @Volatile var order = listOf(1, 2, 3)
+        @Volatile var failedEpisode: String? = null
         private val acceptor = thread(isDaemon = true) {
             while (!socket.isClosed) {
                 val client = try { socket.accept() } catch (_: Exception) { break }
@@ -305,11 +401,12 @@ class BackgroundEpisodePlaybackTest {
                         val episode = uri.getQueryParameter("play")
                         val payload = if (episode != null) {
                             playRequests += episode
-                            JSONObject().put("parse", 0).put("url", clip.toURI().toString()).toString()
+                            val url = if (episode == failedEpisode) "" else clip.toURI().toString()
+                            JSONObject().put("parse", 0).put("url", url).toString()
                         } else {
                             val video = JSONObject().put("vod_id", "show").put("vod_name", "后台测试剧")
                                 .put("vod_play_from", "test")
-                                .put("vod_play_url", (1..3).joinToString("#") { index -> "第${index}集${'$'}episode-$index" })
+                                .put("vod_play_url", order.joinToString("#") { index -> "第${index}集${'$'}episode-$index" })
                             JSONObject().put("list", JSONArray().put(video)).toString()
                         }
                         val bytes = payload.toByteArray(Charsets.UTF_8)

@@ -55,8 +55,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import androidx.lifecycle.LiveData
 import kotlinx.coroutines.CoroutineStart
 import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
@@ -147,8 +145,6 @@ class TmdbDetailViewModel : ViewModel() {
     private var inlineOwner: InlineVodOwner? = null
     private var inlineGeneration = 0L
     private var inlineDetailJob: Job? = null
-    private var playingHistory: VodInfo? = null
-    private val historyMutex = Mutex()
     private val preloader = NextEpisodePreloader(viewModelScope)
     private fun appContextOrNull(): Context? =
         runCatching { com.github.tvbox.osc.base.App.getInstance().applicationContext }.getOrNull()
@@ -192,7 +188,6 @@ class TmdbDetailViewModel : ViewModel() {
             preloader.resetAll(appContextOrNull())
             _inline.value = InlineVodState()
             lastInlineRequest = null
-            playingHistory = null
         }
         if (metadataChanged) load()
         // 内联拉源必须挂在 start 的生命周期上：vodRef 就位后再调，
@@ -793,7 +788,6 @@ class TmdbDetailViewModel : ViewModel() {
             )
         }
         lastInlineRequest = payload.request
-        recordInlinePlayback(payload.sourceIndex, payload.episodeIndex, 0L)
         return payload.sourceIndex to payload.episodeIndex
     }
 
@@ -837,49 +831,17 @@ class TmdbDetailViewModel : ViewModel() {
     /** 最近一次内联解析成功并起播的完整请求（切画质时复用其标题/弹幕/字幕/请求头） */
     var lastInlineRequest: com.github.tvbox.osc.mobile.data.PlayRequest? = null
 
-    /** Called after the player has flushed the previous episode's progress. */
-    fun recordInlinePlayback(sourceIndex: Int, episodeIndex: Int, startPositionMs: Long = 0L) {
-        val ref = vodRef ?: return
-        val key = ref.sourceKey?.takeIf { it.isNotBlank() } ?: return
+    private fun historyEntry(sourceIndex: Int, episodeIndex: Int): VodInfo? {
+        val ref = vodRef ?: return null
+        val key = ref.sourceKey?.takeIf { it.isNotBlank() } ?: return null
         val current = _inline.value
-        val video = current.info ?: return
-        val source = current.sources.getOrNull(sourceIndex) ?: return
-        if (episodeIndex !in source.episodes.indices) return
-        val history = playbackHistoryInfo(
+        val video = current.info ?: return null
+        val source = current.sources.getOrNull(sourceIndex) ?: return null
+        if (episodeIndex !in source.episodes.indices) return null
+        return playbackHistoryInfo(
             video, key, ref.vodId,
             ref.vodName.orEmpty().ifBlank { _state.value.title }, ref.pic.orEmpty(),
         ).apply { recordEpisode(source, episodeIndex) }
-        if (history.id.isNullOrBlank() || history.name.isNullOrBlank()) return
-        val historyApi = inlineOwner?.historyApi ?: return
-        playingHistory = history
-        viewModelScope.launch {
-            historyMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    val previous = RoomDataManger.getVodInfo(historyApi, key, history.id)
-                    if (previous != null && previous.playFlag == history.playFlag && previous.playIndex == history.playIndex) {
-                        history.playPosition = previous.playPosition.coerceAtLeast(0)
-                        history.totalDuration = previous.totalDuration.coerceAtLeast(0)
-                    }
-                    if (startPositionMs > 0) history.playPosition = startPositionMs
-                    RoomDataManger.insertVodRecord(historyApi, key, history)
-                }
-            }
-        }
-    }
-
-    fun updateInlineHistoryProgress(historyApi: String, position: Long, duration: Long) {
-        // A released decoder can report progress after another interface has already been selected.
-        if (inlineOwner?.historyApi != historyApi) return
-        val history = playingHistory ?: return
-        viewModelScope.launch {
-            historyMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    history.playPosition = position.coerceAtLeast(0)
-                    if (duration > 0) history.totalDuration = duration
-                    RoomDataManger.insertVodRecord(historyApi, history.sourceKey, history)
-                }
-            }
-        }
     }
 
     /**
@@ -912,6 +874,7 @@ class TmdbDetailViewModel : ViewModel() {
         allowInteractiveChallenge: Boolean,
     ): ResolvedEpisodePayload? {
         val historyApi = inlineOwner?.historyApi ?: RoomDataManger.currentHistoryApi()
+        val entry = historyEntry(sourceIndex, episodeIndex)
         return try {
             val source = SourceViewModel()
             val result = source.playResult.request {
@@ -959,6 +922,7 @@ class TmdbDetailViewModel : ViewModel() {
             val subtitles = com.github.tvbox.osc.mobile.data.parseExternalSubtitles(result)
             val request = PlayRequest(
                 historyApi = historyApi,
+                historyEntry = entry,
                 title = fullTitle,
                 url = url,
                 headers = resolved.headers,

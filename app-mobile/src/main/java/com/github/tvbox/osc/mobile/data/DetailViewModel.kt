@@ -138,10 +138,12 @@ class DetailViewModel : ViewModel() {
 
     /** 详情加载出的完整 VodInfo，收藏/历史记录都以它为载体 */
     private var lastVodInfo: VodInfo? = null
+    private var historyFactory: (() -> VodInfo)? = null
 
     /** 进详情时从 Room 记录恢复的续播进度（毫秒）与对应集号；play() 起播这一集时消费 */
     private var pendingResumePosition = 0L
     private var pendingResumeEpisode = -1
+    private var pendingResumeSource = -1
 
     /** 演员头像缓存：movie:id / tv:id -> cast，避免重试重复请求 */
     private val tmdbCastCache = HashMap<String, List<DetailTmdbCast>>()
@@ -371,50 +373,25 @@ class DetailViewModel : ViewModel() {
                     .filter { it.episodes.isNotEmpty() }
 
                 // 收藏/历史记录用的完整 VodInfo，通过 setVideo 建立剧集表
-                lastVodInfo = playbackHistoryInfo(
-                    video, resolvedSourceKey, vodId,
-                    openingItem?.name.orEmpty(), openingItem?.pic.orEmpty(),
-                )
-                // 续播定位：优先用调用方传入的
-                // flag/index（历史页），否则读 Room 里的播放记录兜底（收藏页/其它入口进来，
-                // 与 TV 收藏/历史都靠 RoomDataManger.getVodInfo 恢复线路+集完全一致）。
+                historyFactory = {
+                    playbackHistoryInfo(video, resolvedSourceKey, vodId, openingItem?.name.orEmpty(), openingItem?.pic.orEmpty())
+                }
+                lastVodInfo = historyFactory?.invoke()
                 val vId = video.id.orEmpty().ifEmpty { vodId }
-                val record = runCatching { RoomDataManger.getVodInfo(historyApi, resolvedSourceKey, vId) }.getOrNull()
-                val targetFlag = resumeFlag ?: record?.playFlag
-                val rawResumeIndex = when {
-                    resumeIndex >= 0 -> resumeIndex
-                    record != null && record.playIndex >= 0 -> record.playIndex
-                    else -> -1
+                val record = PlaybackHistory.read(historyApi, resolvedSourceKey, vId)
+                if (requestId != detailRequestId) return@launch
+                val target = record?.let {
+                    com.github.tvbox.osc.mobile.ui.tmdb.HistoryResume(historyApi, it).target(playSources)
                 }
-                var resumeSource = targetFlag
-                    ?.let { flag -> playSources.indexOfFirst { it.flag == flag } }
-                    ?.takeIf { it >= 0 } ?: 0
-                // 反向排序时 Room 里存的是倒序下标（TV DetailActivity:941 reverse + :395 反算），
-                // 先还原成原始顺序的集数，越界钳到合法范围。
-                val sourceEpisodes = playSources.getOrNull(resumeSource)?.episodes.orEmpty()
-                val finalResumeIndex = if (rawResumeIndex >= 0 && sourceEpisodes.indices.contains(rawResumeIndex)) {
-                    if (record?.reverseSort == true) {
-                        (sourceEpisodes.size - 1 - rawResumeIndex).coerceIn(0, sourceEpisodes.size - 1)
-                    } else {
-                        rawResumeIndex
-                    }
-                } else {
-                    -1
-                }
-                val startEpisode = when {
-                    finalResumeIndex >= 0 -> finalResumeIndex
-                    sourceEpisodes.isNotEmpty() -> 0
-                    playSources.firstOrNull()?.episodes.orEmpty().isNotEmpty() -> { resumeSource = 0; 0 }
-                    else -> -1
-                }
-                // 进度（毫秒）从 Room 记录的 playPosition 带过来；只有"要起的这一集"确实是记录里的
-                // 那一集时才用来 seek，换集（如上面线路匹配失败退回第 0 集）时不误 seek。
-                pendingResumePosition = if (record != null && finalResumeIndex >= 0 && startEpisode == finalResumeIndex) {
-                    record.playPosition.coerceAtLeast(0L)
-                } else {
-                    0L
-                }
+                val fallback = playSources.indexOfFirst { it.flag == resumeFlag }
+                val resumeSource = target?.first ?: fallback.coerceAtLeast(0)
+                val episodes = playSources.getOrNull(resumeSource)?.episodes.orEmpty()
+                val startEpisode = target?.second
+                    ?: resumeIndex.takeIf { record == null && fallback >= 0 && it in episodes.indices }
+                    ?: if (episodes.isEmpty()) -1 else 0
+                pendingResumePosition = if (target != null && record != null) record.playPosition.coerceAtLeast(0L) else 0L
                 pendingResumeEpisode = if (pendingResumePosition > 0) startEpisode else -1
+                pendingResumeSource = resumeSource
                 _state.update {
                     it.copy(
                         detailLoading = false,
@@ -461,7 +438,10 @@ class DetailViewModel : ViewModel() {
                 // 进页面直接放第一集（关掉「自动播放」就只选中这一集、铺封面等用户点）；
                 // 图文详情不自动起播，正文视频由文章页预置首帧
                 if (_state.value.info?.article == null && startEpisode >= 0) {
-                    if (requestedAutoplay != null || PlaybackPrefs.autoPlay) {
+                    if (record != null && target == null && resumeIndex >= 0) {
+                        _state.update { it.copy(episodeIndex = -1) }
+                        onError?.invoke("上次播放的线路或剧集已变更，请重新选集")
+                    } else if (requestedAutoplay != null || PlaybackPrefs.autoPlay) {
                         play(startEpisode, requestedAutoplay ?: true)
                     } else {
                         _state.update { it.copy(episodeIndex = startEpisode) }
@@ -794,7 +774,6 @@ class DetailViewModel : ViewModel() {
                 inlinePlay = adoptedRequest,
             )
         }
-        saveHistoryFor(payload.sourceIndex, payload.episodeIndex)
     }
 
     /** 预加载或无缝衔播的集首包报错时，静默清缓存并实时重解析兜底，绝不把错误暴露给用户。 */
@@ -867,6 +846,7 @@ class DetailViewModel : ViewModel() {
         resumeAt: Long,
         allowInteractiveChallenge: Boolean,
     ): ResolveOutcome {
+        val createHistory = historyFactory
         val source = SourceViewModel().apply { setResolvePushDetails(false) }
         val result = source.playResult.request {
             withContext(Dispatchers.IO) { source.getPlay(sourceInfo.sourceKey, playSource.flag, "", episode.url, "") }
@@ -916,6 +896,7 @@ class DetailViewModel : ViewModel() {
         val subtitles = com.github.tvbox.osc.mobile.data.parseExternalSubtitles(result)
         val request = PlayRequest(
             historyApi = sourceInfo.historyApi,
+            historyEntry = createHistory?.invoke()?.apply { recordEpisode(playSource, episodeIndex) },
             title = "${sourceInfo.name} · ${episode.name}",
             url = playUrl,
             headers = headers,
@@ -1003,7 +984,6 @@ class DetailViewModel : ViewModel() {
         playJob?.cancel()
         resolvingTarget = target
         _state.update { it.copy(episodeIndex = episodeIndex, resolving = true) }
-        saveHistory()
         val appCtx = appContextOrNull()
         val preloadTarget = NextEpisodePreloader.TargetKey(
             sourceKey = sourceInfo.sourceKey,
@@ -1018,14 +998,10 @@ class DetailViewModel : ViewModel() {
             try {
                 // 续播：只有要起的这一集正好是进页面时从 Room 恢复的那一集，才带起播定位，
                 // 用一次即清，手动切集不会带着旧进度。
-                val resumeAt = if (pendingResumePosition > 0 && pendingResumeEpisode == episodeIndex) {
+                val resumeAt = if (pendingResumeSource == current.sourceIndex && pendingResumeEpisode == episodeIndex) {
                     pendingResumePosition
                 } else {
                     0L
-                }
-                if (resumeAt > 0) {
-                    pendingResumePosition = 0L
-                    pendingResumeEpisode = -1
                 }
 
                 // 优先消费 L1/L2 预加载结果（或合并在途解析请求）
@@ -1034,6 +1010,7 @@ class DetailViewModel : ViewModel() {
                 } else null
                 if (requestId != playRequestId) return@launch
                 if (preloaded != null) {
+                    pendingResumePosition = 0L
                     appCtx?.let { preloader.onEpisodeActivated(it, preloaded.request.preloadCacheKey) }
                     val readyRequest = preloaded.request.copy(
                         autoplay = autoplay,
@@ -1093,6 +1070,7 @@ class DetailViewModel : ViewModel() {
                     }
                     is ResolveOutcome.Success -> {
                         if (requestId != playRequestId) return@launch
+                        pendingResumePosition = 0L
                         val payload = outcome.payload
                         if (appCtx != null) preloader.onEpisodeActivated(appCtx, null)
                         _state.update {
@@ -1134,7 +1112,7 @@ class DetailViewModel : ViewModel() {
         _state.update { it.copy(qualityIndex = index) }
         // 同集同弹幕同字幕，只换地址；PlayerSession 切址会自动带进度
         _state.update {
-            it.copy(inlinePlay = request.copy(url = quality.url))
+            it.copy(inlinePlay = request.copy(url = quality.url, startPositionMs = 0L))
         }
     }
 
@@ -1261,54 +1239,6 @@ class DetailViewModel : ViewModel() {
         favoriteWrite = viewModelScope.launch(Dispatchers.IO) {
             previous?.join()
             RoomDataManger.setVodCollect(info.sourceKey, vodInfo, saved)
-        }
-    }
-
-    /** 起播就通过 insertVodRecord 写一条历史 */
-    private fun saveHistory() {
-        val state = _state.value
-        saveHistoryFor(state.sourceIndex, state.episodeIndex.coerceAtLeast(0))
-    }
-
-    private fun saveHistoryFor(sourceIdx: Int, episodeIdx: Int) {
-        val info = _state.value.info ?: return
-        val current = _state.value.sources.getOrNull(sourceIdx) ?: return
-        val vodInfo = lastVodInfo ?: return
-        // 详情不带 vod_id 的源，id 在 fetch 时已用请求参数兜底；这里再兜一层防漏
-        val infoId = info.id.ifBlank { vodInfo.id.orEmpty() }
-        if (infoId.isBlank()) return
-        val newIndex = episodeIdx.coerceAtLeast(0)
-        viewModelScope.launch(Dispatchers.IO) {
-            val newFlag = current.flag
-            // 同一集的再次起播（含从历史/收藏续播这一集）不能把已存进度冲成 0：
-            // 只有切到"另一集/另一线路"才重置进度，否则沿用旧记录，避免"点进去马上退出来进度就丢了"。
-            val existing = runCatching { RoomDataManger.getVodInfo(info.historyApi, info.sourceKey, infoId) }.getOrNull()
-            if (existing != null && existing.playFlag == newFlag && existing.playIndex == newIndex) {
-                vodInfo.playPosition = existing.playPosition.coerceAtLeast(0L)
-                vodInfo.totalDuration = existing.totalDuration.coerceAtLeast(0L)
-            } else {
-                vodInfo.playPosition = 0L
-                vodInfo.totalDuration = 0L
-            }
-            vodInfo.playFlag = newFlag
-            vodInfo.playIndex = newIndex
-            // seriesMap 不落库，观看集名和集数必须单独快照，否则历史页只能误显示片源备注。
-            vodInfo.watchedEpisodeName = current.episodes.getOrNull(vodInfo.playIndex)?.name.orEmpty()
-            vodInfo.watchedEpisodeIndex = vodInfo.playIndex
-            vodInfo.watchedEpisodeCount = current.episodes.size
-            vodInfo.playNote = vodInfo.watchedEpisodeName
-            RoomDataManger.insertVodRecord(info.historyApi, info.sourceKey, vodInfo)
-        }
-    }
-
-    /** 播放器进度回调：把进度回写进历史记录 */
-    fun updateHistoryProgress(position: Long, duration: Long) {
-        val info = _state.value.info ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            val vodInfo = RoomDataManger.getVodInfo(info.historyApi, info.sourceKey, info.id) ?: return@launch
-            vodInfo.playPosition = position.coerceAtLeast(0L)
-            if (duration > 0) vodInfo.totalDuration = duration
-            RoomDataManger.insertVodRecord(info.historyApi, info.sourceKey, vodInfo)
         }
     }
 

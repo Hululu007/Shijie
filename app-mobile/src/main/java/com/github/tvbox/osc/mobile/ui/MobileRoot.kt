@@ -248,7 +248,9 @@ internal suspend fun HistoryItem.inlineResumeRoute(item: VodItem): TmdbRoute.Det
     val match = TmdbNavigator.resolve(item.name, item.sourceKey, item.id) as? TmdbNavAction.OpenTmdb ?: return null
     return TmdbRoute.Detail(
         match.tmdbId, match.isMovie, TmdbVodRef(item.sourceKey, item.id, item.name, item.pic),
-        historyResume = HistoryResume(historyApi, vodInfo),
+        historyResume = HistoryResume(historyApi,
+            com.github.tvbox.osc.mobile.data.PlaybackHistory.read(historyApi, item.sourceKey, item.id) ?: vodInfo
+        ),
     )
 }
 
@@ -1418,7 +1420,6 @@ fun MobileRoot() {
                     },
                     isFavorite = detailState.isFavorite,
                     onToggleFavorite = detailVm::toggleFavorite,
-                    onHistoryProgress = detailVm::updateHistoryProgress,
                     onOpenVodLink = ::openVodLink,
                 )
                 if (openingItem != null) {
@@ -2200,7 +2201,6 @@ internal fun TmdbDetailWithPlay(
             vm.markInlinePlaying(lineIndex, index)
             player.play(full)
             playingEpisode = lineIndex to index
-            vm.recordInlinePlayback(lineIndex, index, startPositionMs)
         }
     }
 
@@ -2256,7 +2256,6 @@ internal fun TmdbDetailWithPlay(
     }
 
     DisposableEffect(session, vm, binding, inlinePlayback) {
-        session?.onHistoryProgress = vm::updateInlineHistoryProgress
         session?.onPreloadTick = { snap -> vm.onPreloadProgress(context, snap) }
         session?.onSeamlessAdopted = { token ->
             vm.adoptSeamlessTransition(context, token)?.let { (srcIdx, epIdx) ->

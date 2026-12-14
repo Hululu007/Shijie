@@ -161,6 +161,7 @@ data class PlayRequest(
     /** 直播不恢复点播进度；重开时由站源重新获取有效拉流地址。 */
     val isLive: Boolean = LivePlaybackPolicy.isLiveUrl(url),
     val historyApi: String = "",
+    val historyEntry: com.github.tvbox.osc.bean.VodInfo? = null,
     /** 命中下一集预加载 / 预缓存，首次起播失败时可静默回退实时重解析。 */
     val fromPreload: Boolean = false,
     val preloadEpisodeIndex: Int = -1,

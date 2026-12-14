@@ -28,6 +28,7 @@ import com.github.tvbox.osc.bean.DanmuSearchResult
 import com.github.tvbox.osc.cache.CacheManager
 import com.github.tvbox.osc.mobile.data.ExternalSubtitle
 import com.github.tvbox.osc.mobile.data.PlayRequest
+import com.github.tvbox.osc.mobile.data.PlaybackHistory
 import com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot
 import com.github.tvbox.osc.mobile.data.SeamlessQueueDriver
 import com.github.tvbox.osc.mobile.data.WatchTimeStore
@@ -331,24 +332,33 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     private data class LyricLine(val at: Long, val text: String)
     private var lyricLines: List<LyricLine> = emptyList()
 
-    /** 历史记录进度回写（详情页把进度存进 Room 的 VodRecord，见 DetailViewModel） */
-    var onHistoryProgress: ((apiUrl: String, position: Long, duration: Long) -> Unit)? = null
-    private var mediaHistoryApi = ""
+    var onHistoryProgress: ((media: PlayRequest, position: Long, duration: Long) -> Unit)? = null
+    private var mediaRequest: PlayRequest? = null
+    private var history: PlaybackHistory.Session? = null
 
-    private fun progressKey(request: PlayRequest): String =
-        "vod-progress:" + "${request.historyApi}\u0000${request.url}".encodeUtf8().sha256().hex()
+    private fun progressKey(request: PlayRequest): String {
+        val entry = request.historyEntry
+        val identity = if (entry == null) request.url else listOf(
+            entry.sourceKey, entry.id, entry.playFlag, entry.watchedEpisodeName, entry.playIndex
+        ).joinToString("\u0000")
+        return "vod-progress:" + "${request.historyApi}\u0000$identity".encodeUtf8().sha256().hex()
+    }
 
     private val progress = object : ProgressManager() {
         override fun saveProgress(url: String, progress: Long) {
             // Live playback has no ProgressManager. The previous VOD can still
             // save here while play() switches this.request to the next stream.
+            val media = mediaRequest ?: return
+            if (url != progressKey(media)) return
             CacheManager.save(url, progress)
-            if (duration > 0) onHistoryProgress?.invoke(mediaHistoryApi, progress.coerceAtLeast(0L), duration)
+            history?.save(progress, duration)
+            if (duration > 0) onHistoryProgress?.invoke(media, progress.coerceAtLeast(0L), duration)
         }
 
         override fun getSavedProgress(url: String): Long {
             // 设置里关掉「记忆播放进度」：每次从头播，进度照常保存
             if (request?.isLive == true || !PlaybackPrefs.resumeProgress) return 0L
+            if (resumePosition > 0) return resumePosition
             val cache = CacheManager.getCache(url)
             return when (cache) {
                 is Long -> cache
@@ -425,6 +435,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
                 // 这里用底层真实状态兜底，否则拖动快进后播放按钮会永远停在暂停
                 playing = state == VideoView.STATE_PLAYING ||
                     (state == VideoView.STATE_BUFFERED && videoView.isPlaying)
+                if (playing) history?.start()
                 when (state) {
                     VideoView.STATE_PREPARED -> {
                         preloadPreparedOnce = true
@@ -554,7 +565,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         // 切画质：同集只换地址，起播前记住进度，
         // STATE_PREPARED 后 seek 回去；换集时标题不同，自然不走这段。
         // 带续播定位（startPositionMs）时以续播为准，不被"当前进度"覆盖。
-        if (!request.isLive && request.startPositionMs <= 0 && previous != null && previous.historyApi == request.historyApi && previous.title == request.title &&
+        if (!request.isLive && request.startPositionMs <= 0 && previous != null && previous.historyApi == request.historyApi &&
+            previous.title == request.title && (request.historyEntry == null || progressKey(previous) == progressKey(request)) &&
             previous.url != request.url && videoView.currentPlayState != VideoView.STATE_IDLE
         ) {
             resumePosition = videoView.currentPosition
@@ -594,7 +606,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         videoView.setLive(request.isLive)
         videoView.setProgressManager(if (request.isLive) null else progress)
         videoView.setScreenScaleType(scale)
-        mediaHistoryApi = request.historyApi
+        mediaRequest = request
+        history = PlaybackHistory.Session(request)
         videoView.setProgressKey(progressKey(request))
         android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         val playHeaders = HashMap(request.headers)
@@ -1430,7 +1443,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         // 若是由片尾/片头触发的 seekTo(1, skipIntroMs)，已直接落到片头之后，不再二次 seek
         introApplied = skipIntro > 0 && reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
         outroStopped = false
-        mediaHistoryApi = adopted.historyApi
+        mediaRequest = adopted
+        history = PlaybackHistory.Session(adopted)
         videoView.setProgressKey(progressKey(adopted))
         runCatching {
             val info = com.github.tvbox.osc.bean.VodInfo()
@@ -1468,6 +1482,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
         duration = videoView.duration.coerceAtLeast(0L)
         position = videoView.currentPosition.coerceAtLeast(0L)
+        history?.start()
         onSeamlessAdopted?.invoke(token)
         onEpisodePlaybackReady?.invoke()
     }
@@ -2037,6 +2052,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     private fun releasePlayer() {
         updateWatchTime(playing = false, flush = true)
+        if (playing) position = videoView.currentPosition
         videoView.release()
     }
 
@@ -2048,6 +2064,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         tcpSpeed = videoView.tcpSpeed.coerceAtLeast(0L)
         duration = videoView.duration.coerceAtLeast(0L)
         position = videoView.currentPosition.coerceAtLeast(0L)
+        if (playing) history?.checkpoint(position, duration)
         updateCurrentLyric(position)
         // 片头：起播后跳过去；已经播过片头位置就不再回跳（中途才设置片头时不拉回）
         if (request?.isLive != true && !introApplied && skipIntro > 0 && duration > 0) {

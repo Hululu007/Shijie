@@ -247,7 +247,6 @@ fun DetailScreen(
     onOpenVodLink: (VodLinkSpan) -> Unit = {},
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
-    onHistoryProgress: (Long, Long) -> Unit = { _, _ -> },
     /** 播放控制直接收集源状态，后台不依赖页面的生命周期收集与重组。 */
     playbackState: StateFlow<DetailUiState>? = null,
 ) {
@@ -330,7 +329,6 @@ fun DetailScreen(
     val currentOnAbortQueuedPreload by rememberUpdatedState(onAbortQueuedPreload)
     val currentOnEpisodePlaybackReady by rememberUpdatedState(onEpisodePlaybackReady)
     val currentPreloadStatusProvider by rememberUpdatedState(preloadStatusProvider)
-    val currentOnHistoryProgress by rememberUpdatedState(onHistoryProgress)
     fun latestPlaybackState() = playbackState?.value ?: currentState
     fun playEpisode(index: Int) {
         val latest = latestPlaybackState()
@@ -368,11 +366,11 @@ fun DetailScreen(
         }
     }
     // 播放进度交给扩展插件（例如追更进度同步，周历里能接着看）
-    session.onHistoryProgress = progress@{ apiUrl, position, duration ->
+    session.onHistoryProgress = progress@{ media, position, duration ->
         val latest = latestPlaybackState()
         val info = latest.info ?: return@progress
-        if (info.historyApi != apiUrl) return@progress
-        currentOnHistoryProgress(position, duration)
+        val entry = media.historyEntry ?: return@progress
+        if (info.historyApi != media.historyApi || info.id != entry.id || info.sourceKey != entry.sourceKey) return@progress
         if (position > 0) {
             val progress = com.github.tvbox.osc.mobile.extension.PlaybackProgress(
                 tmdbId = latest.tmdb?.tmdbId?.toString(),
@@ -381,9 +379,9 @@ fun DetailScreen(
                 sourceName = info.sourceName,
                 vodId = info.id,
                 pic = info.pic,
-                episodeName = latest.currentEpisode?.name,
-                episodeIndex = latest.episodeIndex.takeIf { it >= 0 },
                 position = position,
+                episodeName = entry.watchedEpisodeName,
+                episodeIndex = entry.playIndex,
                 duration = duration,
             )
             com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.playbackListeners.forEach { listener ->
