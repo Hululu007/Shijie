@@ -895,6 +895,9 @@ class DetailViewModel : ViewModel() {
         val expiresAtMs = PlayUrlExpiry.computeExpiresAtMs(candidateUrls, System.currentTimeMillis())
         val subtitles = com.github.tvbox.osc.mobile.data.parseExternalSubtitles(result)
         val request = PlayRequest(
+            segmentMedia = _state.value.tmdb?.let {
+                SegmentMedia(it.tmdbId, it.isMovie, sourceInfo.sourceKey, playSource, sourceInfo.name, episodeIndex)
+            },
             historyApi = sourceInfo.historyApi,
             historyEntry = createHistory?.invoke()?.apply { recordEpisode(playSource, episodeIndex) },
             title = "${sourceInfo.name} · ${episode.name}",

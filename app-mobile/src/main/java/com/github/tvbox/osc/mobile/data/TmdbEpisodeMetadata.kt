@@ -41,10 +41,10 @@ private fun TmdbEpisodeDetail.toMetadata(season: Int, number: Int) = EpisodeMeta
     stillPath = stillPath, runtime = runtime, voteAverage = voteAverage, airDate = airDate,
 )
 
-private data class EpisodeCoordinate(val season: Int, val number: Int?, val titleToMatch: String? = null)
+internal data class EpisodeCoordinate(val season: Int, val number: Int?, val titleToMatch: String? = null)
 
 /** A source index stays attached to its original season/episode even on reversed or incomplete lines. */
-private fun sourceEpisodeCoordinates(
+internal fun sourceEpisodeCoordinates(
     seasons: List<TmdbSeasonSummary>, source: PlaySource, vodName: String, preferred: Int?,
     allowPositionFallback: Boolean = true,
 ): List<EpisodeCoordinate?> {

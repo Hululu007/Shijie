@@ -418,12 +418,20 @@ fun PlayerHost(
 
         // 控件样式：经典 / 影院，状态和回调两套共用，只换外观
         val cinema = PlaybackPrefs.cinema
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val segmentAction = rememberSegmentAction(session, hasNext, onNext,
+            started && !locked && !pip && sheet == PlayerSheet.None && !resolving &&
+                dragging < 0f && hud == null && !chromeMenuOpen)
+
+        val chrome = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+        chrome.targetState = controls && !locked && !pip
         hud?.let { if (cinema) CinemaHud(it) else GestureHudView(it) }
 
         if (started) {
-            AnimatedVisibility(visible = controls && !locked && !pip, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(visibleState = chrome, enter = fadeIn(), exit = fadeOut()) {
                 if (fullscreen && cinema) {
                     CinemaFullscreenChrome(
+                        segmentAction = segmentAction,
                         session = session,
                         statusTop = statusTop,
                         navBottom = navBottom,
@@ -455,6 +463,7 @@ fun PlayerHost(
                     )
                 } else if (fullscreen) {
                     FullscreenChrome(
+                        segmentAction = segmentAction,
                         session = session,
                         statusTop = statusTop,
                         navBottom = navBottom,
@@ -485,6 +494,7 @@ fun PlayerHost(
                     )
                 } else if (cinema) {
                     CinemaInlineChrome(
+                        segmentAction = segmentAction,
                         session = session,
                         dragging = dragging,
                         onDrag = { dragging = it },
@@ -508,6 +518,7 @@ fun PlayerHost(
                     )
                 } else {
                     InlineChrome(
+                        segmentAction = segmentAction,
                         session = session,
                         dragging = dragging,
                         onDrag = { dragging = it },
@@ -557,6 +568,15 @@ fun PlayerHost(
                 }
             }
 
+            val actionReady = !controls && chrome.isIdle && segmentAction != null
+            if (actionReady) {
+                val edge = if (fullscreen) 16.dp else 10.dp
+                val bottom = if (session.osdSpeed) 18.dp + with(density) { session.osdFontSize.sp.toDp() } else edge
+                Box(Modifier.align(Alignment.BottomEnd).windowInsetsPadding(overlayInsets)
+                    .padding(end = edge, bottom = bottom)) {
+                    segmentAction?.invoke()
+                }
+            }
             if (!controls && !locked && !pip) {
                 OsdCorners(session = session, safeInsets = overlayInsets)
             }
@@ -572,7 +592,7 @@ fun PlayerHost(
             // 控件收起后的 logo 水印，没有 logo 就整块不出现
             val watermarkCorner = TmdbStore.playerWatermarkCorner
             AnimatedVisibility(
-                visible = fullscreen && !controls && !locked && !pip &&
+                visible = fullscreen && !controls && !locked && !pip && !(actionReady && watermarkCorner == 2) &&
                     tmdbLogoUrl.isNotEmpty() && TmdbStore.playerWatermarkEnabled,
                 enter = fadeIn(androidx.compose.animation.core.tween(480)),
                 exit = fadeOut(androidx.compose.animation.core.tween(220)),
@@ -824,6 +844,7 @@ private fun AudioVisualLayer(
 
 @Composable
 private fun InlineChrome(
+    segmentAction: (@Composable () -> Unit)?,
     session: PlayerSession,
     dragging: Float,
     onDrag: (Float) -> Unit,
@@ -937,6 +958,11 @@ private fun InlineChrome(
             )
         }
 
+        if (segmentAction != null) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 50.dp)) {
+                segmentAction()
+            }
+        }
         Row(
             Modifier
                 .fillMaxWidth()
@@ -947,6 +973,7 @@ private fun InlineChrome(
             TimeLabel(formatTime(shown), compact = false)
             Spacer(Modifier.width(8.dp))
             ProSlider(
+                segments = session.visibleSegments,
                 position = shown,
                 duration = session.duration,
                 buffered = session.buffered,
@@ -1046,6 +1073,7 @@ internal fun isBuffering(session: PlayerSession): Boolean =
 
 @Composable
 private fun FullscreenChrome(
+    segmentAction: (@Composable () -> Unit)?,
     session: PlayerSession,
     statusTop: Dp,
     navBottom: Dp,
@@ -1202,6 +1230,7 @@ private fun FullscreenChrome(
                 TimeLabel(formatTime(shown), compact = true)
                 Spacer(Modifier.width(10.dp))
                 ProSlider(
+                    segments = session.visibleSegments,
                     position = shown,
                     duration = session.duration,
                     buffered = session.buffered,
@@ -1217,6 +1246,7 @@ private fun FullscreenChrome(
                 )
                 Spacer(Modifier.width(10.dp))
                 TimeLabel(formatTime(session.duration), compact = true)
+                segmentAction?.let { Spacer(Modifier.width(6.dp)); it() }
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2054,6 +2084,7 @@ private fun ProSlider(
     thumbRadius: Dp,
     bufferedColor: Color,
     inactiveColor: Color,
+    segments: List<com.github.tvbox.osc.mobile.data.Segment> = emptyList(),
     introSec: Int = 0,
     outroSec: Int = 0,
     onDrag: (Float) -> Unit,
@@ -2163,6 +2194,7 @@ private fun ProSlider(
                         track,
                         StrokeCap.Round,
                     )
+                    drawSegments(segments, duration, centerY)
                     drawCircle(
                         Color.White,
                         radius,
@@ -2219,6 +2251,7 @@ private fun ProSlider(
                     track,
                     StrokeCap.Round,
                 )
+                drawSegments(segments, duration, centerY)
                 drawCircle(
                     Color.White,
                     radius,

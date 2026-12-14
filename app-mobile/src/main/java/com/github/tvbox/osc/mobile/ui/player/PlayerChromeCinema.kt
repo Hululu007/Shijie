@@ -126,6 +126,7 @@ private class MenuEntry(
 
 @Composable
 internal fun CinemaInlineChrome(
+    segmentAction: (@Composable () -> Unit)?,
     session: PlayerSession,
     dragging: Float,
     onDrag: (Float) -> Unit,
@@ -207,6 +208,11 @@ internal fun CinemaInlineChrome(
             modifier = Modifier.align(Alignment.Center),
         )
 
+        if (segmentAction != null) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 38.dp)) {
+                segmentAction()
+            }
+        }
         Row(
             Modifier
                 .fillMaxWidth()
@@ -217,6 +223,7 @@ internal fun CinemaInlineChrome(
         ) {
             TimeText(formatTime(shown), Color.White, 11.sp, Modifier.widthIn(min = 36.dp))
             Scrubber(
+                segments = session.visibleSegments,
                 position = shown,
                 duration = session.duration,
                 buffered = session.buffered,
@@ -252,6 +259,7 @@ internal fun CinemaInlineChrome(
 
 @Composable
 internal fun CinemaFullscreenChrome(
+    segmentAction: (@Composable () -> Unit)?,
     session: PlayerSession,
     statusTop: Dp,
     navBottom: Dp,
@@ -411,6 +419,7 @@ internal fun CinemaFullscreenChrome(
             }
             Spacer(Modifier.height(6.dp))
             Scrubber(
+                segments = session.visibleSegments,
                 position = shown,
                 duration = session.duration,
                 buffered = session.buffered,
@@ -421,8 +430,10 @@ internal fun CinemaFullscreenChrome(
                 onDrag = onDrag,
                 onCommit = onSeekCommit,
             )
-            Row(Modifier.fillMaxWidth().padding(top = 3.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 TimeText(formatTime(shown), Color.White, 12.sp)
+                Spacer(Modifier.weight(1f))
+                segmentAction?.invoke()
                 Spacer(Modifier.weight(1f))
                 TimeText(remainingLabel(shown, session.duration), White72, 12.sp)
             }
@@ -774,7 +785,7 @@ private fun GlassCircle(
 
 /** 玻璃胶囊：把几个相关按钮收成一组 */
 @Composable
-private fun GlassCapsule(height: Dp, content: @Composable RowScope.() -> Unit) {
+internal fun GlassCapsule(height: Dp, content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier
             .height(height)
@@ -989,6 +1000,7 @@ private fun Scrubber(
     onDrag: (Float) -> Unit,
     onCommit: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    segments: List<com.github.tvbox.osc.mobile.data.Segment> = emptyList(),
     introSec: Int = 0,
     outroSec: Int = 0,
 ) {
@@ -1077,6 +1089,7 @@ private fun Scrubber(
                 drawBoundary(outroStart, cy, lane, Color.White)
             }
             drawRoundRect(Color.White, Offset(0f, top), Size(size.width * fraction, h), r)
+            drawSegments(segments, duration, cy)
         }
     }
 }

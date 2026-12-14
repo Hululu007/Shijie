@@ -99,6 +99,7 @@ fun TmdbConfigScreen(
     var trailerAutoplay by rememberSaveable { mutableStateOf(TmdbStore.trailerAutoplayEnabled) }
     var autoScrape by rememberSaveable { mutableStateOf(TmdbStore.autoScrapeEnabled) }
     var silentSkip by rememberSaveable { mutableStateOf(TmdbStore.silentSkipEnabled) }
+    var segments by rememberSaveable { mutableStateOf(TmdbStore.segmentMatchEnabled) }
     var watermark by rememberSaveable { mutableStateOf(TmdbStore.playerWatermarkEnabled) }
     var watermarkCorner by rememberSaveable { mutableIntStateOf(TmdbStore.playerWatermarkCorner) }
     var watermarkSize by rememberSaveable { mutableIntStateOf(TmdbStore.playerWatermarkSize) }
@@ -147,6 +148,7 @@ fun TmdbConfigScreen(
                             TmdbStore.trailerAutoplayEnabled = trailerAutoplay
                             TmdbStore.autoScrapeEnabled = autoScrape
                             TmdbStore.silentSkipEnabled = silentSkip
+                            TmdbStore.segmentMatchEnabled = segments
                             TmdbStore.playerWatermarkEnabled = watermark
                             TmdbStore.playerWatermarkCorner = watermarkCorner
                             TmdbStore.playerWatermarkSize = watermarkSize
@@ -209,6 +211,15 @@ fun TmdbConfigScreen(
                     autoScrape = value
                     if (value) TmdbAutoScraper.reset() else TmdbAutoScraper.stop()
                 },
+            )
+            SettingsSwitchRow(
+                title = "智能匹配片头片尾",
+                icon = Icons.Rounded.SkipNext,
+                iconColor = SettingsTint.Red,
+                subtitle = if (integration) "向第三方发送影视编号、季集及时长。回顾、片头、片尾和预告倒计时 5 秒后跳过，可点 × 取消" else "需先启用 TMDB 集成",
+                checked = segments,
+                enabled = integration,
+                onCheckedChange = { segments = it },
             )
             SettingsSwitchRow(
                 title = "失败静默跳过",

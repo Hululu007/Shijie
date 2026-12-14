@@ -133,6 +133,7 @@ data class PlayRequest(
     val title: String,
     val url: String,
     val headers: Map<String, String>,
+    val segmentMedia: SegmentMedia? = null,
     /** 弹幕地址或已经拉下来的弹幕内容 */
     var danmaku: String = "",
     /** 外挂字幕地址 */

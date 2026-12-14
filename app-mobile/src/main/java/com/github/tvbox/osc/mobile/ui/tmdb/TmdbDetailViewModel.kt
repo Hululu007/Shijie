@@ -921,6 +921,11 @@ class TmdbDetailViewModel : ViewModel() {
             val fullTitle = if (episode.name.isNotBlank()) "$showTitle · ${episode.name}" else showTitle
             val subtitles = com.github.tvbox.osc.mobile.data.parseExternalSubtitles(result)
             val request = PlayRequest(
+                segmentMedia = _inline.value.sources.getOrNull(sourceIndex)?.takeIf {
+                    it.episodes.getOrNull(episodeIndex)?.url == episode.url
+                }?.let {
+                    com.github.tvbox.osc.mobile.data.SegmentMedia(tmdbId, isMovie, sourceKey, it, showTitle, episodeIndex)
+                },
                 historyApi = historyApi,
                 historyEntry = entry,
                 title = fullTitle,

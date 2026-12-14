@@ -67,6 +67,12 @@ object TmdbStore {
         get() = Hawk.get(KEY_IMAGE_PROXY, "")
         set(value) { Hawk.put(KEY_IMAGE_PROXY, value) }
 
+    var segmentMatchEnabled: Boolean
+        get() = Hawk.get("tmdbSegmentMatchEnabled", false)
+        set(value) { Hawk.put("tmdbSegmentMatchEnabled", value) }
+
+    val segmentMatchActive get() = integrationEnabled && segmentMatchEnabled
+
     var integrationEnabled: Boolean
         get() = Hawk.get(KEY_INTEGRATION, true)
         set(value) { Hawk.put(KEY_INTEGRATION, value) }
@@ -262,6 +268,7 @@ object TmdbStore {
 
     /** 清除全部 TMDB 配置，保留匹配记录 */
     fun clearConfig() {
+        segmentMatchEnabled = false
         mdbListKey = ""
         Hawk.delete(KEY_ACCESS_TOKEN)
         Hawk.delete(KEY_API_PROXY)

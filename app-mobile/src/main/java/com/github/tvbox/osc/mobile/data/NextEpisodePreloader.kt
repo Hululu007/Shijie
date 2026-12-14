@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** 播放器定期上报给预加载协调器的轻量快照。 */
@@ -562,6 +563,17 @@ internal class NextEpisodePreloader(
             if (now >= payload.expiresAtMs) {
                 failedTarget = target
                 return@invokeOnCompletion
+            }
+            payload.request.segmentMedia?.takeIf { !payload.request.audioOnly && !payload.request.isLive }?.let { media ->
+                scope.launch {
+                    try {
+                        SegmentRepository.fetch(media, null)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        logWarn("Segment prefetch unavailable")
+                    }
+                }
             }
             ready = Slot(
                 target = target,
