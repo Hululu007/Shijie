@@ -2,6 +2,8 @@ package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
@@ -135,12 +137,17 @@ fun RecommendScreen(
         val atmosphere = rememberPrismAtmosphere(activeHero?.heroArtUrl())
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
+        val homeAlpha = animateFloatAsState(
+            targetValue = if (c.wallpaper && activeShelf != null) 0f else 1f,
+            animationSpec = tween(((if (activeShelf != null) 180f else 160f) * motionFactor).toInt()),
+            label = "recommendHomeAlpha",
+        )
         Box(Modifier.fillMaxSize().background(c.canvas)) {
             // 一级页常驻内存：从任意二级页返回时 100% 保留纵向滚动、各横向行滚动与轮播进度（零跳回顶部）
             PullToRefreshBox(
                 isRefreshing = vm.bannerLoading && vm.bannerItems.isNotEmpty(),
                 onRefresh = { vm.loadAll(force = true) },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = homeAlpha.value },
             ) {
                 Box(Modifier.fillMaxSize()) {
                     EmbyAmbientBackdrop(atmosphere)

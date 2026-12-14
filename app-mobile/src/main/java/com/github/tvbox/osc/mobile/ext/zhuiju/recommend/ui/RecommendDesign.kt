@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +79,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
 import com.github.tvbox.osc.mobile.ui.theme.isDark
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -105,6 +107,7 @@ internal data class PrismColors(
     val gold: Color,
     val doubanJade: Color,
     val shadowSpot: Color,
+    val wallpaper: Boolean = false,
 )
 
 internal val LocalPrismColors = compositionLocalOf {
@@ -138,10 +141,11 @@ internal object Prism {
 
 @Composable
 internal fun PrismThemeScope(content: @Composable () -> Unit) {
-    val dark = LocalThemeConfig.current.isDark()
     val scheme = MaterialTheme.colorScheme
-    val palette = remember(dark, scheme.background, scheme.surface) {
-        if (dark) {
+    val wallpaper = LocalWallpaperBaseScheme.current != null
+    val dark = if (wallpaper) scheme.onSurface.luminance() > 0.5f else LocalThemeConfig.current.isDark()
+    val palette = remember(wallpaper, dark, scheme) {
+        val base = if (dark) {
             PrismColors(
                 isDark = true,
                 canvas = scheme.background,
@@ -170,6 +174,18 @@ internal fun PrismThemeScope(content: @Composable () -> Unit) {
                 shadowSpot = Color(0x29101828),
             )
         }
+        if (!wallpaper) return@remember base
+        val backing = if (dark) Color(0xFF10131C) else Color(0xFFF7F8FC)
+        base.copy(
+            wallpaper = true,
+            canvas = backing.copy(alpha = if (dark) 0.38f else 0.56f),
+            surface = backing.copy(alpha = 0.68f),
+            surfaceAlt = base.surfaceAlt.copy(alpha = 0.78f),
+            hairline = scheme.outlineVariant,
+            textPrimary = scheme.onSurface,
+            textSecondary = scheme.onSurface.copy(alpha = 0.88f),
+            textMuted = scheme.onSurface.copy(alpha = 0.76f),
+        )
     }
     val baseText = LocalTextStyle.current
     CompositionLocalProvider(
@@ -212,6 +228,7 @@ internal fun rememberPrismAtmosphere(artUrl: String?): PrismAtmosphere {
 @Composable
 internal fun EmbyAmbientBackdrop(atmosphere: PrismAtmosphere, modifier: Modifier = Modifier) {
     val c = Prism.colors
+    if (c.wallpaper) return
     Canvas(modifier.fillMaxSize()) {
         drawRect(
             Brush.verticalGradient(

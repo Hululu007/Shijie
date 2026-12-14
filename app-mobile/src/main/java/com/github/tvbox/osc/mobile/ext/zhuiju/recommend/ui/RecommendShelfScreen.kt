@@ -205,7 +205,7 @@ internal fun RecommendShelfScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(c.canvas)
+            .background(if (c.wallpaper) Color.Transparent else c.canvas)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {
         ArchetypePrismBackdrop(
@@ -1789,6 +1789,7 @@ private fun ArchetypePrismBackdrop(
     enterProgress: Float,
 ) {
     val c = Prism.colors
+    if (c.wallpaper) return
     Box(Modifier.fillMaxSize()) {
         if (!artUrl.isNullOrBlank()) {
             AsyncImage(
