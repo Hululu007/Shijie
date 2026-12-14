@@ -55,6 +55,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -135,7 +141,8 @@ internal fun RecommendShelfScreen(
     val landscape = layout.landscape
     val useSplit = layout.split
     val accent = Color(shelf.accent)
-    val horizontalPad = if (landscape) 26.dp else 16.dp
+    val horizontalPad = if (landscape) 26.dp else 18.dp
+    val galleryState = rememberLazyGridState()
     val archetype = shelf.archetype
     val entranceMotion = remember(shelf.key) { ShelfEntranceMotion.forShelf(shelf.key) }
     val motionFactor = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.motion.factor
@@ -280,6 +287,7 @@ internal fun RecommendShelfScreen(
             }
             archetype == ShelfArchetype.WIDESCREEN_GALLERY -> {
                 WidescreenBackdropGallery(
+                    gridState = galleryState,
                     entranceKey = shelf.key,
                     items = items,
                     accent = accent,
@@ -298,6 +306,7 @@ internal fun RecommendShelfScreen(
             }
             archetype == ShelfArchetype.DOUBAN_GALLERY -> {
                 DoubanFramedGallery(
+                    gridState = galleryState,
                     entranceKey = shelf.key,
                     items = items,
                     accent = accent,
@@ -316,6 +325,7 @@ internal fun RecommendShelfScreen(
             }
             else -> {
                 StudioCleanPosterGallery(
+                    gridState = galleryState,
                     shelf = shelf,
                     studioBackdrop = studioBackdrop,
                     items = items,
@@ -365,13 +375,21 @@ internal fun RecommendShelfScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onSizeChanged { headerHeightPx = it.height }
-                    .background(
-                        Brush.verticalGradient(
-                            0f to c.canvas.copy(alpha = 0.95f),
-                            0.78f to c.canvas.copy(alpha = 0.80f),
-                            1f to Color.Transparent,
-                        ),
-                    )
+                    .drawBehind {
+                        if (landscape) {
+                            drawRect(Brush.verticalGradient(
+                                0f to c.canvas.copy(alpha = 0.95f),
+                                0.78f to c.canvas.copy(alpha = 0.80f),
+                                1f to Color.Transparent,
+                            ))
+                        } else {
+                            val fraction = if (galleryState.firstVisibleItemIndex > 0) 1f else
+                                (galleryState.firstVisibleItemScrollOffset / 18.dp.toPx()).coerceIn(0f, 1f)
+                            drawRect(c.canvas.copy(alpha = fraction))
+                            drawLine(c.hairline, Offset(0f, size.height), Offset(size.width, size.height),
+                                strokeWidth = 1.dp.toPx(), alpha = fraction)
+                        }
+                    }
                     .tabContentPadding()
                     .statusBarsPadding()
                     .padding(horizontal = horizontalPad, vertical = if (landscape) 8.dp else 10.dp),
@@ -1086,6 +1104,7 @@ private fun LandscapeStudioMonolithRail(
  */
 @Composable
 private fun WidescreenBackdropGallery(
+    gridState: LazyGridState,
     entranceKey: String,
     items: List<RecommendItem>,
     accent: Color,
@@ -1113,7 +1132,6 @@ private fun WidescreenBackdropGallery(
         } else {
             2
         }
-        val gridState = rememberLazyGridState()
         ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
 
         LazyVerticalGrid(
@@ -1300,7 +1318,6 @@ private fun WidescreenLandscapeLeadFeature(
 @Composable
 private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
     val c = Prism.colors
-    val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(18.dp)
     val art = item.heroArtUrl()
@@ -1312,6 +1329,8 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .prismPressScale(0.985f)
+            .clip(shape)
+            .background(if (c.wallpaper) c.surface else Color.Transparent)
             .clickable(onClick = onClick),
     ) {
         Box(
@@ -1358,13 +1377,13 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(9.dp))
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = if (c.wallpaper) 14.dp else 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = item.title,
                 color = c.textPrimary,
-                fontSize = if (tabletLandscape) 19.sp else 16.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1374,7 +1393,7 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Icon(Icons.Rounded.Star, null, tint = c.gold, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(3.dp))
-                Text(String.format(Locale.US, "%.1f", score), color = c.gold, fontSize = if (tabletLandscape) 14.sp else 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(String.format(Locale.US, "%.1f", score), color = c.gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
         val blurb = item.description?.trim()?.takeIf { it.isNotBlank() } ?: meta.heroLine()
@@ -1383,13 +1402,29 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
             Text(
                 text = blurb,
                 color = c.textSecondary,
-                fontSize = if (tabletLandscape) 14.sp else 12.sp,
-                maxLines = 1,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 2.dp),
+                modifier = Modifier.padding(horizontal = if (c.wallpaper) 14.dp else 2.dp),
             )
         }
+        if (c.wallpaper) Spacer(Modifier.height(14.dp))
     }
+}
+
+@Composable
+private fun GalleryTitle(title: String, fontSize: androidx.compose.ui.unit.TextUnit) {
+    val landscape = windowLayout().landscape
+    Text(
+        text = title,
+        color = Prism.colors.textPrimary,
+        fontSize = fontSize,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        lineHeight = if (landscape) androidx.compose.ui.unit.TextUnit.Unspecified else 17.sp,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -1425,14 +1460,7 @@ private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.height(7.dp))
-        Text(
-            text = item.title,
-            color = c.textPrimary,
-            fontSize = if (tabletLandscape) 15.5.sp else 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        GalleryTitle(item.title, if (tabletLandscape) 15.5.sp else 13.5.sp)
         Spacer(Modifier.height(2.dp))
         val sub = buildList {
             if (meta.year.isNotEmpty()) add(meta.year)
@@ -1453,6 +1481,7 @@ private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
  */
 @Composable
 private fun DoubanFramedGallery(
+    gridState: LazyGridState,
     entranceKey: String,
     items: List<RecommendItem>,
     accent: Color,
@@ -1469,7 +1498,6 @@ private fun DoubanFramedGallery(
     modifier: Modifier = Modifier,
 ) {
     val cols = if (landscape) 5 else 3
-    val gridState = rememberLazyGridState()
     ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
 
     LazyVerticalGrid(
@@ -1533,14 +1561,7 @@ private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit)
             )
         }
         Spacer(Modifier.height(7.dp))
-        Text(
-            text = item.title,
-            color = c.textPrimary,
-            fontSize = if (tabletLandscape) 16.sp else 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        GalleryTitle(item.title, if (tabletLandscape) 16.sp else 13.sp)
         Spacer(Modifier.height(2.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1584,6 +1605,7 @@ private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit)
  */
 @Composable
 private fun StudioCleanPosterGallery(
+    gridState: LazyGridState,
     shelf: ShelfDef,
     studioBackdrop: String?,
     items: List<RecommendItem>,
@@ -1611,7 +1633,6 @@ private fun StudioCleanPosterGallery(
         } else {
             3
         }
-        val gridState = rememberLazyGridState()
         ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
 
         val showBrandBanner = shelf.style == ShelfStyle.STUDIO_PORTAL && !landscape
@@ -1758,14 +1779,7 @@ private fun StudioPosterTile(item: RecommendItem, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.height(7.dp))
-        Text(
-            text = item.title,
-            color = c.textPrimary,
-            fontSize = if (tabletLandscape) 16.sp else 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        GalleryTitle(item.title, if (tabletLandscape) 16.sp else 12.5.sp)
         Spacer(Modifier.height(2.dp))
         val sub = buildList {
             if (meta.year.isNotEmpty()) add(meta.year)
@@ -1950,14 +1964,16 @@ private fun ArchetypeStaggerEntrance(
         }
         val delayMs = (stagger * motionFactor).toLong().coerceAtMost((260f * motionFactor).toLong())
         if (delayMs > 0) delay(delayMs)
-        if (entranceMotion == ShelfEntranceMotion.CENTER_DEAL || entranceMotion == ShelfEntranceMotion.ORBITAL) {
+        if (entranceMotion == ShelfEntranceMotion.CENTER_DEAL) {
             anim.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 360f / motionFactor))
         } else {
-            anim.animateTo(1f, tween((330f * motionFactor).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing))
+            anim.animateTo(1f, tween((620f * motionFactor).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing))
         }
         played.add(index)
     }
-    val p = anim.value
+    val row = index / cols
+    val column = index % cols
+    val direction = if (row % 2 == 0) -1f else 1f
     Box(
         modifier = Modifier
             .onGloballyPositioned { coordinates ->
@@ -1965,11 +1981,10 @@ private fun ArchetypeStaggerEntrance(
                 cardCenter = origin + Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
             }
             .graphicsLayer {
+                val p = anim.value
                 val remaining = 1f - p
                 val target = cardCenter
-                val row = index / cols.coerceAtLeast(1)
-                val column = index % cols.coerceAtLeast(1)
-                alpha = if (entranceMotion == ShelfEntranceMotion.LIGHT_RAIL) (p * 1.2f).coerceIn(0f, 1f) else p
+                alpha = if (entranceMotion == ShelfEntranceMotion.CENTER_DEAL) p else (p * 4f).coerceIn(0f, 1f)
                 when (entranceMotion) {
                     ShelfEntranceMotion.CENTER_DEAL -> {
                         val centerDelta = target?.let { viewportCenter - it } ?: Offset.Zero
@@ -1983,35 +1998,64 @@ private fun ArchetypeStaggerEntrance(
                     }
                     ShelfEntranceMotion.SHUTTER_REVEAL -> {
                         val sign = if (column < cols / 2f) -1f else 1f
-                        translationX = sign * 20f * density * remaining
-                        scaleX = 0.74f + 0.26f * p
-                        rotationY = sign * 72f * remaining
-                        cameraDistance = 20f * density
+                        scaleX = 1f + 0.16f * remaining
+                        scaleY = scaleX
+                        rotationY = sign * 32f * remaining
+                        cameraDistance = size.width * 3f
                     }
                     ShelfEntranceMotion.ORBITAL -> {
                         val centerDelta = target?.let { viewportCenter - it } ?: Offset.Zero
-                        val angle = Math.toRadians((index * 53 % 360).toDouble())
-                        val radius = 74f * density
-                        translationX = (centerDelta.x * 0.20f + cos(angle).toFloat() * radius) * remaining
-                        translationY = (centerDelta.y * 0.20f + sin(angle).toFloat() * radius) * remaining
-                        scaleX = 0.70f + 0.30f * p
-                        scaleY = 0.70f + 0.30f * p
-                        rotationZ = (if (index % 2 == 0) 1f else -1f) * 26f * remaining
+                        val angle = index * 2.4f + remaining * 3.8f
+                        val radius = minOf(viewportSize.width, viewportSize.height) * 0.24f * sin(p * 3.1415927f)
+                        translationX = centerDelta.x * remaining + cos(angle) * radius
+                        translationY = centerDelta.y * remaining + sin(angle) * radius
+                        scaleX = 0.24f + 0.76f * p
+                        scaleY = scaleX
+                        rotationZ = -65f * remaining
                     }
                     ShelfEntranceMotion.RISING -> {
-                        translationY = 118f * density * remaining
-                        translationX = sin(index * 0.62f) * 12f * density * remaining
-                        scaleX = 0.86f + 0.14f * p
-                        scaleY = 0.86f + 0.14f * p
-                        rotationX = -18f * remaining
-                        cameraDistance = 22f * density
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        val lift = sin(p * 3.1415927f)
+                        translationY = size.height * (0.55f * remaining - 0.25f * lift)
+                        rotationX = -88f * remaining + 38f * lift
+                        rotationZ = (column - (cols - 1) / 2f) * remaining * 7f
+                        cameraDistance = size.height * 3f
                     }
                     ShelfEntranceMotion.LIGHT_RAIL -> {
-                        val sign = if (row % 2 == 0) -1f else 1f
-                        translationX = sign * 112f * density * remaining
-                        translationY = 15f * density * remaining
-                        rotationY = -sign * 15f * remaining
-                        cameraDistance = 18f * density
+                        translationX = direction * size.width * 0.86f * remaining
+                        rotationY = -direction * 48f * remaining
+                        rotationZ = direction * 9f * remaining
+                        cameraDistance = size.width * 3f
+                    }
+                }
+            }
+            .drawWithCache {
+                val shutter = Path()
+                onDrawWithContent {
+                    val progress = anim.value
+                    if (progress >= 1f) {
+                        drawContent()
+                    } else if (entranceMotion == ShelfEntranceMotion.SHUTTER_REVEAL) {
+                        shutter.reset()
+                        val strip = size.height / 7f
+                        repeat(7) { blade ->
+                            val reveal = (progress * 1.6f - blade * 0.1f).coerceIn(0f, 1f)
+                            val top = blade * strip
+                            val left = if (blade % 2 == 0) 0f else size.width * (1f - reveal)
+                            shutter.addRect(Rect(left, top, left + size.width * reveal, top + strip + 1f))
+                        }
+                        clipPath(shutter) { this@onDrawWithContent.drawContent() }
+                    } else {
+                        drawContent()
+                        if (entranceMotion == ShelfEntranceMotion.LIGHT_RAIL) {
+                            val center = size.width * (0.5f + direction * (progress - 0.5f) * 2f)
+                            val band = size.width * 0.32f
+                            drawRect(Brush.linearGradient(
+                                listOf(Color.Transparent, Color.White.copy(alpha = 0.48f), Color.Transparent),
+                                Offset(center - band, size.height * 0.45f),
+                                Offset(center + band, size.height * 0.55f),
+                            ))
+                        }
                     }
                 }
             },

@@ -333,18 +333,21 @@ private fun EmbyShelfSection(
     if (items != null && items.isEmpty()) return
     val rowState = rememberLazyListState()
     val snap = rememberSnapFlingBehavior(rowState)
-    val tabletLandscape = landscape && windowLayout().wide
+    val layout = windowLayout()
+    val tabletLandscape = landscape && layout.wide
+    val available = layout.widthDp.dp - horizontalPad * 2
     val posterWidth = when {
         tabletLandscape -> 172.dp
         landscape -> 144.dp
-        else -> 126.dp
+        else -> ((available - 24.dp) / 2.48f).coerceIn(104.dp, 154.dp)
     }
-    val stillWidth = if (tabletLandscape) 300.dp else if (landscape) 268.dp else 228.dp
+    val stillWidth = if (tabletLandscape) 300.dp else if (landscape) 268.dp else (available * 0.72f).coerceAtMost(300.dp)
+    val backdropWidth = if (landscape) 304.dp else (available * 0.82f).coerceAtMost(356.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp),
+            .padding(top = if (landscape) 24.dp else 20.dp),
     ) {
         EmbySectionHeader(
             title = def.title,
@@ -359,8 +362,8 @@ private fun EmbyShelfSection(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (def.style) {
-                    ShelfStyle.LOGO_BACKDROP -> items(2) { PrismShimmer(Modifier.width(268.dp).aspectRatio(16f / 9f), RoundedCornerShape(16.dp)) }
-                    ShelfStyle.STORY_STILL -> items(2) { PrismShimmer(Modifier.width(232.dp).aspectRatio(16f / 9f), RoundedCornerShape(14.dp)) }
+                    ShelfStyle.LOGO_BACKDROP -> items(2) { PrismShimmer(Modifier.width(backdropWidth).aspectRatio(16f / 9f), RoundedCornerShape(16.dp)) }
+                    ShelfStyle.STORY_STILL -> items(2) { PrismShimmer(Modifier.width(stillWidth).aspectRatio(16f / 9f), RoundedCornerShape(14.dp)) }
                     else -> items(4) { PrismShimmer(Modifier.width(posterWidth).aspectRatio(2f / 3f), RoundedCornerShape(13.dp)) }
                 }
             }
@@ -369,7 +372,7 @@ private fun EmbyShelfSection(
 
         when (def.style) {
             ShelfStyle.LOGO_BACKDROP -> {
-                val cardW = if (landscape) 304.dp else 264.dp
+                val cardW = backdropWidth
                 LazyRow(
                     state = rowState,
                     flingBehavior = snap,

@@ -143,8 +143,9 @@ internal object Prism {
 internal fun PrismThemeScope(content: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val wallpaper = LocalWallpaperBaseScheme.current != null
+    val portraitWallpaper = wallpaper && !windowLayout().landscape
     val dark = if (wallpaper) scheme.onSurface.luminance() > 0.5f else LocalThemeConfig.current.isDark()
-    val palette = remember(wallpaper, dark, scheme) {
+    val palette = remember(wallpaper, portraitWallpaper, dark, scheme) {
         val base = if (dark) {
             PrismColors(
                 isDark = true,
@@ -178,13 +179,20 @@ internal fun PrismThemeScope(content: @Composable () -> Unit) {
         val backing = if (dark) Color(0xFF10131C) else Color(0xFFF7F8FC)
         base.copy(
             wallpaper = true,
-            canvas = backing.copy(alpha = if (dark) 0.38f else 0.56f),
+            canvas = backing.copy(alpha = when {
+                portraitWallpaper && dark -> 0.63f
+                portraitWallpaper -> 0.65f
+                dark -> 0.38f
+                else -> 0.56f
+            }),
             surface = backing.copy(alpha = 0.68f),
             surfaceAlt = base.surfaceAlt.copy(alpha = 0.78f),
             hairline = scheme.outlineVariant,
             textPrimary = scheme.onSurface,
             textSecondary = scheme.onSurface.copy(alpha = 0.88f),
-            textMuted = scheme.onSurface.copy(alpha = 0.76f),
+            textMuted = scheme.onSurface.copy(alpha = if (portraitWallpaper) 0.84f else 0.76f),
+            gold = if (portraitWallpaper && !dark) Color(0xFF764000) else base.gold,
+            doubanJade = if (portraitWallpaper && !dark) Color(0xFF005132) else base.doubanJade,
         )
     }
     val baseText = LocalTextStyle.current
@@ -362,7 +370,7 @@ internal fun EmbySectionHeader(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onMore)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = if (windowLayout().landscape) 4.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -449,7 +457,7 @@ internal fun EmbyLogoBackdropCard(
                             .fillMaxWidth()
                             .heightIn(max = if (tabletLandscape) 42.dp else 38.dp),
                     )
-                } else {
+                } else if (windowLayout().landscape) {
                     Text(
                         text = item.title,
                         color = Color.White,

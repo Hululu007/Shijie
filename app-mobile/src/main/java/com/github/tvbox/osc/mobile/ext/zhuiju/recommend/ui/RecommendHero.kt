@@ -94,7 +94,7 @@ internal fun EmbyPortraitHero(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad)
-                    .aspectRatio(16f / 10f),
+                    .aspectRatio(1.5f),
                 shape = cardShape,
             )
         }
@@ -144,7 +144,7 @@ internal fun EmbyPortraitHero(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad)
-                    .aspectRatio(16f / 10f)
+                    .aspectRatio(1.5f)
                     .shadow(
                         elevation = if (c.isDark) 12.dp else 16.dp,
                         shape = cardShape,
@@ -232,10 +232,11 @@ internal fun EmbyPortraitHero(
             }
         }
 
-        Spacer(Modifier.height(11.dp))
+        Spacer(Modifier.height(6.dp))
 
         // 置于干净浅/深画布上的极简胶囊指示点
         EmbyDotIndicators(
+            portrait = true,
             count = items.size,
             activeIndex = pager.currentPage,
             onSelect = { target -> scope.launch { pager.animateScrollToPage(target, animationSpec = tween(420)) } },
@@ -472,6 +473,7 @@ private fun EmbyHeroLogoOrTitle(item: RecommendItem, landscape: Boolean) {
 private fun EmbyDotIndicators(
     count: Int,
     activeIndex: Int,
+    portrait: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
     val c = Prism.colors
@@ -479,7 +481,7 @@ private fun EmbyDotIndicators(
     val activeColor = c.textPrimary
     val idleColor = c.textPrimary.copy(alpha = 0.20f)
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (portrait) 0.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(count) { i ->
@@ -487,11 +489,12 @@ private fun EmbyDotIndicators(
             val w by animateDpAsState(if (active) 18.dp else 5.dp, spring(0.76f, 440f), label = "embyDot")
             Box(
                 modifier = Modifier
+                    .clickable { onSelect(i) }
+                    .padding(horizontal = if (portrait) 3.dp else 0.dp, vertical = if (portrait) 6.dp else 0.dp)
                     .height(4.dp)
                     .width(w)
                     .clip(CircleShape)
-                    .background(if (active) activeColor else idleColor)
-                    .clickable { onSelect(i) },
+                    .background(if (active) activeColor else idleColor),
             )
         }
     }
