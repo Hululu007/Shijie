@@ -275,7 +275,7 @@ abstract class SealMobileApk extends DefaultTask {
         if (path.startsWith('assets/nodejs/') || path ==~ /lib\/[^\/]+\/libnode(\.so|_bridge\.so|_runner\.so|_project_bridge\.so)/) return 'node'
         if (path.startsWith('assets/js/')) return 'quickjs'
         if (path ==~ /lib\/[^\/]+\/.*quickjs.*\.so/) return 'quickjs'
-        if (path ==~ /lib\/[^\/]+\/(libav[^\/]*|libsw[^\/]*|libffmpegJNI|librtmp-jni)\.so/) return 'media3'
+        if (path ==~ /lib\/[^\/]+\/(libav[^\/]*|libsw[^\/]*|libffmpegJNI|librtmp-jni|libkoreDovi)\.so/) return 'media3'
         if (path ==~ /lib\/[^\/]+\/(libijk[^\/]*|libplayer)\.so/) return 'ijk'
         if (path == 'assets/koreplay/core.kpg') return 'host'
         if (path.startsWith('assets/')) return 'ui'
@@ -817,8 +817,10 @@ name.startsWith('com.github.tvbox.osc.mobile.MobileApp') ||
                         def keepPythonInterpreter = hasPythonRuntime && entry.name ==~ /lib\/[^\/]+\/libpython3\.10\.so/
                         if (!entry.directory && !keepPythonInterpreter && ((entry.name.startsWith('assets/') && scope != 'host') || entry.name.startsWith('lib/')) &&
                             !(entry.name ==~ /lib\/[^\/]+\/(libmobile_guard|libc\+\+_shared|libconceal)\.so/)) {
-                            // Other native dependencies travel with their owning runtime rather than loose in APK/lib.
-                            if (scope == 'host') scope = 'java'
+                            if (scope == 'host') {
+                                throw new GradleException("Unassigned native file " + entry.name +
+                                    ": declare its plugin in capability() or explicitly retain it in the host")
+                            }
                             bundleEntries[scope][entry.name] = zip.getInputStream(entry).withCloseable { it.readAllBytes() }
                             removed.add(entry.name)
                         }

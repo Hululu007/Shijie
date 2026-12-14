@@ -203,13 +203,15 @@ def collect_inputs(root, ref=None):
                     continue
                 # Media3 native builds consume C/C++, headers, renderer SDK and
                 # provenance as well as the shared objects copied to the plugin.
+                if player == "media3" and path.startswith("third_party/libdovi/") and not path.startswith("third_party/libdovi/licenses/"):
+                    selected.add(path)
                 if player == "media3" and path.startswith("third_party/media3/libraries/"):
                     module = module_root(path)
                     if module in modules and "/src/main/" in path and not SOURCE.search(path):
                         selected.add(path)
                 library = Path(path).name
                 if re.search(r"/src/(?:main|media3|universal|release)/jniLibs/", path) and library.endswith(".so"):
-                    if player == "media3" and re.fullmatch(r"(?:libav.*|libsw.*|libffmpegJNI|librtmp-jni)\.so", library):
+                    if player == "media3" and re.fullmatch(r"(?:libav.*|libsw.*|libffmpegJNI|librtmp-jni|libkoreDovi)\.so", library):
                         selected.add(path)
                     if player == "ijk" and re.fullmatch(r"(?:libijk.*|libplayer)\.so", library):
                         selected.add(path)
