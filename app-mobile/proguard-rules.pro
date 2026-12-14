@@ -288,7 +288,11 @@
 -keep class com.github.tvbox.osc.mobile.ext.*.PluginEntry { public <init>(); public *; }
 -keep class com.github.tvbox.osc.mobile.extension.** { *; }
 
-# Released UI 1.0.12 calls this host method even when the current UI no longer does.
+# Released UI 1.0.12 calls these host methods even when the current UI no longer does.
+-keep class kotlin.ranges.IntRange {
+    public boolean contains(int);
+}
+
 # Keep only the member so R8 preserves the released facade's class shape.
 -keepclassmembers class kotlinx.coroutines.flow.FlowKt {
     public static java.lang.Object emitAll(kotlinx.coroutines.flow.FlowCollector, kotlinx.coroutines.flow.Flow, kotlin.coroutines.Continuation);
