@@ -1,157 +1,214 @@
-# Koreplay
+<p align="center">
+  <a href="kiju.png"><img src="kiju.png" width="156" height="156" alt="Koreplay 官方吉祥物可啾，一只头顶红黄天线、正挥着翅膀的蓝色小企鹅"></a>
+</p>
 
-面向 Android 手机与平板的 TVBox 兼容媒体客户端。Koreplay 通过用户自行配置的接口浏览和播放媒体内容，采用原生触控界面；脚本运行时、播放内核及界面均以独立插件形式提供，可分别安装与更新。
+<h1 align="center">Koreplay</h1>
 
-[![平台](https://img.shields.io/badge/Android-8.0%2B-3ddc84)](#安装与使用)
-[![界面](https://img.shields.io/badge/UI-Kotlin%20%7C%20Compose-4285f4)](#功能概览)
-[![许可证](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+<p align="center">
+  <strong>为 Android 手机和平板设计的媒体播放器，兼容 TVBox 配置。</strong><br>
+  按需安装播放器和扩展，自定义首页，在多台设备间同步追剧进度。
+</p>
 
-**官方网站：<https://ingriddaleusag-dotcom.github.io/Koreplay-site/>**
+<p align="center">
+  <a href="#快速开始"><img src="https://img.shields.io/badge/Android-8.0%2B-238636" alt="Android 8.0 及以上"></a>
+  <a href="#开发指南"><img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-2F45FF" alt="Kotlin 与 Jetpack Compose"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-6842C2" alt="AGPL-3.0"></a>
+</p>
 
-> [!CAUTION]
-> Koreplay 仅为客户端软件，不提供、托管或分发任何影视及直播内容，亦不附带可用的站源。用户应仅接入其有权访问的服务，不得利用本项目绕过 DRM、付费墙或其他访问控制措施。详见[免责声明](#免责声明)。
+<p align="center">
+  <a href="https://ingriddaleusag-dotcom.github.io/Koreplay-site/"><strong>官方网站</strong></a> ·
+  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases/latest"><strong>下载安装包</strong></a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#功能概览">功能概览</a> ·
+  <a href="#常见问题">常见问题</a> ·
+  <a href="#开发指南">开发指南</a> ·
+  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay-site/issues">反馈问题</a>
+</p>
 
-> [!IMPORTANT]
-> **Fork 或自行编译分发前，请先把 Trakt Client ID 换成你自己的。** 源码内置的 `DEFAULT_CLIENT_ID` 属于 Koreplay 官方应用，回调地址与 App Link 使用官方网站和官方签名；沿用它会共用官方应用的 API 额度，自行签名或改包名还可能影响 App Link 自动跳转或造成回调冲突。替换步骤见[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)。
+<p align="center">
+  <em>这是 Koreplay 的官方吉祥物 <a href="kiju.png"><strong>可啾（Kiju）</strong></a>，一只头顶红黄小天线、爱陪你追剧的钴蓝色小企鹅。</em>
+</p>
 
-[项目概述](#项目概述) · [下载与版本](#下载与版本) · [功能概览](#功能概览) · [追更与 Trakt](#追更与-trakt) · [插件](#插件) · [插件开发](#插件开发) · [首页主题开发](#首页主题开发) · [安装与使用](#安装与使用) · [接口配置](#接口配置) · [项目结构](#项目结构) · [构建与发布](#构建与发布) · [替换为自己的 Trakt 应用](#替换为自己的-trakt-应用) · [开发规范](#开发规范) · [反馈与贡献](#反馈与贡献) · [常见问题](#常见问题) · [来源与许可](#来源与许可)
+## 快速开始
 
-## 项目概述
+准备一台 **Android 8.0 及以上的 ARM 手机或平板**，以及你有权使用的媒体接口。Koreplay 不内置媒体源，也不托管或分发影视及直播内容。
 
-Koreplay 移动端为独立开发的原生客户端，基于 Kotlin 与 Jetpack Compose 从零实现，代码、导航及插件系统均为本项目编写；界面设计与交互源自作者的 Flutter 客户端 PeekPro。Media3 播放内核基于 Google 官方源码与 FongMi 维护的 Media3 分支，不属于本项目原创。各部分的来源详见[来源与许可](#来源与许可)。客户端通过共享的 `core` 模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 的配置协议与站源生态，可接入现有 TVBox 配置；具体站源的可用性取决于协议、所需插件及设备运行环境。
+1. **安装本体。** 从 [GitHub Releases](https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases) 下载并安装文件名含 `mobile-universal` 的 `.apk`。同一个 APK 兼容 ARM32 和 ARM64。
+2. **连接插件市场。** 首次打开应用，点「文件管理」旁的「插件管理」→「浏览插件市场」→「添加 JSON 市场源」。粘贴以下地址，点「保存并连接」。
 
-在兼容既有生态的基础上，Koreplay 提供以下扩展能力：
+   ```text
+   https://ingriddaleusag-dotcom.github.io/Koreplay-site/market/catalog.json
+   ```
 
-- **插件化发行。** 本体为单一通用 APK，同时支持 ARM32 与 ARM64 架构。界面、Java、QuickJS、Python、Node.js、Media3、IJK 均为独立插件，按需安装，版本各自独立。本体升级通常无需重新安装插件；每次发布仅包含发生变更的组件。
-- **移动端扩展协议。** 在 TVBox 配置之外，新增选集剧照、图文详情、短剧剧场、评论与弹幕等字段定义，并支持 Node.js 接口。
-- **扩展插件。** 追剧扩展提供推荐、追更周历与剧评，追更可连接用户自己的 Trakt 账号在多设备间双向同步；Node.js 项目管理器提供本地项目导入、npm 依赖安装、进程管理与日志，按需安装。
+3. **安装界面和播放器。** 首次使用建议装 **Koreplay 界面 + Media3 / Exo 播放器**。如果接口依赖脚本，再按[插件选择表](#插件选择)安装对应的运行环境。按提示重新打开应用，看到主界面即表示界面插件已加载。
+4. **接入内容。** 在「设置 → 接口配置 → 添加接口」填写自己的配置地址。点选接口，回到首页选择站源，打开详情页选集播放。直播订阅在「设置 → 直播配置」中添加。
 
-Koreplay 面向 Android 手机与平板。电视及机顶盒设备请使用 [TVBoxOS](https://github.com/q215613905/TVBoxOS)。
+> [!TIP]
+> 第 2 步的市场地址只用于下载和更新组件。第 4 步需要单独的媒体配置地址。自己维护接口时，可以从 [JSON 示例](#接口配置)开始。
 
-## 下载与版本
+### 插件选择
 
-[Koreplay 官方网站](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)为本项目唯一的官方产品页，提供以下内容：
+| 想做什么 | 需要安装的插件 |
+| --- | --- |
+| 进入首页、搜索、浏览详情和选集 | 界面（`ui`） |
+| 播放视频 | Media3（ExoPlayer）或 IJK，短剧需要 Media3 |
+| 读取普通 JSON / XML 列表 | 无需额外的脚本运行环境 |
+| 运行 JAR、JavaScript 或 Python 脚本 | 分别安装 Java、QuickJS 或 Python |
+| 加载路径以 `index.js.md5` 结尾的接口 | Node.js，支持查询参数和片段 |
+| 查看追更周历、推荐和剧评 | [追剧扩展](#追更与-trakt) |
+| 导入本地项目、安装 npm 依赖、管理进程和日志 | Node.js 运行时及 [Node.js 项目管理器](docs/移动端Node项目管理器.md) |
 
-- **版本目录。** 列出最新发布的本体及各插件版本，按 ARM32 与 ARM64 分别给出安装包、文件大小及 SHA-256 校验值，并说明如何确认设备架构。
-- **安装指引。** 说明首次安装本体、安装界面插件及按接口类型选择运行时与播放插件的步骤。
-- **界面一览。** 展示首页、详情、播放、周历及设置等主要界面。
-- **追更 × Trakt。** 用可交互的骨架界面演示追更周历、追更卡、播放自动标记、Trakt 账号授权与离线同步；在网址后附加 `?trakt=card` 等参数可直接打开对应界面。
-- **多套页面主题。** 页面外观可在多套主题间切换，下载内容不受影响；在网址后附加 `?theme=` 参数可直接打开指定主题。
+**手动安装**　在「插件管理」的「插件中心」查看当前应用进程的架构（ABI）。ARM64 对应 `arm64-v8a`，ARM32 对应 `armeabi-v7a`。用「本地导入」多选匹配的 `.koreplugin` 文件，或使用「直链安装」。应用会核验签名、完整性、架构与接口兼容性，插件变更在重新打开应用后生效。
 
-官网版本目录由 GitHub Actions 发布工作流在每次正式发布后自动同步。安装包托管在 GitHub Release，直接下载即可；官网列出的文件名、大小与 SHA-256 与发布资产一一对应。
+**检查更新**　进入「设置 → 其他 → 插件管理」查看可更新的组件。本体和插件独立发版，单次 Release 可能只包含变更的文件。缺少某个插件时，到市场按架构查找。手动下载可对照[官网版本目录](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)或对应 Release 的 `SHA256SUMS` 校验文件。
 
 ## 功能概览
 
-| 类别 | 功能 |
+- **点播与直播**　按分类筛选或搜索内容，在详情页查看剧照和选集。直播页支持频道分组和节目单，能否回看取决于订阅提供的服务。
+- **播放与投屏**　从详情页切换线路和剧集，竖屏查看选集，横屏切换全屏控件。支持倍速、定时关闭、画中画、后台播放和 DLNA 投屏。
+- **片头片尾**　手动设置的跳过时长按剧名保存，同一部剧各集共用。启用 TMDB 集成后可选「智能匹配片头片尾」，将影视编号、季集和时长发送给第三方。匹配到回顾、片头、片尾或预告后，倒计时 5 秒跳过，点 × 可取消。
+- **首页与导航**　在「设置 → 个性化」里调整启动页、导航顺序、图标和宽屏侧栏。用[首页 DIY](#首页主题开发)为不同分类、横竖屏或深浅色模式指定独立布局。
+- **弹幕与外观**　搜索并匹配弹幕，调整渐变、描边和字体，支持导入 TTF / OTF。界面可选经典或现代风格，播放控件可选经典或影院样式。
+- **备份与恢复**　在「设置 → 服务与存储 → 备份与同步」把接口、收藏、历史和设置导出到本机文件，或配置 WebDAV 定时备份。恢复会覆盖本机对应数据。
+
+<details>
+<summary><strong>查看应用截图</strong> · 主题与外观、底部导航栏、播放设置、弹幕外观</summary>
+
+<p align="center">
+  <a href="website/assets/screens/appearance.webp"><img src="website/assets/screens/appearance.webp" width="23%" alt="主题与外观设置"></a>
+  <a href="website/assets/screens/navigation.webp"><img src="website/assets/screens/navigation.webp" width="23%" alt="底部导航栏设置"></a>
+  <a href="website/assets/screens/player-settings.webp"><img src="website/assets/screens/player-settings.webp" width="23%" alt="播放设置"></a>
+  <a href="website/assets/screens/danmaku.webp"><img src="website/assets/screens/danmaku.webp" width="23%" alt="弹幕外观设置"></a>
+</p>
+
+</details>
+
+### 追更与 Trakt
+
+安装追剧扩展后，在剧集详情页点「追更」，就能把剧集加入本机周历。**本机已有追更记录或已连接 Trakt** 时，导航栏才会显示「周历」。你可以按日期查看更新，点集号标记看过，或长按标记到这一集为止。
+
+周历按设备所在时区显示排期。播放已追更的剧集时，如果能匹配到季号和集号，且视频时长至少 60 秒，看到 **85%** 就会自动标记为看过。
+
+要在多台设备间同步待看列表和已看集数，进入「设置 → 服务与存储 → 追更与剧评」连接自己的 [Trakt](https://trakt.tv) 账号。离线操作会进入队列，联网后再同步。断开连接会清除本机授权令牌并保留本机追更记录。
+
+[体验周历](https://ingriddaleusag-dotcom.github.io/Koreplay-site/?trakt=week) · [体验追更卡](https://ingriddaleusag-dotcom.github.io/Koreplay-site/?trakt=card) · [Trakt 接入说明](https://ingriddaleusag-dotcom.github.io/Koreplay-site/trakt/) · [隐私政策](https://ingriddaleusag-dotcom.github.io/Koreplay-site/privacy/)
+
+Koreplay uses Trakt but is not endorsed or certified by Trakt.
+
+## 常见问题
+
+<details>
+<summary><strong>为什么打开应用只有文件管理？装完插件仍没有变化怎么办？</strong></summary>
+
+只有本体时，应用会进入文件管理。点标题旁的「插件管理」，确认已安装界面插件并重新打开应用。如果「插件中心」显示加载异常，先检查架构和依赖版本，再运行「环境自检」。Debug 包直接加载源码中的功能，官方发行插件须在兼容的正式版中安装。
+
+</details>
+
+<details>
+<summary><strong>能看到首页，但列表为空或播放失败，先查哪里？</strong></summary>
+
+1. 在「接口配置」确认已选中正确的接口。检查配置地址能否访问，以及接口所需的运行环境是否已安装。单凭 `.js` 后缀无法区分 QuickJS 和 Node.js。Node.js 接口的 `index.js.md5` 与 `index.js` 应位于同一目录。
+2. 如果能选集但无法播放，检查播放地址和设备解码能力。安装了两种内核时，可在播放设置里切换内核。
+3. 如果提示解析超时，检查解析服务、请求头和相关运行环境。使用接口解析列表时可切换「解析线路」，直连或仅网页嗅探时不会显示该选项。
+
+</details>
+
+<details>
+<summary><strong>找不到推荐、周历、短剧或 TMDB 资料？</strong></summary>
+
+- 推荐和周历依赖追剧扩展。在「设置 → 个性化 → 追剧推荐」启用推荐，周历的显示条件见[追更与 Trakt](#追更与-trakt)。
+- 短剧需要当前接口包含短剧源。检查「设置 → 个性化 → 底部导航栏」中是否隐藏了入口，或将它收进了「更多」。
+- TMDB 元数据需要在「设置 → TMDB 配置」填写自己申请的 API Read Access Token，打开「启用 TMDB 集成」并保存。
+
+</details>
+
+<details>
+<summary><strong>找不到「Node.js 项目」或提示项目执行接口不可用？</strong></summary>
+
+在「设置 → 服务与存储」查找「Node.js 项目」。安装界面、Node.js 运行时和项目管理器扩展后，重新打开应用。运行本地项目需要本体和 Node.js 运行时都支持项目执行 API v1。详见[安装与兼容性说明](docs/移动端Node项目管理器.md)。
+
+</details>
+
+<details>
+<summary><strong>Trakt 授权后没有跳回应用，或同步遇到限制？</strong></summary>
+
+在回调页点「返回 Koreplay」，或复制浏览器地址栏中的完整链接，回到「追更与剧评」点「粘贴授权链接」。也可选择设备码连接。请勿公开授权链接。
+
+遇到账号上限时，先在 Trakt 整理待看列表再重试。提示「Trakt 未收录」时，核对剧名及年份，暂时无法匹配的条目可能无法同步。
+
+</details>
+
+## 开发指南
+
+[构建与发布](#构建与发布) · [项目结构](#项目结构) · [插件开发](#插件开发) · [首页主题开发](#首页主题开发) · [接口配置](#接口配置) · [反馈与贡献](#反馈与贡献) · [来源与许可](#来源与许可)
+
+### 构建与发布
+
+在 Android Studio 中打开仓库根目录，配置 Android SDK Platform 37、NDK 和 CMake 3.22.1。建议使用 JDK 21。Python 模块使用 Python 3.10，默认调用 `python3`，可通过 `-PpythonExe=解释器路径` 指定。
+
+```powershell
+# Windows PowerShell
+.\gradlew.bat :app-mobile:assembleUniversalDebug
+```
+
+```sh
+# macOS / Linux
+sh ./gradlew :app-mobile:assembleUniversalDebug
+```
+
+Debug 包使用独立包名，内置界面、运行环境、播放器和源码中的扩展，可与正式版共存。正式版按组件签名和打包。具体工具链版本、测试命令和发布流程见[开发、构建与发布](docs/开发构建与发布.md)。
+
+> [!IMPORTANT]
+> Fork 或自行编译分发前，请[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)，配置自己的 Client ID、包名、回调域名和签名，并遵守[分发要求](#来源与许可)。
+
+### 项目结构
+
+Koreplay 的移动端使用 Kotlin 和 Jetpack Compose 实现，通过共享模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 配置。正式版由本体负责启动和插件校验，插件通过版本化 API 协作。
+
+```mermaid
+flowchart TD
+    Host["app-mobile · 本体"] --> Core["core · 配置与数据模型"]
+    Host --> UI["界面 · 浏览与播放页面"]
+    Host --> Runtime["运行环境 · Java / QuickJS / Python / Node.js"]
+    Host --> Player["播放内核 · Media3 / IJK"]
+    Host --> Extension["扩展 · 追剧 / Node.js 项目管理器"]
+    Extension -->|注册入口| UI
+    Extension -->|按需调用| Runtime
+```
+
+| 开发任务 | 从这里开始 |
 | --- | --- |
-| 内容浏览 | 首页分类与筛选、搜索、详情页、多线路选集；底部导航另含推荐、周历、直播、短剧页面 |
-| 播放 | 支持 Media3（ExoPlayer）与 IJK 两种内核；提供倍速、片头片尾跳过、定时关闭、画中画、后台播放及 DLNA 投屏 |
-| 弹幕 | 弹幕搜索与匹配；支持自定义配色、渐变、描边与字体，可导入 TTF / OTF 字体文件 |
-| 播放地址解析 | 支持 `parse=1` 网页嗅探，以及网页、JSON、插件和聚合解析器；使用接口解析列表时可切换解析线路 |
-| 个性化 | 提供经典与现代两套界面风格，支持主题、深色模式与壁纸背景；播放控件提供经典与影院两种样式 |
-| 首页 DIY | 在「设置 → 个性化 → 首页DIY」选用或编写 `.rfwtxt` 首页主题，按接口、站源、分类、横竖屏、深浅色与时段设置生效规则；源码可实时预览与语法检查，兼容 PeekPro 主题 |
-| 导航定制 | 在「设置 → 个性化 → 底部导航栏」配置布局、材质、图标、排序、入口显隐与启动页 |
-| 设备适配 | 适配横竖屏及宽屏布局；默认横屏使用侧边栏，自定义导航可选择自动适配、始终底部或宽屏侧栏 |
-| 追更与 Trakt | 连接自己的 Trakt 账号后，追更列表、观看进度与播出日历多设备双向同步；提供月历式追更周历、分季集格追更卡、播放到 85% 自动标记及离线待同步队列，详见[追更与 Trakt](#追更与-trakt) |
-| 备份与恢复 | 在「设置 → 服务与存储」进行本地备份与恢复，保存接口、收藏、历史与设置 |
-| Node.js 项目 | 安装项目管理器扩展后，可导入本地项目、安装 npm 依赖、配置启动方式、启动与停止进程、查看日志及执行命令 |
+| 修改导航、设置或插件管理 | [移动端源码](app-mobile/src/main/java/com/github/tvbox/osc/mobile) |
+| 适配配置、脚本或运行环境 | [core](core) · [quickjs](quickjs) · [pyramid](pyramid) · [Node.js](app-mobile/src/main/java/com/github/tvbox/osc/mobile/node) |
+| 排查播放、解码与字幕 | [播放封装](player) · [Media3 源码](third_party/media3) · [播放插件发布说明](docs/player-plugin-release.md) |
+| 修改插件 API 或资源 ID | [插件架构](docs/插件开发思路与架构.md) · [API 维护规则](tools/plugin-api/维护说明.txt) · [发布工具](tools) |
 
-推荐、周历由追剧扩展插件提供：装上插件后，推荐在启用推荐功能后可用；周历安装后即可使用，在「设置 → 服务与存储 → 追更与剧评」连接 Trakt 后，排期与进度多设备同步。短剧页面在当前接口包含短剧源后可用。自定义导航可隐藏这些入口，或将入口收进「更多」。
+### 插件开发
 
-## 追更与 Trakt
+**独立开发**可以从 [Koreplay Plugin SDK](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk) 的计算器或网页示例开始。在 `plugins/<id>/` 实现扩展，通过 `dev-host` 调试。使用 `MobileExtension` 和 `ExtensionRegistry` 注册导航、设置入口、独立页面或详情页签。
 
-追剧扩展的追更以用户自己的 [Trakt](https://trakt.tv) 账号为唯一事实来源，本机只是它的离线缓存：在 Koreplay 里追更、取消追更、看完一集都会同步回 Trakt，在 Trakt 网页或其他 Trakt 客户端里做的改动也会拉回来。换手机、重装或多设备使用时，追更列表与观看进度保持一致；不连接 Trakt 时，追更照常在本机工作。
+[开发与调试](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/development.md) · [扩展接口](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/extension-api.md) · [打包与送审](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/distribution.md)
 
-[官网](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)上的「追更 × Trakt」区块用可交互的骨架界面演示了下面这些功能，在网址后附加 `?trakt=week`、`land`、`card`、`play` 或 `acct` 可直接打开对应界面。
+**在主项目内开发**可参照 [demo](app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/demo)，在 `ext/<id>/` 提供 `PluginEntry.kt` 和 `plugin.properties`，用 Debug 包调试。修改宿主 API、运行时和播放内核也走主项目流程。项目管理器另有 [Node.js 项目管理器 SDK](tools/nodeprojects-sdk/README.md)。
 
-| 能力 | 说明 |
-| --- | --- |
-| 账号连接 | 在外部浏览器中完成 OAuth 2.0 授权码 + PKCE 授权，应用看不到账号密码，安装包不含 Client Secret；浏览器无法跳回时可粘贴授权链接，电视盒子等无浏览器设备可使用设备码 |
-| 追更周历 | 月历标出每天的更新集数，选中日期后按剧合并显示当天更新，点集号即可标记看过；「还没看」汇总已播出但未看的剧。横屏为左侧月历、右侧当天更新的两栏布局 |
-| 追更卡 | 站源详情页「追更」页签与 TMDB 详情页共用：观看进度、下一集、分季集格（点按标记看过，长按标记到该集为止）以及接下来 4 期排期 |
-| 播放自动标记 | 已追更、季集号匹配成功且时长不少于 60 秒的视频，播放到 85% 时自动标记看过，连接 Trakt 时通过观看历史同步；无法确定季集号的内容不上报 |
-| 同步策略 | 本地优先读写，改动进入待同步队列按顺序推送，离线时累积、联网后重放，可合并的操作先行合并；拉取前先比对 `/sync/last_activities`，只获取有变化的数据；429 仅在 `Retry-After` 秒数不超过 10 秒时等待并重试一次（缺少或无法解析时按 2 秒），超过则不自动重试；420 账号上限明确提示且不自动重试 |
-| 资料与时区 | 剧名、海报、剧照与集名取自 TMDB 中文资料，Trakt 只提供 ID、追更关系与进度；Trakt 的 UTC 播出时间换算为本地时间，Trakt 无排期时以 TMDB 逐集播出日期补充 |
+正式版只加载通过审核签发、架构和接口兼容的插件。公开扩展向 SDK 仓库提交 PR。个人自用扩展通过 `:plugins:<id>:preparePlugin` 生成 `.unsigned.zip`，私下交给维护者签发。待签发包无法直接安装。
 
-入口位于「设置 → 服务与存储 → 追更与剧评」。国内直连 `api.trakt.tv` 不稳定时，可在同一页面填写自建的 Trakt 中转地址。授权令牌与同步状态只保存在本机，断开连接会清除本机令牌、尝试撤销远端授权，并保留本机追更记录；完整说明见 [Trakt 接入说明](https://ingriddaleusag-dotcom.github.io/Koreplay-site/trakt/) 与[隐私政策](https://ingriddaleusag-dotcom.github.io/Koreplay-site/privacy/)。
+### 首页主题开发
 
-> [!NOTE]
-> Koreplay uses Trakt but is not endorsed or certified by Trakt.（Koreplay 使用 Trakt 服务，但未获得 Trakt 的背书或认证。）Trakt 功能仅用于管理用户本人的待看列表、观看记录、进度与播出日历。
+在「设置 → 个性化 → 首页DIY」新建或导入 `.rfwtxt` 主题。主题通过 `data.home` 读取分类、筛选、列表和 TMDB 素材，使用事件触发搜索、切换和跳转。编辑器支持实时预览和语法检查，也可扫描 `/sdcard/Koreplay/home_themes/` 下的文件。
 
-## 插件
+[首页 DIY 主题开发文档](docs/首页DIY主题开发文档.md)包含完整示例、组件参数、生效规则与 PeekPro 兼容说明。新增内置主题时，在 `RfwThemeStore.BUILTIN_ORDER` 登记并运行 `RfwThemeKitTest`。
 
-| 插件 | 适用场景 |
-| --- | --- |
-| 界面 | 浏览与播放所需。未安装时应用提供文件管理与插件管理入口 |
-| Java | 运行 JAR 爬虫站源 |
-| QuickJS | 运行 JavaScript 爬虫站源 |
-| Python | 运行 Python 站源 |
-| Node.js | 运行以 `index.js.md5` 为入口的 Node 接口；新版运行时还为项目管理器提供独立进程执行与内置 npm |
-| Media3 | 使用 Exo 内核播放；短剧功能依赖此插件 |
-| IJK | 使用 IJK 内核播放 |
-| 追剧（扩展） | 追剧推荐、追更周历、详情页追更与剧评、高级配置；未安装时设置页和底部导航都没有这些入口 |
-| Node.js 项目管理器（扩展，`nodeprojects`） | 导入与运行本地 Node.js 项目、安装 npm 依赖、管理进程与日志；依赖界面插件及支持项目执行 API v1 的 Node.js 运行时 |
+### 接口配置
 
-插件按 ABI 分为 ARM32（`armeabi-v7a`）与 ARM64（`arm64-v8a`）两种安装包，须与当前应用进程架构匹配，以插件管理页面右上角显示的架构为准。官方插件均经过签名；安装时校验完整性、ABI、本体接口及已安装插件间的接口兼容性，启动时还会检查扩展依赖。插件安装或移除后，须重新启动应用方可生效。
-
-Node.js 项目管理器的入口为「设置 → 服务与存储 → Node.js 项目」，不占底部导航。首次使用须具备支持项目执行 API v1 的本体、新版 Node.js 运行时、界面插件和 `nodeprojects` 扩展。管理器关联用户选中的本机项目原目录；项目终端为命令运行面板，不提供交互式 TTY，桌面原生模块及系统工具也不保证在 Android 上可用。完整说明见[移动端 Node.js 项目管理器](docs/移动端Node项目管理器.md)。
-
-## 插件开发
-
-扩展插件支持独立开发和主项目内开发，两者共用 `MobileExtension` / `ExtensionRegistry` 公开接口。独立 SDK 提供计算器和网页示例、可运行的调试宿主，以及生成待签名 ZIP 的工具。[koreplay-plugin-sdk 仓库](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk)
-
-| 方式 | 从哪里开始 | 开发与交付 |
-| --- | --- | --- |
-| 独立 SDK 开发 | [开发与调试](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/development.md) | 在 `plugins/<id>/` 编写插件，用 `dev-host` 在模拟器或真机上调试 |
-| 在主项目内开发 | [插件开发思路与架构](docs/插件开发思路与架构.md) | 在 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/` 编写扩展，用 Debug 包调试，再由现有项目打包脚本生成正式插件包 |
-
-使用独立 SDK 时，希望分享给大家的插件向 SDK 仓库提交 PR。个人自用的插件用 `:plugins:<id>:preparePlugin` 生成 `.unsigned.zip`，私聊发给维护者，签发后私下返还，不收录到公开仓库。两种方式提交的插件都须经官方审核签发，才能在正式版安装。符合现有公开接口的扩展可以独立更新。
-
-**项目内开发流程：** 新建 `ext/<id>/`，提供 `PluginEntry.kt` 和 `plugin.properties` → 构建 `:app-mobile:assembleUniversalDebug` 调试 → 按[插件 API 维护规则](tools/plugin-api/维护说明.txt)登记版本并校验边界 → 使用 `tools/package-mobile.ps1` 或正式发布工作流生成签发包。该方式仍受支持，不要求把现有扩展迁出主项目。
-
-底部或侧边导航、设置入口、独立页面和详情页签的注册方式见[扩展接口与运行边界](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/extension-api.md)。构建命令与交付方式见[生成和提交审核包](https://github.com/ingriddaleusag-dotcom/koreplay-plugin-sdk/blob/main/docs/distribution.md)。运行时、播放内核和宿主 API 的开发仍使用主项目流程。
-
-**Node.js 项目管理器独立工程：** 本仓库另提供 `:app-mobile:exportNodeProjectsSdk` 导出任务，默认生成 `dist/nodeprojects-sdk/`，包含管理器源码、公开 API 二进制、依赖及打包模板。开发者在导出工程中执行 `preparePlugin` 生成待签发包，再由发行方使用正式 SDK 契约校验并签发；具体步骤见 [Node.js 项目管理器 SDK 说明](tools/nodeprojects-sdk/README.md)。
-
-两种方式生成的正式插件均须匹配宿主签名信任、ABI、接口及依赖要求。独立编译不代表可以用任意第三方证书安装，待签发 ZIP 也不能直接改名为 `.koreplugin` 安装。用户只需要兼容应用和已签发插件包，不需要源码或编译环境。
-
-## 首页主题开发
-
-首页主题是 RFW 文本格式（`.rfwtxt`）的声明式界面文件：壳子提供接口、站源、分类、筛选、列表、分区、TMDB 素材与沉浸取色等数据，主题决定排版并通过事件调用壳子的动作。主题可在应用内新建、导入、编辑并实时预览，也可放入 `/sdcard/Koreplay/home_themes/` 后在首页DIY中扫描载入。
-
-完整开发说明见[首页 DIY 主题开发文档](docs/首页DIY主题开发文档.md)，内容包括：
-
-- 语法、数据契约 `data.home` 的全部字段、事件列表与参数取值格式
-- `core.widgets` 与 `peek.home` 全部组件的参数和行为
-- 壳子扩展能力：组件本地状态、原地变形面板、抽屉、二级分类页、分区首页、多风格与动态取色、下拉刷新、TMDB 字段
-- 生效规则与优先级、编辑器与预览、语法检查、调试方法、与 PeekPro 的兼容性及常见问题
-
-新增内置主题须登记到 `RfwThemeStore.BUILTIN_ORDER`，并通过 `RfwThemeKitTest`；文档中的完整示例同样由该测试校验。
-
-## 安装与使用
-
-**系统要求：** Android 8.0 及以上版本，ARM 架构设备。
-
-1. 通过[官方网站](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)获取本体及插件，下载权限要求见[下载与版本](#下载与版本)。
-2. 首次启动时，应用显示文件管理界面。长按顶部「文件管理」标题，进入插件管理。
-3. 按插件管理页面右上角显示的 ABI 安装界面插件，并根据需要安装运行时、播放及扩展插件。插件只能在本应用内的插件管理页面安装：选择本地 `.koreplugin` 文件（支持多选）或填写官方下载链接，安装前会显示文件名并等待确认。其他应用通过文件打开或分享传入的插件包一律不接受。
-4. 重新启动应用，进入主界面。此后可通过「设置 → 其他 → 插件管理」管理插件。
-5. 在「设置 → 接口配置」中添加配置地址并选择站源。直播源在「设置 → 直播配置」中管理。
-
-TMDB 元数据功能需在「设置 → TMDB 配置」中填写自行申请的 API Read Access Token；应用不内置共享令牌。
-
-## 接口配置
-
-### TVBox 配置格式
-
-最小配置示例如下，其中 `example.com` 为占位地址，使用时应替换为实际服务地址。
+下面是一份 TVBox 格式的最小配置。将 `api` 替换为实际服务地址，把 JSON 文件放在设备可访问的位置，再将该文件的地址填入「接口配置」。
 
 ```json
 {
   "sites": [
     {
       "key": "example",
-      "name": "示例站源",
+      "name": "示例",
       "type": 1,
       "api": "https://example.com/api.php/provide/vod/"
     }
@@ -161,32 +218,22 @@ TMDB 元数据功能需在「设置 → TMDB 配置」中填写自行申请的 A
 
 | 字段 | 说明 |
 | --- | --- |
-| `sites[].type` | 站源类型：`0` 为 XML，`1` 为 JSON，`3` 为爬虫，`4` 为 HTTP 接口 |
-| `ext`、`jar` | 站源扩展参数及 JAR 地址 |
+| `sites[].type` | `0` 为 XML，`1` 为 JSON，`3` 为爬虫，`4` 为 HTTP 接口 |
+| `sites[].ext`、`sites[].jar` | 站源扩展参数及 JAR 地址 |
 | `spider` | 配置级 JAR 爬虫 |
 | `parses`、`flags` | 解析服务及线路标识 |
 | `lives` | 直播配置。无直播源时应省略该字段，不应设置为空数组 |
 | `rules`、`doh` | 媒体嗅探规则及 DoH 服务 |
 
-字段解析规则以 [ApiConfig.java](core/src/main/java/com/github/tvbox/osc/api/ApiConfig.java) 的实现为准。播放结果由移动端 [MobilePlayResolver.kt](app-mobile/src/main/java/com/github/tvbox/osc/mobile/data/push/MobilePlayResolver.kt) 处理：支持 `parse=1` 网页嗅探，以及 `parses` 中的网页（`type=0`）、JSON（`type=1`）、插件（`type=2/3`）和聚合（`type=4`）解析器；插件解析还需相应运行时。网页嗅探只接受 HTTP / HTTPS 地址，实际能否得到可播放地址取决于页面、解析服务和运行环境。
+配置字段由 [ApiConfig.java](core/src/main/java/com/github/tvbox/osc/api/ApiConfig.java) 读取，播放结果由 [MobilePlayResolver.kt](app-mobile/src/main/java/com/github/tvbox/osc/mobile/data/push/MobilePlayResolver.kt) 处理。
 
-播放结果通过 `jx=1` 或配置中的 VIP 线路标识使用解析列表时，播放器提供「解析线路」面板，可选择默认解析、配置中的指定解析器或直连。普通直连和单纯网页嗅探不会因此显示切换入口。
-
-### 站源运行方式
-
-| 站源类型 | 依赖插件 | 说明 |
-| --- | --- | --- |
-| JSON / XML | 无 | 客户端按协议直接请求 |
-| JAR 爬虫 | Java | 入口由站源配置指定 |
-| JavaScript | QuickJS | 加载协议与 Node.js 接口不同 |
-| Python | Python | 导入 `.py` 脚本时不会自动安装运行时 |
-| Node.js 接口 | Node.js | 移动端专有；配置地址的路径以 `index.js.md5` 结尾时识别为 Node 接口，允许带查询参数或片段 |
-
-本地导入 `.js` 文件时，运行方式（QuickJS 或 Node.js）不由文件扩展名决定。Node 接口的识别、下载与缓存逻辑见 [app-mobile/…/mobile/node](app-mobile/src/main/java/com/github/tvbox/osc/mobile/node)。
+- `parse=1` 支持 HTTP / HTTPS 网页嗅探。
+- `parses[].type` 支持网页（`0`）、JSON（`1`）、插件（`2`、`3`）和聚合（`4`）解析器。插件解析还需要对应的运行环境。
+- 当 `jx=1` 或配置中的 VIP 线路标识触发解析列表时，可在「解析线路」面板选择默认解析、指定解析器或直连。
 
 ### 移动端扩展协议
 
-以下协议由 Koreplay 移动端定义，其他 TVBox 客户端不予解析。
+以下字段由 Koreplay 移动端定义，跨客户端使用时请核对兼容性。
 
 | 协议 | 用途 |
 | --- | --- |
@@ -196,70 +243,23 @@ TMDB 元数据功能需在「设置 → TMDB 配置」中填写自行申请的 A
 | [短剧详情扩展与互动](docs/source-protocol/短剧详情扩展与互动.md) | 评论、弹幕、剧评及影人数据 |
 | [短剧 HTTP 接口协议](docs/source-protocol/短剧HTTP接口协议.md) | `type=4` 短剧源的请求与响应格式 |
 
-## 项目结构
+### 替换为自己的 Trakt 应用
 
-```mermaid
-flowchart TB
-    HOST["app-mobile 本体<br/>启动 · 插件安装与校验 · 文件管理"] --> CORE["core<br/>配置解析 · 站源调用 · 播放编排"]
-    HOST -->|加载| UI["界面插件<br/>主界面 · 内容浏览 · 播放页面"]
-    HOST -->|按需加载| RT["运行时插件<br/>Java · QuickJS · Python · Node.js"]
-    HOST -->|按需加载| PL["播放插件<br/>Media3 · IJK"]
-    HOST -->|按需加载| EXT["扩展插件<br/>追剧 · Node.js 项目管理器等"]
-    EXT -->|公开接口| UI
-    EXT -->|按需调用| RT
-```
+内置的 `TraktConfig.DEFAULT_CLIENT_ID` 属于 Koreplay 官方应用，回调与官方签名绑定。仅在本机调试且不向他人分发时可以暂用内置值。Fork 或自行编译分发时，必须注册独立应用，以免共用 API 额度或发生回调冲突。
 
-| 目录 | 说明 |
-| --- | --- |
-| [app-mobile/](app-mobile) | 移动端本体、Compose 界面、插件管理及 Node.js 集成 |
-| [core/](core) | 配置解析、站源调用、数据模型等共享逻辑 |
-| [player/](player) | 播放器抽象层及 Media3 / IJK 播放封装 |
-| [third_party/media3/](third_party/media3) | 移动端 Media3 播放内核源码，来源见[移动端播放内核来源](#移动端播放内核来源) |
-| [quickjs/](quickjs) | QuickJS 封装与脚本桥接 |
-| [pyramid/](pyramid) | Python（Chaquopy）集成 |
-| [tools/](tools) | 构建、插件校验、版本管理、测试及发布脚本 |
-| [docs/source-protocol/](docs/source-protocol) | 移动端扩展协议文档 |
-| [docs/插件开发思路与架构.md](docs/插件开发思路与架构.md) | 插件化背景、架构、扩展开发和兼容性模型 |
-| [docs/移动端Node项目管理器.md](docs/移动端Node项目管理器.md) | Node.js 项目管理器的安装、使用、限制与验收说明 |
-| [docs/首页DIY主题开发文档.md](docs/首页DIY主题开发文档.md) | 首页 `.rfwtxt` 主题的语法、数据、事件、组件、扩展能力与调试 |
-| [tools/nodeprojects-sdk/](tools/nodeprojects-sdk) | Node.js 项目管理器独立工程的导出与签发模板 |
+<details>
+<summary><strong>展开注册、配置和验证清单</strong></summary>
 
-本体与插件之间通过版本化的插件 API 协作。发布工具将本次构建产物与上一版本基线逐文件比对，仅对发生变更的组件递增版本号并纳入 Release。
-
-## 构建与发布
-
-```powershell
-# 构建移动端开发调试包（适用于 ARM32 与 ARM64）
-.\gradlew.bat :app-mobile:assembleUniversalDebug
-```
-
-Debug 包内置功能代码与源码中的扩展，使用 `.debug` 独立包名，可与正式版共存；它不使用正式版的插件拆分方式，也不接受官方发行 `.koreplugin` 的安装。正式本体与独立插件由本地打包脚本或发布工作流生成。
-
-环境要求、本地增量打包（`tools/package-mobile.ps1`）、签名配置及 GitHub Actions 正式发布流程，参见[开发、构建与发布说明](docs/开发构建与发布.md)。
-
-正式包带签名校验与代码保护，发布资产由 CI 自动完成封装与校验；本地与远端构建命令、签名配置参见[开发、构建与发布说明](docs/开发构建与发布.md)。
-
-## 替换为自己的 Trakt 应用
-
-> [!WARNING]
-> 仓库内置的 Trakt Client ID（`TraktConfig.DEFAULT_CLIENT_ID`）属于 **Koreplay 官方应用**：它已通过 Trakt 的 Production 审核，回调地址与 App Link 绑定官方网站和官方签名，只供官方发行版使用。**Fork、改名或以任何形式自行编译并分发给他人时，必须替换为你自己注册的 Trakt 应用**，不得沿用官方 Client ID：
->
-> - Trakt 按应用统计并限制 API 用量，你的用户会占用官方应用的额度，违规使用也会记在官方应用名下，可能导致官方应用被限流或吊销；
-> - 官方回调页使用官方包名和 scheme，官方 App Link 的自动跳转依赖官方签名；自行签名或改包名时，可能无法自动跳回或与官方版争抢回调；
-> - Trakt 的 API 使用条款要求每个应用以自己的身份接入，并自行承担对应的责任。
->
-> 仅在本机调试本仓库源码、且安装包不交给他人使用时，可以暂用内置值。
-
-### 1. 在 Trakt 注册应用
+#### 1. 在 Trakt 注册应用
 
 1. 登录 Trakt，打开 <https://trakt.tv/oauth/applications>，新建应用（New Application）。
 2. 名称与描述填写你自己的项目信息。**Redirect URI** 填写你将托管回调页的 HTTPS 地址，例如 `https://<用户名>.github.io/<站点仓库>/trakt/callback/`，每行一个；设备码登录不需要回调地址。
 3. 保存后复制 **Client ID**。Koreplay 只使用授权码 + PKCE 与设备码两种流程，不需要、也不应在代码或安装包中放置 Client Secret。
 4. 准备公开分发前，按 Trakt 的要求提交应用审核，并在应用的「关于」页面与网站上注明 `<你的应用名> uses Trakt but is not endorsed or certified by Trakt.`；对外介绍时不要把 Trakt 功能与获取影视内容放在一起宣传。
 
-### 2. 修改源码与网站
+#### 2. 修改源码与网站
 
-以下位置都写有官方应用的身份，须全部改为你自己的（路径中的 `…` 为 `app-mobile/src/main/java/com/github/tvbox/osc/mobile`）：
+下表列出需要替换的官方应用信息。源码路径中的 `…` 代表 `app-mobile/src/main/java/com/github/tvbox/osc/mobile`。
 
 | 位置 | 需要修改的内容 |
 | --- | --- |
@@ -269,147 +269,37 @@ Debug 包内置功能代码与源码中的扩展，使用 `.debug` 独立包名�
 | `app-mobile/build.gradle` | `applicationId` 与 `manifestPlaceholders.deepLinkScheme`（正式版 `koreplay`、Debug 版 `koreplay-debug`），避免与官方版同时安装时争抢回调 |
 | `website/trakt/callback/index.html` | 跳回应用使用的 scheme 与包名（`koreplay`、`koreplay-debug`、`com.koreplay.mobile`、`com.koreplay.mobile.debug`） |
 | `website-domain/.well-known/assetlinks.json` | `package_name` 与你的签名证书 SHA-256 指纹；该文件必须位于回调域名根路径的 `/.well-known/` 下 |
-| `.github/workflows/deploy-site.yml` | `PUBLIC_SITE_REPOSITORY` 与 App Links 仓库地址，或改用你自己的网站托管方式 |
-| `app-mobile/src/test/…/security/OAuthCallbackLinksTest.kt` | 测试中的回调地址 |
+| [部署官网](.github/workflows/deploy-site.yml)、[正式发布](.github/workflows/release.yml)、[同步市场](.github/workflows/sync-public-market.yml) | 将工作流中的 `PUBLIC_SITE_REPOSITORY` 和 App Links 发布目标改为自己的仓库，或使用自己的托管方式 |
+| [OAuthCallbackLinksTest.kt](app-mobile/src/test/java/com/github/tvbox/osc/mobile/security/OAuthCallbackLinksTest.kt) | 测试中的回调地址 |
 
-回调地址必须是你能控制的 HTTPS 页面：Trakt 授权后会把 `code` 与 `state` 带到该地址，再由静态回调页转交给应用。不要把回调指向 Koreplay 官方网站。如果同时发布自己的网站，还应替换网站中的 Trakt 接入说明、隐私政策与支持链接。
+使用自己控制的 HTTPS 回调页接收 `code` 与 `state` 并转交给应用。发布网站时，同步替换 Trakt 接入说明、隐私政策与支持链接。
 
-### 3. 验证
+#### 3. 验证
 
 - 构建 `:app-mobile:assembleUniversalDebug`，在「设置 → 服务与存储 → 追更与剧评」中分别走通浏览器授权、粘贴授权链接和设备码三种连接方式；
 - 运行单元测试，确认 `OAuthCallbackLinksTest` 通过；
 - 安装正式签名包后，执行 `adb shell pm get-app-links <你的包名>` 确认 App Link 已验证。未验证时授权会经由静态回调页跳回，仍可完成登录。
 
-## 开发规范
-
-- `core`、`player`、`quickjs` 与 `pyramid` 提供移动端使用的配置解析、运行时及播放基础能力；面向移动端的变体为 `universal` 和 Media3。
-- 修改插件 API、接口版本或资源 ID 前，须阅读[插件开发思路与架构](docs/插件开发思路与架构.md)和[插件 API 维护规则](tools/plugin-api/维护说明.txt)，并执行插件兼容性测试。
-- 提交问题时，请注明复现步骤、Android 版本、ABI、已安装插件及其版本，并移除账号、Cookie、Token 及私有接口地址等敏感信息。TV 端相关问题请提交至[上游项目](https://github.com/q215613905/TVBoxOS)。
-- 界面相关改动须附目标设备截图；播放、音轨、字幕及投屏功能须经真机验证。
-- 本项目不接受任何用于绕过 DRM、付费墙或其他访问控制措施的改动。
+</details>
 
 ## 反馈与贡献
 
-遇到缺陷、兼容性问题或有功能建议，欢迎在 [GitHub Issues](https://github.com/ingriddaleusag-dotcom/Koreplay/issues) 提交。请尽量附上应用与插件版本、Android 版本、设备 ABI、复现步骤及经过脱敏的相关日志；不要公开账号、Cookie、Token 或私有接口地址。
+**报告问题**　先在[公开 Issues](https://github.com/ingriddaleusag-dotcom/Koreplay-site/issues) 搜索相似问题。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
 
-欢迎通过 [Pull Request](https://github.com/ingriddaleusag-dotcom/Koreplay/pulls) 参与共同开发。较大的功能改动建议先开 Issue 讨论目标与实现范围；提交 PR 时请说明改动动机、主要内容和验证方式，并运行与改动相关的检查。构建命令见[开发、构建与发布说明](docs/开发构建与发布.md)。
+**参与开发**　较大改动请先在[源码仓库](https://github.com/ingriddaleusag-dotcom/Koreplay/issues)讨论范围。[提交 PR](https://github.com/ingriddaleusag-dotcom/Koreplay/pulls) 时说明动机、改动和验证方法。
 
-## 常见问题
-
-| 现象 | 原因及处理方法 |
-| --- | --- |
-| 启动后仅显示文件管理界面 | 未安装界面插件。长按「文件管理」标题进入插件管理并安装 |
-| 插件安装后未生效 | 插件在应用重新启动后加载 |
-| 提示插件不兼容 | 检查插件 ABI、本体接口及插件间接口兼容性；以插件管理页显示的 ABI 选择官方包，并按提示更新相关组件 |
-| 官方插件无法安装到 Debug 包 | Debug 包内置功能与源码扩展，不接受官方发行插件；插件安装测试须使用兼容的正式版 |
-| Python 站源无法运行 | 确认已安装与应用进程 ABI 对应的 Python 插件，并检查脚本及其依赖的兼容性 |
-| Node 接口无法识别或启动失败 | 配置地址的路径须以 `index.js.md5` 结尾，且同一目录下须存在 `index.js`；同时检查网络、认证状态及 Node.js 插件安装情况 |
-| 无法播放 | 检查已安装的播放插件、接口返回的播放地址及设备解码能力；可在播放设置中切换内核 |
-| 网页或解析服务未返回播放地址、解析超时 | 已支持 `parse=1`；检查原页面、解析服务、请求头及所需运行时。使用接口解析列表时可在「解析线路」中切换解析器，也可尝试其他播放线路 |
-| 底部导航缺少推荐、周历或短剧页面 | 推荐和周历须先安装追剧扩展插件；之后推荐在「设置 → 追剧推荐」中启用，周历安装后即可使用；短剧须当前接口包含短剧源。另检查「设置 → 个性化 → 底部导航栏」是否隐藏入口或收进「更多」 |
-| 找不到「追更与剧评」「追剧推荐」 | 这两项由追剧扩展插件提供，安装后重新打开应用即可；壳子弹幕地址在「设置 → 弹幕外观」中填写 |
-| 短剧页面提示需要 Exo 插件 | 短剧播放仅支持 Media3 内核，请安装 Media3 插件 |
-| 找不到「Node.js 项目」或提示项目执行接口不可用 | 安装 `nodeprojects` 扩展及界面、Node.js 运行时插件后重新启动；项目执行 API 不可用时，按提示升级本体与 Node.js 运行时。入口位于「设置 → 服务与存储」 |
-| 连接 Trakt 时浏览器没有跳回应用 | 部分浏览器会拦截跳转：在回调页点击「返回 Koreplay」，或复制地址栏中的链接后在「追更与剧评」页点「粘贴授权链接」；也可以改用设备码连接 |
-| 提示「Trakt 账号的上限满了」 | 免费账号的待看列表等有数量上限，以 Trakt 返回的账号设置为准；在 Trakt 上清理待看列表或升级账号后重试，应用不会自动重试 |
-| 某部剧提示「Trakt 未收录」、无法追更 | 追更的排期与进度以 Trakt 为准，Trakt 未收录的剧拿不到可靠的播出时间，暂时不能追更；可换用剧名其他写法重新搜索 |
-| 自行编译版本的 Trakt 授权无法自动跳回 | 检查包名、scheme、签名与回调配置是否一致；分发时须替换为自己的 Trakt 应用，避免与官方版共用额度和回调，见[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用) |
-| 无法下载 Release 文件 | 先确认网络或代理能访问 GitHub；文件较大时建议用桌面浏览器下载，并核对官网给出的 SHA-256 |
+- 界面调整请附目标设备截图。播放、音轨、字幕和投屏改动请在真机验证。
+- 修改插件接口或资源 ID 前，先阅读 [API 维护规则](tools/plugin-api/维护说明.txt)，并运行 `:app-mobile:testIndependentPluginBoundary` 检查兼容性。
+- 项目不接受绕过 DRM、付费墙或其他访问控制的改动。
 
 ## 来源与许可
 
-本节列出仓库中非本项目原创的代码、二进制文件与设计，以及与其他项目存在相似之处的部分。文中的文件数量与相似度均为 2026-11-06 的核查结果，可通过仓库内的来源清单、哈希记录与 Git 历史复核。
+Koreplay 的移动端界面和交互设计源自作者的 Flutter 项目 PeekPro，使用 Kotlin 重新实现。共享模块来自 [TVBoxOS](https://github.com/q215613905/TVBoxOS)。Media3 内核基于 [AndroidX Media3](https://github.com/androidx/media) 和 [FongMi/media](https://github.com/FongMi/media)，FFmpeg 与 libplacebo 预编译库来自 [FongMi/mpv-android](https://github.com/FongMi/mpv-android)。
 
-### 来源总览
+[代码与资源来源](docs/代码与资源来源.md)记录了上游版本、文件清单、许可证、历史比对结果和本项目的改动。感谢上游项目和所有贡献者。
 
-| 部分 | 来源 | 许可 | 本项目的工作 |
-| --- | --- | --- | --- |
-| 移动端代码（`app-mobile`） | 本项目以 Kotlin 编写；界面设计与交互移植自作者的 PeekPro | AGPL-3.0 | 全部代码、插件系统及移动端扩展协议 |
-| 共享模块（`core`、`player`、`quickjs`、`pyramid`） | [TVBoxOS](https://github.com/q215613905/TVBoxOS) | AGPL-3.0 | 为 Koreplay 移动端适配修改 |
-| Media3 播放内核（`third_party/media3`） | [AndroidX Media3](https://github.com/androidx/media) 1.11.1、[FongMi/media](https://github.com/FongMi/media) | Apache-2.0 | 导入、合并及 25 个适配文件 |
-| FFmpeg、libplacebo 预编译库 | [FongMi/mpv-android](https://github.com/FongMi/mpv-android) 构建产物 | GPL-3.0+、LGPL-2.1+ | 未修改 |
-| Node.js 运行时（`libnode.so`） | [Node.js](https://nodejs.org) v24.22.1 | MIT | ARM64 版本由本项目自行编译；ARM32 版本为预编译产物 |
-| Node 配置中心前端库 | React、ReactDOM 18.2.0，antd 5.25.0，axios 0.26.0，dayjs 1.10.8 | MIT | 原样存放于 `assets/nodejs/web-libs`，版本与哈希见 `manifest.json` |
-| 图标字体 `custom_icon.ttf` | PeekPro，由 Fontello 生成 | 见下文 | 原样复制 |
-| TMDB 字标 `tmdb.svg` | TMDB 官方字标 | TMDB 商标 | 原样使用 |
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-### 移动端界面与 PeekPro
-
-PeekPro 是本项目作者开发的 Flutter 媒体客户端，其源码不包含在本仓库中，也不在本仓库的授权范围内。Koreplay 移动端没有复制 PeekPro 的 Dart 源码，所有界面与业务代码均为 Kotlin 重新编写，但界面结构、控件尺寸、交互流程及部分业务逻辑按 PeekPro 移植：
-
-- `app-mobile` 共 213 个 Kotlin / Java 源文件，其中 91 个在注释中注明了对应的 PeekPro 实现，28 个标注为移植或一比一移植。主要对照对象为首页 `mode_shell_pro.dart`、详情页 `t4_detail_view.dart`、设置页 `t4_my_view.dart`、接口配置 `t4_api_config_view.dart`，以及播放器控件 `t4_pro_player_*.dart`、`t4_osd_overlay.dart`。
-- `assets/fonts/custom_icon.ttf` 直接取自 PeekPro，用于绘制弹幕开关图标。该字体由 Fontello 生成，字体内的版权信息为“original authors @ fluttericon.com, fontello.com”。
-- Node 运行时的启动脚本参考了 PeekPro 的同名脚本：`service_manager.cjs` 与 `worker_entry.cjs` 为参考后重写，仍保留若干与原脚本相同的代码段，主要是 HTTP 控制服务、请求体读取与健康检查（相似度分别约为 26% 与 29%）；`run-bundle.cjs` 为重写，与原脚本的相似度约为 16%。
-
-### 移动端播放内核来源
-
-移动端的 Media3（ExoPlayer）播放内核位于 [third_party/media3/](third_party/media3)，由三部分源码组成：Google 官方 [AndroidX Media3](https://github.com/androidx/media) 1.11.1，FongMi 维护的 Media3 分支 [FongMi/media](https://github.com/FongMi/media)（固定于提交 [`3c2cbe8`](https://github.com/FongMi/media/tree/3c2cbe8ac742c2fe15eff52f03eeb3b1b648848d)），以及本项目的少量适配。FongMi/media 是 androidx/media 的分支，采用 Apache License 2.0。播放内核中的格式支持、解码与字幕增强均来自 FongMi/media，不属于本项目原创。
-
-导入方式：以官方 1.11.1 源码为基线，以 1.11.0 为共同祖先，通过三方合并引入 FongMi/media 的改动，再应用本项目的适配补丁。导入脚本为 [tools/vendor_mobile_media3.py](tools/vendor_mobile_media3.py)，比较输入、源码清单与本地补丁存放于 [tools/media3-import/](tools/media3-import)。每个导入文件的 SHA-256 记录在 [upstream-manifest.json](third_party/media3/upstream-manifest.json) 中，可逐一核对。
-
-`third_party/media3` 共纳入 1594 个文件，按来源划分如下（各类互不重叠）：
-
-| 来源 | 文件 | 内容 |
-| --- | --- | --- |
-| AndroidX Media3 官方，未改动 | 1108 个 | 官方源码与资源。其中 222 个资源及构建规则文件取自 FongMi/media 提交，FongMi 未修改其内容 |
-| FongMi/media 新增 | 275 个 | 123 个 Java 源文件、60 个 JNI C/C++ 与 CMake 文件、14 个预编译原生库、73 个渲染 SDK 头文件与静态库，以及少量资源 |
-| FongMi/media 修改的官方文件 | 153 个 | 其中 144 个为 Java 源文件。13 个文件同时包含 1.11.1 的官方修复，经三方合并得到 |
-| 本项目适配 | 25 个 | 7 个为对上述文件的修改，18 个为新增文件，详见下文 |
-| 构建脚本与说明 | 33 个 | Gradle 构建脚本、来源清单与导入说明，由本项目编写 |
-
-**来自 FongMi/media 的功能：**
-
-- FFmpeg 音视频软件解码（`decoder_ffmpeg`），通过 libplacebo 以 GLES 输出视频；解码失败时可自动改用软件解码；
-- 杜比视界规格识别、输出能力判断及兼容输出策略；
-- ISO 光盘镜像播放，涵盖 UDF、BDMV / MPLS、DVD IFO 与 SACD，并支持标题与章节选择；
-- PGS 图形字幕的多对象、裁切与调色板处理，以及增强的 ASS / SSA 字幕解析与样式渲染；
-- 新增格式解析：ASF、RealMedia、DSF / DFF、MMT / TLV、M2TS，以及 TrueHD、DTS、LPCM、VC-1、AV3A 等码流读取；
-- SMB 与 ISO 数据源、HLS 广告片段解析、磁盘预加载及播放调试视图。
-
-上述代码随分支一并引入，并非全部由客户端启用。客户端实际调用的包括 FFmpeg 解码、杜比视界输出策略、ISO 播放与章节/标题选择、PGS 与 ASS 字幕。
-
-**预编译原生库：** FFmpeg 共享库与 libplacebo 静态库直接使用 [FongMi/mpv-android](https://github.com/FongMi/mpv-android) 构建产物（提交 `99a60ad`），本项目未重新编译。FFmpeg 源码为 [FongMi/FFmpeg](https://github.com/FongMi/FFmpeg)（提交 `04482c8`），以 `--enable-gpl --enable-version3` 构建，按 GPL v3 或更高版本授权；libplacebo 源码为 [FongMi/libplacebo](https://github.com/FongMi/libplacebo)（提交 `04b3a09`），按 LGPL 2.1 或更高版本授权；dav1d 来自 [videolan/dav1d](https://github.com/videolan/dav1d) 官方仓库。完整构建来源与文件哈希记录在 [native-dependencies.properties](third_party/media3/libraries/decoder_ffmpeg/src/main/assets/licenses/mobile-media3/native-dependencies.properties) 中，相应许可证文本随 APK 一并分发。
-
-**本项目的适配**（[local-adaptations.patch](tools/media3-import/local-adaptations.patch)）中，代码改动仅涉及 5 个 Java 源文件与 1 个布局文件：
-
-- `PlayerView` 与 `exo_player_view.xml`：移除分支内置的弹幕模块耦合，改用客户端自有的弹幕实现；
-- `SubtitleView`：新增 `clearCues`，用于切换或停止媒体时立即清除字幕；
-- `MergingMediaSource` 与 `ExoPlayerImpl`：加载外挂字幕后仍可查询 ISO 的标题与章节；
-- `MediaCodecAudioRenderer`：解决合并冲突，保留官方 1.11.1 的缓冲区保护，同时合入分支的音频时间偏移。
-
-其余适配为新增的各模块 `AndroidManifest.xml`、许可证与来源说明文件，以及对 `NOTICE.libplacebo` 中提交号的更正。
-
-**客户端播放层：** 播放内核之上的封装与界面由本项目编写。[player/src/media3/](player/src/media3) 共 8 个文件：`ExoMediaPlayer`、`ExoMediaSourceHelper`、`OkHttpDataSource`、`HlsErrorHandlingPolicy` 源自 TVBoxOS，并已迁移至 Media3 API；`MobileDecodeTrackSelector`、`MobilePlaybackDiagnostics`、`FfmpegSelfCheck`、`ShortDramaLoadControl` 为本项目新增。移动端播放界面（`app-mobile/.../ui/player`）的设计来源见[移动端界面与 PeekPro](#移动端界面与-peekpro)。
-
-
-### 与 FongMi 项目的关系
-
-本项目使用了 FongMi 的以下成果：
-
-- **FongMi/media：** 构成移动端 Media3 播放内核的主体，详见上节。
-- **FongMi/mpv-android、FongMi/FFmpeg、FongMi/libplacebo：** 提供 FFmpeg 与 libplacebo 预编译库及其对应源码。
-
-本项目将自有代码与 FongMi 的 TV 客户端 [FongMi/TV](https://github.com/FongMi/TV)（提交 `305dff2`）进行了比对，结果如下：
-
-- **播放层：** 比对对象为 `player/src/media3` 及移动端播放、弹幕、直播相关源码，与 FongMi/TV 中 93 个播放相关文件逐行比对，未发现复制的代码段。重合部分仅为 `isPlaying()`、遍历 `tracks.getGroups()` 等 Media3 API 的通用写法。`MobileDecodeTrackSelector` 与 FongMi/media 中 `DecodeTrackSelector` 的相似度约为 5%。
-- **Node 接口：** `NodeSpider` 与 `NodeRuntime` 和 FongMi/TV 中同名类的相似度分别约为 17% 与 10%，不存在连续重合的代码段，两者实现的接口协议也不同。本项目使用的 `libnode.so` 与 FongMi/TV 中的文件不同。
-
-以下代码随 TVBoxOS 基线引入，并非本项目添加：
-
-- `core` 中的 DLNA 投屏与网络代理相关类与 FongMi/TV 中的同名类相似度较高：`DLNAServiceConfiguration`（约 86%）、`DLNACastService`（约 81%）、`OkHttpStreamClient`（约 65%）、`SocketHttpStreamServer`（约 43%）、`OkDns`（约 42%），以及 `OkProxySelector`、`ProxyAuthenticator`（约 36%）。除 `DLNACastManager` 有过一次修改外，本项目未改动这些文件。移动端的投屏面板调用了 `DLNACastManager`。
-- `core/src/main/java/com/github/tvbox/osc/util/M3u8.java` 的文件头标注作者为 asdfgh 与 FongMi，并注明基于 FongMi/TV，该署名原样保留。
-
-### Node.js 运行时
-
-`libnode.so` 为 Node.js v24.22.1，由 Node 插件加载。ARM64 版本由本项目使用 [tools/build-libnode.sh](tools/build-libnode.sh) 从 Node.js 官方源码交叉编译，并关闭了 Intl 以减小体积。ARM32 版本为预编译产物：二进制内嵌的构建路径显示其由 nodejs-mobile 项目在 GitHub Actions 上编译，但仓库未记录具体的下载地址。`app-mobile/prebuilt/libnode/` 中的 ARM64 备用文件与 `jniLibs/x86_64` 中的文件同样为预编译产物，后者不会打入正式发布包。`node_bridge.cpp` 与 `assets/nodejs` 中的启动脚本由本项目编写，脚本的参考来源见[移动端界面与 PeekPro](#移动端界面与-peekpro)。
-
-### 其他第三方组件与资源
-
-- **Android 依赖：** Jetpack Compose、Haze、Coil、Ktor、OkHttp、Glide、DanmakuFlameMaster、Cling、QuickJS Wrapper、Chaquopy 等通过 Gradle 引入，许可证以各依赖的发布声明为准。
-- **TVBoxOS 自带脚本库：** `core/src/main/assets/js/lib` 中的 cheerio、crypto-js 等随 TVBoxOS 基线引入。
-- **TMDB：** 本产品使用 TMDB API，但未获得 TMDB 的认可或认证（This product uses the TMDB API but is not endorsed or certified by TMDB）。TMDB 字标的使用应遵守 TMDB 的品牌规范。
-
-### 许可与分发
 本项目采用 [GNU Affero General Public License v3.0](LICENSE) 授权，来源与版权声明见 [NOTICE](NOTICE)。分发编译后的 APK、更名版本或其他衍生作品，或以网络服务形式向他人提供上述作品时，应当：
 
 - 保留 LICENSE、NOTICE 及源码中的版权与来源声明，包括上游 TVBoxOS 与 FongMi/media 的相关声明；
@@ -420,4 +310,4 @@ PeekPro 是本项目作者开发的 Flutter 媒体客户端，其源码不包含
 
 ### 免责声明
 
-Koreplay 仅提供客户端软件、协议适配及播放功能。媒体内容、播放地址及第三方接口均由用户自行配置。第三方接口及其 JAR、JavaScript、Python、Node.js 扩展与返回内容，由相应提供者承担责任；用户应自行评估其可信度，并妥善保护账号、Cookie 等隐私信息。本项目按“现状”提供，不对第三方服务的持续可用性及所有设备与媒体格式的兼容性作任何保证。
+请只接入你有权访问的服务，不得利用本项目绕过 DRM、付费墙或其他访问控制。Koreplay 仅提供客户端软件、协议适配及播放功能。媒体内容、播放地址及第三方接口均由用户自行配置。第三方接口及其 JAR、JavaScript、Python、Node.js 扩展与返回内容，由相应提供者承担责任；用户应自行评估其可信度，并妥善保护账号、Cookie 等隐私信息。本项目按“现状”提供，不对第三方服务的持续可用性及所有设备与媒体格式的兼容性作任何保证。
