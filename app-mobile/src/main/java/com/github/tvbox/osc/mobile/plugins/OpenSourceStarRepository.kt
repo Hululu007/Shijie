@@ -18,7 +18,7 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val OPEN_SOURCE_STAR_GOAL = 1000
-internal const val OPEN_SOURCE_STAR_REPO = "ingriddaleusag-dotcom/Koreplay-site"
+internal const val OPEN_SOURCE_STAR_REPO = "ingriddaleusag-dotcom/Koreplay"
 internal const val OPEN_SOURCE_STAR_URL = "https://github.com/$OPEN_SOURCE_STAR_REPO"
 internal const val OPEN_SOURCE_PLUGIN_SDK_REPO = "ingriddaleusag-dotcom/koreplay-plugin-sdk"
 internal const val OPEN_SOURCE_PLUGIN_SDK_URL = "https://github.com/$OPEN_SOURCE_PLUGIN_SDK_REPO"
@@ -41,8 +41,8 @@ internal data class OpenSourceStarState(
  */
 internal object OpenSourceStarRepository {
     private const val PREFS_NAME = "koreplay_open_source_star"
-    private const val KEY_COUNT = "cached_count"
-    private const val KEY_UPDATED_AT = "cached_updated_at"
+    private const val KEY_COUNT = "cached_source_repo_count_v2"
+    private const val KEY_UPDATED_AT = "cached_source_repo_updated_at_v2"
     private const val KEY_NEVER_REMIND = "startup_never_remind"
     private const val CACHE_TTL_MS = 2 * 60 * 1000L
 
@@ -67,11 +67,11 @@ internal object OpenSourceStarRepository {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val cached = if (prefs.contains(KEY_COUNT)) prefs.getInt(KEY_COUNT, -1).takeIf { it >= 0 } else null
             lastFetchAt = prefs.getLong(KEY_UPDATED_AT, 0L)
-            val neverRemind = prefs.getBoolean(KEY_NEVER_REMIND, false)
+            // 千星计划已达成，旧版启动进度弹窗退役，由首页开源信封弹窗替代
             _state.update {
                 it.copy(
                     count = cached ?: it.count,
-                    showStartupPrompt = !neverRemind && !sessionDismissed,
+                    showStartupPrompt = false,
                 )
             }
         }

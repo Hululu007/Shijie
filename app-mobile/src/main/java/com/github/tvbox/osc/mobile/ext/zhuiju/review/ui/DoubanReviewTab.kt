@@ -180,17 +180,22 @@ fun DoubanReviewTab(
 
     var state by remember(showKey) { mutableStateOf(ReviewTabState.Loading) }
     var subject by remember(showKey) { mutableStateOf<DoubanReviewSubject?>(null) }
+    var activeSubjectId by remember(showKey) { mutableStateOf("") }
+    var activeSubjectType by remember(showKey) { mutableStateOf("tv") }
     var feed by remember(showKey) { mutableStateOf(ReviewFeed.Reviews) }
     var items by remember(showKey) { mutableStateOf<List<DoubanReviewItem>>(emptyList()) }
     var shortItems by remember(showKey) { mutableStateOf<List<DoubanShortComment>>(emptyList()) }
     var candidates by remember(showKey) { mutableStateOf<List<DoubanReviewSubject>>(emptyList()) }
     var busy by remember(showKey) { mutableStateOf(false) }
-    var loadingMore by remember(showKey) { mutableStateOf(false) }
+    var reviewsLoadingMore by remember(showKey) { mutableStateOf(false) }
+    var shortLoadingMore by remember(showKey) { mutableStateOf(false) }
+    var reviewsLoadMoreFailed by remember(showKey) { mutableStateOf(false) }
+    var shortLoadMoreFailed by remember(showKey) { mutableStateOf(false) }
     var searching by remember(showKey) { mutableStateOf(false) }
-    var hasMore by remember(showKey) { mutableStateOf(false) }
-    var total by remember(showKey) { mutableStateOf(0) }
     var reviewsTotal by remember(showKey) { mutableStateOf(0) }
     var shortTotal by remember(showKey) { mutableStateOf(0) }
+    var reviewsNextStart by remember(showKey) { mutableStateOf(0) }
+    var shortNextStart by remember(showKey) { mutableStateOf(0) }
     var reviewsFailed by remember(showKey) { mutableStateOf(false) }
     var shortFailed by remember(showKey) { mutableStateOf(false) }
     var reviewsLoaded by remember(showKey) { mutableStateOf(false) }
@@ -199,8 +204,18 @@ fun DoubanReviewTab(
     var shortHasMore by remember(showKey) { mutableStateOf(false) }
     var query by remember(showKey) { mutableStateOf(zhuijuCleanTitle(title)) }
 
+    val total = when (feed) {
+        ReviewFeed.Reviews -> reviewsTotal.takeIf { it > 0 } ?: subject?.reviewCount ?: 0
+        ReviewFeed.ShortComments -> shortTotal.takeIf { it > 0 } ?: subject?.shortCommentCount ?: 0
+    }
+    val hasMore = if (feed == ReviewFeed.ShortComments) shortHasMore else reviewsHasMore
+    val loadingMore = if (feed == ReviewFeed.ShortComments) shortLoadingMore else reviewsLoadingMore
+    val loadMoreFailed = if (feed == ReviewFeed.ShortComments) shortLoadMoreFailed else reviewsLoadMoreFailed
+
     suspend fun loadSubject(id: String, type: String) {
-        val isNew = subject?.id != id
+        val isNew = activeSubjectId != id
+        activeSubjectId = id
+        activeSubjectType = type
         state = ReviewTabState.Loading
         if (isNew) {
             subject = null
@@ -210,12 +225,18 @@ fun DoubanReviewTab(
             shortLoaded = false
             reviewsHasMore = false
             shortHasMore = false
+            reviewsLoadingMore = false
+            shortLoadingMore = false
+            reviewsLoadMoreFailed = false
+            shortLoadMoreFailed = false
             reviewsTotal = 0
             shortTotal = 0
+            reviewsNextStart = 0
+            shortNextStart = 0
             reviewsFailed = false
             shortFailed = false
         }
-        // 条目详情与当前列表并发拉取，详情失败不影响列表
+        // 条目详情与当前列表拉取，详情失败不影响列表
         val subjectDeferred = DoubanReviewService.subject(id, type)
         val reviewPage = DoubanReviewService.reviews(id, type, count = pageSize)
         val shortPage = DoubanReviewService.interests(id, type, count = pageSize)
@@ -223,31 +244,33 @@ fun DoubanReviewTab(
             state = ReviewTabState.Error
             return
         }
-        if (subjectDeferred != null) subject = subjectDeferred
+        if (subjectDeferred != null) {
+            subject = subjectDeferred
+            activeSubjectId = subjectDeferred.id.ifEmpty { id }
+            activeSubjectType = subjectDeferred.type.ifEmpty { type }
+        }
         if (reviewPage != null) {
             items = reviewPage.items
             reviewsTotal = reviewPage.total
-            reviewsHasMore = reviewPage.hasMore
+            reviewsNextStart = reviewPage.items.size
+            reviewsHasMore = reviewPage.hasMore && reviewPage.items.isNotEmpty()
             reviewsLoaded = true
             reviewsFailed = false
+            reviewsLoadMoreFailed = false
         } else {
             reviewsFailed = true
         }
         if (shortPage != null) {
             shortItems = shortPage.items
             shortTotal = shortPage.total
-            shortHasMore = shortPage.hasMore
+            shortNextStart = shortPage.items.size
+            shortHasMore = shortPage.hasMore && shortPage.items.isNotEmpty()
             shortLoaded = true
             shortFailed = false
+            shortLoadMoreFailed = false
         } else {
             shortFailed = true
         }
-        total = if (feed == ReviewFeed.ShortComments) {
-            shortTotal.takeIf { it > 0 } ?: subject?.shortCommentCount ?: 0
-        } else {
-            reviewsTotal.takeIf { it > 0 } ?: subject?.reviewCount ?: 0
-        }
-        hasMore = if (feed == ReviewFeed.ShortComments) shortHasMore else reviewsHasMore
         state = ReviewTabState.Ready
     }
 
@@ -259,69 +282,81 @@ fun DoubanReviewTab(
         }
     }
 
-    suspend fun loadFeed(reset: Boolean) {
-        val s = subject ?: return
+    suspend fun loadFeed(reset: Boolean, targetFeed: ReviewFeed = feed) {
+        val sid = subject?.id?.ifEmpty { activeSubjectId } ?: activeSubjectId
+        val stype = subject?.type?.ifEmpty { activeSubjectType } ?: activeSubjectType
+        if (sid.isEmpty()) return
         if (reset) {
             if (busy) return
             busy = true
         } else {
-            if (loadingMore || !hasMore) return
-            loadingMore = true
+            val currentLoading = if (targetFeed == ReviewFeed.Reviews) reviewsLoadingMore else shortLoadingMore
+            val currentHasMore = if (targetFeed == ReviewFeed.Reviews) reviewsHasMore else shortHasMore
+            if (currentLoading || !currentHasMore) return
+            if (targetFeed == ReviewFeed.Reviews) {
+                reviewsLoadingMore = true
+                reviewsLoadMoreFailed = false
+            } else {
+                shortLoadingMore = true
+                shortLoadMoreFailed = false
+            }
         }
-        val start = if (reset) 0 else (if (feed == ReviewFeed.Reviews) items.size else shortItems.size)
-        if (feed == ReviewFeed.Reviews) {
-            val page = DoubanReviewService.reviews(s.id, s.type, start = start, count = pageSize)
-            busy = false
-            loadingMore = false
-            if (page == null) {
-                reviewsFailed = true
-                return
-            }
-            items = if (reset) {
-                page.items
+        val start = if (reset) 0 else (if (targetFeed == ReviewFeed.Reviews) reviewsNextStart else shortNextStart)
+        try {
+            if (targetFeed == ReviewFeed.Reviews) {
+                val page = DoubanReviewService.reviews(sid, stype, start = start, count = pageSize)
+                if (activeSubjectId != sid) return
+                if (page == null) {
+                    if (reset) reviewsFailed = true else reviewsLoadMoreFailed = true
+                    return
+                }
+                items = if (reset) {
+                    page.items
+                } else {
+                    items + page.items.filter { next -> items.none { it.id == next.id } }
+                }
+                reviewsNextStart = start + page.items.size
+                reviewsTotal = page.total
+                reviewsHasMore = page.hasMore && page.items.isNotEmpty()
+                reviewsLoaded = true
+                reviewsFailed = false
+                reviewsLoadMoreFailed = false
             } else {
-                items + page.items.filter { next -> items.none { it.id == next.id } }
+                val page = DoubanReviewService.interests(sid, stype, start = start, count = pageSize)
+                if (activeSubjectId != sid) return
+                if (page == null) {
+                    if (reset) shortFailed = true else shortLoadMoreFailed = true
+                    return
+                }
+                shortItems = if (reset) {
+                    page.items
+                } else {
+                    shortItems + page.items.filter { next -> shortItems.none { it.id == next.id } }
+                }
+                shortNextStart = start + page.items.size
+                shortTotal = page.total
+                shortHasMore = page.hasMore && page.items.isNotEmpty()
+                shortLoaded = true
+                shortFailed = false
+                shortLoadMoreFailed = false
             }
-            total = page.total
-            reviewsTotal = page.total
-            hasMore = page.hasMore
-            reviewsHasMore = page.hasMore
-            reviewsLoaded = true
-            reviewsFailed = false
-        } else {
-            val page = DoubanReviewService.interests(s.id, s.type, start = start, count = pageSize)
-            busy = false
-            loadingMore = false
-            if (page == null) {
-                shortFailed = true
-                return
-            }
-            shortItems = if (reset) {
-                page.items
+        } finally {
+            if (reset) {
+                busy = false
+            } else if (targetFeed == ReviewFeed.Reviews) {
+                reviewsLoadingMore = false
             } else {
-                shortItems + page.items.filter { next -> shortItems.none { it.id == next.id } }
+                shortLoadingMore = false
             }
-            total = page.total
-            shortTotal = page.total
-            hasMore = page.hasMore
-            shortHasMore = page.hasMore
-            shortLoaded = true
-            shortFailed = false
         }
     }
 
     fun setFeed(newFeed: ReviewFeed) {
         if (feed == newFeed) return
         feed = newFeed
-        total = when (newFeed) {
-            ReviewFeed.Reviews -> reviewsTotal.takeIf { reviewsLoaded } ?: subject?.reviewCount ?: 0
-            ReviewFeed.ShortComments -> shortTotal.takeIf { shortLoaded } ?: subject?.shortCommentCount ?: 0
-        }
-        hasMore = if (newFeed == ReviewFeed.Reviews) reviewsHasMore else shortHasMore
         val loaded = if (newFeed == ReviewFeed.Reviews) reviewsLoaded else shortLoaded
         if (!loaded) {
-            busy = true
-            scope.launch { loadFeed(reset = true) }
+            scope.launch { loadFeed(reset = true, targetFeed = newFeed) }
         }
     }
 
@@ -430,6 +465,7 @@ fun DoubanReviewTab(
                 item(key = "footer") {
                     val text = when {
                         loadingMore -> "正在加载…"
+                        loadMoreFailed -> "加载失败，点击重试"
                         hasMore -> "上拉加载更多"
                         empty -> ""
                         else -> "没有更多了"
@@ -437,19 +473,31 @@ fun DoubanReviewTab(
                     if (text.isEmpty()) {
                         Spacer(Modifier.height(4.dp))
                     } else {
+                        val canTapLoad = hasMore && !loadingMore
                         Text(
                             text,
                             fontSize = 12.sp,
                             color = scheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (canTapLoad) {
+                                        Modifier.clickable { scope.launch { loadFeed(reset = false) } }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(vertical = 16.dp),
                         )
                     }
-                    // 滚到底附近预加载下一页
-                    if (hasMore && !loadingMore) {
-                        LaunchedEffect(items.size, shortItems.size) {
-                            kotlinx.coroutines.delay(200)
-                            loadFeed(reset = false)
+                    // 滚到底附近预加载下一页：通过 scope.launch 发起，避免 loadingMore 重组取消自身协程
+                    if (hasMore && !loadMoreFailed) {
+                        val currentFeed = feed
+                        val nextStart = if (shortMode) shortNextStart else reviewsNextStart
+                        LaunchedEffect(currentFeed, nextStart) {
+                            kotlinx.coroutines.delay(150)
+                            scope.launch { loadFeed(reset = false, targetFeed = currentFeed) }
                         }
                     }
                 }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
@@ -53,7 +54,11 @@ private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-si
  * 和新增接口 / 免责声明同一套弹窗外观。
  */
 @Composable
-internal fun AboutDialog(version: String, onDismiss: () -> Unit) {
+internal fun AboutDialog(
+    version: String,
+    onOpenLetter: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val openLink: (String) -> Unit = { url ->
@@ -82,6 +87,10 @@ internal fun AboutDialog(version: String, onDismiss: () -> Unit) {
             AboutLinkRow(Icons.Rounded.Public, SettingsTint.Teal, "官网主页", SiteUrl.removePrefix("https://")) { openLink(SiteUrl) }
             SettingsDivider(start = 60.dp)
             AboutLinkRow(Icons.Rounded.Code, SettingsTint.Indigo, "项目主页", "源码、下载与更新日志") { openLink(ProjectUrl) }
+            if (onOpenLetter != null) {
+                SettingsDivider(start = 60.dp)
+                AboutLinkRow(Icons.Rounded.MarkEmailUnread, SettingsTint.Amber, "千星开源公开信", "重新拆封阅读致同行者的一封信", onOpenLetter)
+            }
         }
 
         // 开源协议

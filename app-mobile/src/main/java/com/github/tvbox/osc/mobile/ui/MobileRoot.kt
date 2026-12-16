@@ -134,6 +134,8 @@ import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.ui.detail.DetailScreen
 import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
 import com.github.tvbox.osc.mobile.ui.home.HomeScreen
+import com.github.tvbox.osc.mobile.ui.home.OpenSourceEnvelopeDialog
+import com.github.tvbox.osc.mobile.ui.home.OpenSourceLetterPrefs
 import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
 import com.github.tvbox.osc.mobile.ui.settings.ApiPickerDialog
 import com.github.tvbox.osc.mobile.ui.settings.AboutDialog
@@ -294,6 +296,16 @@ fun MobileRoot() {
     /** 首页主题打开了二级分类页：这时不显示底部导航 */
     var homeSubPage by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showOpenSourceLetter by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(tab) {
+        if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
+            kotlinx.coroutines.delay(450)
+            if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
+                OpenSourceLetterPrefs.markAutoShownThisSession()
+                showOpenSourceLetter = true
+            }
+        }
+    }
     var showApiPicker by remember { mutableStateOf(false) }
     var showPush by rememberSaveable { mutableStateOf(false) }
     var pendingLocalVideo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1834,7 +1846,27 @@ fun MobileRoot() {
     }
 
     if (showAbout) {
-        AboutDialog(versionName(context)) { showAbout = false }
+        AboutDialog(
+            version = versionName(context),
+            onOpenLetter = {
+                showAbout = false
+                showOpenSourceLetter = true
+            },
+            onDismiss = { showAbout = false },
+        )
+    }
+
+    if (showOpenSourceLetter) {
+        OpenSourceEnvelopeDialog(
+            onKeepForLater = {
+                OpenSourceLetterPrefs.markAutoShownThisSession()
+                showOpenSourceLetter = false
+            },
+            onDestroyForever = {
+                OpenSourceLetterPrefs.markDestroyed()
+                showOpenSourceLetter = false
+            },
+        )
     }
 
     if (showPush) {

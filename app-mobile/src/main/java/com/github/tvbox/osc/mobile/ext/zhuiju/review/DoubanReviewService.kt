@@ -2,6 +2,7 @@ package com.github.tvbox.osc.mobile.ext.zhuiju.review
 
 import android.util.Log
 import com.orhanobut.hawk.Hawk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -360,6 +361,8 @@ object DoubanReviewService {
 
     private suspend fun call(path: String, block: suspend () -> JSONObject): JSONObject? = try {
         block().takeIf { it.optBoolean("ok", false) }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         Log.w(TAG, "$path 请求失败: ${e.message}")
         null
