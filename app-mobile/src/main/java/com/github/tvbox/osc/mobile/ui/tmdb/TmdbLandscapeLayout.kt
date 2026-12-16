@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -645,7 +646,8 @@ private fun CastShelf(state: TmdbDetailUiState, onOpenPerson: (Int) -> Unit) {
     if (cast.isEmpty()) return
     ShelfTitle("演员")
     LazyRow(contentPadding = ShelfPadding, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-        items(cast, key = { it.id }) { actor ->
+        // Fallback credits have no person ID; repeated IDs must still identify separate cards.
+        itemsIndexed(cast, key = { index, actor -> "cast_${actor.id}_$index" }) { _, actor ->
             Column(
                 Modifier.width(92.dp).pressable(RoundedCornerShape(12.dp)) { if (actor.id > 0) onOpenPerson(actor.id) },
                 horizontalAlignment = Alignment.CenterHorizontally,
