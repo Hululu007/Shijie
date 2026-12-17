@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,7 +56,7 @@ internal fun ModernResultsSplit(state: SearchUiState, vm: SearchViewModel, onOpe
             }
         }
         Box(Modifier.width(0.6.dp).fillMaxHeight().background(modernPalette().separator))
-        Box(Modifier.weight(1f)) { ResultsPane(state, vm, onOpenItem, columns = if (landscape) 3 else 2) }
+        Box(Modifier.weight(1f)) { ResultsPane(state, vm, onOpenItem, columns = if (landscape) 3 else 2, adaptive = landscape) }
     }
 }
 
@@ -83,7 +84,7 @@ internal fun ModernResultsStacked(state: SearchUiState, vm: SearchViewModel, onO
                 )
             }
         }
-        Box(Modifier.weight(1f)) { ResultsPane(state, vm, onOpenItem, columns = 4) }
+        Box(Modifier.weight(1f)) { ResultsPane(state, vm, onOpenItem, columns = 4, adaptive = true) }
     }
 }
 
@@ -141,7 +142,7 @@ private fun SourceRailRow(state: SearchUiState, index: Int, key: String, name: S
 }
 
 @Composable
-private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, columns: Int) {
+private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, columns: Int, adaptive: Boolean) {
     val tab = state.tabs.getOrNull(state.selectedTab) ?: return NoResults("请选择站源")
     val (key, _) = tab
     val isAll = key == SearchViewModel.ALL_SOURCE
@@ -163,16 +164,23 @@ private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (
                 ResultRow(item, showSource = isAll) { onOpenItem(item) }
             }
         }
-        else -> LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 108.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            items(items.size) { index ->
-                val item = items[index]
-                ModernPosterCard(item, caption = if (isAll) sourceName(item).orEmpty() else null, onClick = { onOpenItem(item) })
+        else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+            val gridColumns = if (adaptive) {
+                com.github.tvbox.osc.mobile.ui.adaptive.adaptiveColumns(
+                    maxWidth - 24.dp, 150.dp, 10.dp, min = columns, max = 10,
+                )
+            } else columns
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(gridColumns),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 108.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(items.size) { index ->
+                    val item = items[index]
+                    ModernPosterCard(item, caption = if (isAll) sourceName(item).orEmpty() else null, onClick = { onOpenItem(item) })
+                }
             }
         }
     }
