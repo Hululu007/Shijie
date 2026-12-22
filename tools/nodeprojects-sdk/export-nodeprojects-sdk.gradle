@@ -119,10 +119,18 @@ tasks.register('exportNodeProjectsSdk') {
             def entry = zip.getEntry('assets/koreplay/protection.json')
             if (entry != null) {
                 def host = new JsonSlurper().parse(zip.getInputStream(entry))
+                def guardDigests = [:]
+                (host.files ?: []).each { item ->
+                    def path = item.path as String
+                    if (path?.startsWith('lib/') && path.endsWith('/libmobile_guard.so')) {
+                        guardDigests[path.split('/')[1]] = item.sha256
+                    }
+                }
                 catalog.host = [applicationId: host.applicationId, versionCode: host.versionCode,
                     hostApi: host.pluginSystem.hostApi, extensionApi: host.pluginSystem.extensionApi,
                     keyId: host.pluginSystem.keyId, signerSha256: host.signerSha256,
-                    signingCertificate: host.signingCertificate, resources: host.pluginSystem.resources]
+                    signingCertificate: host.signingCertificate, guardDigests: guardDigests,
+                    resources: host.pluginSystem.resources]
                 catalog.providers.host = host.pluginSystem.exports
             }
         }
