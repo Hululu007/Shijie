@@ -1311,23 +1311,27 @@ private fun ResultsContent(
                 ResultListCard(item, onOpen = { onOpenItem(item) })
             }
         }
-        else -> LazyVerticalGrid(
-            // 竖屏两列、横屏三列，平板/折叠屏展开后按宽度再加列
-            columns = GridCells.Fixed(
-                when {
-                    com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().widthDp >= 1000 -> if (isLandscape) 4 else 3
-                    isLandscape -> 3
-                    else -> 2
-                },
-            ),
-            contentPadding = PaddingValues(start = SafeSpace, end = SafeSpace, top = 12.dp, bottom = 108.dp),
-            horizontalArrangement = Arrangement.spacedBy(CardSpace),
-            verticalArrangement = Arrangement.spacedBy(CardSpace),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            items(items.size) { index ->
-                val item = items[index]
-                ResultGridCard(item, onOpen = { onOpenItem(item) })
+        else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val window = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
+            val contentWidth = (maxWidth - SafeSpace * 2).value.toInt()
+            val columns = when {
+                minOf(window.widthDp, window.heightDp) >= 600 ->
+                    com.github.tvbox.osc.mobile.ui.adaptive.standardPosterColumns(contentWidth)
+                window.widthDp >= 1000 -> 4
+                isLandscape -> 3
+                else -> 2
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                contentPadding = PaddingValues(start = SafeSpace, end = SafeSpace, top = 12.dp, bottom = 108.dp),
+                horizontalArrangement = Arrangement.spacedBy(CardSpace),
+                verticalArrangement = Arrangement.spacedBy(CardSpace),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(items.size) { index ->
+                    val item = items[index]
+                    ResultGridCard(item, onOpen = { onOpenItem(item) })
+                }
             }
         }
     }

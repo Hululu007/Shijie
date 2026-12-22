@@ -775,14 +775,7 @@ private fun gridColumns(
         }
     }
     return when (style) {
-        ListDisplayStyle.Grid -> when {
-            available >= 1200 -> 8
-            available >= 1000 -> 7
-            available >= 800 -> 6
-            available >= 600 -> 5
-            available >= 480 -> 4
-            else -> 3
-        }
+        ListDisplayStyle.Grid -> com.github.tvbox.osc.mobile.ui.adaptive.standardPosterColumns(available)
 
         ListDisplayStyle.LargeGrid -> when {
             available >= 1000 -> 6
