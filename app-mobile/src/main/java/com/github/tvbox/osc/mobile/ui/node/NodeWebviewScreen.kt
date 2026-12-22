@@ -243,8 +243,9 @@ fun NodeWebviewScreen(
     var promptValue by remember { mutableStateOf("") }
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        val callback = fileCallback
         fileCallback = null
+        callback?.onReceiveValue(webFileResult(result.resultCode, result.data))
     }
 
     var pendingSsl by remember { mutableStateOf<PendingSsl?>(null) }
@@ -521,7 +522,9 @@ fun NodeWebviewScreen(
             ): Boolean {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
-                runCatching { filePicker.launch(params.createIntent()) }.onFailure {
+                runCatching {
+                    filePicker.launch(webFileIntent(params))
+                }.onFailure {
                     fileCallback?.onReceiveValue(null)
                     fileCallback = null
                     Toast.makeText(context, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
