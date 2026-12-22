@@ -30,13 +30,8 @@ def stamp_build(site_dir, tag):
 
     index = site_dir / "index.html"
     html = index.read_text(encoding="utf-8")
-    for asset in ("./styles.css", "./app.js", "./themes/kit.js", "./themes/gallery.css", "./themes/trakt.css", "./themes/stars.css"):
+    for asset in ("./styles.css", "./app.js"):
         html = html.replace(f'"{asset}"', f'"{asset}?v={version}"')
-    # Theme modules import shared files by relative paths; the import map points them at the same versioned URLs.
-    shared = ("./themes/kit.js", "./themes/gallery.js", "./themes/trakt.js", "./themes/stars.js")
-    imports = ", ".join(f'"{name}": "{name}?v={version}"' for name in shared)
-    import_map = f'<script type="importmap">{{"imports": {{{imports}}}}}</script>\n  '
-    html = html.replace('<link rel="modulepreload"', import_map + '<link rel="modulepreload"', 1)
     index.write_text(html, encoding="utf-8")
     return version
 
@@ -48,7 +43,7 @@ def sync(public_repo, site_root, tag, remote_url=None, compatibility_report=None
     files = ("index.html", "styles.css", "app.js", "data/latest.json", "data/SHA256SUMS")
     if (site_root / "README.md").is_file():
         files += ("README.md",)
-    directories = ("assets", "themes")
+    directories = ("assets",)
     # Keep the public integration and privacy pages alongside the OAuth callback.
     optional_directories = tuple(name for name in ("trakt", "privacy") if (site_root / name).is_dir())
     missing = [name for name in files + directories if not (site_root / name).exists()]
@@ -80,10 +75,12 @@ def sync(public_repo, site_root, tag, remote_url=None, compatibility_report=None
                 shutil.rmtree(target)
             shutil.copytree(source, target)
 
-        # The public mirror contains only site code and metadata, never install packages.
-        downloads = checkout / "downloads"
-        if downloads.exists():
-            shutil.rmtree(downloads)
+        # The public mirror contains only site code and metadata, never install packages or legacy theme folders.
+        for obsolete in ("downloads", "themes"):
+            target = checkout / obsolete
+            if target.exists():
+                shutil.rmtree(target)
+            run(["git", "rm", "-rf", "--ignore-unmatch", obsolete], cwd=checkout)
         (checkout / ".nojekyll").write_text("", encoding="utf-8")
         version = stamp_build(checkout, tag)
 

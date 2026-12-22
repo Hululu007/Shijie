@@ -93,7 +93,7 @@
         <h3>5. Network requests and other services</h3>
         <p>When no Trakt proxy is configured, Trakt authorization and API requests use Trakt's HTTPS endpoints. If you configure a Trakt proxy, API requests, token exchanges, token refreshes, and revocation requests pass through that proxy. Its operator can process the credentials and account data in those requests. The current proxy setting accepts HTTP as well as HTTPS; HTTP does not protect the connection in transit. Use a trusted HTTPS endpoint or leave this setting empty for the direct connection.</p>
         <p>TMDB supplies metadata and artwork. Optional Douban-based services supply discovery lists or reviews. Your configured content sources supply browsing and playback information. These providers can receive search terms, title identifiers, relevant requests, any credentials required for their own service, and connection information such as your IP address. Their own policies apply to data they receive.</p>
-        <p>The public website is hosted by GitHub Pages. GitHub handles web requests and related connection information under its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>. The homepage saves the selected visual theme in browser local storage. This privacy page does not include analytics scripts, external fonts, or embedded third-party media. The authorization callback page receives an authorization code and state in its URL to return you to the app; do not share that URL.</p>
+        <p>The public website is hosted by GitHub Pages. GitHub handles web requests and related connection information under its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>. The homepage stores your selected architecture preference and caches public GitHub release metadata in browser local storage. This privacy page does not include analytics scripts, external fonts, or embedded third-party media. The authorization callback page receives an authorization code and state in its URL to return you to the app; do not share that URL.</p>
         <p>Trakt's handling of data stored in your Trakt account is explained in the <a href="https://trakt.tv/privacy">Trakt privacy policy</a>. This policy describes Koreplay's handling of the integration and does not replace providers' policies.</p>
       </section>
       <section>
@@ -143,7 +143,7 @@
         <h3>4. 网络请求与第三方服务</h3>
         <p>未填写 Trakt 中转地址时，授权与 API 请求使用 Trakt 的 HTTPS 接口。填写中转后，API、令牌交换、令牌刷新及撤销请求均会经过该中转，其运营者可以处理请求中的凭据和账号数据。当前中转设置同时接受 HTTP 与 HTTPS；HTTP 无法保护传输过程。请使用可信的 HTTPS 地址，或留空以直连 Trakt。</p>
         <p>TMDB 提供影视资料与图片，可选豆瓣相关服务提供推荐榜单或剧评，自行配置的内容接口提供浏览和播放信息。相应服务会接收搜索词、影视标识、请求内容、该服务所需的凭据，以及 IP 地址等连接信息，并按各自政策处理。</p>
-        <p>本网站托管于 GitHub Pages，网站请求及连接信息受 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub 隐私声明</a>约束。官网首页在浏览器本地存储中保存你选择的外观主题。本隐私页没有分析脚本、外部字体或第三方媒体嵌入。授权回调页会接收 URL 中的授权码与 state，以便返回软件；请勿分享该地址。Trakt 账号上的数据处理另见 <a href="https://trakt.tv/privacy">Trakt 隐私政策</a>。</p>
+        <p>本网站托管于 GitHub Pages，网站请求及连接信息受 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub 隐私声明</a>约束。官网首页仅在浏览器本地存储中保存架构筛选偏好并缓存公开的 GitHub 发行版本信息。本隐私页没有分析脚本、外部字体或第三方媒体嵌入。授权回调页会接收 URL 中的授权码与 state，以便返回软件；请勿分享该地址。Trakt 账号上的数据处理另见 <a href="https://trakt.tv/privacy">Trakt 隐私政策</a>。</p>
       </section>
       <section>
         <h3>5. 备份和主动提交的信息</h3>

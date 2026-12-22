@@ -117,7 +117,9 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             subprocess.run(["git", "init", "--bare", "--initial-branch=main", str(bare)], check=True, capture_output=True)
             subprocess.run(["git", "init", "--initial-branch=main", str(seed)], check=True, capture_output=True)
             (seed / "index.html").write_text("old", encoding="utf-8")
-            subprocess.run(["git", "-C", str(seed), "add", "index.html"], check=True)
+            (seed / "themes" / "studio").mkdir(parents=True)
+            (seed / "themes" / "studio" / "index.js").write_text("legacy", encoding="utf-8")
+            subprocess.run(["git", "-C", str(seed), "add", "index.html", "themes/studio/index.js"], check=True)
             subprocess.run(["git", "-C", str(seed), "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "seed"], check=True, capture_output=True)
             subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(bare)], check=True)
             subprocess.run(["git", "-C", str(seed), "push", "origin", "main"], check=True, capture_output=True)
@@ -129,8 +131,6 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             for name in ("index.html", "styles.css", "app.js"):
                 (site / name).write_text(name, encoding="utf-8")
             (site / "assets" / "icon.png").write_bytes(b"icon")
-            (site / "themes" / "studio").mkdir(parents=True)
-            (site / "themes" / "studio" / "index.js").write_text("export default {}", encoding="utf-8")
             (site / "data" / "latest.json").write_text('{"distribution":"restricted","packages":[]}', encoding="utf-8")
             (site / "data" / "SHA256SUMS").write_text("hash  private.apk\n", encoding="utf-8")
             (site / "downloads" / "private.apk").write_bytes(b"must stay private")
@@ -144,7 +144,7 @@ class PublicDownloadCatalogTests(unittest.TestCase):
             files = subprocess.check_output(["git", f"--git-dir={bare}", "ls-tree", "-r", "--name-only", "main"], text=True).splitlines()
             self.assertIn("data/latest.json", files)
             self.assertIn("assets/icon.png", files)
-            self.assertIn("themes/studio/index.js", files)
+            self.assertNotIn("themes/studio/index.js", files)
             self.assertIn("privacy/index.html", files)
             self.assertIn("trakt/index.html", files)
             self.assertIn("trakt/callback/index.html", files)
@@ -160,20 +160,17 @@ class PublicDownloadCatalogTests(unittest.TestCase):
     def test_stamp_build_versions_every_entry_asset(self):
         with tempfile.TemporaryDirectory() as temporary:
             site = Path(temporary)
-            (site / "themes").mkdir()
-            (site / "themes" / "kit.js").write_text("export const a = 1;", encoding="utf-8")
+            (site / "styles.css").write_text("body {}", encoding="utf-8")
+            (site / "app.js").write_text("export const a = 1;", encoding="utf-8")
             (site / "index.html").write_text(
-                '<link rel="modulepreload" href="./themes/kit.js">\n'
                 '<link rel="stylesheet" href="./styles.css">\n'
                 '<script type="module" src="./app.js"></script>\n',
                 encoding="utf-8",
             )
             version = sync_site.stamp_build(site, "v1.0.0")
             html = (site / "index.html").read_text(encoding="utf-8")
-            self.assertIn(f'href="./themes/kit.js?v={version}"', html)
             self.assertIn(f'href="./styles.css?v={version}"', html)
             self.assertIn(f'src="./app.js?v={version}"', html)
-            self.assertLess(html.index('type="importmap"'), html.index('rel="modulepreload"'))
             self.assertTrue(version.startswith("v1.0.0-"))
 
 
