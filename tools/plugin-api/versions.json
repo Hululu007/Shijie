@@ -1,20 +1,20 @@
 {
   "hostApi": 1,
-  "hostVersion": "1.0.3",
+  "hostVersion": "1.0.4",
   "plugins": {
-    "ui": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "java": { "api": 1, "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "python": { "api": 1, "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "node": { "api": 1, "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "quickjs": { "api": 1, "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "media3": { "api": 1, "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "ijk": { "api": 1, "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } }
+    "ui": { "api": 1, "versions": { "arm64-v8a": "1.0.2", "armeabi-v7a": "1.0.2" } },
+    "java": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "python": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "node": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "quickjs": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "media3": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "ijk": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } }
   },
   "extensionApi": 1,
   "extensions": {
-    "webpages": { "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "zhuiju": { "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "demo": { "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } },
-    "nodeprojects": { "versions": { "arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0" } }
+    "webpages": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "zhuiju": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "demo": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
+    "nodeprojects": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } }
   }
 }

@@ -165,6 +165,10 @@ def main() -> int:
     ]
 
     # ---- 插件 ----
+    ui_old_ver = None
+    for node in (by_id.get("ui") or {}).get("versions", []):
+        if node.get("abi") == "arm64-v8a":
+            ui_old_ver = str(node.get("version", "0"))
     for entry in entries:
         pid = entry.get("id")
         if entry.get("kind") != "plugin":
@@ -207,13 +211,8 @@ def main() -> int:
 
     # 宿主升级时 ui 必须同步升版：ui 包内嵌宿主版本，旧界面配新宿主会缺入口
     if host_bump:
-        ui = by_id.get("ui")
         ui_ver = plugin_version(versions, "ui", "arm64-v8a")
-        old_ui_ver = None
-        for node in (ui or {}).get("versions", []):
-            if node.get("abi") == "arm64-v8a":
-                old_ui_ver = str(node.get("version", "0"))
-        if ui_ver and old_ui_ver and vtuple(ui_ver) <= vtuple(old_ui_ver):
+        if ui_ver and ui_old_ver and vtuple(ui_ver) <= vtuple(ui_old_ver):
             notes.append(
                 f"宿主升到 {version}，但 ui 插件仍是 {ui_ver}：新版界面（如新增设置行）会装不进已装旧 ui 的设备，"
                 "建议同步 bump tools/plugin-api/versions.json 里的 ui 版本"
