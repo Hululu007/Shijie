@@ -26,11 +26,17 @@ if (hostComponentParts[1] > 99 || hostComponentParts[2] > 99 || hostComponentCod
 def hostComponentVersionCode = hostComponentCodeValue.intValue()
 // Official APKs within a product version share an Android versionCode. The market and
 // plugin compatibility still use the separately released host component version.
-def productPackageVersionCode = { String productVersion ->
-    if (!(productVersion ==~ /(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)/)) {
-        throw new GradleException('versionName 必须是 major.minor.patch 格式')
+// 允许在语义版本后追加自有渠道后缀（如 1.0.0-free）；versionCode 只取数字主体，
+// 后缀不参与计算，保证同一份数字版本在任何渠道下的 versionCode 一致。
+def productVersionCore = { String productVersion ->
+    def matcher = productVersion =~ /^((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(-[0-9A-Za-z][0-9A-Za-z.-]*)?$/
+    if (!matcher.matches()) {
+        throw new GradleException('versionName 必须是 major.minor.patch 或 major.minor.patch-suffix 格式：' + productVersion)
     }
-    def parts = productVersion.tokenize('.').collect { it.toBigInteger() }
+    matcher.group(1)
+}
+def productPackageVersionCode = { String productVersion ->
+    def parts = productVersionCore(productVersion).tokenize('.').collect { it.toBigInteger() }
     def code = parts[0] * 1000000 + parts[1] * 1000 + parts[2]
     if (parts[1] > 999 || parts[2] > 999 || code <= 0 || code > 2100000000) {
         throw new GradleException('versionName 无法转换为有效的 Android versionCode')
@@ -46,7 +52,7 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.freeplay.mobile'
         targetSdk 28
-        versionName '1.6.0'
+        versionName '1.0.0-free'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
@@ -265,7 +271,7 @@ androidComponents {
         tasks.matching { it.name == "merge${taskSuffix}JniLibFolders" }.configureEach {
             dependsOn "externalNativeBuild${taskSuffix}"
         }
-        def fileName = "Koreplay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
+        def fileName = "Free_Mobile_${variant.buildType}-${variant.flavorName}.apk"
         variant.outputs.forEach { output ->
             if (variant.buildType == 'debug') {
                 output.versionCode.set(debugPackageVersionCode)
