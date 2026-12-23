@@ -27,7 +27,9 @@ param(
     [string]$MarketDescription = "Free 本体与官方签名插件的自建市场目录",
     # 留空表示下载地址写成相对路径（catalog.json 与包目录放在同一站点根）
     [string]$BaseUrl = "",
-    [string]$IconBase = ""
+    [string]$IconBase = "",
+    # 平铺布局：包统一命名 <id>-<abi>.koreplugin 放在同一层，适合 GitHub Release 资产这类不支持子目录的托管
+    [switch]$FlatUrls
 )
 
 $ErrorActionPreference = "Stop"
@@ -115,10 +117,15 @@ foreach ($id in $all.Keys) {
         }
         $item = Get-Item -LiteralPath $file
         $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        $relName = if ($FlatUrls) { "$id-$abi.koreplugin" } else { "$id/$abi/$id-$abi.koreplugin" }
+        if ($FlatUrls) {
+            $flatTarget = Join-Path $Output $relName
+            if ($item.FullName -ne $flatTarget) { Copy-Item -LiteralPath $item.FullName -Destination $flatTarget -Force }
+        }
         [void]$abis.Add([ordered]@{
             version     = [string]$versionMap[$abi]
             abi         = [string]$abi
-            url         = Get-JoinBase $BaseUrl "$id/$abi/$id-$abi.koreplugin"
+            url         = Get-JoinBase $BaseUrl $relName
             size        = [long]$item.Length
             sha256      = $hash
             minSdk      = 26
