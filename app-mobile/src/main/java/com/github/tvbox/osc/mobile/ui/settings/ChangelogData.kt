@@ -5,6 +5,13 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("d5cc2cd", "2026-12-23", "test(market): 钉死 ABI 匹配规则，防止 32 位再次拿不到本体"),
+        Entry("4a01874", "2026-12-23", "feat(tools): 新增图标生成脚本，市场目录写入 icon"),
+        Entry("3eb81a7", "2026-12-23", "feat(market): 目录内置 mirrors、本体标 universal"),
+        Entry("b4072e3", "2026-12-23", "docs(readme): 补国内加速目录地址 catalog-cn.json"),
+        Entry("f673bcc", "2026-12-23", "fix(market): 输出目录提前创建并新增 -CatalogOnly"),
+        Entry("b53b851", "2026-12-23", "docs(readme): 安装与市场链接改指自有仓库与 Koreplay-market"),
+        Entry("b411df8", "2026-12-23", "feat(market): 支持 -FlatUrls 平铺布局，便于托管到 Release 资产或静态站"),
         Entry("cb5a200", "2026-12-23", "feat(settings): 更新日志收窄到自有版本线"),
         Entry("ecbdaa7", "2026-12-23", "feat(plugin): 并入 webpages 扩展，清除上游品牌残留，落地自建插件市场"),
         Entry("1fcc37d", "2026-12-23", "fix(guard): 守卫包名改由 applicationId 注入 + RSA 缓冲扩容至 4096 位"),

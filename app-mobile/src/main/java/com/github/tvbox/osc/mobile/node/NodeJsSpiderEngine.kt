@@ -884,12 +884,7 @@ object NodeJsSpiderEngine : NodePlugin {
                 }
                 ok()
             }
-            "getPlayInfo" -> JsonObject().apply {
-                addProperty("title", "")
-                addProperty("episodeName", "")
-                addProperty("fileName", "")
-                addProperty("flag", "")
-            }
+            "getPlayInfo" -> buildNodePlayInfo(App.getInstance().vodInfo)
             "t4NetworkLog" -> {
                 if (opt != null) {
                     val line = "${opt.get("method")?.asString ?: "GET"} ${opt.get("url")?.asString.orEmpty()} " +
