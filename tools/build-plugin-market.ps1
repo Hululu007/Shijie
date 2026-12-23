@@ -29,7 +29,9 @@ param(
     [string]$BaseUrl = "",
     [string]$IconBase = "",
     # 平铺布局：包统一命名 <id>-<abi>.koreplugin 放在同一层，适合 GitHub Release 资产这类不支持子目录的托管
-    [switch]$FlatUrls
+    [switch]$FlatUrls,
+    # 只生成 catalog.json，不复制包（用于为同一批产物生成不同下载前缀的目录）
+    [switch]$CatalogOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -95,6 +97,8 @@ function Get-JoinBase([string]$root, [string]$relative) {
     return "$root$clean"
 }
 
+if (-not (Test-Path -LiteralPath $Output)) { New-Item -ItemType Directory -Force -Path $Output | Out-Null }
+
 $entries = New-Object System.Collections.ArrayList
 $summary = New-Object System.Collections.ArrayList
 
@@ -118,7 +122,7 @@ foreach ($id in $all.Keys) {
         $item = Get-Item -LiteralPath $file
         $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
         $relName = if ($FlatUrls) { "$id-$abi.koreplugin" } else { "$id/$abi/$id-$abi.koreplugin" }
-        if ($FlatUrls) {
+        if ($FlatUrls -and -not $CatalogOnly) {
             $flatTarget = Join-Path $Output $relName
             if ($item.FullName -ne $flatTarget) { Copy-Item -LiteralPath $item.FullName -Destination $flatTarget -Force }
         }
@@ -169,7 +173,7 @@ if (Test-Path -LiteralPath $apkPath) {
     })
     [void]$summary.Add("host $($versions.hostVersion) apk $($apkItem.Length)B")
     # 相对地址时把 APK 一并放进站点根，保证 catalog.json 自洽
-    if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
+    if ([string]::IsNullOrWhiteSpace($BaseUrl) -and -not $CatalogOnly) {
         $apkTarget = Join-Path $Output $apkItem.Name
         if ($apkItem.FullName -ne $apkTarget) { Copy-Item -LiteralPath $apkItem.FullName -Destination $apkTarget -Force }
     }
