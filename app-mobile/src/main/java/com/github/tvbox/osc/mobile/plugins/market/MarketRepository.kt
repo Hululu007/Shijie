@@ -72,7 +72,7 @@ internal class MarketRepository(private val context: Context) {
     }
 
     suspend fun loadCatalog(source: String, prefix: String): MarketCatalog {
-        val raw = network.text(marketDownloadAddress(source, prefix), MAX_CATALOG_BYTES)
+        val raw = network.text(cacheBusted(marketDownloadAddress(source, prefix)), MAX_CATALOG_BYTES)
         val catalog = parseMarketCatalog(raw, source)
         synchronized(cacheLock) { if (source == sourceUrl && prefix == proxyPrefix) {
             cache.parentFile?.mkdirs()
@@ -332,8 +332,15 @@ internal fun verifyMarketDownload(file: File, version: MarketVersion, active: ()
     }
 }
 
-internal fun marketDownloadAddress(address: String, prefix: String): String {
-    val target = marketHttpUrl(address).toString()
+/** Append a one-shot cache-busting parameter (t=millis) so a CDN edge or加速线路 cannot keep
+ * serving a catalog that was republished minutes ago. Only the catalog request is busted;
+ * package URLs keep their published addresses so their sha256 stay verifiable. */
+internal fun cacheBusted(address: String): String {
+    val stamp = System.currentTimeMillis().toString()
+    return if (address.indexOf('?') >= 0) "$address&t=$stamp" else "$address?t=$stamp"
+}
+
+internal fun marketDownloadAddress(address: String, prefix: String): String {    val target = marketHttpUrl(address).toString()
     val head = prefix.trim()
     if (head.isEmpty()) return target
     val combined = if (head.contains("{url}")) head.replace("{url}", target)
