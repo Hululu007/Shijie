@@ -1,0 +1,8 @@
+# 更新日志分叉基线
+#
+# syncChangelog 只收录 `<基线>..HEAD` 区间内的提交，上游历史不会进到 App 的更新日志。
+# 这里填的是我们接手时上游的最后一个提交（ingriddaleusag-dotcom/Koreplay 的 HEAD）。
+# 只有在重新导入上游历史时才需要更新此值。
+#
+# 取值命令：git log --format=%h -1 <上游最新提交>
+59a4b21

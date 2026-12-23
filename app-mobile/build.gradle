@@ -349,14 +349,20 @@ dependencies {
     androidTestImplementation 'androidx.test:runner:1.7.0'
 }
 
-// 更新日志跟着 git log 走：本地和远端打包都自动带上最新提交；以 chore: 开头的提交不进更新日志
+// 更新日志跟着 git log 走：只收录本仓库分叉点之后的自有提交，不把上游历史带进界面；
+// 分叉基线记录在 tools/changelog-base.txt，重新导入上游时才需要改。以 chore: 开头的提交不进更新日志
 def changelogFile = file('src/main/java/com/github/tvbox/osc/mobile/ui/settings/ChangelogData.kt')
+def changelogBaseFile = rootProject.file('tools/changelog-base.txt')
 def syncChangelog = tasks.register('syncChangelog') {
     def out = changelogFile
+    def baseFile = changelogBaseFile
     def repo = rootProject.projectDir
     outputs.upToDateWhen { false }
     doLast {
-        def process = new ProcessBuilder('git', 'log', '--date=format:%Y-%m-%d', '--pretty=format:%h|%ad|%s')
+        def base = baseFile.exists() ?
+            baseFile.readLines('UTF-8').collect { it.trim() }.find { it && !it.startsWith('#') } : null
+        def range = base ? "${base}..HEAD" : 'HEAD'
+        def process = new ProcessBuilder('git', 'log', range, '--date=format:%Y-%m-%d', '--pretty=format:%h|%ad|%s')
             .directory(repo).redirectErrorStream(true).start()
         def text = process.inputStream.getText('UTF-8')
         process.waitFor()

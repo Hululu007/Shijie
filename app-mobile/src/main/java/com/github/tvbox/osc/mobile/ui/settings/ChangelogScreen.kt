@@ -45,7 +45,7 @@ fun ChangelogScreen(onBack: () -> Unit) {
             item {
                 Column(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 12.dp)) {
                     Text(
-                        "v${ChangelogData.entries.firstOrNull()?.date ?: ""} 以来共 ${ChangelogData.entries.size} 次更新",
+                        "从 ${ChangelogData.entries.lastOrNull()?.date ?: ""} 起共 ${ChangelogData.entries.size} 次更新",
                         fontSize = 13.sp,
                         color = scheme.onSurfaceVariant,
                     )
