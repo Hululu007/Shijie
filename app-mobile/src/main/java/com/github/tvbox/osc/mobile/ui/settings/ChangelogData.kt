@@ -5,11 +5,12 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
-        Entry("f0d12e3", "2026-12-23", "feat(plugin): 并入 webpages 扩展，清除上游品牌残留，落地自建插件市场"),
-        Entry("4a8c5b6", "2026-12-23", "fix(guard): 守卫包名改由 applicationId 注入 + RSA 缓冲扩容至 4096 位"),
-        Entry("0631db6", "2026-12-23", "merge: P1 品牌重制 Free / 本机服务加固 / 构建修复 并入主线"),
-        Entry("b09b0c8", "2026-12-23", "build: 正式版本号回归纯数字 1.0.0"),
-        Entry("758764d", "2026-12-23", "fix(build): 打通 Python 依赖安装（jsonpath wheel）并改用自有版本线 1.0.0-free"),
+        Entry("cb5a200", "2026-12-23", "feat(settings): 更新日志收窄到自有版本线"),
+        Entry("ecbdaa7", "2026-12-23", "feat(plugin): 并入 webpages 扩展，清除上游品牌残留，落地自建插件市场"),
+        Entry("1fcc37d", "2026-12-23", "fix(guard): 守卫包名改由 applicationId 注入 + RSA 缓冲扩容至 4096 位"),
+        Entry("7a1e7f3", "2026-12-23", "merge: P1 品牌重制 Free / 本机服务加固 / 构建修复 并入主线"),
+        Entry("539df94", "2026-12-23", "build: 正式版本号回归纯数字 1.0.0"),
+        Entry("e60ae7e", "2026-12-23", "fix(build): 打通 Python 依赖安装（jsonpath wheel）并改用自有版本线 1.0.0"),
         Entry("d67ae5e", "2026-12-23", "feat(rebrand): 品牌改为 Free，包名 com.freeplay.mobile，全套新启动图标"),
         Entry("17a90db", "2026-12-23", "fix(security): 加固本机 9978 服务的来源校验与文件路径边界 (H-1/H-3)"),
         Entry("97c7999", "2026-12-23", "docs: 标注非官方镜像来源、AGPL-3.0 归属与 Git LFS 说明"),
