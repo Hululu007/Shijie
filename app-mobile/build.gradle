@@ -46,7 +46,36 @@ def productPackageVersionCode = { String productVersion ->
 }
 def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(19)
 
+// 网页扩展的桥接脚本：bridge.js 以 Base64 内嵌成 PageScript.java，跟着扩展 DEX 一起进插件包，
+// 宿主本体不打包任何扩展资源（与 koreplay-plugin-sdk 的 plugins/webpages 保持一致）。
+def webpagesBridgeScript = layout.projectDirectory.file('src/main/js/webpages/bridge.js')
+def webpagesBridgeOutput = layout.buildDirectory.dir('generated/source/webpages-bridge')
+def generateWebpagesBridge = tasks.register('generateWebpagesBridge') {
+    description = '把 src/main/js/webpages/bridge.js 内嵌成 PageScript.java'
+    inputs.file(webpagesBridgeScript)
+    outputs.dir(webpagesBridgeOutput)
+    doLast {
+        def output = webpagesBridgeOutput.get()
+            .file('com/github/tvbox/osc/mobile/ext/webpages/PageScript.java').asFile
+        output.parentFile.mkdirs()
+        def encoded = webpagesBridgeScript.asFile.bytes.encodeBase64().toString()
+        output.setText("""package com.github.tvbox.osc.mobile.ext.webpages;
+final class PageScript {
+    static final String CODE = new String(android.util.Base64.decode("${encoded}", 0), java.nio.charset.StandardCharsets.UTF_8);
+}
+""", 'UTF-8')
+    }
+}
+
 android {
+    sourceSets {
+        main {
+            // AGP 9 的 SourceSet API 不接受 Provider，这里给固定路径，生成任务由 preBuild 拉起来
+            java.srcDir(new File(layout.buildDirectory.get().asFile, 'generated/source/webpages-bridge'))
+        }
+    }
+    tasks.named('preBuild') { dependsOn generateWebpagesBridge }
+
     compileSdk 37
     namespace 'com.github.tvbox.osc.mobile'
     defaultConfig {

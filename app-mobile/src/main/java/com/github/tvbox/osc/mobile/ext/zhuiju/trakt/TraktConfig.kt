@@ -27,7 +27,7 @@ object TraktConfig {
 
     const val API_BASE = "https://api.trakt.tv"
 
-    const val USER_AGENT = "Koreplay/1.0 (Android)"
+    const val USER_AGENT = "Free/1.0 (Android)"
 
     private const val KEY_CLIENT_ID = "trakt_client_id"
     private const val KEY_API_PROXY = "trakt_api_proxy"

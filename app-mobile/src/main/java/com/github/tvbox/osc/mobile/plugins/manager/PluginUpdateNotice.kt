@@ -30,7 +30,6 @@ internal fun PluginUpdateNotice(
     val colors = MaterialTheme.colorScheme
     val dark = pluginUiDark()
     val context = LocalContext.current
-    val starState = rememberOpenSourceStarState()
     var menu by remember { mutableStateOf(false) }
 
     Surface(
@@ -90,11 +89,6 @@ internal fun PluginUpdateNotice(
                         Icon(Icons.Rounded.Close, "本次关闭更新提醒", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
                     }
                 }
-                OpenSourceStarUpdateStrip(
-                    state = starState,
-                    onStar = { openOpenSourceStarRepo(context) },
-                    modifier = Modifier.padding(end = 6.dp),
-                )
                 }
             } else {
                 Column(
@@ -151,11 +145,6 @@ internal fun PluginUpdateNotice(
                             height = 38.dp,
                         )
                     }
-                    OpenSourceStarUpdateStrip(
-                        state = starState,
-                        onStar = { openOpenSourceStarRepo(context) },
-                        modifier = Modifier.padding(end = 5.dp),
-                    )
                 }
             }
         }

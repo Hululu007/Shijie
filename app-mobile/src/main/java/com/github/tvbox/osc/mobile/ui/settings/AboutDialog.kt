@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private const val ProjectUrl = "https://github.com/fandouniuniune-prog/Koreplay"
-private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-site"
 
 /*
  * 关于：应用图标 + 名字 + 版本做头图，下面是一组链接卡片（官网、源码）、开源协议卡片和两条提醒，
@@ -56,7 +55,6 @@ private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-si
 @Composable
 internal fun AboutDialog(
     version: String,
-    onOpenLetter: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -84,13 +82,7 @@ internal fun AboutDialog(
                 .clip(RoundedCornerShape(18.dp))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
         ) {
-            AboutLinkRow(Icons.Rounded.Public, SettingsTint.Teal, "官网主页", SiteUrl.removePrefix("https://")) { openLink(SiteUrl) }
-            SettingsDivider(start = 60.dp)
             AboutLinkRow(Icons.Rounded.Code, SettingsTint.Indigo, "项目主页", "源码、下载与更新日志") { openLink(ProjectUrl) }
-            if (onOpenLetter != null) {
-                SettingsDivider(start = 60.dp)
-                AboutLinkRow(Icons.Rounded.MarkEmailUnread, SettingsTint.Amber, "千星开源公开信", "重新拆封阅读致同行者的一封信", onOpenLetter)
-            }
         }
 
         // 开源协议

@@ -308,7 +308,7 @@ object RfwHomeData {
             "isLandscape" to (width > height),
             "source" to linkedMapOf(
                 // 首次加载还不知道站源名时给占位（骨架模式下画成灰条），不再露出 T4 这种内部名字
-                "name" to state.sourceName.ifEmpty { if (booting) RfwSkeleton.text(4) else "T4" },
+                "name" to state.sourceName.ifEmpty { if (booting) RfwSkeleton.text(4) else "Free" },
                 "key" to state.sourceKey,
                 "type" to 0L,
                 // 【壳子扩展】接口配置里的 logo（完整地址，可能是 GIF）；没有时为空串
