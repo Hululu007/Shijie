@@ -28,6 +28,9 @@ param(
     # 留空表示下载地址写成相对路径（catalog.json 与包目录放在同一站点根）
     [string]$BaseUrl = "",
     [string]$IconBase = "",
+    # 目录内置的加速线路，格式 "名称=前缀"，如 "gh-proxy.com=https://gh-proxy.com/"。
+    # 写进 catalog.json 的 mirrors 后，宿主会在市场里直接列出可选线路，用户不必改地址。
+    [string[]]$Mirrors = @(),
     # 平铺布局：包统一命名 <id>-<abi>.koreplugin 放在同一层，适合 GitHub Release 资产这类不支持子目录的托管
     [switch]$FlatUrls,
     # 只生成 catalog.json，不复制包（用于为同一批产物生成不同下载前缀的目录）
@@ -162,7 +165,8 @@ if (Test-Path -LiteralPath $apkPath) {
         description = "播放器本体（含守卫与插件框架）"
         versions    = @([ordered]@{
             version     = [string]$versions.hostVersion
-            abi         = "arm64-v8a"
+            # 本体是 universal APK，标记为 universal 才能被 32 位与 64 位设备同时匹配
+            abi         = "universal"
             url         = Get-JoinBase $BaseUrl $apkItem.Name
             size        = [long]$apkItem.Length
             sha256      = $apkHash
@@ -181,11 +185,22 @@ if (Test-Path -LiteralPath $apkPath) {
     Write-Warning "没有找到本体 APK（$apkPath），目录里只有插件条目"
 }
 
+$mirrorList = New-Object System.Collections.ArrayList
+foreach ($item in $Mirrors) {
+    $sep = $item.IndexOf("=")
+    if ($sep -lt 1) { throw "加速线路格式应为 名称=前缀：$item" }
+    $mirrorName = $item.Substring(0, $sep).Trim()
+    $mirrorPrefix = $item.Substring($sep + 1).Trim()
+    if (-not $mirrorPrefix.StartsWith("http")) { throw "加速前缀必须是 http(s) 地址：$item" }
+    [void]$mirrorList.Add([ordered]@{ name = $mirrorName; prefix = $mirrorPrefix })
+}
+
 $catalog = [ordered]@{
     schemaVersion = 1
     name          = $MarketName
     description   = $MarketDescription
     updatedAt     = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
+    mirrors       = @($mirrorList)
     entries       = @($entries)
 }
 
