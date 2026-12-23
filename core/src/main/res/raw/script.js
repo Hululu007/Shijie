@@ -1,3 +1,40 @@
+// 局域网遥控配对：非本机访问时，除静态页面外的接口都要先配对
+var authorized = false;
+
+function showPairingGate() {
+    $('#pairing_error').hide();
+    $('#authGate').show();
+}
+
+function pairingError(msg) {
+    $('#pairing_error').text(msg).show();
+}
+
+function submitPairing() {
+    var code = ($('#pairing_code').val() || '').trim();
+    if (code.length !== 6) {
+        pairingError('请输入 6 位数字');
+        return;
+    }
+    $.post('/auth?code=' + encodeURIComponent(code))
+        .done(function () {
+            authorized = true;
+            $('#authGate').hide();
+            location.reload();
+        })
+        .fail(function (xhr) {
+            pairingError(xhr.status === 403 ? '尝试次数过多，请稍后再试' : '配对码不正确');
+        });
+}
+
+function checkAuth() {
+    $.get('/auth')
+        .done(function () { authorized = true; })
+        .fail(function (xhr) {
+            if (xhr.status === 401) showPairingGate();
+        });
+}
+
 function search() {
     doAction('search', { word: $('#search_key_word').val() });
 }
@@ -269,6 +306,17 @@ function showPanel(id) {
 $(function () {
     $('.weui-tabbar__item').on('click', function () {
         showPanel(parseInt($(this).attr('id').substr(3)));
+    });
+    // 任何接口返回 401 都说明还没配对，弹配对框
+    $(document).ajaxError(function (event, xhr) {
+        if (xhr && xhr.status === 401) {
+            authorized = false;
+            showPairingGate();
+        }
+    });
+    checkAuth();
+    $('#pairing_code').on('keydown', function (e) {
+        if (e.key === 'Enter' || e.keyCode === 13) submitPairing();
     });
 });
 

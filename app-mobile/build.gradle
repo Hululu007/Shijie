@@ -82,7 +82,7 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.freeplay.mobile'
         targetSdk 28
-        versionName '1.0.1'
+        versionName '1.0.2'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()

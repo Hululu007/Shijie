@@ -75,11 +75,136 @@ public class RemoteServer extends NanoHTTPD {
     private ArrayList<RequestProcess> getRequestList = new ArrayList<>();
     private ArrayList<RequestProcess> postRequestList = new ArrayList<>();
 
+    /**
+     * 局域网遥控开关：默认关闭，服务只绑 127.0.0.1，局域网里根本连不上。
+     * 打开后绑定全部网卡，但除静态页面以外的所有接口都要求先输入 6 位配对码换一枚会话 cookie。
+     */
+    private static volatile boolean lanEnabled = false;
+    private static final java.security.SecureRandom AUTH_RANDOM = new java.security.SecureRandom();
+    private static volatile String pairingCode = "";
+    private static volatile String sessionToken = "";
+    private static final Object AUTH_LOCK = new Object();
+    /** 每个 IP 的失败次数与封禁截止时间：{失败次数, 解封时间戳} */
+    private static final HashMap<String, long[]> authFailures = new HashMap<>();
+    private static final int AUTH_MAX_FAILS = 5;
+    private static final long AUTH_LOCK_MS = 60_000L;
+    /** 不校验配对码的静态资源：页面本身要能打开，配对框才有地方弹 */
+    private static final java.util.HashSet<String> STATIC_PATHS = new java.util.HashSet<>(Arrays.asList(
+            "/", "/index.html", "/style.css", "/ui.css", "/jquery.js", "/script.js", "/transfer.html", "/favicon.ico"));
+
     public RemoteServer(int port, Context context) {
-        super(port);
+        this("127.0.0.1", port, context);
+    }
+
+    public RemoteServer(String hostname, int port, Context context) {
+        super(hostname, port);
         mContext = context;
         addGetRequestProcess();
         addPostRequestProcess();
+    }
+
+    public static void setLanEnabled(boolean enabled) {
+        lanEnabled = enabled;
+        if (enabled) refreshPairingCode();
+    }
+
+    public static boolean isLanEnabled() {
+        return lanEnabled;
+    }
+
+    /** 当前配对码；没生成过就先生成一枚 */
+    public static String getPairingCode() {
+        if (pairingCode.isEmpty()) refreshPairingCode();
+        return pairingCode;
+    }
+
+    /** 换一枚配对码，同时作废所有已配对会话 */
+    public static void refreshPairingCode() {
+        StringBuilder code = new StringBuilder();
+        for (int i = 0; i < 6; i++) code.append(AUTH_RANDOM.nextInt(10));
+        pairingCode = code.toString();
+        byte[] raw = new byte[16];
+        AUTH_RANDOM.nextBytes(raw);
+        StringBuilder token = new StringBuilder();
+        for (byte b : raw) token.append(String.format(Locale.US, "%02x", b));
+        sessionToken = token.toString();
+        synchronized (AUTH_LOCK) {
+            authFailures.clear();
+        }
+    }
+
+    private static String remoteIp(IHTTPSession session) {
+        try {
+            String ip = session.getRemoteIpAddress();
+            return ip == null ? "" : ip;
+        } catch (Throwable th) {
+            return "";
+        }
+    }
+
+    private static boolean isLoopbackIp(String ip) {
+        if (ip == null || ip.isEmpty()) return false;
+        return "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip) || ip.startsWith("127.");
+    }
+
+    /** 本机自己发起的调用：宿主代理、弹幕、clan:// 文件、DNS 查询都走这条，不需要配对 */
+    private boolean isLocalClient(IHTTPSession session) {
+        return isLoopbackIp(remoteIp(session));
+    }
+
+    private boolean hasSessionCookie(IHTTPSession session) {
+        Map<String, String> headers = session.getHeaders();
+        if (headers == null) return false;
+        String cookie = headers.get("cookie");
+        if (cookie == null) return false;
+        for (String part : cookie.split(";")) {
+            String item = part.trim();
+            int eq = item.indexOf('=');
+            if (eq <= 0) continue;
+            if ("free_lan".equals(item.substring(0, eq)) && sessionToken.equals(item.substring(eq + 1))) return true;
+        }
+        return false;
+    }
+
+    /** 配对：GET 用来问当前是否已授权，POST（code=6 位数字）用来换会话 cookie */
+    private Response handleAuth(IHTTPSession session) {
+        if (session.getMethod() == Method.GET) {
+            boolean ok = isLocalClient(session) || hasSessionCookie(session);
+            return createJSONResponse(ok ? Response.Status.OK : Response.Status.UNAUTHORIZED,
+                    ok ? "{\"ok\":true}" : "{\"ok\":false,\"needPairing\":true}");
+        }
+        String ip = remoteIp(session);
+        long now = System.currentTimeMillis();
+        synchronized (AUTH_LOCK) {
+            long[] state = authFailures.get(ip);
+            if (state != null && state[1] > now) {
+                long retry = (state[1] - now) / 1000 + 1;
+                return createJSONResponse(Response.Status.FORBIDDEN,
+                        "{\"ok\":false,\"retry\":" + retry + "}");
+            }
+        }
+        Map<String, String> params = session.getParms();
+        String code = params == null ? null : params.get("code");
+        boolean ok = code != null && code.trim().equals(getPairingCode());
+        if (!ok) {
+            synchronized (AUTH_LOCK) {
+                long[] state = authFailures.get(ip);
+                if (state == null) state = new long[]{0, 0};
+                state[0]++;
+                if (state[0] >= AUTH_MAX_FAILS) {
+                    state[1] = System.currentTimeMillis() + AUTH_LOCK_MS;
+                    state[0] = 0;
+                }
+                authFailures.put(ip, state);
+            }
+            return createJSONResponse(Response.Status.UNAUTHORIZED, "{\"ok\":false}");
+        }
+        synchronized (AUTH_LOCK) {
+            authFailures.remove(ip);
+        }
+        Response response = createJSONResponse(Response.Status.OK, "{\"ok\":true}");
+        response.addHeader("Set-Cookie", "free_lan=" + sessionToken + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800");
+        return response;
     }
 
     private void addGetRequestProcess() {
@@ -153,6 +278,20 @@ public class RemoteServer extends NanoHTTPD {
             // 本机服务加固（H-1）：敏感接口只接受本机/局域网原生客户端，拒绝 DNS rebinding 与网页跨站调用。
             if (isSensitiveRequest(fileName, session) && !isRequestTrusted(session)) {
                 return createPlainTextResponse(Response.Status.FORBIDDEN, "403");
+            }
+            // 局域网遥控：本机调用直接放行；局域网请求必须先配对。开关关着时局域网一律 403。
+            if (!isLocalClient(session)) {
+                if (!lanEnabled) {
+                    return createPlainTextResponse(Response.Status.FORBIDDEN, "403");
+                }
+                if (fileName.equals("/auth")) {
+                    return handleAuth(session);
+                }
+                if (!STATIC_PATHS.contains(fileName) && !hasSessionCookie(session)) {
+                    return createJSONResponse(Response.Status.UNAUTHORIZED, "{\"ok\":false,\"needPairing\":true}");
+                }
+            } else if (fileName.equals("/auth")) {
+                return handleAuth(session);
             }
             if (session.getMethod() == Method.GET) {
                 if (isProxyRequest(fileName, session.getParms())) {
@@ -626,6 +765,8 @@ public class RemoteServer extends NanoHTTPD {
     }
 
     public String getServerAddress() {
+        // 没开局域网遥控时服务只绑了回环地址，报局域网 IP 是骗人的，直接给本机地址
+        if (!lanEnabled) return getLoadAddress();
         String ipAddress = getLocalIPAddress(mContext);
         return "http://" + ipAddress + ":" + RemoteServer.serverPort + "/";
     }

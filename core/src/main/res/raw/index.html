@@ -291,6 +291,25 @@
 			<p class="weui-toast__content">加载中</p>
 		</div>
 	</div>
+
+	<div role="dialog" aria-hidden="true" aria-modal="true" id="authGate" style="display: none;">
+		<div class="weui-mask"></div>
+		<div class="weui-dialog">
+			<div class="weui-dialog__hd"><strong class="weui-dialog__title">配对码</strong></div>
+			<div class="weui-dialog__bd">
+				<p style="color:#888;font-size:13px;line-height:19px;text-align:left;">
+					局域网遥控已开启，请先输入电视上「设置 → 局域网遥控」显示的 6 位配对码。在电视本机打开的页面不用输。
+				</p>
+				<input id="pairing_code" class="weui-input" type="tel" inputmode="numeric" maxlength="6"
+					placeholder="6 位数字" style="margin-top:10px;text-align:center;letter-spacing:6px;font-size:22px;" />
+				<p id="pairing_error" style="color:#fa5151;font-size:13px;margin-top:8px;display:none;"></p>
+			</div>
+			<div class="weui-dialog__ft">
+				<a role="button" href="javascript:void(0)" onclick="submitPairing()"
+					class="weui-dialog__btn weui-dialog__btn_primary">确定</a>
+			</div>
+		</div>
+	</div>
 	<script src="jquery.js"></script>
 	<script src="script.js"></script>
 </body>

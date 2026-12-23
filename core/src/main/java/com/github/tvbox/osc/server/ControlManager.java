@@ -61,8 +61,12 @@ public class ControlManager {
         if (mServer != null && mServer.isStarting()) {
             return;
         }
+        // 局域网遥控默认关：只绑回环地址，局域网内的设备连 9978/9979 都握不上手
+        boolean lan = Boolean.TRUE.equals(Hawk.get(HawkConfig.LAN_REMOTE_ENABLED, false));
+        RemoteServer.setLanEnabled(lan);
+        String bindHost = lan ? "0.0.0.0" : "127.0.0.1";
         do {
-            mServer = new RemoteServer(RemoteServer.serverPort, mContext);
+            mServer = new RemoteServer(bindHost, RemoteServer.serverPort, mContext);
             mServer.setDataReceiver(new DataReceiver() {
                 @Override
                 public void onTextReceived(String text) {
@@ -120,5 +124,37 @@ public class ControlManager {
             mServer.stop();
         }
         mServer = null;
+    }
+
+    /** 切换局域网遥控后重启服务：端口回到 9978 重新挑，绑定地址跟着开关走 */
+    public void restart() {
+        stopServer();
+        RemoteServer.serverPort = 9978;
+        startServer();
+    }
+
+    public boolean isLanEnabled() {
+        return RemoteServer.isLanEnabled();
+    }
+
+    public String getPairingCode() {
+        return RemoteServer.getPairingCode();
+    }
+
+    public void refreshPairingCode() {
+        RemoteServer.refreshPairingCode();
+    }
+
+    /** 局域网里可用的地址；开关关着时返回空串（服务没绑网卡，给了也连不上） */
+    public String getLanAddress() {
+        if (mServer == null || !mServer.isStarting() || !RemoteServer.isLanEnabled()) return "";
+        return mServer.getServerAddress();
+    }
+
+    public String getLocalAddress() {
+        if (mServer == null || !mServer.isStarting()) {
+            startServer();
+        }
+        return mServer == null ? "" : mServer.getLoadAddress();
     }
 }

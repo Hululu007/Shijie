@@ -5,6 +5,7 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("53b66d9", "2026-12-23", "fix(upstream): 合入上游 4 处修复并升 1.0.1"),
         Entry("d5cc2cd", "2026-12-23", "test(market): 钉死 ABI 匹配规则，防止 32 位再次拿不到本体"),
         Entry("4a01874", "2026-12-23", "feat(tools): 新增图标生成脚本，市场目录写入 icon"),
         Entry("3eb81a7", "2026-12-23", "feat(market): 目录内置 mirrors、本体标 universal"),

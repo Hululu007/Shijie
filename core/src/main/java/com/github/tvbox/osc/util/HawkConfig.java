@@ -93,5 +93,7 @@ public class HawkConfig {
     public static final String DIAGNOSTIC_LOG_VERBOSE = "diagnostic_log_verbose";
     /** 悬浮实时日志球：开启后常驻在 App 最上层，可拖动，点开看滚动日志，不用跳回设置页 */
     public static final String DIAGNOSTIC_LOG_FLOATING_OVERLAY = "diagnostic_log_floating_overlay";
+    /** 局域网遥控：false（默认）= 本机服务只绑 127.0.0.1，局域网完全连不上；true = 绑全部网卡并要求 6 位配对码 */
+    public static final String LAN_REMOTE_ENABLED = "lan_remote_enabled";
     public static boolean hotVodDelete;
 }

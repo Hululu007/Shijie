@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -86,6 +87,7 @@ fun SettingsScreen(
     onLogSettings: () -> Unit = {},
     onPluginManager: () -> Unit = {},
     onBackupSync: () -> Unit = {},
+    onLanRemote: () -> Unit = {},
 ) {
     // 首页DIY 的主题文件读取与解析提前在后台做掉，第一次点进去不用现场解析十几套主题
     val rfwPrewarmContext = androidx.compose.ui.platform.LocalContext.current
@@ -220,6 +222,14 @@ fun SettingsScreen(
                 SettingsRow(icon = Icons.Rounded.CleaningServices, iconColor = SettingsTint.Teal, title = "存储与缓存",
                     value = cacheSize ?: "计算中…",
                     onClick = onCacheManage,
+                )
+                SettingsRow(icon = Icons.Rounded.Wifi, iconColor = SettingsTint.Green, title = "局域网遥控",
+                    value = if (com.orhanobut.hawk.Hawk.get(com.github.tvbox.osc.util.HawkConfig.LAN_REMOTE_ENABLED, false) == true) {
+                        "已开启 · 需配对码"
+                    } else {
+                        "仅本机"
+                    },
+                    onClick = onLanRemote,
                 )
                 SettingsRow(icon = Icons.Rounded.BugReport, iconColor = SettingsTint.Red, title = "日志与诊断",
                     value = "崩溃日志 · 问题排查",
