@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 def release_certificate():
     site = Path(__file__).resolve().parents[2] / "website-domain/.well-known/assetlinks.json"
     targets = (entry["target"] for entry in json.loads(site.read_text(encoding="utf-8")))
-    target = next(item for item in targets if item.get("package_name") == "com.koreplay.mobile")
+    target = next(item for item in targets if item.get("package_name") == "com.freeplay.mobile")
     return target["sha256_cert_fingerprints"][0].replace(":", "").lower()
 
 

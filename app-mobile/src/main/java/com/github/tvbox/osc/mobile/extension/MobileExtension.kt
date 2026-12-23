@@ -166,9 +166,9 @@ class DeepLinkHandler(
     val handle: (android.net.Uri) -> Boolean,
 )
 
-/** 本体接收回调链接用的 scheme：正式包 koreplay，debug 包 koreplay-debug（两者可同时安装） */
+/** 本体接收回调链接用的 scheme：正式包 freeplay，debug 包 freeplay-debug（两者可同时安装） */
 fun deepLinkScheme(context: android.content.Context): String =
-    if (context.packageName.endsWith(".debug")) "koreplay-debug" else "koreplay"
+    if (context.packageName.endsWith(".debug")) "freeplay-debug" else "freeplay"
 
 /** 扩展登记的全部内容；界面插件按需读取 */
 class ExtensionRegistry {

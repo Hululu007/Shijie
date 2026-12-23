@@ -39,7 +39,7 @@ class ProtectionTests(unittest.TestCase):
         entries = {"classes.dex": b"original-dex", "assets/nodejs/worker.cjs": b"official-worker",
                    "assets/chaquopy/build.json": b'{"python_version":"3.10"}'}
         scopes = {"classes.dex": "host", "assets/nodejs/worker.cjs": "node", "assets/chaquopy/build.json": "python"}
-        manifest = {"schema": 1, "applicationId": "com.koreplay.mobile", "signerSha256": self.pin,
+        manifest = {"schema": 1, "applicationId": "com.freeplay.mobile", "signerSha256": self.pin,
                     "abis": ["arm64-v8a", "armeabi-v7a"], "versionCode": 10, "variant": "universalRelease",
                     "signingCertificate": base64.b64encode(self.der).decode(),
                     "capabilities": ["host", "ui", "java", "quickjs", "node", "python", "media3", "ijk"],
@@ -95,7 +95,7 @@ class ProtectionTests(unittest.TestCase):
             verification.verify_protection(self.fixture(), "0" * 64)
 
     def plugin_fixture(self, payload=b"encrypted-capability", archive_payload=None, changes=None):
-        manifest = {"schema": 1, "applicationId": "com.koreplay.mobile", "hostVersionCode": 10,
+        manifest = {"schema": 1, "applicationId": "com.freeplay.mobile", "hostVersionCode": 10,
                     "hostVersionName": "1.1.2", "variant": "universal", "pluginId": "python",
                     "pluginVersion": "1.0.0", "signerSha256": self.pin,
                     "signingCertificate": base64.b64encode(self.der).decode(),
@@ -175,7 +175,7 @@ class ProtectionTests(unittest.TestCase):
                          "imports": {"host": self.symbols("M|Host->request()V|1")}}
         plugin = verification.verify_plugin_package(self.plugin_fixture(changes={
             "schema": 2, "builtWithHostVersion": 10, "pluginVersion": "1.0.0", "compatibility": compatibility}), self.pin)
-        catalog = {"schema": 1, "applicationId": "com.koreplay.mobile", "signerSha256": self.pin,
+        catalog = {"schema": 1, "applicationId": "com.freeplay.mobile", "signerSha256": self.pin,
                    "versionCode": 900, "variant": "universalRelease", "abis": ["arm64-v8a"], "plugins": [],
                    "pluginSystem": {"schema": 2, "hostApi": 1, "keyId": "a" * 64,
                                     "apis": {"python": 1}, "exports": self.symbols("M|Host->request()V|1"),

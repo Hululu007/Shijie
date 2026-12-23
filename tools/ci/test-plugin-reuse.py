@@ -25,7 +25,7 @@ def symbols(*values):
 class PluginReuseTests(unittest.TestCase):
     def setUp(self):
         self.catalog = {
-            "applicationId": "com.koreplay.mobile", "signerSha256": "a" * 64,
+            "applicationId": "com.freeplay.mobile", "signerSha256": "a" * 64,
             "variant": "universalRelease", "abis": ["arm64-v8a", "armeabi-v7a"],
             "pluginSystem": {"schema": 2, "hostApi": 1, "apis": {"media3": 1, "ijk": 1, "ui": 1},
                              "keyId": "b" * 64, "exports": symbols("host-call"), "imports": {}, "resources": symbols()},

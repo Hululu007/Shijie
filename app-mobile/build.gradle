@@ -44,7 +44,7 @@ android {
     namespace 'com.github.tvbox.osc.mobile'
     defaultConfig {
         missingDimensionStrategy 'playbackEngine', 'media3'
-        applicationId 'com.koreplay.mobile'
+        applicationId 'com.freeplay.mobile'
         targetSdk 28
         versionName '1.6.0'
         versionCode productPackageVersionCode(versionName)
@@ -52,8 +52,8 @@ android {
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
         multiDexEnabled true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        // 外部回调链接 koreplay://（OAuthCallbackActivity）；debug 包用 koreplay-debug，和正式包同时安装不冲突
-        manifestPlaceholders = [deepLinkScheme: 'koreplay']
+        // 外部回调链接 freeplay://（OAuthCallbackActivity）；debug 包用 freeplay-debug，和正式包同时安装不冲突
+        manifestPlaceholders = [deepLinkScheme: 'freeplay']
     }
 
     packaging {
@@ -217,7 +217,7 @@ android {
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
             versionNameSuffix '.debug'
-            manifestPlaceholders.deepLinkScheme = 'koreplay-debug'
+            manifestPlaceholders.deepLinkScheme = 'freeplay-debug'
         }
         release {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/release"
