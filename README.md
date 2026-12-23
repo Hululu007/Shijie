@@ -48,7 +48,13 @@
    https://raw.githubusercontent.com/fandouniuniune-prog/Koreplay-market/main/catalog.json
    ```
 
-   国内网络直连 GitHub 困难时，在同一个对话框的「自定义加速前缀」里填可用的 GitHub 加速前缀，或改用你自己托管的 `catalog.json`。
+   国内网络直连 GitHub 困难时，改填同一批组件生成的加速目录（下载地址走 `gh-proxy.com` 中转，已实测可下 37 MB 的 Node 运行时）：
+
+   ```text
+   https://gh-proxy.com/https://raw.githubusercontent.com/fandouniuniune-prog/Koreplay-market/main/catalog-cn.json
+   ```
+
+   若已在用直连目录，也可不改地址，只在该对话框的「自定义加速前缀」填 `https://gh-proxy.com/`。加速服务属第三方，失效时换一个可用镜像重新生成目录即可。
 
 3. **安装界面和播放器。** 首次使用建议装 **Koreplay 界面 + Media3 / Exo 播放器**。如果接口依赖脚本，再按[插件选择表](#插件选择)安装对应的运行环境。按提示重新打开应用，看到主界面即表示界面插件已加载。
 4. **接入内容。** 在「设置 → 接口配置 → 添加接口」填写自己的配置地址。点选接口，回到首页选择站源，打开详情页选集播放。直播订阅在「设置 → 直播配置」中添加。
