@@ -26,8 +26,9 @@ if (hostComponentParts[1] > 99 || hostComponentParts[2] > 99 || hostComponentCod
 def hostComponentVersionCode = hostComponentCodeValue.intValue()
 // Official APKs within a product version share an Android versionCode. The market and
 // plugin compatibility still use the separately released host component version.
-// 允许在语义版本后追加自有渠道后缀（如 1.0.0-free）；versionCode 只取数字主体，
-// 后缀不参与计算，保证同一份数字版本在任何渠道下的 versionCode 一致。
+// 允许在语义版本后追加渠道后缀（形如 major.minor.patch-suffix，例如 -beta）；versionCode
+// 只取数字主体，后缀不参与计算，保证同一份数字版本在任何渠道下的 versionCode 一致。
+// 正式发行版使用纯数字版本号。
 def productVersionCore = { String productVersion ->
     def matcher = productVersion =~ /^((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(-[0-9A-Za-z][0-9A-Za-z.-]*)?$/
     if (!matcher.matches()) {
@@ -52,7 +53,7 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.freeplay.mobile'
         targetSdk 28
-        versionName '1.0.0-free'
+        versionName '1.0.0'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
