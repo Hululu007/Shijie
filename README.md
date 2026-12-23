@@ -1,3 +1,11 @@
+> **⚠️ 非官方镜像 · Unofficial mirror**
+>
+> 本仓库是 [`ingriddaleusag-dotcom/Koreplay`](https://github.com/ingriddaleusag-dotcom/Koreplay) 的**非官方镜像**，由 [@fandouniuniune-prog](https://github.com/fandouniuniune-prog) 维护，**不是上游作者的官方发布**。
+>
+> - **版权与许可**：AGPL-3.0，版权归原作者「劈卡」，`LICENSE` 与 `NOTICE` 保持原样、未作修改。
+> - **与上游的差异**：`*.so` 预编译库改用 Git LFS 存储，因此历史提交被重写，提交 SHA 与上游不同；代码内容对应上游 `023a0a9`（2026-12-22）时点。克隆前请先安装 Git LFS（`git lfs install`）。
+> - **获取官方版本**：请访问[上游仓库](https://github.com/ingriddaleusag-dotcom/Koreplay)与[官方网站](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)。
+
 <p align="center">
   <a href="kiju.png"><img src="kiju.png" width="156" height="156" alt="Koreplay 官方吉祥物可啾，一只头顶红黄天线、正挥着翅膀的蓝色小企鹅"></a>
 </p>
