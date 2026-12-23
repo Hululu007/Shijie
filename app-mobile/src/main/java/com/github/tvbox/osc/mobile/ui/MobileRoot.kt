@@ -2745,11 +2745,14 @@ private fun BottomNavBar(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 扩展 tab 按扩展自己的条件显示
+                // 扩展 tab 按扩展自己的条件显示；短剧固定占位，不可用时置灰
                 val navEntries = visibleTabs(shortDramaAvailable)
+                val navContext = androidx.compose.ui.platform.LocalContext.current
                 navEntries.forEach { entry ->
                     val selected = entry == current
-                    val tint = if (selected) scheme.primary else inactiveTint
+                    val available = entry.isAvailableNow(shortDramaAvailable)
+                    val baseTint = if (selected) scheme.primary else inactiveTint
+                    val tint = if (available) baseTint else baseTint.copy(alpha = baseTint.alpha * 0.4f)
                     Column(
                         Modifier
                             .weight(1f)
@@ -2757,7 +2760,7 @@ private fun BottomNavBar(
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
-                            ) { onSelect(entry) },
+                            ) { handleUnavailableTab(navContext, entry, available, onSelect) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -2841,14 +2844,17 @@ private fun ModernLiquidNavBar(
                     .border(0.6.dp, Color.White.copy(alpha = if (glassLight) 0.6f else 0.16f), shape),
             )
             Row(Modifier.fillMaxSize()) {
+                val navContext = androidx.compose.ui.platform.LocalContext.current
                 entries.forEach { entry ->
                     val selected = entry == current
+                    val available = entry.isAvailableNow(shortDramaAvailable)
+                    val baseTint = if (selected) accent else idle
                     LiquidNavItem(
                         entry = entry,
                         selected = selected,
-                        tint = if (selected) accent else idle,
+                        tint = if (available) baseTint else baseTint.copy(alpha = baseTint.alpha * 0.4f),
                         showLabel = showLabels,
-                        onClick = { onSelect(entry) },
+                        onClick = { handleUnavailableTab(navContext, entry, available, onSelect) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -2862,10 +2868,32 @@ private fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f
 /** 横屏侧边导航宽度（不含左侧安全区） */
 private val NavRailWidth = 76.dp
 
-/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示 */
+/**
+ * 底栏/侧栏共用的可见 Tab。
+ *
+ * 「短剧」不再按可用性整项消失：切换接口时它会忽隐忽现，整条导航跟着重排（观感跳动）。
+ * 现在固定占位、不可用时置灰并提示「添加短剧站源后可用」，与自定义导航栏的 disabled 表现一致。
+ * 扩展 tab 仍按扩展自己的条件显示（插件本身没装时才不应该出现）。
+ */
 private fun visibleTabs(shortDramaAvailable: Boolean): List<Tab> = Tab.all.filter {
-    (it != Tab.ShortDrama || shortDramaAvailable) &&
-        (it.extension?.let { ext -> runCatching { ext.visible() }.getOrDefault(false) } ?: true)
+    it.extension?.let { ext -> runCatching { ext.visible() }.getOrDefault(false) } ?: true
+}
+
+/** 该 Tab 当前是否可点；短剧需要至少一个合格站源。 */
+private fun Tab.isAvailableNow(shortDramaAvailable: Boolean): Boolean =
+    this != Tab.ShortDrama || shortDramaAvailable
+
+private const val SHORT_DRAMA_UNAVAILABLE_HINT = "添加短剧站源后可用"
+
+/** 不可用 Tab 的点击提示；可用时交给调用方执行切换。 */
+private fun handleUnavailableTab(
+    context: android.content.Context,
+    entry: Tab,
+    available: Boolean,
+    onSelect: (Tab) -> Unit,
+) {
+    if (available) onSelect(entry)
+    else Toast.makeText(context, SHORT_DRAMA_UNAVAILABLE_HINT, Toast.LENGTH_SHORT).show()
 }
 
 /**
@@ -2907,6 +2935,7 @@ private fun SideNavRail(
         .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.2f))
 
     val items: @Composable () -> Unit = {
+        val railContext = androidx.compose.ui.platform.LocalContext.current
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
@@ -2916,7 +2945,9 @@ private fun SideNavRail(
         ) {
             entries.forEach { entry ->
                 val selected = entry == current
-                val tint = if (selected) accent else idle
+                val available = entry.isAvailableNow(shortDramaAvailable)
+                val baseTint = if (selected) accent else idle
+                val tint = if (available) baseTint else baseTint.copy(alpha = baseTint.alpha * 0.4f)
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -2925,7 +2956,7 @@ private fun SideNavRail(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { onSelect(entry) }
+                        ) { handleUnavailableTab(railContext, entry, available, onSelect) }
                         .padding(vertical = if (showLabels) 8.dp else 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,

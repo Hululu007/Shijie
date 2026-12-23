@@ -374,8 +374,9 @@ fun ApiConfigScreen(
                     if (ok) onApplied()
                     Toast.makeText(
                         context,
-                        if (ok) "已添加自定义站源" else "自定义站源参数无效或已存在",
-                        Toast.LENGTH_SHORT,
+                        if (ok) "已添加自定义站源"
+                        else LocalScriptSourceStore.lastAggregateError ?: "自定义站源参数无效或已存在",
+                        Toast.LENGTH_LONG,
                     ).show()
                 }
             },
@@ -961,7 +962,12 @@ private fun CustomSourcesManagerDialog(
                             editing = null
                             Toast.makeText(context, "已更新自定义站源", Toast.LENGTH_SHORT).show()
                         } else {
-                            Toast.makeText(context, "保存失败，key 可能与其他站源重复", Toast.LENGTH_SHORT).show()
+                            val reason = LocalScriptSourceStore.lastAggregateError
+                            Toast.makeText(
+                                context,
+                                reason ?: "保存失败，key 可能与其他站源重复",
+                                if (reason == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+                            ).show()
                         }
                     }
                 },
@@ -981,6 +987,9 @@ private fun CustomSourcesManagerDialog(
                             if (ok) {
                                 records = LocalScriptSourceStore.records()
                                 Toast.makeText(context, "已删除自定义站源", Toast.LENGTH_SHORT).show()
+                                LocalScriptSourceStore.lastAggregateError?.let { reason ->
+                                    Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
                     }) { Text("删除", color = scheme.error) }

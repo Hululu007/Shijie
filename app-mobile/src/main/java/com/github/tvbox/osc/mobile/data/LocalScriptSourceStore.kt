@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -24,7 +25,17 @@ import java.security.MessageDigest
 object LocalScriptSourceStore {
     private const val STORAGE_KEY = "koreplay_local_script_sources"
     private const val CUSTOM_CONFIG_NAME = "自定义站源"
+    private const val TAG = "LocalScriptSourceStore"
     private val gson = Gson()
+
+    /**
+     * 最近一次重建 sources.json 的失败原因，成功后置空。
+     * 外部目录（/storage/emulated/0/Koreplay/peekpro_sources）在未授予「所有文件访问权限」时不可写，
+     * 这种情况必须让调用方拿到失败信号并提示用户，而不是抛异常把整个应用带崩。
+     */
+    @Volatile
+    var lastAggregateError: String? = null
+        private set
 
     data class Record(
         val id: String,
@@ -146,6 +157,7 @@ object LocalScriptSourceStore {
 
     @Synchronized
     private fun <T> importSources(sources: List<T>, describe: (T) -> ScriptInput?): Int {
+        lastAggregateError = null
         val directory = managedDirectory().apply { mkdirs() }
         syncDirectory(directory)
         val merged = records().toMutableList()
@@ -192,6 +204,7 @@ object LocalScriptSourceStore {
         header: String? = null,
     ): Boolean {
         val cleanUrl = apiUrl.trim()
+        lastAggregateError = null
         if (name.isBlank() || key.isBlank() || cleanUrl.isBlank()) return false
         val merged = records().toMutableList()
         val record = Record(
@@ -208,8 +221,7 @@ object LocalScriptSourceStore {
         val index = merged.indexOfFirst { it.id == record.id || it.key == record.key || it.apiUrl == cleanUrl }
         if (index >= 0) merged[index] = record else merged += record
         saveRecords(merged)
-        rebuildAggregate(merged)
-        return true
+        return rebuildAggregate(merged)
     }
 
     @Synchronized
@@ -217,6 +229,7 @@ object LocalScriptSourceStore {
         val cleanName = record.name.trim()
         val cleanKey = record.key.trim()
         val cleanUrl = record.apiUrl?.trim().orEmpty()
+        lastAggregateError = null
         if (cleanName.isBlank() || cleanKey.isBlank()) return false
         if (record.path.isBlank() && cleanUrl.isBlank()) return false
         val merged = records().toMutableList()
@@ -231,12 +244,12 @@ object LocalScriptSourceStore {
             header = record.header?.trim()?.takeIf { it.isNotBlank() },
         )
         saveRecords(merged)
-        rebuildAggregate(merged)
-        return true
+        return rebuildAggregate(merged)
     }
 
     @Synchronized
     fun deleteRecord(id: String, directory: File = managedDirectory()): Boolean {
+        lastAggregateError = null
         val current = records()
         val target = current.firstOrNull { it.id == id } ?: return false
         val merged = current.filterNot { it.id == id }
@@ -263,6 +276,7 @@ object LocalScriptSourceStore {
 
     @Synchronized
     fun reorderRecordsByKeys(orderedKeys: List<String>, directory: File = managedDirectory()): Boolean {
+        lastAggregateError = null
         val current = records()
         val reordered = reorderByKeys(current, orderedKeys)
         if (reordered.map { it.id } == current.map { it.id }) return false
@@ -273,6 +287,7 @@ object LocalScriptSourceStore {
 
     @Synchronized
     fun pinRecordByKey(key: String, directory: File = managedDirectory()): Boolean {
+        lastAggregateError = null
         val current = records()
         val pinned = pinByKey(current, key)
         if (pinned.map { it.id } == current.map { it.id }) return false
@@ -283,6 +298,7 @@ object LocalScriptSourceStore {
 
     @Synchronized
     fun moveRecord(fromIndex: Int, toIndex: Int, directory: File = managedDirectory()): Boolean {
+        lastAggregateError = null
         val current = records()
         val moved = moveRecordAt(current, fromIndex, toIndex)
         if (moved.map { it.id } == current.map { it.id }) return false
@@ -363,7 +379,7 @@ object LocalScriptSourceStore {
         )
     }
 
-    private fun rebuildAggregate(items: List<Record>, directory: File = managedDirectory()) {
+    private fun rebuildAggregate(items: List<Record>, directory: File = managedDirectory()): Boolean {
         val sites = JsonArray()
         items.forEach { item ->
             val site = JsonObject()
@@ -383,8 +399,18 @@ object LocalScriptSourceStore {
         }
         val root = JsonObject().apply { add("sites", sites) }
         val output = File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME)
-        output.parentFile?.mkdirs()
-        output.writeText(gson.toJson(root), Charsets.UTF_8)
+        val json = gson.toJson(root)
+        return runCatching {
+            output.parentFile?.mkdirs()
+            output.writeText(json, Charsets.UTF_8)
+            lastAggregateError = null
+            true
+        }.getOrElse { error ->
+            // 外部目录不可写（Android 11+ 未授予所有文件访问权限、目录被系统接管等）：只记录并返回失败
+            lastAggregateError = "站源目录不可写，请先授予「所有文件访问权限」后重试（${error.javaClass.simpleName}）"
+            Log.w(TAG, "重建聚合站源失败：${output.absolutePath}", error)
+            false
+        }
     }
 
     private fun listReadableScripts(directory: File): List<File>? {
