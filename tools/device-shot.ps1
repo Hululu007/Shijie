@@ -24,7 +24,7 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "构建失败" }
 }
 
-$apk = Join-Path $root "app-mobile\build\outputs\apk\$Flavor\debug\Koreplay_Mobile_debug-$Flavor.apk"
+$apk = Join-Path $root "app-mobile\build\outputs\apk\$Flavor\debug\Free_Mobile_debug-$Flavor.apk"
 & $adb install -r $apk | Select-Object -Last 1
 
 & $adb shell am force-stop $appId
