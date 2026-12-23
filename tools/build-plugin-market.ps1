@@ -147,6 +147,7 @@ foreach ($id in $all.Keys) {
         name        = $title
         kind        = "plugin"
         description = $desc
+        icon        = if ([string]::IsNullOrWhiteSpace($IconBase)) { "" } else { Get-JoinBase $IconBase "$id.png" }
         versions    = @($abis)
     })
     foreach ($v in $abis) { [void]$summary.Add("$id $($v.version) $($v.abi) $($v.size)B") }
@@ -163,6 +164,7 @@ if (Test-Path -LiteralPath $apkPath) {
         name        = "Free 本体"
         kind        = "host"
         description = "播放器本体（含守卫与插件框架）"
+        icon        = if ([string]::IsNullOrWhiteSpace($IconBase)) { "" } else { Get-JoinBase $IconBase "host.png" }
         versions    = @([ordered]@{
             version     = [string]$versions.hostVersion
             # 本体是 universal APK，标记为 universal 才能被 32 位与 64 位设备同时匹配
