@@ -25,7 +25,7 @@ def validate(source):
         fingerprints = target.get("sha256_cert_fingerprints", [])
         if (item.get("relation") != ["delegate_permission/common.handle_all_urls"]
                 or target.get("namespace") != "android_app"
-                or target.get("package_name") != "com.koreplay.mobile"
+                or target.get("package_name") != "com.freeplay.mobile"
                 or not fingerprints
                 or any(not re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", value) for value in fingerprints)):
             raise ValueError("Unexpected Android app association or signing fingerprint")
