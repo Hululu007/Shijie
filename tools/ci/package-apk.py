@@ -100,7 +100,7 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", tag):
         raise SystemExit("Invalid release tag")
     client = "mobile"
-    expected_id = f"com.koreplay.{client}"
+    expected_id = f"com.freeplay.{client}"
     apk_dir = Path(module, "build/outputs/apk", flavor, "release").resolve()
     metadata = json.loads((apk_dir / "output-metadata.json").read_text(encoding="utf-8"))
     elements = metadata["elements"]

@@ -15,7 +15,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $adb = Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { throw "找不到 adb: $adb" }
 
-$appId = "com.koreplay.mobile.debug"
+$appId = "com.freeplay.mobile.debug"
 $activity = "com.github.tvbox.osc.mobile.MainActivity"
 
 if (-not $SkipBuild) {
@@ -24,7 +24,7 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "构建失败" }
 }
 
-$apk = Join-Path $root "app-mobile\build\outputs\apk\$Flavor\debug\Koreplay_Mobile_debug-$Flavor.apk"
+$apk = Join-Path $root "app-mobile\build\outputs\apk\$Flavor\debug\Free_Mobile_debug-$Flavor.apk"
 & $adb install -r $apk | Select-Object -Last 1
 
 & $adb shell am force-stop $appId

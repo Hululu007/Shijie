@@ -160,7 +160,7 @@ object TraktAuth {
      */
     fun completeFromLink(text: String?): Boolean {
         val raw = text?.trim().orEmpty()
-        val link = Regex("""(https?|koreplay(-debug)?)://\S+""").find(raw)?.value ?: return false
+        val link = Regex("""(https?|freeplay(-debug)?)://\S+""").find(raw)?.value ?: return false
         if (!traktCallbackAllowed(link)) return false
         val uri = runCatching { Uri.parse(link) }.getOrNull() ?: return false
         val code = uri.getQueryParameter("code")

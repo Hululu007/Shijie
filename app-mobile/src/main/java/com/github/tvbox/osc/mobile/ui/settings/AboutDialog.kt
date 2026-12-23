@@ -46,7 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private const val ProjectUrl = "https://github.com/ingriddaleusag-dotcom/Koreplay"
+private const val ProjectUrl = "https://github.com/fandouniuniune-prog/Koreplay"
 private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-site"
 
 /*
@@ -70,7 +70,7 @@ internal fun AboutDialog(
     SettingsFormDialog(
         icon = Icons.Rounded.Info,
         iconColor = SettingsTint.Blue,
-        title = "关于 Koreplay",
+        title = "关于 Free",
         confirmText = "我知道了",
         dismissText = null,
         onConfirm = onDismiss,
@@ -110,7 +110,7 @@ internal fun AboutDialog(
             tags = listOf("使用提醒"),
         )
         SettingsFormHint(
-            "追更同步使用 Trakt 的账号与观看记录接口。Koreplay uses Trakt but is not endorsed or certified by Trakt.",
+            "追更同步使用 Trakt 的账号与观看记录接口。Free uses Trakt but is not endorsed or certified by Trakt.",
             icon = Icons.Rounded.CloudSync,
             tags = listOf("第三方服务"),
         )
@@ -155,7 +155,7 @@ private fun AboutHero(version: String) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Koreplay", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+        Text("Free", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
         Spacer(Modifier.height(6.dp))
         Text(
             if (version.isBlank()) "开发版" else "版本 $version",

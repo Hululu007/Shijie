@@ -50,6 +50,7 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -149,6 +150,10 @@ public class RemoteServer extends NanoHTTPD {
         if (!session.getUri().isEmpty()) {
             String fileName = session.getUri();
             // NanoHTTPD already split the query before decoding the path. A decoded '?' can be a filename.
+            // 本机服务加固（H-1）：敏感接口只接受本机/局域网原生客户端，拒绝 DNS rebinding 与网页跨站调用。
+            if (isSensitiveRequest(fileName, session) && !isRequestTrusted(session)) {
+                return createPlainTextResponse(Response.Status.FORBIDDEN, "403");
+            }
             if (session.getMethod() == Method.GET) {
                 if (isProxyRequest(fileName, session.getParms())) {
                     return handleProxy(session);
@@ -170,9 +175,14 @@ public class RemoteServer extends NanoHTTPD {
                 if (fileName.startsWith("/file/")) {
                     try {
                         String f = fileName.substring(6);
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        String file = root + "/" + f;
-                        File localFile = new File(file);
+                        File rootDir = Environment.getExternalStorageDirectory();
+                        String root = rootDir.getAbsolutePath();
+                        // 路径边界校验：禁止 ../ 逃逸出外部存储根目录
+                        File localFile = resolveUnder(rootDir, f);
+                        if (localFile == null) {
+                            return createPlainTextResponse(Response.Status.FORBIDDEN, "403");
+                        }
+                        String file = localFile.getAbsolutePath();
                         InputStream linked = LocalConfigSources.open(mContext, localFile);
                         if (linked != null) {
                             Response response = NanoHTTPD.newChunkedResponse(Response.Status.OK, "application/octet-stream", linked);
@@ -305,8 +315,13 @@ public class RemoteServer extends NanoHTTPD {
                                 String fn = params.get(k);
                                 String tmpFile = files.get(k);
                                 File tmp = new File(tmpFile);
-                                String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                                File file = new File(root + "/" + path + "/" + fn);
+                                File rootDir = Environment.getExternalStorageDirectory();
+                                String root = rootDir.getAbsolutePath();
+                                File file = resolveUnder(rootDir, (path == null ? "" : path + "/") + fn);
+                                if (file == null) {
+                                    if (tmp.exists()) tmp.delete();
+                                    continue;
+                                }
                                 if (file.exists())
                                     file.delete();
                                 if (tmp.exists()) {
@@ -324,27 +339,41 @@ public class RemoteServer extends NanoHTTPD {
                     } else if (fileName.equals("/newFolder")) {
                         String path = params.get("path");
                         String name = params.get("name");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path + "/" + name);
+                        if (name == null || name.isEmpty() || name.contains("..")) {
+                            return createPlainTextResponse(Response.Status.BAD_REQUEST, "bad name");
+                        }
+                        File rootDir = Environment.getExternalStorageDirectory();
+                        File file = resolveUnder(rootDir, (path == null ? "" : path + "/") + name);
+                        if (file == null) {
+                            return createPlainTextResponse(Response.Status.FORBIDDEN, "403");
+                        }
                         if (!file.exists()) {
                             file.mkdirs();
-                            File flag = new File(root + "/" + path + "/" + name + "/.koreplay_folder");
+                            File flag = new File(file, ".koreplay_folder");
                             if (!flag.exists())
                                 flag.createNewFile();
                         }
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     } else if (fileName.equals("/delFolder")) {
                         String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
+                        File rootDir = Environment.getExternalStorageDirectory();
+                        String root = rootDir.getAbsolutePath();
+                        File file = resolveUnder(rootDir, path);
+                        if (file == null || file.getAbsolutePath().equals(root)) {
+                            return createPlainTextResponse(Response.Status.FORBIDDEN, "403");
+                        }
                         if (file.exists()) {
                             FileUtils.recursiveDelete(file);
                         }
                         return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, NanoHTTPD.MIME_PLAINTEXT, "OK");
                     } else if (fileName.equals("/delFile")) {
                         String path = params.get("path");
-                        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
-                        File file = new File(root + "/" + path);
+                        File rootDir = Environment.getExternalStorageDirectory();
+                        String root = rootDir.getAbsolutePath();
+                        File file = resolveUnder(rootDir, path);
+                        if (file == null || file.getAbsolutePath().equals(root)) {
+                            return createPlainTextResponse(Response.Status.FORBIDDEN, "403");
+                        }
                         if (file.exists()) {
                             file.delete();
                         }
@@ -407,6 +436,73 @@ public class RemoteServer extends NanoHTTPD {
             }
         }
         return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", array.toString());
+    }
+
+    /**
+     * 允许的 Host：只能是 IP 字面量或 localhost。
+     * DNS rebinding 必须借助域名，因此这里直接拒绝域名形式的 Host。
+     */
+    private static final Pattern ALLOWED_HOST = Pattern.compile(
+            "^(?:localhost|(?:\\d{1,3}\\.){3}\\d{1,3}|\\[[0-9a-fA-F:.]+\\])(?::\\d{1,5})?$");
+
+    /**
+     * 敏感接口：会代用户出网、读写文件、投递广播或修改状态的接口。
+     * 静态资源（首页、css、js、图标）不在其中，保证界面本身可以直接打开。
+     */
+    private boolean isSensitiveRequest(String fileName, IHTTPSession session) {
+        if (session.getMethod() == Method.POST) return true;
+        if (isProxyRequest(fileName, session.getParms())) return true;
+        if (fileName.startsWith("/file/")) return true;
+        if (fileName.equals("/dns-query")) return true;
+        if (fileName.equals("/action")) return true;
+        if (fileName.equals("/media")) return true;
+        if (fileName.startsWith("/push/")) return true;
+        if (fileName.startsWith("/transfer/")) return true;
+        return false;
+    }
+
+    /**
+     * 请求是否来自可信上下文：
+     * 1. Host 必须是 IP 字面量或 localhost（阻断 DNS rebinding）；
+     * 2. 浏览器发起的跨站请求（Sec-Fetch-Site 非 same-origin/none）一律拒绝；
+     * 3. 带 Origin 的请求必须与 Host 同源。
+     * 原生 OkHttp/ExoPlayer 等客户端不发送这些头，因此不受影响。
+     */
+    private boolean isRequestTrusted(IHTTPSession session) {
+        Map<String, String> headers = session.getHeaders();
+        if (headers == null) return true;
+        String host = headers.get("host");
+        if (host != null && !ALLOWED_HOST.matcher(host.trim()).matches()) return false;
+        String site = headers.get("sec-fetch-site");
+        if (site != null) {
+            String value = site.trim().toLowerCase(Locale.US);
+            if (!"same-origin".equals(value) && !"none".equals(value)) return false;
+        }
+        String origin = headers.get("origin");
+        if (origin != null && !origin.isEmpty()) {
+            String requestHost = host == null ? "" : host.trim();
+            if (!origin.equalsIgnoreCase("http://" + requestHost)
+                    && !origin.equalsIgnoreCase("https://" + requestHost)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * 把相对路径解析到 root 之下；越界（../ 或绝对路径）返回 null。
+     */
+    private static File resolveUnder(File root, String relative) {
+        try {
+            File rootCanonical = root.getCanonicalFile();
+            String relativePath = relative == null ? "" : relative;
+            while (relativePath.startsWith("/")) relativePath = relativePath.substring(1);
+            File target = new File(rootCanonical, relativePath).getCanonicalFile();
+            String rootPath = rootCanonical.getPath();
+            if (target.getPath().equals(rootPath)) return target;
+            if (!target.getPath().startsWith(rootPath + File.separator)) return null;
+            return target;
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private boolean isProxyRequest(String fileName, Map<String, String> params) {

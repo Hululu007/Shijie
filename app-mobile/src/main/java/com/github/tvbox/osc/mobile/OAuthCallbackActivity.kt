@@ -33,7 +33,7 @@ class OAuthCallbackActivity : Activity() {
         // A verified release install can receive HTTPS redirects for a co-installed
         // debug build too. Keep the existing callback-page kd. routing behavior.
         if (!packageName.endsWith(".debug") && data.scheme.equals("https", ignoreCase = true)) {
-            val debugRoute = OAuthCallbackLinks.route(data.toString(), "koreplay-debug")
+            val debugRoute = OAuthCallbackLinks.route(data.toString(), "freeplay-debug")
             if (debugRoute != null && data.getQueryParameter("state")?.startsWith("kd.") == true && runCatching {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(debugRoute))
                         .setPackage("$packageName.debug")
