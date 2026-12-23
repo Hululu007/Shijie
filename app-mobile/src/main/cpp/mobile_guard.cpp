@@ -16,6 +16,13 @@
 #include "guard_crypto.h"
 #include "guard_material.h"
 #include "guard_wb.h"
+
+#ifdef MOBILE_GUARD_TRACE
+#include <android/log.h>
+#define KP_TRACE(...) __android_log_print(ANDROID_LOG_ERROR, "GuardTrace", __VA_ARGS__)
+#else
+#define KP_TRACE(...) ((void) 0)
+#endif
 // 实现在 guard_cipher.cpp（不参与混淆）
 extern "C" bool kpDecryptGcm(const unsigned char *key, int keyLength, const unsigned char *iv, int ivLength,
                              const unsigned char *aad, size_t aadLength, const unsigned char *ciphertext,
@@ -26,7 +33,12 @@ extern "C" bool kpDecryptGcm(const unsigned char *key, int keyLength, const unsi
 // usable string, and the master is rebuilt from the certificate the running APK actually carries.
 namespace {
 
-const char *kPackageName = "com.koreplay.mobile";
+// 包名由构建注入（-DMOBILE_GUARD_PACKAGE_NAME=<applicationId>），不再写死上游身份，
+// 否则改名后的发行包会在 OP_VERIFY 阶段被判为 Invalid release issuer。
+#ifndef MOBILE_GUARD_PACKAGE_NAME
+#error "MOBILE_GUARD_PACKAGE_NAME must be provided by the build"
+#endif
+const char *kPackageName = MOBILE_GUARD_PACKAGE_NAME;
 const int kFragmentSize = 4;
 
 unsigned char xtime(unsigned char value) {
@@ -203,11 +215,16 @@ bool issuerMatches(JNIEnv *env, jobject context) {
 bool deriveMaster(JNIEnv *env, jobject context, unsigned char *master32) {
     unsigned char certificate[32];
     unsigned char material[128];
-    if (!certificateDigest(env, context, certificate)) return false;
+    KP_TRACE("deriveMaster enter");
+    if (!certificateDigest(env, context, certificate)) { KP_TRACE("certDigest failed"); return false; }
+    KP_TRACE("certDigest ok");
     restore(kp_guard::segmentA, 8, material);
     restore(kp_guard::segmentB, 8, material + 32);
+    KP_TRACE("segments ok");
     whiteBoxBlock(kp_guard::wb::sealed, material + 64);
+    KP_TRACE("wb1 ok");
     whiteBoxBlock(kp_guard::wb::sealed + 16, material + 80);
+    KP_TRACE("wb2 ok");
     memcpy(material + 96, certificate, 32);
     bool ok = sha256(env, material, 128, master32);
     memset(material, 0, sizeof(material));
@@ -469,14 +486,17 @@ Java_com_github_tvbox_osc_mobile_security_NativeIdentity_z(JNIEnv *env, jobject,
     if (env->PushLocalFrame(64) != JNI_OK) return nullptr;
     jobject result = nullptr;
     const int twisted = twistOpcode(op);
+    KP_TRACE("z op=%d twisted=%d", (int) op, twisted);
     do {
-        if (!opaquelyTrue() || !analysisClean()) break;
+        if (!opaquelyTrue()) { KP_TRACE("opaquelyTrue failed"); break; }
+        if (!analysisClean()) { KP_TRACE("analysisClean failed"); break; }
         if (twisted == 0x5a) {
             result = boxBoolean(env, issuerMatches(env, a));
             break;
         }
         jobject context = a;
-        if (!context || !issuerMatches(env, context)) break;
+        if (!context || !issuerMatches(env, context)) { KP_TRACE("issuer mismatch"); break; }
+        KP_TRACE("issuer ok op=%d", (int) op);
         if (op == 1) {
             result = boxBoolean(env, true);
         } else if (twisted == 0x59) {

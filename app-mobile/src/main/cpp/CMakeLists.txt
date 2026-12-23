@@ -27,6 +27,15 @@ if(KOREPLAY_OLLVM_ABI_LIST AND ANDROID_ABI IN_LIST KOREPLAY_OLLVM_ABI_LIST)
     message(STATUS "mobile_guard for ${ANDROID_ABI} 交给混淆工具链：${KOREPLAY_OLLVM_ABI_LIST}")
 else()
     add_library(mobile_guard SHARED mobile_guard.cpp guard_cipher.cpp)
+    if(NOT MOBILE_GUARD_PACKAGE_NAME)
+        message(FATAL_ERROR "MOBILE_GUARD_PACKAGE_NAME 必须由 Gradle 传入（applicationId）")
+    endif()
+    target_compile_definitions(mobile_guard PRIVATE
+        "MOBILE_GUARD_PACKAGE_NAME=\"${MOBILE_GUARD_PACKAGE_NAME}\"")
+    if(MOBILE_GUARD_TRACE)
+        target_compile_definitions(mobile_guard PRIVATE MOBILE_GUARD_TRACE=1)
+        target_link_libraries(mobile_guard ${log-lib})
+    endif()
     target_compile_options(mobile_guard PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden -O2
         -ffile-prefix-map==. -ffile-prefix-map==.)
     # 稳定的 build id 让同一份源码重编出同样的字节：guard 哈希变，已装插件就会失效

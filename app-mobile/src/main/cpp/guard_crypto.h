@@ -3,13 +3,15 @@
 
 #include <string.h>
 
-// Minimal RSA-2048 PKCS#1 v1.5 verification. Only verification is needed here: the issuing
+// Minimal RSA PKCS#1 v1.5 verification. Only verification is needed here: the issuing
 // private key never leaves the release machine, so a plugin cannot be re-signed by anyone else.
+// kMaxLimbs 必须覆盖发行密钥的模长：128 limbs = 4096 位。上游按 2048 位（64 limbs）设定，
+// 换成 4096 位密钥后 restore/GetByteArrayRegion 会越过栈缓冲，实测触发 stack corruption。
 namespace kp_guard {
 
 namespace rsa {
 
-const int kMaxLimbs = 64;
+const int kMaxLimbs = 128;
 
 inline int compare(const unsigned int *left, const unsigned int *right, int limbs) {
     for (int i = limbs - 1; i >= 0; --i) {

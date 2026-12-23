@@ -228,6 +228,12 @@ if (mobileMaterialBytes.size() == 3) {
 android.defaultConfig {
     buildConfigField 'String', 'RELEASE_CERTIFICATE_SHA256', '"' + mobileReleaseCertificate + '"'
     externalNativeBuild.cmake.arguments += ['-DMOBILE_GUARD_MATERIAL_DIR=' + mobileGuardMaterialDir.absolutePath.replace('\\', '/')]
+    // 守卫在 native 里校验运行包的包名，改品牌后必须跟着 applicationId 走，不能残留上游身份。
+    externalNativeBuild.cmake.arguments += ['-DMOBILE_GUARD_PACKAGE_NAME=' + android.defaultConfig.applicationId.toString()]
+    // 诊断开关：-PguardTrace 时守卫输出阶段日志，正式发布不要打开。
+    if (project.hasProperty('guardTrace')) {
+        externalNativeBuild.cmake.arguments += ['-DMOBILE_GUARD_TRACE=1']
+    }
 }
 
 @DisableCachingByDefault(because = 'Creates an authenticated release using private signing material')
