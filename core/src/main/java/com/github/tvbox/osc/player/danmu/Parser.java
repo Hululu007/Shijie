@@ -7,6 +7,7 @@ import com.github.tvbox.osc.bean.Danmu;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.OkGoHelper;
+import com.github.tvbox.osc.util.SSL.SSLSocketFactoryCompat;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -16,6 +17,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
+import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -24,7 +26,11 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.X509TrustManager;
 
 import master.flame.danmaku.danmaku.model.AlphaValue;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
@@ -47,6 +53,26 @@ public class Parser extends BaseDanmakuParser {
     private static final long HTTP_TIMEOUT_MS = 20 * 1000L;
     private static final int INITIAL_BATCH_SIZE = 500;
     private static final int APPEND_BATCH_SIZE = 1000;
+    private static final X509TrustManager TRUST_ALL_CERT = new X509TrustManager() {
+        @Override
+        public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) throws CertificateException {
+        }
+
+        @Override
+        public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) throws CertificateException {
+        }
+
+        @Override
+        public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+            return new java.security.cert.X509Certificate[]{};
+        }
+    };
+    private static final HostnameVerifier TRUST_ALL_HOSTNAME = new HostnameVerifier() {
+        @Override
+        public boolean verify(String hostname, SSLSession session) {
+            return true;
+        }
+    };
     private static volatile OkHttpClient HTTP_CLIENT = buildHttpClient(false);
     private static volatile OkHttpClient UNSAFE_HTTP_CLIENT = buildHttpClient(true);
     private final Danmu danmu;
@@ -162,11 +188,10 @@ public class Parser extends BaseDanmakuParser {
         builder.connectTimeout(HTTP_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         builder.retryOnConnectionFailure(true);
         if (unsafeSsl) {
-            // 这条通道专门用来兜自签名证书的弹幕站，但放宽与否跟着全局开关走：
-            // 用户没允许不安全证书时，它和其他通道一样严格校验。
-            com.github.catvod.net.TlsPolicy.apply(builder);
+            SSLSocketFactory sslSocketFactory = new SSLSocketFactoryCompat(TRUST_ALL_CERT);
+            builder.sslSocketFactory(sslSocketFactory, TRUST_ALL_CERT);
+            builder.hostnameVerifier(TRUST_ALL_HOSTNAME);
         }
-        com.github.catvod.net.TlsPolicy.attach(builder);
         return builder.build();
     }
 

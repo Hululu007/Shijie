@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -106,8 +105,6 @@ fun SettingsScreen(
         .collectAsStateWithLifecycle()
     var cacheSize by remember { mutableStateOf<String?>(null) }
     var showDisclaimer by remember { mutableStateOf(false) }
-    var showNetworkSecurity by remember { mutableStateOf(false) }
-    var allowInsecureTls by remember { mutableStateOf(com.github.catvod.net.TlsPolicy.allowInsecure()) }
     val tmdbConfigured = remember { com.github.tvbox.osc.mobile.tmdb.TmdbApi.isConfigured }
     var installedPluginCount by remember { mutableStateOf<Int?>(null) }
 
@@ -234,10 +231,6 @@ fun SettingsScreen(
                     },
                     onClick = onLanRemote,
                 )
-                SettingsRow(icon = Icons.Rounded.Security, iconColor = SettingsTint.Orange, title = "网络与安全",
-                    value = if (allowInsecureTls) "允许不安全证书" else "严格校验",
-                    onClick = { showNetworkSecurity = true },
-                )
                 SettingsRow(icon = Icons.Rounded.BugReport, iconColor = SettingsTint.Red, title = "日志与诊断",
                     value = "崩溃日志 · 问题排查",
                     onClick = onLogSettings,
@@ -301,36 +294,6 @@ fun SettingsScreen(
 
     if (showDisclaimer) {
         DisclaimerDialog(onDismiss = { showDisclaimer = false })
-    }
-
-    if (showNetworkSecurity) {
-        SettingsFormDialog(
-            icon = Icons.Rounded.Security,
-            iconColor = SettingsTint.Orange,
-            title = "网络与安全",
-            subtitle = "HTTPS 证书校验策略",
-            confirmText = "完成",
-            dismissText = null,
-            onDismiss = { showNetworkSecurity = false },
-            onConfirm = { showNetworkSecurity = false },
-        ) {
-            SettingsSwitchRow(
-                title = "允许不安全证书",
-                checked = allowInsecureTls,
-                subtitle = if (allowInsecureTls) "已放宽：接受自签名、过期与主机名不匹配的证书" else "严格：按系统 CA 校验证书与主机名",
-                iconColor = SettingsTint.Orange,
-                divider = false,
-                onCheckedChange = { checked ->
-                    allowInsecureTls = checked
-                    com.github.catvod.net.TlsPolicy.setAllowInsecure(checked)
-                },
-            )
-            SettingsFormHint(
-                "默认严格校验。只有当你的接口源或直播源用了自签名证书、并且你信任它时，才需要打开这个开关。" +
-                    "打开后，应用与这些服务器之间的通信可被同网络的人截获和篡改，包括登录凭据。" +
-                    "改动对弹幕、插件下载等新发起的请求立即生效，个别老通道需要重启应用。",
-            )
-        }
     }
 }
 

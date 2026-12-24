@@ -66,17 +66,6 @@ class MobileApp : App() {
             .onFailure { Log.e("WebViewBoot", "provider init failed", it) }
         com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.mountAssets(this)
         super.onCreate()
-        // 证书不受信任时给用户一条可操作的出路：告诉他去 设置 → 网络与安全 开开关，
-        // 而不是只丢一句「连接失败」。同一个域名每次启动只提示一次。
-        com.github.catvod.net.TlsPolicy.setSslFailureListener { host ->
-            runCatching {
-                android.widget.Toast.makeText(
-                    this,
-                    "「$host」的证书不受信任。若这是你自己的源，可在 设置 → 网络与安全 里允许不安全证书",
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
-            }
-        }
     }
 
     private val appScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
