@@ -5,6 +5,7 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("e782e45", "2026-12-24", "revert: 撤销默认严格 TLS 校验，改为记录已知风险"),
         Entry("7edd50a", "2026-12-24", "fix(security): 默认严格校验证书，放宽改为用户显式开关"),
         Entry("5af3070", "2026-12-24", "build: 移出仅模拟器使用的 x86_64 libnode（省 92.5 MB）"),
         Entry("7ec9964", "2026-12-24", "ci: 增加 push/PR 校验工作流"),

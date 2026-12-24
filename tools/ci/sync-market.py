@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""CI 里把构建产物同步进插件市场仓：校验 → 改 catalog → 提交 → 打标签 → 推送。
+"""本地/应急把构建产物补进插件市场仓：校验 → 改 catalog → 提交 → 打标签 → 发本仓 Release。
 
-为什么要这个脚本：主仓的 Release 由 release.yml 自动发布，而市场仓过去只能手工跑
-tools/publish-market.ps1。两边一旦不同步，就会出现「市场里还是旧包 / 市场里没有版本」。
-现在 release.yml 在发完主仓 Release 后调用本脚本，市场跟着同一次构建走。
+注意：日常同步**不再走这里**。release.yml 只负责发主仓 Release，市场仓的
+`.github/workflows/sync-from-main.yml` 自己每小时拉一次（用市场仓自身的 GITHUB_TOKEN）。
+本脚本留给两种场景：本地离线校验（--dry-run / --market-dir），以及流水线没跑成时人工补发。
 
 行为：
   1. 取本次生效版本：优先 build/mobile-release-versions.json 的 hostVersion（CI 里内容指纹
      变化会由 mobile-release.py 自动 bump），否则退回 tools/plugin-api/versions.json。
   2. 拿到市场仓（--market-dir 指定本地目录；否则用 --token 克隆到临时目录）。
   3. 用 publish-market.py 的 dry-run 做一次目录校验；有错直接失败，不写任何东西。
-  4. 真发布：改写 catalog.json、复制包、提交、打 market-<版本> 标签、推 main 与标签。
+  4. 真发布：改写 catalog.json、把包放进 stage 目录并作为市场仓 Release 资产上传（仓库里
+     只提交 catalog.json）、提交、打 market-<版本> 标签、推 main 与标签。
      同名标签已存在时（同版本补发）改用 market-<版本>.<run>，避免挪动已发布的标签。
 
-没有 --token 时仍然执行第 3 步：只校验不发布。这样即使没配密钥，市场与构建漂移也会让
-CI 变红，而不是悄悄过去。
+没有 --token 时仍然执行第 3 步：只校验不发布。
 """
 
 from __future__ import annotations
@@ -129,6 +129,7 @@ def main() -> int:
         if reused:
             print(f"标签 market-{version} 已存在，本次改用 {tag}")
 
+        stage = (market.parent / "_market-assets") if args.market_dir else Path(temp_dir) / "_market-assets"
         publish_cmd = [
             sys.executable,
             str(PUBLISH),
@@ -139,6 +140,8 @@ def main() -> int:
             "--versions-file", str(versions_file),
             "--base-url", args.base_url,
             "--tag", tag,
+            "--release-assets",
+            "--stage-dir", str(stage),
             "--dry-run",
         ]
         check = run(publish_cmd, check=False)
@@ -167,12 +170,30 @@ def main() -> int:
 
         run(["git", "config", "user.name", "github-actions[bot]"], cwd=market)
         run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], cwd=market)
-        run(["git", "add", "-A"], cwd=market)
+        run(["git", "add", "catalog.json"], cwd=market)
         run(["git", "commit", "-m", f"release: 视界 {version}（{tag}）"], cwd=market)
         run(["git", "tag", "-a", tag, "-m", f"视界 插件市场 {tag}（本体 {version}）"], cwd=market)
         run(["git", "push", "origin", "HEAD:main"], cwd=market)
         run(["git", "push", "origin", tag], cwd=market)
         print(f"已推送市场仓 main 与标签 {tag}")
+
+        assets = sorted(stage.glob("*")) if stage.exists() else []
+        if assets:
+            # 包走本仓 Release，仓库里只留 catalog.json
+            gh = shutil.which("gh")
+            if not gh:
+                print(
+                    "注意：没找到 gh，包还没上传。发布缺资产，手工补：\n"
+                    f"  gh release create {tag} {' '.join(str(a) for a in assets)} --repo {args.market_repo}",
+                    file=sys.stderr,
+                )
+                return 4
+            notes = stage.parent / "release-notes.md"
+            notes.write_text(f"视界插件市场 {tag}（本体 {version}）\n", encoding="utf-8")
+            run([gh, "release", "create", tag, *[str(a) for a in assets],
+                 "--repo", args.market_repo, "--title", f"视界 插件市场 {tag}",
+                 "--notes-file", str(notes)])
+            print(f"已上传 {len(assets)} 个资产到市场仓 Release {tag}")
         print(f"钉版目录：{args.base_url}/{tag}/catalog.json")
         return 0
     finally:

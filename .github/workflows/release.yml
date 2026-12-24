@@ -287,23 +287,28 @@ jobs:
           flags=()
           if [[ "$RELEASE_PRERELEASE" == true ]]; then flags+=(--prerelease); fi
           release_dir="${{ steps.publish.outputs.release_dir }}"
+          # 插件市场仓自己来取：它要的是「这次真正生效的版本表」，不是仓库里的版本表
+          # （内容指纹变化时 mobile-release.py 会在构建中自动改版本）。
+          cp "$GITHUB_WORKSPACE/dist/versions.json" "$release_dir/versions.json"
           mapfile -d '' -t release_assets < <(find "$release_dir" -type f ! -name 'release-notes.md' -print0 | sort -z)
           gh release create "$RELEASE_TAG" "${release_assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "视界 $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
             "${flags[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
-      - name: Sync plugin market
-        # 市场仓必须跟同一次构建走：有 MARKET_TOKEN 就发布，没有就只校验目录一致性。
-        # 只校验也会在「市场与构建漂移」时让流水线变红，不再靠人手记得跑 publish-market.ps1。
-        env:
-          MARKET_TOKEN: ${{ secrets.MARKET_TOKEN }}
+      - name: Hand off to plugin market
+        # 市场仓的 sync-from-main 工作流每小时自己来取本 Release 的资产（APK、插件包、
+        # versions.json）并发布成 market-<版本>，用市场仓自己的 GITHUB_TOKEN。
+        # 主仓这边不再推市场仓：跨仓写需要把能写市场仓的 PAT 放进主仓 secret，代价不值。
         run: |
-          python3 tools/ci/test-sync-market.py
-          python3 tools/ci/sync-market.py \
-            --run-number "${{ github.run_number }}" \
-            --apk "$(find build -maxdepth 1 -name 'Shijie_Mobile_*-universal.apk' | sort | tail -n 1)" \
-            --plugins-dir app-mobile/build/outputs/mobile-plugins/universalRelease
+          {
+            echo "### 插件市场"
+            echo ""
+            echo "本 Release 由 \`fandouniuniune-prog/Shijie-market\` 的 \`sync-from-main\` 工作流自取，"
+            echo "最迟一小时内出现 \`market-${RELEASE_TAG#v}\`。要立刻同步，去市场仓手动 Run workflow。"
+            echo ""
+            echo "市场只取本次真正发布的包（\`*.koreplugin\` 与 universal APK）与 \`versions.json\`。"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload component release decisions
         if: always()
         # Diagnostic storage quota/network failures must not block a valid release or site update.

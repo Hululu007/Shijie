@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""一致性断言：那些「必须四处写法一致」的事实，交给 CI 盯。
+
+背景：这个仓库踩过几次同一类坑——README 写着旧回调域名、版本号在四处各写一份、
+市场地址指向已改名的仓库。这类问题单靠人工整改一次，下次照样复发，所以在 CI 里
+把「哪几处必须相等」写成断言。
+
+检查项：
+1. 版本：app-mobile/build.gradle 的 versionName、versions.json 的 hostVersion、
+   ui 插件两个 ABI 的版本，必须完全相同（宿主升版而 ui 不动，已装旧 ui 的设备会装不进新界面）。
+2. Trakt 回调：TraktConfig.REDIRECT_URI、AndroidManifest 的 autoVerify intent-filter、
+   OAuthCallbackLinks.PATH，三处的 host+path 必须一致且是 https。
+3. 市场地址：publish-market.py 的默认 --base-url、sync-market.py 的默认市场仓，
+   必须指向「本仓库名 + -market」的仓库，owner 与 git remote 一致。
+4. 包名：applicationId 必须是 com.freeplay.mobile（改名会换掉应用身份，属于不可悄悄发生的事）。
+5. 市场同步前置：release.yml 必须把 versions.json 一起发上 Release，否则市场仓拿不到
+   本次真正生效的版本表。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+ROOT = Path(__file__).resolve().parents[2]
+EXPECTED_APP_ID = "com.freeplay.mobile"
+
+BUILD_GRADLE = ROOT / "app-mobile" / "build.gradle"
+VERSIONS_JSON = ROOT / "tools" / "plugin-api" / "versions.json"
+TRAKT_CONFIG = ROOT / "app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/zhuiju/trakt/TraktConfig.kt"
+OAUTH_LINKS = ROOT / "app-mobile/src/main/java/com/github/tvbox/osc/mobile/security/OAuthCallbackLinks.kt"
+MANIFEST = ROOT / "app-mobile" / "src" / "main" / "AndroidManifest.xml"
+PUBLISH = ROOT / "tools" / "publish-market.py"
+SYNC = ROOT / "tools" / "ci" / "sync-market.py"
+RELEASE_WF = ROOT / ".github" / "workflows" / "release.yml"
+
+problems: list[str] = []
+
+
+def fail(message: str) -> None:
+    problems.append(message)
+
+
+def read(path: Path) -> str:
+    if not path.is_file():
+        raise SystemExit(f"缺少文件：{path}")
+    return path.read_text(encoding="utf-8")
+
+
+def first(pattern: str, text: str, what: str) -> str:
+    match = re.search(pattern, text, re.S)
+    if not match:
+        fail(f"{what}：找不到（模式 {pattern}）")
+        return ""
+    return match.group(1)
+
+
+def check_versions() -> None:
+    gradle = read(BUILD_GRADLE)
+    version_name = first(r"versionName\s+'([^']+)'", gradle, "build.gradle 的 versionName")
+    app_id = first(r"applicationId\s+'([^']+)'", gradle, "build.gradle 的 applicationId")
+
+    if app_id and app_id != EXPECTED_APP_ID:
+        fail(
+            f"applicationId 变成了 {app_id}，应为 {EXPECTED_APP_ID}。"
+            "换包名等于换应用身份：已装用户收不到更新、签名与市场条目都要重做。"
+        )
+
+    versions = json.loads(read(VERSIONS_JSON))
+    host = str(versions.get("hostVersion", ""))
+    if not version_name:
+        return
+    if host != version_name:
+        fail(
+            f"版本不一致：build.gradle versionName={version_name}，versions.json hostVersion={host}。"
+            "两者必须同时改，否则发布规划与市场校验会互相打架。"
+        )
+
+    ui = (versions.get("plugins") or {}).get("ui") or {}
+    for abi, value in sorted((ui.get("versions") or {}).items()):
+        if str(value) != version_name:
+            fail(
+                f"ui 插件 {abi} 是 {value}，本体是 {version_name}。"
+                "宿主升版必须同步升 ui（新界面要能装上），publish-market 里也会因此告警。"
+            )
+
+
+def check_trakt() -> None:
+    config = read(TRAKT_CONFIG)
+    redirect = first(r'REDIRECT_URI\s*=\s*"([^"]+)"', config, "TraktConfig.REDIRECT_URI")
+    client_id = first(r'CLIENT_ID\s*=\s*"([^"]*)"', config, "TraktConfig.CLIENT_ID")
+    if client_id and (len(client_id) < 32 or "TODO" in client_id.upper() or "待" in client_id):
+        fail(f"TraktConfig.CLIENT_ID 看起来还是占位值：{client_id!r}")
+
+    if not redirect:
+        return
+    parsed = urlparse(redirect)
+    if parsed.scheme != "https":
+        fail(f"Trakt 回调必须是 https，实际 {redirect}")
+    if "ingriddaleusag" in redirect:
+        fail("Trakt 回调仍指向上游账号的站点 ingriddaleusag-dotcom.github.io，应改成自有站点")
+
+    manifest = read(MANIFEST)
+    verifier = re.search(r'<intent-filter[^>]*android:autoVerify="true".*?</intent-filter>', manifest, re.S)
+    if not verifier:
+        fail("AndroidManifest.xml 里找不到 android:autoVerify=\"true\" 的 intent-filter（App Links 靠它）")
+        host = path = ""
+    else:
+        block = verifier.group(0)
+        host = first(r'android:host="([^"]+)"', block, "manifest 的 android:host")
+        path = first(r'android:path="([^"]+)"', block, "manifest 的 android:path")
+        scheme = first(r'android:scheme="([^"]+)"', block, "manifest 的 android:scheme")
+        scheme = scheme or ""
+        if scheme != "https":
+            fail(f"manifest 里 Trakt 深链的 scheme 应为 https，实际 {scheme!r}")
+
+    links = read(OAUTH_LINKS)
+    links_path = first(r'PATH\s*=\s*"([^"]+)"', links, "OAuthCallbackLinks.PATH")
+
+    pairs = {
+        "TraktConfig.REDIRECT_URI": (parsed.hostname or "", parsed.path),
+        "AndroidManifest": (host, path),
+        "OAuthCallbackLinks.PATH": ("(无 host)", links_path),
+    }
+    expected_path = parsed.path
+    for name, (item_host, item_path) in pairs.items():
+        if item_path != expected_path:
+            fail(
+                f"Trakt 回调路径不一致：TraktConfig 是 {expected_path}，{name} 是 {item_path}。"
+                "App Links 校验与浏览器回跳都按字面匹配，差一个字符就跳不回 App。"
+            )
+    if host and host != (parsed.hostname or ""):
+        fail(f"Trakt 回调域名不一致：TraktConfig 是 {parsed.hostname}，manifest 是 {host}")
+
+
+def git_remote() -> tuple[str, str]:
+    for remote in ("mine", "origin"):
+        try:
+            url = subprocess.run(
+                ["git", "-C", str(ROOT), "config", "--get", f"remote.{remote}.url"],
+                capture_output=True, text=True, timeout=30,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            url = ""
+        if not url:
+            continue
+        match = re.search(r"[:/]([^/:]+)/([^/]+?)(?:\.git)?$", url)
+        if match:
+            return match.group(1), match.group(2)
+    return "", ""
+
+
+def check_market() -> None:
+    owner, repo = git_remote()
+    publish = read(PUBLISH)
+    sync = read(SYNC)
+
+    base = first(r'"--base-url",\s*\n?\s*default="([^"]+)"', publish, "publish-market.py 的 --base-url 默认值")
+    market_repo = first(r'DEFAULT_MARKET_REPO\s*=\s*"([^"]+)"', sync, "sync-market.py 的 DEFAULT_MARKET_REPO")
+    sync_base = first(r'DEFAULT_BASE_URL\s*=\s*f?"([^"]+)"', sync, "sync-market.py 的 DEFAULT_BASE_URL")
+
+    if market_repo and repo and market_repo != f"{owner}/{repo}-market":
+        fail(
+            f"市场仓写成 {market_repo}，但本仓库是 {owner}/{repo}，约定市场仓为 {owner}/{repo}-market"
+        )
+    if base and repo and f"/{repo}-market" not in base:
+        fail(f"publish-market.py 的默认 base url 没指向 {repo}-market：{base}")
+    if sync_base and repo and f"/{repo}-market" not in sync_base:
+        # sync-market.py 用的是 f-string，把占位符先展开再判断
+        expanded = sync_base.replace("{DEFAULT_MARKET_REPO}", market_repo or "")
+        if f"/{repo}-market" not in expanded:
+            fail(f"sync-market.py 的默认 base url 没指向 {repo}-market：{expanded}")
+
+    manifest_host = urlparse(base).hostname or ""
+    if manifest_host and manifest_host not in {"raw.githubusercontent.com", "github.com"}:
+        fail(f"市场 base url 的域名不认识：{manifest_host}")
+
+    release = read(RELEASE_WF)
+    if "dist/versions.json" not in release or "versions.json" not in release:
+        fail(
+            "release.yml 没有把 dist/versions.json 发上 Release。"
+            "市场同步靠它拿「本次真正生效的版本表」（内容指纹变化时版本是构建期定的）。"
+        )
+
+
+def main() -> int:
+    check_versions()
+    check_trakt()
+    check_market()
+    if problems:
+        print("一致性检查未通过：", file=sys.stderr)
+        for item in problems:
+            print(f"  - {item}", file=sys.stderr)
+        return 1
+    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 发布前置）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -38,8 +38,14 @@ jobs:
           python3 tools/ci/test-mobile-release.py
           python3 tools/ci/test-release-metadata.py
 
+      - name: Cross-file consistency
+        # 版本四处、Trakt 回调三处、市场地址、包名——这些「必须一致」的事实不能靠人记
+        run: python3 tools/ci/check-consistency.py
+
       - name: Plugin market sync
-        run: python3 tools/ci/test-sync-market.py
+        run: |
+          python3 tools/ci/test-sync-market.py
+          python3 tools/ci/test-publish-market.py
 
       - name: Gradle wrapper integrity
         run: |

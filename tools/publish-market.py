@@ -11,6 +11,10 @@
 2. 只有 versions.json 里版本号升了的组件才重新发布字节；版本没变的组件保留市场里的旧包，
    避免"同名同版本不同字节"——那样已装旧版的设备永远收不到更新。
 3. 本体的字节变了就必须升版本；宿主版本升级时 ui 插件也必须同步升，否则新宿主配旧界面会缺入口。
+4. ``--release-assets``：包不再提交进市场仓的 git，而是放进 ``--stage-dir`` 由调用方传到
+   市场仓的 Release（``<base>/<tag>/<文件>`` 依然是 Release 资产的地址形状）。仓库里只留
+   ``catalog.json``，避免每发一版就把几十兆二进制再提交一次——市场仓曾经因此涨到 500 MB。
+   该模式下"版本没变的组件"不重写地址：它的包留在旧标签的 Release 上，改指向新标签会 404。
 """
 
 import argparse
@@ -90,6 +94,12 @@ def main() -> int:
         default="https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market",
     )
     ap.add_argument("--tag", default=None, help="默认 market-<version>")
+    ap.add_argument(
+        "--release-assets",
+        action="store_true",
+        help="包放进 --stage-dir 由调用方发成 Release 资产，不提交进市场仓 git",
+    )
+    ap.add_argument("--stage-dir", default="", help="配合 --release-assets，放待上传的包")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -100,6 +110,21 @@ def main() -> int:
     apk = Path(args.apk)
     plugins_dir = Path(args.plugins_dir)
     versions_file = Path(args.versions_file)
+
+    release_assets = bool(args.release_assets)
+    if release_assets and not args.stage_dir:
+        print("错误：--release-assets 需要同时给 --stage-dir", file=sys.stderr)
+        return 2
+    stage = Path(args.stage_dir).resolve() if release_assets else repo
+    if release_assets and not args.dry_run:
+        stage.mkdir(parents=True, exist_ok=True)
+
+    def emit(src: Path, name: str) -> None:
+        """把待发布的包放到「提交进仓」或「等上传」的位置。"""
+        if args.dry_run:
+            return
+        shutil.copyfile(src, stage / name)
+        staged.append(name)
 
     for path, what in ((repo, "市场仓"), (apk, "本体 APK"), (versions_file, "versions.json")):
         if not path.exists():
@@ -122,6 +147,7 @@ def main() -> int:
 
     changes, notes, errors = [], [], []
     copied = []
+    staged = []
 
     # ---- 本体 ----
     apk_name = f"Shijie_Mobile_{version}-universal.apk"
@@ -146,7 +172,7 @@ def main() -> int:
                 "（assembleUniversalRelease 会重写 versionName，正常应产生新字节）"
             )
         if not args.dry_run:
-            shutil.copyfile(apk, repo / apk_name)
+            emit(apk, apk_name)
             copied.append(apk_name)
     elif version == old_host_ver:
         print(f"本体 {version}：版本未变，保留市场里已有 APK")
@@ -190,9 +216,14 @@ def main() -> int:
                 continue
 
             if vtuple(want_ver) == vtuple(old_ver):
-                node["url"] = f"{base}/{tag}/{name}"
-                if not src.exists() and not (repo / name).exists():
-                    errors.append(f"{pid}({abi})：市场仓里没有 {name}，也不在构建产物里")
+                if release_assets:
+                    # 包留在旧标签的 Release 上，改指向新标签会 404
+                    if not node.get("url"):
+                        errors.append(f"{pid}({abi})：版本未变但 catalog 里没有地址")
+                else:
+                    node["url"] = f"{base}/{tag}/{name}"
+                    if not src.exists() and not (repo / name).exists():
+                        errors.append(f"{pid}({abi})：市场仓里没有 {name}，也不在构建产物里")
                 continue
 
             if not src.exists():
@@ -206,7 +237,7 @@ def main() -> int:
             node["sha256"] = new_sha
             node["url"] = f"{base}/{tag}/{name}"
             if not args.dry_run:
-                shutil.copyfile(src, repo / name)
+                emit(src, name)
                 copied.append(name)
 
     # 宿主升级时 ui 必须同步升版：ui 包内嵌宿主版本，旧界面配新宿主会缺入口
@@ -219,14 +250,16 @@ def main() -> int:
             )
 
     # ---- 兜底：所有仍指向本仓其它路径（main 或旧标签）的地址一律改到当前 tag ----
+    # Release 资产模式下不做这件事：旧标签的资产仍指向旧标签才有效。
     stale = 0
-    for entry in entries:
-        for node in entry.get("versions", []):
-            url = node.get("url", "")
-            pinned = pin_prefix(base, tag, url)
-            if pinned != url:
-                node["url"] = pinned
-                stale += 1
+    if not release_assets:
+        for entry in entries:
+            for node in entry.get("versions", []):
+                url = node.get("url", "")
+                pinned = pin_prefix(base, tag, url)
+                if pinned != url:
+                    node["url"] = pinned
+                    stale += 1
 
     catalog["updatedAt"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -255,6 +288,9 @@ def main() -> int:
     print(f"已写入 catalog.json（updatedAt={catalog['updatedAt']}，标签 {tag}），复制 {len(copied)} 个文件")
     for item in changes:
         print(f"  * {item}")
+    if release_assets:
+        for name in staged:
+            print(f"asset: {name}")
     return 0
 
 

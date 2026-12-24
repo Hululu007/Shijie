@@ -16,7 +16,13 @@
 ## 二、新增一个插件（主项目内）
 
 1. 先判断归属：能独立安装、独立更新的业务做成**扩展**；通用能力（运行时、播放器、界面）才是**内置插件**，内置插件增删属于系统级变化，需要显式迁移。
-2. 建目录 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/`，`<id>` 只用小写字母和数字，且终身稳定。
+2. 建目录 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/`，`<id>` 只用小写字母和数字，且终身稳定。**这一步别手敲**：
+
+   ```powershell
+   python tools/new-plugin.py --id myext --title "我的插件" --description "一句话说明"
+   ```
+
+   它会按下面的规矩生成 `PluginEntry.kt`、`plugin.properties`，并在 `versions.json` 的 `extensions` 里登记两个 ABI 的 `1.0.0`（漏这一步等于没打包这个插件）。`--dry-run` 可先看要动什么，`--self-test` 自检。
 3. 写入口类，完整类名固定、无参构造：
 
    ```kotlin
@@ -75,7 +81,10 @@
 # 3. 发布结构与保护校验
 python tools/ci/test-mobile-release.py
 python tools/ci/test-protection.py
-python tools/ci/test-sync-market.py        # 市场目录与构建产物是否一致
+python tools/ci/check-consistency.py       # 版本四处 / Trakt 回调三处 / 市场地址 / 包名
+python tools/ci/test-sync-market.py        # 市场同步的标签与版本选择
+python tools/ci/test-publish-market.py     # 市场目录改写 + 包走 Release 资产
+python tools/new-plugin.py --self-test     # 新增插件脚手架自测
 
 # 4. 出正式包（同时生成更新日志、按内容指纹决定谁升版）
 & 'tools\package-mobile.ps1'
@@ -83,7 +92,9 @@ python tools/ci/test-sync-market.py        # 市场目录与构建产物是否�
 
 推 main 和每个 PR 都会跑 `.github/workflows/ci.yml`（上面这些校验脚本），不用等发版才发现纪律问题。
 
-**插件市场已经进流水线**：`release.yml` 在发完主仓 Release 后会调用 `tools/ci/sync-market.py`。仓库里配了 `MARKET_TOKEN`（能推 `Shijie-market` 的 PAT）就直接发布并打 `market-<版本>` 标签；没配就只做目录校验，**漂移会让流水线变红**，不会再出现“主仓发完了市场还是空的”。手工 `tools\publish-market.ps1` 只在需要补发/回滚时用。
+**插件市场不靠主仓推**：`release.yml` 只负责发主仓 Release（含 `versions.json` 资产）。市场仓 `Shijie-market` 的 `sync-from-main` 工作流每小时自己来取，用市场仓自己的 `GITHUB_TOKEN` 发布成 `market-<版本>` 并上传包体。为什么反过来：主仓的 `GITHUB_TOKEN` 无权跨仓触发工作流，要么配一个能写市场仓的 PAT（等于把凭据放在主仓 secret 里），要么让市场仓自己拉——选了后者，不需要任何 PAT。
+
+因此“主仓发完了市场还是空的”最多存在一小时，且不会静默：市场仓那次运行会红。要立刻同步，去市场仓手动 Run workflow。手工 `tools\publish-market.ps1` / `tools/ci/sync-market.py` 只在市场挂掉时人工补发。
 
 本机没有配 wrapper 时可把 `.\gradlew.bat` 换成 `& 'H:\_gradle_dist\gradle-9.6.0\bin\gradle.bat'`；PowerShell 脚本务必用 pwsh 直接 `&` 调用，`powershell -File` 会因 UTF-8 中文解析失败。
 
