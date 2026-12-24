@@ -10,7 +10,13 @@ from urllib.parse import unquote, urlsplit
 
 
 def release_certificate():
+    # Prefer the site repo's assetlinks when it happens to be checked out (local work),
+    # otherwise fall back to the fingerprint the caller already knows from the built APK.
+    # CI has no website-domain/ directory, so this must never be the only path to the value.
     site = Path(__file__).resolve().parents[2] / "website-domain/.well-known/assetlinks.json"
+    if not site.is_file():
+        raise SystemExit(
+            "找不到 website-domain/.well-known/assetlinks.json；请显式传入 certificate（发布链路会用 APK 的签名指纹）")
     targets = (entry["target"] for entry in json.loads(site.read_text(encoding="utf-8")))
     target = next(item for item in targets if item.get("package_name") == "com.freeplay.mobile")
     return target["sha256_cert_fingerprints"][0].replace(":", "").lower()

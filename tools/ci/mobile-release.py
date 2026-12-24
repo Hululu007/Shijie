@@ -341,6 +341,8 @@ def publish(args):
         # copies of reused components must not stand in for the published bytes.
         published = args.published.resolve()
         market = load_tool("market-compatibility")
+        # 签名指纹以本次 APK 的签名为准：CI 里没有站点仓的 assetlinks.json。
+        certificate = protection["signerSha256"]
         hosts = [stage / apk_name] if plan_data["hostChanged"] else []
         packages = [stage / plugins[key]["path"] for key in plan_data["changedPlugins"]]
         if previous:
@@ -350,14 +352,14 @@ def publish(args):
                 old_apk = dist / "baseline" / name
             if not old_apk.is_file():
                 raise ValueError(f"Compatibility report needs the original baseline APK: {name}")
-            old_host = market.verifier().verify_protection(old_apk, market.release_certificate())
+            old_host = market.verifier().verify_protection(old_apk, certificate)
             if old_host["releaseVersion"] != previous["hostVersion"] or host_fingerprint(old_host) != previous["hostFingerprint"]:
                 raise ValueError(f"Baseline APK differs from the recorded release: {name}")
             hosts.append(old_apk)
             packages.extend(published / plugin_filename(*key.split("/"), entry["version"])
                             for key, entry in previous["plugins"].items())
         packages.extend(load_tool("restore-release-baseline").supported_ui(root, dist, published))
-        market_report = market.make_report(hosts, packages)
+        market_report = market.make_report(hosts, packages, certificate=certificate)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     release = dist / "releases" / stamp
