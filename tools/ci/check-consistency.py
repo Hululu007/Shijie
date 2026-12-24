@@ -219,17 +219,43 @@ def check_guard() -> None:
         fail("release.yml 里固定 guard 那一步没有被 guard_mode=portable 约束")
 
 
+def check_native_libs() -> None:
+    """原生库归档的标签在两处必须一致，且消费端必须能回退。
+
+    publish-native-libs.yml 决定归档挂到哪个 Release，release.yml 决定构建时去哪儿取；
+    两边写死同一个字符串，改一边忘另一边就会在构建中途才发现「下载不到」，所以进 CI 断言。
+    """
+    publish_wf = ROOT / ".github" / "workflows" / "publish-native-libs.yml"
+    if not publish_wf.is_file():
+        fail("缺少 .github/workflows/publish-native-libs.yml：原生库归档没有发布入口")
+        return
+    publish = read(publish_wf)
+    release = read(RELEASE_WF)
+    published = re.search(r"default:\s*'([^']*native-libs[^']*)'", publish)
+    consumed = re.search(r"NATIVE_LIBS_TAG:\s*(\S+)", release)
+    if not published or not consumed:
+        fail("原生库归档标签没写全：需要 publish-native-libs.yml 的 default 与 release.yml 的 NATIVE_LIBS_TAG")
+        return
+    if published.group(1) != consumed.group(1):
+        fail(f"原生库归档标签不一致：发布端 {published.group(1)}，构建端 {consumed.group(1)}")
+    if "git lfs pull" not in release:
+        fail("release.yml 取原生库时没有 LFS 回退分支：归档缺失会直接把构建打断")
+    if "native-libs.py extract" not in release:
+        fail("release.yml 没有用 tools/ci/native-libs.py extract 落地归档（会拿到半套 .so）")
+
+
 def main() -> int:
     check_versions()
     check_trakt()
     check_market()
     check_guard()
+    check_native_libs()
     if problems:
         print("一致性检查未通过：", file=sys.stderr)
         for item in problems:
             print(f"  - {item}", file=sys.stderr)
         return 1
-    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 发布前置）")
+    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布前置）")
     return 0
 
 
