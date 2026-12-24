@@ -272,18 +272,40 @@ def check_native_libs() -> None:
         fail("有原生库又回到了 git 索引（应只走 Release 归档）：" + "、".join(stray[:5]))
 
 
+def check_release_inputs() -> None:
+    """发布工作流的一次性开关必须是「能读出来」的手填值。
+
+    bootstrap_baseline 曾经是 choice/勾选，界面上看不出当前是开还是关，结果白跑一次
+    Run（以为勾了其实没勾）。现在固定为 string 手填，且脚本要能拒绝认不出的值——
+    否则把 'yes' 写成静默当 false，又会变成一次「看起来跑了其实没生效」。
+    """
+    release = read(RELEASE_WF)
+    match = re.search(r"\n(\s+)bootstrap_baseline:\n((?:\1\s+\S.*\n)+)", release)
+    if not match:
+        fail("release.yml 找不到 bootstrap_baseline 输入：基线重建开关被删掉了")
+        return
+    body = match.group(2)
+    if "type: string" not in body:
+        fail("bootstrap_baseline 不是 string 手填输入：下拉/勾选读不出当前状态，容易以为开了其实没开")
+    if "default: 'false'" not in body:
+        fail("bootstrap_baseline 的默认值必须是 'false'：默认重建基线会把已发布组件全部重刷版本")
+    if "bootstrap_value" not in release or "bootstrap_baseline 只接受 true / false" not in release:
+        fail("release.yml 没有做 bootstrap_baseline 取值归一与拒绝：认不出的值会被当成 false 静默放过")
+
+
 def main() -> int:
     check_versions()
     check_trakt()
     check_market()
     check_guard()
     check_native_libs()
+    check_release_inputs()
     if problems:
         print("一致性检查未通过：", file=sys.stderr)
         for item in problems:
             print(f"  - {item}", file=sys.stderr)
         return 1
-    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布前置）")
+    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置）")
     return 0
 
 

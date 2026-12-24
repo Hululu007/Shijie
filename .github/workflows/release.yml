@@ -27,9 +27,8 @@ on:
         type: string
         default: 'arm64-v8a,armeabi-v7a'
       bootstrap_baseline:
-        description: '基线缺失时新建（一次性；历史 Release 没有 mobile-release-state.json 时才填 true）'
-        type: choice
-        options: ['false', 'true']
+        description: '基线缺失时新建，只写一个字面量：正常留空或填 false；仅当历史 Release 没有 mobile-release-state.json 时一次性填 true（下拉/勾选框读不出当前状态，故意改成手填）'
+        type: string
         default: 'false'
 
 permissions:
@@ -151,11 +150,23 @@ jobs:
           BOOTSTRAP_BASELINE: ${{ inputs.bootstrap_baseline }}
         run: |
           python3 tools/ci/test-release-baseline.py
+          # 手填输入：容忍大小写与空白，但认不出的值一律失败，避免"以为开了其实没开"
+          bootstrap_value="$(printf '%s' "${BOOTSTRAP_BASELINE:-false}" | tr -d '[:space:]' | tr 'A-Z' 'a-z')"
           bootstrap=()
-          if [[ "$BOOTSTRAP_BASELINE" == "true" ]]; then
-            bootstrap=(--allow-bootstrap)
-            echo "Baseline bootstrap requested; versions declared in the repository become the new baseline." >&2
-          fi
+          case "$bootstrap_value" in
+            ''|'false'|'0'|'no')
+              echo "bootstrap_baseline=$bootstrap_value（按增量发布处理）" >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            'true'|'1'|'yes')
+              bootstrap=(--allow-bootstrap)
+              echo "bootstrap_baseline=$bootstrap_value（本次按仓库声明重建基线，一次性）" >> "$GITHUB_STEP_SUMMARY"
+              echo "Baseline bootstrap requested; versions declared in the repository become the new baseline." >&2
+              ;;
+            *)
+              echo "bootstrap_baseline 只接受 true / false，收到 '$BOOTSTRAP_BASELINE'" >&2
+              exit 1
+              ;;
+          esac
           python3 tools/ci/restore-release-baseline.py --root "$GITHUB_WORKSPACE" \
             --dist "$GITHUB_WORKSPACE/dist" --published "$RUNNER_TEMP/published-plugins" \
             "${bootstrap[@]}"
