@@ -13,7 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.MainActivity
 import com.github.tvbox.osc.mobile.ui.settings.Disclaimer
 import com.github.tvbox.osc.mobile.ui.settings.DisclaimerGate
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconApplier
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.theme.isDark
@@ -52,7 +52,7 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
         }
     }
 
-    KoreplayTheme(config) {
+    ShijieTheme(config) {
         var accepted by remember { mutableStateOf(Disclaimer.isAccepted()) }
         if (accepted) {
             MobileRoot()

@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.tvbox.osc.mobile.data.shortdrama.*
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.ThemeMode
 import org.junit.After
@@ -101,7 +101,7 @@ class ShortDramaPlayerPreloadTest {
         val detail = DramaDetail(DramaItem(id = "fixture", name = "本地预载验证", sourceKey = sourceKey),
             listOf(DramaPlaySource("local", List(5) { DramaEpisode("第${it + 1}集", clip.toURI().toString()) })))
         compose.setContent {
-            KoreplayTheme(ThemeConfig(mode = ThemeMode.DARK)) {
+            ShijieTheme(ThemeConfig(mode = ThemeMode.DARK)) {
                 CompositionLocalProvider(LocalDramaPlaybackPool provides pool) {
                     if (shown) ShortDramaPlayer(detail, active = active, onBack = {}, onDetails = {}, onComments = { _, _ -> },
                         resolvePlay = { _, _, url -> DramaPlay(url) })

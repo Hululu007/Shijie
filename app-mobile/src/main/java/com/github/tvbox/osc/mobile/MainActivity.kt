@@ -51,7 +51,7 @@ import com.github.tvbox.osc.mobile.plugins.market.PluginMarketScreen
 import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserScreen
 import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserViewModel
 import com.github.tvbox.osc.mobile.plugins.manager.files.BrowserFile
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.theme.isDark
 import com.github.tvbox.osc.base.App
@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
      * 密度：core 带进来的 AutoSize（TV 端屏幕适配用）会把「当前屏宽」硬换算成 360dp，横屏启动或
      * 转屏后回到前台时整屏只剩 360dp 宽、控件放大好几倍。移动端实现
      * [me.jessyan.autosize.internal.CancelAdapt] 退出 AutoSize，密度改由 Compose 根节点按短边计算
-     * （见 KoreplayTheme 的 adaptiveDensity），转屏、折叠屏展开都实时跟随。
+     * （见 ShijieTheme 的 adaptiveDensity），转屏、折叠屏展开都实时跟随。
      */
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
@@ -325,7 +325,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                     else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            KoreplayTheme(config) {
+            ShijieTheme(config) {
                 PluginToolsContent()
             }
         }
@@ -344,7 +344,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                     else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            KoreplayTheme(config) {
+            ShijieTheme(config) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                 if (market.homeUpdates.isNotEmpty()) {
                     PluginUpdateNotice(
@@ -510,7 +510,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     }
 
     internal fun choosePluginFiles() {
-        pluginPicker.launch(arrayOf("application/vnd.koreplay.plugin", "application/octet-stream", "*/*"))
+        pluginPicker.launch(arrayOf("application/vnd.shijie.plugin", "application/octet-stream", "*/*"))
     }
 
     internal fun downloadPlugin(address: String) = pluginManager.download(address)

@@ -20,7 +20,7 @@ import com.github.tvbox.osc.mobile.node.NodeSpiderRegistry
 import com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaPlayer
 import com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaDetailScreen
 import com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaCommentSheet
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.ThemeMode
 import com.github.tvbox.osc.util.HawkConfig
@@ -159,7 +159,7 @@ class ShortDramaIntegrationTest {
         File(context.cacheDir, "short-drama-live-report.json").writeText(report.toString(2))
         var panel by mutableIntStateOf(0)
         compose.setContent {
-            KoreplayTheme(ThemeConfig(mode = ThemeMode.DARK)) {
+            ShijieTheme(ThemeConfig(mode = ThemeMode.DARK)) {
                 ShortDramaPlayer(detail, active = panel == 0, onBack = {}, onDetails = { panel = 1 }, onComments = { _, _ -> panel = 2 })
                 if (panel == 1) ShortDramaDetailScreen(detail, onBack = { panel = 0 }, onPlay = {})
                 if (panel == 2) ShortDramaCommentSheet(detail, episode, onDismiss = { panel = 0 })

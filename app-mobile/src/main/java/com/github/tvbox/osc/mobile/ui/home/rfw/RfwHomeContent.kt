@@ -220,7 +220,7 @@ fun RfwHomeContent(
         ?.let { com.github.tvbox.osc.mobile.data.ListDisplayStyle.entries.firstOrNull { s -> s.key == it } }
         ?.let { state.copy(displayStyle = it) } ?: state
     // Flutter 的逻辑像素 = 系统 devicePixelRatio，且 PeekPro 把 textScaler 固定成 1.0。
-    // 壳子的 KoreplayTheme 按短边 360dp 自适应改过密度（本机 3.33 vs 系统 3.0），
+    // 壳子的 ShijieTheme 按短边 360dp 自适应改过密度（本机 3.33 vs 系统 3.0），
     // 不还原的话主题里所有写死的尺寸都会被放大约 11%。
     val systemDensity = remember(options.renderScale) {
         Density(Resources.getSystem().displayMetrics.density * options.renderScale, 1f)

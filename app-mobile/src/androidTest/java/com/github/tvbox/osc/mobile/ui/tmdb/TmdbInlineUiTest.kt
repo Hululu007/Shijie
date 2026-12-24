@@ -52,7 +52,7 @@ import com.github.tvbox.osc.bean.SourceBean
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.TmdbDetailWithPlay
 import com.github.tvbox.osc.mobile.ui.TmdbRoute
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.UiStyle
 import com.github.tvbox.osc.viewmodel.SourceViewModel
@@ -646,7 +646,7 @@ class TmdbInlineUiTest {
         route.value = initial
         compose.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                KoreplayTheme(ThemeConfig(uiStyle = appearance.value)) {
+                ShijieTheme(ThemeConfig(uiStyle = appearance.value)) {
                     background()
                     val current = route.value
                     if (current != null) {

@@ -78,7 +78,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbImages
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.TmdbRoute
 import com.github.tvbox.osc.mobile.ui.anim.AppMotion
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.HideSystemBars
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.UiStyle
@@ -718,7 +718,7 @@ class TmdbStyle2NativeUiTest {
                 setOrientation(landscape)
                 compose.activityRule.scenario.onActivity { activity ->
                     activity.setContent {
-                        KoreplayTheme(ThemeConfig(uiStyle = UiStyle.CLASSIC)) {
+                        ShijieTheme(ThemeConfig(uiStyle = UiStyle.CLASSIC)) {
                             Style2Typography {
                                 val configuration = LocalConfiguration.current
                                 TmdbStyle2Skeleton(landscape, configuration.screenWidthDp.dp, configuration.screenHeightDp.dp,
@@ -849,7 +849,7 @@ class TmdbStyle2NativeUiTest {
         val episodes = (1..24).map { Episode("第${it}集", "fixture:$it") }
         val sources = listOf(PlaySource("主线路", episodes), PlaySource("备用线路", episodes))
         val content: @Composable () -> Unit = {
-            KoreplayTheme(ThemeConfig(uiStyle = UiStyle.CLASSIC)) {
+            ShijieTheme(ThemeConfig(uiStyle = UiStyle.CLASSIC)) {
                 Style2Typography {
                     val detailPage: @Composable () -> Unit = {
                         TmdbStyle2Page(

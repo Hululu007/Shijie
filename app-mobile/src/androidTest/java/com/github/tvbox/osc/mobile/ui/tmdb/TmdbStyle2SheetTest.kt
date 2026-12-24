@@ -32,7 +32,7 @@ import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.QualityItem
 import com.github.tvbox.osc.mobile.ui.player.EpisodePanel
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import com.github.tvbox.osc.mobile.ui.theme.UiStyle
 import com.github.tvbox.osc.mobile.ui.theme.WithUiStyle
@@ -100,7 +100,7 @@ class TmdbStyle2SheetTest {
     private fun show(heightDp: Int, content: @Composable () -> Unit) {
         compose.activityRule.scenario.onActivity { AutoSize.cancelAdapt(it) }
         compose.setContent {
-            KoreplayTheme(ThemeConfig(uiStyle = UiStyle.CLASSIC)) {
+            ShijieTheme(ThemeConfig(uiStyle = UiStyle.CLASSIC)) {
                 val configuration = Configuration(LocalConfiguration.current).apply {
                     orientation = Configuration.ORIENTATION_LANDSCAPE
                     screenWidthDp = 844

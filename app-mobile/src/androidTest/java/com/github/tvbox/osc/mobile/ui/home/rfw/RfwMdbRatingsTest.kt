@@ -20,7 +20,7 @@ import com.github.tvbox.osc.mobile.cache.DiskJsonCache
 import com.github.tvbox.osc.mobile.tmdb.MdbListRatings
 import com.github.tvbox.osc.mobile.tmdb.TmdbResponseCache
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import java.io.File
 import java.io.FileNotFoundException
@@ -172,7 +172,7 @@ class RfwMdbRatingsTest {
 
     private fun show(active: Boolean, context: Context = compose.activity) {
         compose.setContent {
-            KoreplayTheme(ThemeConfig()) {
+            ShijieTheme(ThemeConfig()) {
                 Box(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(LocalContext provides context, LocalRfwPageActive provides active, LocalRfwStatic provides false) {
                         if (mounted.value) PeekMdbRatings(fixtureId, movie.value, Color.White)

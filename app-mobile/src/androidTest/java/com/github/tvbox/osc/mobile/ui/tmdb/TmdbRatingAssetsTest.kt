@@ -24,7 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.tvbox.osc.mobile.R
 import com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap
-import com.github.tvbox.osc.mobile.ui.theme.KoreplayTheme
+import com.github.tvbox.osc.mobile.ui.theme.ShijieTheme
 import com.github.tvbox.osc.mobile.ui.theme.ThemeConfig
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -194,7 +194,7 @@ class TmdbRatingAssetsTest {
 
     private fun show(context: Context, content: @Composable () -> Unit) {
         compose.setContent {
-            KoreplayTheme(ThemeConfig()) {
+            ShijieTheme(ThemeConfig()) {
                 CompositionLocalProvider(LocalContext provides context) {
                     Box(Modifier.fillMaxSize().background(Color(0xFF11161B)), contentAlignment = Alignment.Center) {
                         if (mounted.value) content()
