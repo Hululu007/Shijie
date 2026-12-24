@@ -1,0 +1,81 @@
+name: Publish native libraries
+
+# 把仓库里的原生库（29 个 .so，约 350 MiB，原本走 Git LFS）打成一份 tar.gz 挂到
+# Release 上，构建时按需下载。和混淆工具链同一套模式：二进制不进 git 历史、不烧
+# LFS 月流量（免费额度只有 1 GiB/月，一次 checkout+pull 就是 350 MiB）。
+#
+# 换原生库时重跑一次本工作流（换 tag 或用新的 tag），并同步 release.yml 里的
+# NATIVE_LIBS_TAG；建包后本工作流会把资产下载回来解压校验一遍，确认消费端可用。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '归档挂到哪个 Release 标签（已存在则追加资产）'
+        type: string
+        default: 'native-libs-1'
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Pack native libraries
+        run: |
+          set -euo pipefail
+          python tools/ci/native-libs.py pack --out dist/native-libs
+          ls -lh dist/native-libs
+
+      - name: Publish archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/native-libs/native-libs.tar.gz dist/native-libs/manifest.json \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/native-libs/native-libs.tar.gz dist/native-libs/manifest.json \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+              --title "原生库归档 $TAG" \
+              --notes "构建用的原生库（ffmpeg / ijk / node / player），由 publish-native-libs 工作流生成。构建时按需下载，不走 Git LFS。"
+          fi
+          {
+            echo "### 原生库归档"
+            echo ""
+            echo "- 标签：\`$TAG\`"
+            echo "- 内容：$(python -c "import json;m=json.load(open('dist/native-libs/manifest.json'));print(len(m['files']),'个文件', round(m['archiveSize']/1048576,1),'MiB')")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the asset a build would download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          # 消费端就是「下载这两个资产 → verify → extract」，这里原样走一遍，
+          # 免得等到发布构建才发现资产下不下来/解不出正确内容。
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/roundtrip"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'native-libs.tar.gz' --pattern 'manifest.json' --dir "$RUNNER_TEMP/roundtrip"
+          python tools/ci/native-libs.py verify --archive "$RUNNER_TEMP/roundtrip"
+          mkdir -p "$RUNNER_TEMP/roundtrip/root"
+          python tools/ci/native-libs.py extract --archive "$RUNNER_TEMP/roundtrip" --root "$RUNNER_TEMP/roundtrip/root"
+          echo "回环校验通过：下载→解压→逐个 sha256 一致" >> "$GITHUB_STEP_SUMMARY"

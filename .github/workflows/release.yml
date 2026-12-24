@@ -90,24 +90,25 @@ jobs:
       # 原生库（ffmpeg/ijk/p2p/node/placebo）走 Git LFS，约 350 MiB。每次发布都 git lfs pull
       # 会很快吃满 LFS 月流量（免费 1 GiB/月），所以先按 LFS 指针内容做缓存：
       # 指针里的 oid 变了才真的重新拉，指针不变就直接命中缓存。
-      - name: Restore native libraries
-        id: native
-        uses: actions/cache@v4
-        with:
-          path: |
-            app-mobile/prebuilt/libnode
-            app-mobile/src/main/jniLibs
-            player/src/main/jniLibs
-            third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs
-            third_party/media3/libraries/decoder_ffmpeg/src/main/renderer-sdk
-          key: native-libs-v1-${{ hashFiles('**/jniLibs/**', 'app-mobile/prebuilt/libnode/**', 'third_party/media3/libraries/decoder_ffmpeg/src/main/renderer-sdk/**') }}
-      - name: Fetch native libraries from LFS
-        if: steps.native.outputs.cache-hit != 'true'
+      - name: Fetch native libraries
+        # 优先从 Release 资产取（tools/ci/native-libs.py 打的 tar.gz）：Git LFS 免费额度
+        # 只有 1 GiB/月，一次 pull 就是 350 MiB。没有归档才回退到 git lfs pull。
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_LIBS_TAG: native-libs-1
         run: |
-          # 未命中缓存才会走到这里：checkout 默认只落指针文件，必须真拉取，
-          # 否则 verifyNativeDependencies 会因 sha256 不符直接失败。
-          git lfs install --local
-          git lfs pull
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native-libs"
+          if gh release download "$NATIVE_LIBS_TAG" --repo "$GITHUB_REPOSITORY" \
+               --pattern 'native-libs.tar.gz' --pattern 'manifest.json' \
+               --dir "$RUNNER_TEMP/native-libs" 2>/dev/null; then
+            python3 tools/ci/native-libs.py extract --archive "$RUNNER_TEMP/native-libs" --root "$GITHUB_WORKSPACE"
+            echo "原生库：来自 Release \`$NATIVE_LIBS_TAG\`（未消耗 LFS 流量）" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "没有 $NATIVE_LIBS_TAG 归档，回退 git lfs pull" >> "$GITHUB_STEP_SUMMARY"
+            git lfs install --local
+            git lfs pull
+          fi
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:

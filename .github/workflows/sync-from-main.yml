@@ -1,0 +1,195 @@
+name: Sync from Shijie release
+
+# 为什么由市场仓自己拉，而不是主仓推：
+# 主仓的 GITHUB_TOKEN 无权在别的仓库里 dispatch 工作流，跨仓触发必须配一个能写本仓的 PAT。
+# 那等于把账号凭据放在主仓的 secret 里。改成这里的定时自愈后，两边都只用各自仓库自带的
+# GITHUB_TOKEN：主仓只负责发 Release，本仓每小时自己去看有没有新版本要收。
+#
+# 发布形态：包走本仓的 Release 资产（<base>/<tag>/<文件>），catalog.json 是仓库里唯一的
+# 变更物。二进制不再提交进 git——本仓曾因每版都提交几十兆包而涨到 500 MB。
+#
+# 注意：GitHub 会在仓库连续 60 天没有活动后暂停 schedule。本仓每次同步都有提交，
+# 正常情况下不会触发暂停；真要长期无发版，手动点一次 Run workflow 即可恢复。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要同步的本体版本（留空＝取主仓最新的稳定 Release）'
+        type: string
+        default: ''
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-from-main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UPSTREAM_REPO: fandouniuniune-prog/Shijie
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 判断该不该同步
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-}"
+          if [[ -z "$version" ]]; then
+            # 只认 vX.Y.Z 形态的稳定 Release，避开 toolchain-* 之类的辅助 release
+            tag="$(gh api "repos/$UPSTREAM_REPO/releases?per_page=50" \
+              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+            version="${tag#v}"
+          fi
+          if [[ -z "$version" ]]; then
+            echo "找不到可同步的本体版本，跳过" >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/market-$version" > /dev/null; then
+            echo "market-$version 已存在，本版本已同步" >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "目标版本：$version"
+
+      - name: 下载主仓 Release 资产
+        if: steps.resolve.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/assets"
+          gh release download "v$VERSION" --repo "$UPSTREAM_REPO" --dir "$RUNNER_TEMP/assets" \
+            --pattern 'Shijie_Mobile_*-universal.apk' \
+            --pattern '*.koreplugin' \
+            --pattern 'versions.json'
+          ls -l "$RUNNER_TEMP/assets"
+
+      - name: 整理发布布局
+        if: steps.resolve.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          # publish-market.py 期望 <plugins_dir>/<pid>/<abi>/<pid>-<abi>.koreplugin
+          mkdir -p "$RUNNER_TEMP/plugins"
+          shopt -s nullglob
+          for f in "$RUNNER_TEMP"/assets/*.koreplugin; do
+            name="$(basename "$f")"
+            stem="${name%.koreplugin}"
+            for abi in arm64-v8a armeabi-v7a; do
+              if [[ "$stem" == *-"$abi" ]]; then
+                pid="${stem%-$abi}"
+                mkdir -p "$RUNNER_TEMP/plugins/$pid/$abi"
+                # publish-market.py 认的是 <pid>-<abi>.koreplugin（带版本号的只会被当成未知文件）
+                cp "$f" "$RUNNER_TEMP/plugins/$pid/$abi/$pid-$abi.koreplugin"
+                break
+              fi
+            done
+          done
+          apk="$RUNNER_TEMP/assets/Shijie_Mobile_${VERSION}-universal.apk"
+          if [[ ! -f "$apk" ]]; then
+            echo "Release 里没有 $VERSION 的 universal APK，无法同步" >&2
+            exit 1
+          fi
+          # 发布脚本与本次 Release 同一提交，避免脚本与产物版本错配
+          curl -fsSL "https://raw.githubusercontent.com/$UPSTREAM_REPO/v${VERSION}/tools/publish-market.py" \
+            -o "$RUNNER_TEMP/publish-market.py"
+          echo "APK：$(basename "$apk")"
+          echo "插件包：$(find "$RUNNER_TEMP/plugins" -name '*.koreplugin' | wc -l) 个"
+
+      - name: 写 catalog 并准备本仓发布资产
+        if: steps.resolve.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/publish-market.py" \
+            --version "$VERSION" \
+            --market-repo . \
+            --apk "$RUNNER_TEMP/assets/Shijie_Mobile_${VERSION}-universal.apk" \
+            --plugins-dir "$RUNNER_TEMP/plugins" \
+            --versions-file "$RUNNER_TEMP/assets/versions.json" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download" \
+            --tag "market-${VERSION}" \
+            --release-assets \
+            --stage-dir "$RUNNER_TEMP/stage" | tee "$RUNNER_TEMP/publish.log"
+          if compgen -G "$RUNNER_TEMP/stage/*" > /dev/null; then
+            { echo "本次上传的资产："; ls -lh "$RUNNER_TEMP/stage" | tail -n +2; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "没有需要上传的资产（本次只有 catalog 变化）" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 提交 catalog 并打标签
+        if: steps.resolve.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "catalog 无变化" >> "$GITHUB_STEP_SUMMARY"
+          else
+            git add catalog.json
+            git commit -m "release: 视界 ${VERSION}（market-${VERSION}）"
+            git push origin HEAD:main
+          fi
+          if ! git rev-parse -q --verify "refs/tags/market-${VERSION}" > /dev/null; then
+            git tag -a "market-${VERSION}" -m "视界 插件市场 market-${VERSION}（本体 ${VERSION}）"
+            git push origin "market-${VERSION}"
+          fi
+
+      - name: 发本仓 Release
+        if: steps.resolve.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="market-${VERSION}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $tag 已存在，跳过" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "视界插件市场 ${VERSION}"
+            echo
+            echo "对应主仓 Release：https://github.com/${UPSTREAM_REPO}/releases/tag/v${VERSION}"
+            echo
+            echo '```'
+            grep -E '^\s+\*|^asset:' "$RUNNER_TEMP/publish.log" || true
+            echo '```'
+          } > "$notes"
+          if compgen -G "$RUNNER_TEMP/stage/*" > /dev/null; then
+            gh release create "$tag" "$RUNNER_TEMP"/stage/* --repo "$GITHUB_REPOSITORY" \
+              --title "视界 插件市场 ${tag}" --notes-file "$notes"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "视界 插件市场 ${tag}" --notes-file "$notes"
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
