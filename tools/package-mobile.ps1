@@ -139,7 +139,7 @@ try {
                 $releaseToken = $null
             }
         }
-        $restoreOutput = @(& $VerifierPython (Join-Path $PSScriptRoot "ci\restore-release-baseline.py") --root $root --dist $dist --published $published --repo fandouniuniune-prog/Koreplay)
+        $restoreOutput = @(& $VerifierPython (Join-Path $PSScriptRoot "ci\restore-release-baseline.py") --root $root --dist $dist --published $published --repo fandouniuniune-prog/Shijie)
         if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official component baseline and its exact published packages." }
         $restoreOutput | ForEach-Object { Write-Host $_ }
         $restoreResult = $restoreOutput[-1] | ConvertFrom-Json
@@ -183,16 +183,16 @@ try {
             if (-not (Test-Path -LiteralPath $hostPath)) {
                 if ($LocalBaseline) { throw "-LocalBaseline requires the exact cached host APK for migration: $hostPath. No download was attempted." }
                 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "GitHub CLI is required for this legacy host fingerprint migration." }
-                $releaseTags = & gh release list --repo fandouniuniune-prog/Koreplay --limit 100 --json tagName --jq '.[].tagName'
+                $releaseTags = & gh release list --repo fandouniuniune-prog/Shijie --limit 100 --json tagName --jq '.[].tagName'
                 if ($LASTEXITCODE -ne 0) { throw "Cannot locate the published host APK for migration." }
                 $hostTag = ""
                 foreach ($candidateTag in $releaseTags) {
-                    $names = @(& gh release view $candidateTag --repo fandouniuniune-prog/Koreplay --json assets --jq '.assets[].name')
+                    $names = @(& gh release view $candidateTag --repo fandouniuniune-prog/Shijie --json assets --jq '.assets[].name')
                     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect release assets for $candidateTag." }
                     if ($names -contains $hostAsset) { $hostTag = $candidateTag; break }
                 }
                 if (-not $hostTag) { throw "Cannot find the exact released host APK: $hostAsset" }
-                & gh release download $hostTag --repo fandouniuniune-prog/Koreplay --pattern $hostAsset --dir $baselineDirectory --clobber
+                & gh release download $hostTag --repo fandouniuniune-prog/Shijie --pattern $hostAsset --dir $baselineDirectory --clobber
                 if ($LASTEXITCODE -ne 0) { throw "Cannot download the released host APK for $hostTag." }
             }
             & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-host-fingerprint --root $root --dist $dist --apk $hostPath

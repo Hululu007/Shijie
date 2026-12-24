@@ -51,6 +51,9 @@ internal class WebDavBackupClient(private val maxBytes: Long = 192L * 1024 * 102
             directory = if (parsed.encodedPath().endsWith('/')) parsed else parsed.newBuilder().addPathSegment("").build()
             backup = directory.newBuilder().addPathSegment(FILE_NAME).build()
         }
+
+        /** 指定文件名对应的地址（用于兼容旧版备份名）。 */
+        fun url(name: String): HttpUrl = directory.newBuilder().addPathSegment(name).build()
     }
 
     suspend fun test(connection: Connection) {
@@ -132,33 +135,43 @@ internal class WebDavBackupClient(private val maxBytes: Long = 192L * 1024 * 102
         check(directory.isDirectory || directory.mkdirs()) { "无法创建备份临时目录" }
         val temporary = File.createTempFile("webdav-", ".korebackup", directory)
         try {
-            execute(request(connection, connection.backup).get().build()) { response ->
-                checkResponse(response)
-                val body = response.body() ?: throw IOException("服务器返回的备份为空")
-                if (body.contentType()?.subtype()?.contains("html", ignoreCase = true) == true) {
-                    throw IOException("服务器返回了网页，请检查 WebDAV 目录和账号")
-                }
-                val expected = body.contentLength()
-                if (expected > maxBytes) throw IOException("备份文件超过大小上限（192 MB）")
-                var received = 0L
-                body.byteStream().use { input ->
-                    temporary.outputStream().use { output ->
-                        val buffer = ByteArray(65536)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            received += count
-                            if (received > maxBytes) throw IOException("备份文件超过大小上限（192 MB）")
-                            output.write(buffer, 0, count)
-                        }
-                    }
-                }
-                if (received == 0L || (expected >= 0 && received != expected)) throw IOException("备份下载不完整，请重试")
+            try {
+                fetch(connection, connection.backup, temporary)
+            } catch (error: IOException) {
+                // 老版本把备份命名为 Free.korebackup；新名字取不到时再试一次旧名字。
+                if (!error.message.orEmpty().startsWith("WebDAV 目录或云端备份不存在")) throw error
+                fetch(connection, connection.url(LEGACY_FILE_NAME), temporary)
             }
             return temporary
         } catch (error: Throwable) {
             temporary.delete()
             throw error
+        }
+    }
+
+    private suspend fun fetch(connection: Connection, source: HttpUrl, temporary: File) {
+        execute(request(connection, source).get().build()) { response ->
+            checkResponse(response)
+            val body = response.body() ?: throw IOException("服务器返回的备份为空")
+            if (body.contentType()?.subtype()?.contains("html", ignoreCase = true) == true) {
+                throw IOException("服务器返回了网页，请检查 WebDAV 目录和账号")
+            }
+            val expected = body.contentLength()
+            if (expected > maxBytes) throw IOException("备份文件超过大小上限（192 MB）")
+            var received = 0L
+            body.byteStream().use { input ->
+                temporary.outputStream().use { output ->
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        received += count
+                        if (received > maxBytes) throw IOException("备份文件超过大小上限（192 MB）")
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            if (received == 0L || (expected >= 0 && received != expected)) throw IOException("备份下载不完整，请重试")
         }
     }
 
@@ -213,7 +226,10 @@ internal class WebDavBackupClient(private val maxBytes: Long = 192L * 1024 * 102
     }
 
     companion object {
-        const val FILE_NAME = "Free.korebackup"
+        const val FILE_NAME = "Shijie.korebackup"
+
+        /** 旧版本上传的备份文件名，下载时作为兜底，老用户不必重新传一次。 */
+        const val LEGACY_FILE_NAME = "Free.korebackup"
         private const val MAX_DIRECTORY_XML_BYTES = 256L * 1024
         private val HTTP_STATUS = Regex("HTTP/\\d+(?:\\.\\d+)?\\s+(\\d{3})(?:\\s.*)?")
     }

@@ -8,14 +8,14 @@
 #   .\tools\publish-market.ps1 -Version 1.0.4            # 真发布
 #
 # 立刻生效：把设备里的市场源换成
-#   https://raw.githubusercontent.com/fandouniuniune-prog/Koreplay-market/market-<版本>/catalog.json
+#   https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market/market-<版本>/catalog.json
 # 不换源的客户端继续用 .../main/catalog.json，等代理缓存过期（实测 20 分钟量级）。
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Version,
     [string]$MarketRepo = 'H:\Koreplay-market',
-    [string]$Apk = 'H:\Koreplay\app-mobile\build\outputs\apk\universal\release\Free_Mobile_release-universal.apk',
+    [string]$Apk = 'H:\Koreplay\app-mobile\build\outputs\apk\universal\release\Shijie_Mobile_release-universal.apk',
     [string]$PluginsDir = 'H:\Koreplay\app-mobile\build\outputs\mobile-plugins\universalRelease',
     [string]$VersionsFile = 'H:\Koreplay\tools\plugin-api\versions.json',
     [string]$Python = 'C:\Users\Administrator\AppData\Local\Programs\Python\Python310\python.exe',
@@ -61,7 +61,7 @@ try {
     if ($existing) {
         Write-Host "标签 $Tag 已存在，跳过打标签（确认它指向最新提交！）。" -ForegroundColor Yellow
     } else {
-        git tag -a $Tag -m "Free 插件市场 $Tag（本体 $Version）"
+        git tag -a $Tag -m "视界 插件市场 $Tag（本体 $Version）"
         Write-Host "已打标签 $Tag"
     }
 
@@ -79,7 +79,7 @@ try {
 Write-Host @"
 
 发布完成：本体 $Version
-  目录（钉标签）：https://raw.githubusercontent.com/fandouniuniune-prog/Koreplay-market/$Tag/catalog.json
-  目录（跟随 main）：https://raw.githubusercontent.com/fandouniuniune-prog/Koreplay-market/main/catalog.json
+  目录（钉标签）：https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market/$Tag/catalog.json
+  目录（跟随 main）：https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market/main/catalog.json
   设备立刻生效：把市场源改成上面的钉标签地址，然后重启应用。
 "@ -ForegroundColor Green

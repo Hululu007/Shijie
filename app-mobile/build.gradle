@@ -47,7 +47,7 @@ def productPackageVersionCode = { String productVersion ->
 def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(19)
 
 // 网页扩展的桥接脚本：bridge.js 以 Base64 内嵌成 PageScript.java，跟着扩展 DEX 一起进插件包，
-// 宿主本体不打包任何扩展资源（与 koreplay-plugin-sdk 的 plugins/webpages 保持一致）。
+// 宿主本体不打包任何扩展资源（与 shijie-plugin-sdk 的 plugins/webpages 保持一致）。
 def webpagesBridgeScript = layout.projectDirectory.file('src/main/js/webpages/bridge.js')
 def webpagesBridgeOutput = layout.buildDirectory.dir('generated/source/webpages-bridge')
 def generateWebpagesBridge = tasks.register('generateWebpagesBridge') {
@@ -82,7 +82,7 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.freeplay.mobile'
         targetSdk 28
-        versionName '1.0.5'
+        versionName '1.0.6'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
@@ -301,7 +301,7 @@ androidComponents {
         tasks.matching { it.name == "merge${taskSuffix}JniLibFolders" }.configureEach {
             dependsOn "externalNativeBuild${taskSuffix}"
         }
-        def fileName = "Free_Mobile_${variant.buildType}-${variant.flavorName}.apk"
+        def fileName = "Shijie_Mobile_${variant.buildType}-${variant.flavorName}.apk"
         variant.outputs.forEach { output ->
             if (variant.buildType == 'debug') {
                 output.versionCode.set(debugPackageVersionCode)

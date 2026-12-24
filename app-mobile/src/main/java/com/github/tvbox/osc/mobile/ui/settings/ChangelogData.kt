@@ -5,6 +5,7 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("f2af518", "2026-12-24", "chore(changelog): 生成更新日志时收敛第三方来源措辞"),
         Entry("b4fee1c", "2026-12-24", "fix(brand): 市场安装弹窗与更新提示显示「视界 本体」，Trakt 注释去掉第三方品牌"),
         Entry("91078a7", "2026-12-24", "docs(readme): Trakt 表里改为通用部署流程，去掉已删除的同步脚本引用"),
         Entry("c0f2646", "2026-12-24", "feat(brand): 应用名改为「视界」；重写 README、剔除第三方站点与相关 CI"),

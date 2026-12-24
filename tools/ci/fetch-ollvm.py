@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tarfile
 
-REPO = "fandouniuniune-prog/Koreplay"
+REPO = "fandouniuniune-prog/Shijie"
 
 
 def run(*args, **kwargs):

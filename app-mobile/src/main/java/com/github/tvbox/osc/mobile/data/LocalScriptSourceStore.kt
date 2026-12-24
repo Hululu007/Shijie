@@ -30,7 +30,7 @@ object LocalScriptSourceStore {
 
     /**
      * 最近一次重建 sources.json 的失败原因，成功后置空。
-     * 外部目录（/storage/emulated/0/Koreplay/peekpro_sources）在未授予「所有文件访问权限」时不可写，
+     * 外部目录（/storage/emulated/0/Shijie/peekpro_sources）在未授予「所有文件访问权限」时不可写，
      * 这种情况必须让调用方拿到失败信号并提示用户，而不是抛异常把整个应用带崩。
      */
     @Volatile
@@ -63,7 +63,23 @@ object LocalScriptSourceStore {
 
     fun configName(): String = CUSTOM_CONFIG_NAME
 
-    fun managedDirectory(): File = File(Environment.getExternalStorageDirectory(), LocalConfigSources.SCRIPT_DIRECTORY)
+    fun managedDirectory(): File {
+        val root = Environment.getExternalStorageDirectory()
+        val current = File(root, LocalConfigSources.SCRIPT_DIRECTORY)
+        migrateLegacyDirectory(root, current)
+        return current
+    }
+
+    /** 旧版本把站源脚本放在 Koreplay/peekpro_sources；首次运行时就地改名，避免用户重新拷文件。 */
+    private fun migrateLegacyDirectory(root: File, current: File) {
+        if (current.exists()) return
+        val legacy = File(root, LocalConfigSources.LEGACY_SCRIPT_DIRECTORY)
+        if (!legacy.isDirectory) return
+        runCatching {
+            current.parentFile?.mkdirs()
+            if (!legacy.renameTo(current)) legacy.copyRecursively(current, overwrite = true)
+        }
+    }
 
     fun records(): List<Record> {
         val raw = Hawk.get(STORAGE_KEY, "[]") ?: "[]"
@@ -73,7 +89,7 @@ object LocalScriptSourceStore {
     }
 
     /**
-     * 扫描 /storage/emulated/0/Koreplay/peekpro_sources/ 目录，双向同步本地 .py/.js 文件：
+     * 扫描 /storage/emulated/0/Shijie/peekpro_sources/ 目录，双向同步本地 .py/.js 文件：
      * - 目录里新增的 .py/.js 自动登记进自定义站源并重建 sources.json；
      * - 目录里已删除的 .py/.js 自动从记录和 sources.json 中移除；
      * - HTTP/T4 自定义站源和现有脚本的自定义名称/ext/header 原样保留；

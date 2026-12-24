@@ -20,7 +20,7 @@
 param(
     # 产物根目录：插件包按 <id>/<abi>/ 存放，与 Gradle 输出一致
     [string]$Source = "app-mobile/build/outputs/mobile-plugins/universalRelease",
-    [string]$Apk = "app-mobile/build/outputs/apk/universal/release/Free_Mobile_release-universal.apk",
+    [string]$Apk = "app-mobile/build/outputs/apk/universal/release/Shijie_Mobile_release-universal.apk",
     [string]$VersionsFile = "tools/plugin-api/versions.json",
     [string]$Output = "",
     [string]$MarketName = "Free 插件市场",

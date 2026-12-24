@@ -16,24 +16,24 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fandouniuniune-prog/Koreplay/releases"><strong>下载安装包</strong></a> ·
-  <a href="https://github.com/fandouniuniune-prog/Koreplay-market"><strong>插件市场</strong></a> ·
+  <a href="https://github.com/fandouniuniune-prog/Shijie/releases"><strong>下载安装包</strong></a> ·
+  <a href="https://github.com/fandouniuniune-prog/Shijie-market"><strong>插件市场</strong></a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能概览">功能概览</a> ·
   <a href="#常见问题">常见问题</a> ·
   <a href="#开发指南">开发指南</a> ·
-  <a href="https://github.com/fandouniuniune-prog/Koreplay/issues">反馈问题</a>
+  <a href="https://github.com/fandouniuniune-prog/Shijie/issues">反馈问题</a>
 </p>
 
 ## 快速开始
 
 准备一台 **Android 8.0 及以上的 ARM 手机或平板**，以及你有权使用的媒体接口。视界不内置媒体源，也不托管或分发影视及直播内容。
 
-1. **安装本体。** 从 [本项目 Releases](https://github.com/fandouniuniune-prog/Koreplay/releases) 下载并安装文件名含 `universal.apk` 的包（例如 `Free_Mobile_1.0.5-universal.apk`）。同一个 APK 兼容 ARM32 和 ARM64。
+1. **安装本体。** 从 [本项目 Releases](https://github.com/fandouniuniune-prog/Shijie/releases) 下载并安装文件名含 `universal.apk` 的包（例如 `Shijie_Mobile_1.0.5-universal.apk`）。同一个 APK 兼容 ARM32 和 ARM64。
 2. **连接插件市场。** 首次打开应用，点「文件管理」旁的「插件管理」→「浏览插件市场」→「添加 JSON 市场源」。粘贴以下地址，点「保存并连接」。
 
    ```text
-   https://raw.githubusercontent.com/fandouniuniune-prog/Koreplay-market/main/catalog.json
+   https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market/main/catalog.json
    ```
 
    市场地址只需要这一个。目录里内置了加速线路，国内网络在同一个对话框的「自定义加速前缀」填 `https://gh-proxy.com/`（用来拉到目录本身），连上后把「下载线路」切到 **gh-proxy.com** 即可下载全部组件；海外环境线路保持「直连（推荐）」。加速服务属第三方，失效时换镜像只改目录里的 `mirrors` 一处。
@@ -58,7 +58,7 @@
 
 **手动安装**　在「插件管理」的「插件中心」查看当前应用进程的架构（ABI）。ARM64 对应 `arm64-v8a`，ARM32 对应 `armeabi-v7a`。用「本地导入」多选匹配的 `.koreplugin` 文件，或使用「直链安装」。应用会核验签名、完整性、架构与接口兼容性，插件变更在重新打开应用后生效。
 
-**检查更新**　进入「设置 → 其他 → 插件管理」查看可更新的组件。本体和插件独立发版，单次 Release 可能只包含变更的文件。缺少某个插件时，到市场按架构查找。全部组件各自带 `sha256`，宿主下载后会自动校验；也可以直接到 [Koreplay-market](https://github.com/fandouniuniune-prog/Koreplay-market) 取原始文件自行核对。
+**检查更新**　进入「设置 → 其他 → 插件管理」查看可更新的组件。本体和插件独立发版，单次 Release 可能只包含变更的文件。缺少某个插件时，到市场按架构查找。全部组件各自带 `sha256`，宿主下载后会自动校验；也可以直接到 [Shijie-market](https://github.com/fandouniuniune-prog/Shijie-market) 取原始文件自行核对。
 
 ## 功能概览
 
@@ -183,9 +183,9 @@ flowchart TD
 
 ### 插件开发
 
-**独立开发**可以从 [Koreplay Plugin SDK](https://github.com/fandouniuniune-prog/koreplay-plugin-sdk) 的计算器或网页示例开始。在 `plugins/<id>/` 实现扩展，通过 `dev-host` 调试。使用 `MobileExtension` 和 `ExtensionRegistry` 注册导航、设置入口、独立页面或详情页签。
+**独立开发**可以从 [Shijie Plugin SDK](https://github.com/fandouniuniune-prog/shijie-plugin-sdk) 的计算器或网页示例开始。在 `plugins/<id>/` 实现扩展，通过 `dev-host` 调试。使用 `MobileExtension` 和 `ExtensionRegistry` 注册导航、设置入口、独立页面或详情页签。
 
-[开发与调试](https://github.com/fandouniuniune-prog/koreplay-plugin-sdk/blob/main/docs/development.md) · [扩展接口](https://github.com/fandouniuniune-prog/koreplay-plugin-sdk/blob/main/docs/extension-api.md) · [打包与送审](https://github.com/fandouniuniune-prog/koreplay-plugin-sdk/blob/main/docs/distribution.md)
+[开发与调试](https://github.com/fandouniuniune-prog/shijie-plugin-sdk/blob/main/docs/development.md) · [扩展接口](https://github.com/fandouniuniune-prog/shijie-plugin-sdk/blob/main/docs/extension-api.md) · [打包与送审](https://github.com/fandouniuniune-prog/shijie-plugin-sdk/blob/main/docs/distribution.md)
 
 **在主项目内开发**可参照 [demo](app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/demo)，在 `ext/<id>/` 提供 `PluginEntry.kt` 和 `plugin.properties`，用 Debug 包调试。修改宿主 API、运行时和播放内核也走主项目流程。项目管理器另有 [Node.js 项目管理器 SDK](tools/nodeprojects-sdk/README.md)。
 
@@ -282,9 +282,9 @@ flowchart TD
 
 ## 反馈与贡献
 
-**报告问题**　先在[公开 Issues](https://github.com/fandouniuniune-prog/Koreplay/issues) 搜索相似问题。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
+**报告问题**　先在[公开 Issues](https://github.com/fandouniuniune-prog/Shijie/issues) 搜索相似问题。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
 
-**参与开发**　较大改动请先在[源码仓库](https://github.com/fandouniuniune-prog/Koreplay/issues)讨论范围。[提交 PR](https://github.com/fandouniuniune-prog/Koreplay/pulls) 时说明动机、改动和验证方法。
+**参与开发**　较大改动请先在[源码仓库](https://github.com/fandouniuniune-prog/Shijie/issues)讨论范围。[提交 PR](https://github.com/fandouniuniune-prog/Shijie/pulls) 时说明动机、改动和验证方法。
 
 - 界面调整请附目标设备截图。播放、音轨、字幕和投屏改动请在真机验证。
 - 修改插件接口或资源 ID 前，先阅读 [API 维护规则](tools/plugin-api/维护说明.txt)，并运行 `:app-mobile:testIndependentPluginBoundary` 检查兼容性。

@@ -46,7 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private const val ProjectUrl = "https://github.com/fandouniuniune-prog/Koreplay"
+private const val ProjectUrl = "https://github.com/fandouniuniune-prog/Shijie"
 
 /*
  * 关于：应用图标 + 名字 + 版本做头图，下面是一组链接卡片（官网、源码）、开源协议卡片和两条提醒，

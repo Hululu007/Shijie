@@ -78,7 +78,7 @@ def main() -> int:
     ap.add_argument("--market-repo", default=r"H:\Koreplay-market")
     ap.add_argument(
         "--apk",
-        default=r"H:\Koreplay\app-mobile\build\outputs\apk\universal\release\Free_Mobile_release-universal.apk",
+        default=r"H:\Koreplay\app-mobile\build\outputs\apk\universal\release\Shijie_Mobile_release-universal.apk",
     )
     ap.add_argument(
         "--plugins-dir",
@@ -87,7 +87,7 @@ def main() -> int:
     ap.add_argument("--versions-file", default=r"H:\Koreplay\tools\plugin-api\versions.json")
     ap.add_argument(
         "--base-url",
-        default="https://raw.githubusercontent.com/fandouniuniune-prog/Koreplay-market",
+        default="https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market",
     )
     ap.add_argument("--tag", default=None, help="默认 market-<version>")
     ap.add_argument("--dry-run", action="store_true")
@@ -124,7 +124,7 @@ def main() -> int:
     copied = []
 
     # ---- 本体 ----
-    apk_name = f"Free_Mobile_{version}-universal.apk"
+    apk_name = f"Shijie_Mobile_{version}-universal.apk"
     apk_sha, apk_size = sha256_of(apk), apk.stat().st_size
     host = by_id.get("host")
     if not host:
