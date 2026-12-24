@@ -199,6 +199,13 @@ jobs:
             python3 tools/ci/mobile-release.py migrate-host-fingerprint --root "$GITHUB_WORKSPACE" \
               --dist "$GITHUB_WORKSPACE/dist" --apk "$host_dir/$host_asset"
           fi
+      - name: Restore pinned native guard
+        # guard 的 sha256 参与插件包 AAD，换一份就解不开 market 上已发布的包。
+        # 所以 guard 是固定输入（tools/ci/guard），这里校验后原样拷进 jniLibs，
+        # 让 CMake 跳过这些 ABI；不再依赖重新编译能否复现字节。
+        if: inputs.guard_mode == 'portable'
+        run: |
+          python3 tools/ci/restore-guard.py --summary --github-env "$GITHUB_ENV" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Restore obfuscating toolchain
         # 默认 portable：guard 由 CMake 正常编译，字节与已发布版本一致（插件 AAD 绑 guard 摘要，
         # 换 guard 等于已发布插件全部解不开）。只有显式选择 obfuscated 才走混淆工具链。

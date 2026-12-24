@@ -156,10 +156,37 @@ android {
 
     // 普通构建时清掉脚本留下的预编译 guard，避免和 CMake 产物撞成重复文件
     def ollvmPrebuiltRequested = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
+    def ollvmAbis = (findProperty('mobileOllvmAbis') ?: 'arm64-v8a').toString()
     if (!ollvmPrebuiltRequested) {
         ['arm64-v8a', 'armeabi-v7a'].each { abiName ->
             new File(projectDir, "src/main/jniLibs/${abiName}/libmobile_guard.so").delete()
         }
+    }
+
+    // 固定 guard 模式：jniLibs 里的 guard 是 tools/ci/guard/ 拷来的固定输入（restore-guard.py），
+    // 这里只负责告诉 CMake「这些 ABI 别编」，不需要混淆工具链在场。
+    def skipGuardCompile = { List<String> abis, String label ->
+        android.defaultConfig.externalNativeBuild.cmake.arguments += ['-DKOREPLAY_OLLVM_ABIS=' + abis.join(',')]
+        logger.lifecycle('mobile_guard 使用固定版本（跳过编译）：' + label)
+        // 合并任务要每次都跑，否则切换模式后仍会用上次的产物
+        tasks.matching { it.name.startsWith('merge') && it.name.endsWith('NativeLibs') }.configureEach {
+            outputs.upToDateWhen { false }
+        }
+        // 换模式时 build/intermediates 里可能留着上次 CMake 编的 guard，合并时会撞成重复文件
+        tasks.configureEach { task ->
+            if (task.name == 'preBuild') {
+                task.doFirst {
+                    abis.each { String abiName ->
+                        fileTree(new File(projectDir, 'build/intermediates')).matching {
+                            include "**/obj/${abiName.trim()}/libmobile_guard.so"
+                        }.files.each { it.delete() }
+                    }
+                }
+            }
+        }
+    }
+    if (ollvmPrebuiltRequested) {
+        skipGuardCompile(ollvmAbis.split(',').collect { it.trim() }, ollvmAbis)
     }
 
     // 混淆工具链（可选）：设置 -PmobileOllvmDir 后，mobile_guard 由带混淆 pass 的 clang 单独编译，
@@ -172,12 +199,13 @@ android {
         // 普通构建时会在下面清掉，避免和 CMake 产物撞成重复文件
         def ollvmJniLibs = new File(projectDir, 'src/main/jniLibs')
         // 只有 jniLibs 里放了预编译 guard 的 ABI 才跳过 CMake 编译
-        def ollvmAbis = (findProperty('mobileOllvmAbis') ?: 'arm64-v8a').toString()
-        android.defaultConfig.externalNativeBuild.cmake.arguments +=
-                ['-DKOREPLAY_OLLVM_ABIS=' + ollvmAbis, '-DKOREPLAY_OLLVM_DIR=' + ollvmDir.replace('\\', '/')]
+        if (!ollvmPrebuiltRequested) {
+            android.defaultConfig.externalNativeBuild.cmake.arguments +=
+                    ['-DKOREPLAY_OLLVM_ABIS=' + ollvmAbis, '-DKOREPLAY_OLLVM_DIR=' + ollvmDir.replace('\\', '/')]
+        }
 
         def guardFlags = ['-mllvm', '-passes=mba,bcf,sub']
-        def prebuilt = (findProperty('mobileOllvmPrebuilt') ?: '0') == '1'
+        def prebuilt = ollvmPrebuiltRequested
         def hostTag = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows-x86_64' :
             (System.getProperty('os.name').toLowerCase().contains('mac') ? 'darwin-x86_64' : 'linux-x86_64')
         def guardJobs = [['arm64-v8a', 'aarch64-linux-android26'],
@@ -208,29 +236,14 @@ android {
             }]
         }
         if (prebuilt) {
-            logger.lifecycle('mobile_guard 使用预先编好的混淆版本（跳过本地编译）')
-            // 合并任务要每次都跑，否则切换模式后仍会用上次的产物
-            tasks.matching { it.name.startsWith('merge') && it.name.endsWith('NativeLibs') }.configureEach {
-                outputs.upToDateWhen { false }
-            }
-            // 换模式时 build/intermediates 里可能留着上次 CMake 编的 guard，合并时会撞成重复文件
-            tasks.configureEach { task ->
-                if (task.name == 'preBuild') {
-                    task.doFirst {
-                        ollvmAbis.split(',').each { String abiName ->
-                            fileTree(new File(projectDir, 'build/intermediates')).matching {
-                                include "**/obj/${abiName.trim()}/libmobile_guard.so"
-                            }.files.each { it.delete() }
-                        }
-                    }
-                }
-            }
+            // guard 是固定输入（tools/ci/guard），跳过编译的开关与清理已在上面 skipGuardCompile 统一处理
+            logger.lifecycle('mobile_guard 使用固定版本（不编译）')
         } else {
             tasks.configureEach { task ->
                 if (task.name == 'preBuild') task.dependsOn guardJobs.values()
             }
+            logger.lifecycle('mobile_guard 将使用混淆工具链编译：' + ollvmDir)
         }
-        logger.lifecycle('mobile_guard 将使用混淆工具链编译：' + ollvmDir)
     }
 
     // 原生库打进入包时压缩：libnode.so 90MB 不压缩就是 90MB 下载量

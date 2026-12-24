@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -187,16 +188,48 @@ def check_market() -> None:
         )
 
 
+def check_guard() -> None:
+    """固定 guard 必须存在、摘要与登记一致，且发布工作流真的用了它。
+
+    guard 的 sha256 进插件 AAD，换一份已发布插件就解不开（装过旧 ui 的用户升级即崩）。
+    它不能靠「重新编译能不能复现」来保证，只能当成仓库里的固定输入。
+    """
+    pins_path = ROOT / "tools" / "ci" / "guard" / "pins.json"
+    if not pins_path.is_file():
+        fail("缺少 tools/ci/guard/pins.json：guard 是插件 AAD 的固定输入，不能没有登记")
+        return
+    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    abis = pins.get("abis") or {}
+    if not abis:
+        fail("tools/ci/guard/pins.json 没有登记任何 ABI")
+    for abi, expect in abis.items():
+        path = ROOT / "tools" / "ci" / "guard" / abi / "libmobile_guard.so"
+        if not path.is_file():
+            fail(f"缺少固定 guard：tools/ci/guard/{abi}/libmobile_guard.so")
+            continue
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != expect.get("sha256"):
+            fail(f"固定 guard 与 pins.json 不一致（{abi}）：文件 {actual}，登记 {expect.get('sha256')}")
+        if path.stat().st_size != expect.get("size"):
+            fail(f"固定 guard 大小与 pins.json 不一致（{abi}）：{path.stat().st_size} != {expect.get('size')}")
+    release = read(RELEASE_WF)
+    if "restore-guard.py" not in release:
+        fail("release.yml 没有调用 tools/ci/restore-guard.py，构建会用重新编译的 guard，已发布插件会解不开")
+    if 'if: inputs.guard_mode == \'portable\'' not in release:
+        fail("release.yml 里固定 guard 那一步没有被 guard_mode=portable 约束")
+
+
 def main() -> int:
     check_versions()
     check_trakt()
     check_market()
+    check_guard()
     if problems:
         print("一致性检查未通过：", file=sys.stderr)
         for item in problems:
             print(f"  - {item}", file=sys.stderr)
         return 1
-    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 发布前置）")
+    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 发布前置）")
     return 0
 
 

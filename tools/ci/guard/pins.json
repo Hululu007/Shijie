@@ -1,0 +1,15 @@
+{
+  "release": "1.0.8",
+  "note": "libmobile_guard.so 的 sha256 参与插件包 AAD（plugin-v2 密钥派生），一变，已发布插件全部解不开。所以 guard 是固定输入，不是构建产物：这里的两个 .so 取自 1.0.8 装机包，构建时原样拷进 jniLibs。换 guard 只能做一次显式的全量插件重封。",
+  "source": "Shijie_Mobile_1.0.8-universal.apk!/lib/<abi>/libmobile_guard.so",
+  "abis": {
+    "arm64-v8a": {
+      "sha256": "76aac48ccea09af04cbebe0bbab98d3c2036e0f3686a69c5e8f252dde8564faf",
+      "size": 75384
+    },
+    "armeabi-v7a": {
+      "sha256": "c218d9c0b45c5f63896f8c4853dab80fab052c01f500fdf73229c910d6351507",
+      "size": 66456
+    }
+  }
+}
