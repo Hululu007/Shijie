@@ -193,7 +193,7 @@ flowchart TD
 
 ### 首页主题开发
 
-在「设置 → 个性化 → 首页DIY」新建或导入 `.rfwtxt` 主题。主题通过 `data.home` 读取分类、筛选、列表和 TMDB 素材，使用事件触发搜索、切换和跳转。编辑器支持实时预览和语法检查，也可扫描 `/sdcard/Koreplay/home_themes/` 下的文件。
+在「设置 → 个性化 → 首页DIY」新建或导入 `.rfwtxt` 主题。主题通过 `data.home` 读取分类、筛选、列表和 TMDB 素材，使用事件触发搜索、切换和跳转。编辑器支持实时预览和语法检查，也可扫描 `/sdcard/Shijie/home_themes/` 下的文件。
 
 [首页 DIY 主题开发文档](docs/首页DIY主题开发文档.md)包含完整示例、组件参数、生效规则与 PeekPro 兼容说明。新增内置主题时，在 `RfwThemeStore.BUILTIN_ORDER` 登记并运行 `RfwThemeKitTest`。
 

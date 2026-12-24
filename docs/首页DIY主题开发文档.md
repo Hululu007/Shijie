@@ -1,11 +1,11 @@
 # 首页 DIY 主题开发文档
 
-本文面向编写 Koreplay 移动端首页主题（`.rfwtxt`）的开发者，覆盖语法、数据、事件、组件、壳子扩展能力、生效规则与调试工具。阅读完本文，不需要看壳子源码也能写出一套完整的首页主题。
+本文面向编写 视界 移动端首页主题（`.rfwtxt`）的开发者，覆盖语法、数据、事件、组件、壳子扩展能力、生效规则与调试工具。阅读完本文，不需要看壳子源码也能写出一套完整的首页主题。
 
-- 适用范围：Koreplay 移动端，设置 → 个性化 → **首页DIY**
+- 适用范围：视界 移动端，设置 → 个性化 → **首页DIY**
 - 数据契约版本：`data.home.contractVersion = 1`
 - 主题格式：RFW（Remote Flutter Widgets）文本格式，与 PeekPro 1.6.3 的首页主题互通
-- 本文中标注 **【壳子扩展】** 的能力只在 Koreplay 中可用，PeekPro 会忽略或报错；不带标注的写法两边通用
+- 本文中标注 **【壳子扩展】** 的能力只在 视界 中可用，PeekPro 会忽略或报错；不带标注的写法两边通用
 
 ## 目录
 
@@ -179,7 +179,7 @@ widget root = Container(
 ### 2.2 在电脑上写
 
 1. 在电脑上用任意编辑器写 `.rfwtxt`（UTF-8）。
-2. 拷贝到手机的 `/sdcard/Koreplay/home_themes/`。
+2. 拷贝到手机的 `/sdcard/Shijie/home_themes/`。
 3. 首页DIY → 新建或导入 → **重新扫描外部目录**，主题出现在「外部」分类里。
 4. 外部主题是只读的：在手机上点「编辑源码」会提示另存为「我的主题」；想继续在电脑上改，覆盖文件后再扫描一次即可。
 
@@ -234,7 +234,7 @@ widget root = Container(
 | --- | --- | --- | --- |
 | 内置 | APK 内 `assets/home_themes/` | 否 | 修改时另存为「我的主题」 |
 | 我的 | 应用私有目录 `files/home_themes/`，文件名 `u<时间戳>.rfwtxt` | 是 | 新建、导入、复制都落在这里；名称和描述单独存，可随时改 |
-| 外部 | `/sdcard/Koreplay/home_themes/` | 否 | 只读扫描，主题 id 为 `ext_<文件名>`；需要存储权限 |
+| 外部 | `/sdcard/Shijie/home_themes/` | 否 | 只读扫描，主题 id 为 `ext_<文件名>`；需要存储权限 |
 
 主题的「导出为文件」会生成 `<主题名>.rfwtxt`；「分享源码」以纯文本分享。导入时会立即做语法检查，有问题也会导入，但会提示「有 N 个问题待修复」。
 
@@ -775,7 +775,7 @@ switch data.home.source.hasLogo {
 | --- | --- | --- |
 | `showSourcePicker` | — | 弹出站源选择 |
 | `showApiConfigPicker` | — | 弹出接口选择。【壳子扩展】长按自动等于强制刷新接口，见 [11.9](#119-接口按钮长按强制刷新) |
-| `showNativeAppBar` | — | PeekPro 里是显示原生顶栏；Koreplay 里等同 `showApiConfigPicker` |
+| `showNativeAppBar` | — | PeekPro 里是显示原生顶栏；视界 里等同 `showApiConfigPicker` |
 | `openSearch` | — | 打开搜索页 |
 | `openPush` | — | 打开推送 |
 | `openHistory` | — | 打开历史 |
@@ -1616,15 +1616,15 @@ child: switch args.item.rating { "": SizedBoxShrink(), default: Rating(value: ar
 
 ### 15.4 调试包强制主题
 
-Debug 包（包名 `com.koreplay.mobile.debug`）支持用文件强制指定首页主题，方便逐套截图比对：
+Debug 包（包名 `com.freeplay.mobile.debug`）支持用文件强制指定首页主题，方便逐套截图比对：
 
 ```powershell
 # 主题 id 或显示名
-adb shell "echo 百变Emby-多风格分区 > /sdcard/Android/data/com.koreplay.mobile.debug/files/rfw_theme_override.txt"
+adb shell "echo 百变Emby-多风格分区 > /sdcard/Android/data/com.freeplay.mobile.debug/files/rfw_theme_override.txt"
 # 写 - 表示强制使用壳子默认首页
-adb shell "echo - > /sdcard/Android/data/com.koreplay.mobile.debug/files/rfw_theme_override.txt"
+adb shell "echo - > /sdcard/Android/data/com.freeplay.mobile.debug/files/rfw_theme_override.txt"
 # 删掉文件恢复规则
-adb shell rm /sdcard/Android/data/com.koreplay.mobile.debug/files/rfw_theme_override.txt
+adb shell rm /sdcard/Android/data/com.freeplay.mobile.debug/files/rfw_theme_override.txt
 ```
 
 强制指定时忽略总开关和全部规则。正式包不读取这个文件。
@@ -1636,12 +1636,12 @@ adb shell rm /sdcard/Android/data/com.koreplay.mobile.debug/files/rfw_theme_over
 | 语法 | 完全一致 |
 | core.widgets | 第 9 章全部组件与 PeekPro（rfw 1.1.3）一致；`Container.transform` 暂不生效 |
 | peek.home | `T4Image`、`PeekCarousel`、`PeekGlass`、`PeekImmersiveScaffold`、`PeekImmersiveHero`、`PeekImmersiveBackdrop`、`PeekStickyGrid`、`PeekThemeInspector` 一致 |
-| 事件 | 第 7.1、7.2 节一致；`showNativeAppBar` 在 Koreplay 里打开接口选择 |
+| 事件 | 第 7.1、7.2 节一致；`showNativeAppBar` 在 视界 里打开接口选择 |
 | 数据 | 第 6 章中不带【壳子扩展】的字段一致，断点、比例、吸顶高度公式相同 |
 | 尺寸 | 逻辑像素、字体缩放固定 1.0、字重选择都与 PeekPro 对齐；文字排版、阴影、模糊在引擎层面有细微差异，不保证逐像素一致 |
-| 点击区域 | Koreplay 按组件整块区域响应，PeekPro 只在有内容处响应（见 [9.9](#99-交互)） |
+| 点击区域 | 视界 按组件整块区域响应，PeekPro 只在有内容处响应（见 [9.9](#99-交互)） |
 
-只在 Koreplay 可用的能力：组件本地状态与 `set state`、事件数组、`PeekMorph`、`PeekDrawer`、`categoryPage`、`skins`、`sections`、`metrics`、TMDB 字段、`immersive.accentColor`、新增事件（[7.3](#73-壳子扩展)）、新增图标、`T4Image` 的渐隐与推拉、`PeekCarousel` 的 `bleed` 与圆点位置、`PeekStickyGrid` 的扩展参数、`Text` 列表里的数字。
+只在 视界 可用的能力：组件本地状态与 `set state`、事件数组、`PeekMorph`、`PeekDrawer`、`categoryPage`、`skins`、`sections`、`metrics`、TMDB 字段、`immersive.accentColor`、新增事件（[7.3](#73-壳子扩展)）、新增图标、`T4Image` 的渐隐与推拉、`PeekCarousel` 的 `bleed` 与圆点位置、`PeekStickyGrid` 的扩展参数、`Text` 列表里的数字。
 
 想写一份两边都能用的主题：
 
