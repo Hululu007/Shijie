@@ -179,15 +179,20 @@ jobs:
           toolchain_dir="$RUNNER_TEMP/ollvm"
           mkdir -p "$toolchain_dir"
           found=""
+          # 注意：GitHub 的 bash 默认带 -e -o pipefail，探测失败必须显式吞掉，
+          # 否则「没有工具链」会被当成硬错误直接中止（历史故障：exit 1 无输出）。
           # 工具链有独立 release，优先在那里找
           dedicated="$(gh release view "$TOOLCHAIN_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-            --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' 2>/dev/null | head -n 1)"
+            --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' 2>/dev/null | head -n 1 || true)"
           if [[ -n "$dedicated" ]]; then found="$TOOLCHAIN_TAG $dedicated"; fi
-          while [[ -z "$found" ]] && IFS= read -r tag; do
-            name="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
-              --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' | head -n 1)"
-            if [[ -n "$name" ]]; then found="$tag $name"; break; fi
-          done < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName --jq '.[].tagName')
+          if [[ -z "$found" ]]; then
+            while IFS= read -r tag; do
+              [[ -n "$tag" ]] || continue
+              name="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+                --jq '.assets[] | select(.name | startswith("koreplay-ollvm-")) | .name' 2>/dev/null | head -n 1 || true)"
+              if [[ -n "$name" ]]; then found="$tag $name"; break; fi
+            done < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName --jq '.[].tagName' 2>/dev/null || true)
+          fi
           if [[ -n "$found" ]]; then
             tag="${found%% *}"; name="${found#* }"
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP"
