@@ -1,0 +1,43 @@
+name: 功能建议
+description: 提一个改进点或新功能，先对齐场景再谈实现
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scene
+    attributes:
+      label: 你在什么场景下遇到不便
+      description: 描述真实使用过程，比「希望加一个设置项」有用得多
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望它变成什么样
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 涉及的组件
+      description: 不确定就选「不确定」，我们判断
+      options:
+        - 界面插件（UI 主题与页面）
+        - 播放器插件
+        - 追剧扩展（Trakt 与周历）
+        - 站源与搜索
+        - Node / Python 脚本能力
+        - 插件市场与安装
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 你现在的替代做法
+      description: 现在怎么绕过这个问题
+    validations:
+      required: false

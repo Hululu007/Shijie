@@ -89,7 +89,7 @@
 
 要在多台设备间同步待看列表和已看集数，进入「设置 → 服务与存储 → 追更与剧评」连接自己的 [Trakt](https://trakt.tv) 账号。离线操作会进入队列，联网后再同步。断开连接会清除本机授权令牌并保留本机追更记录。
 
-内置 Trakt 应用的回调地址是项目沿用的静态回调页（见 `TraktConfig.REDIRECT_URI`），浏览器的「返回应用」跳转依赖该域名；如需完全自主，见下方[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)。
+内置 Trakt 应用的 Client ID 和回调页都属于本项目自有资产：回调页托管在项目自己的静态站 `https://fandouniuniune-prog.github.io/Shijie-site/trakt/callback/`，与 `TraktConfig.REDIRECT_URI`、`OAuthCallbackLinks`、`AndroidManifest.xml` 里的三处声明保持一致；浏览器的「返回应用」跳转依赖该域名，改动时必须三处同步。如需换成自己的账号，见下方[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)。
 
 视界 uses Trakt but is not endorsed or certified by Trakt.
 

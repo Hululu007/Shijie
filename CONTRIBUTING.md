@@ -49,6 +49,20 @@
 | 版本文档 | `tools/plugin-api/versions.json` + `dist/versions.json` |
 | 资源编号 | `tools/plugin-api/resource-ids.txt`，只增不删、不重排 |
 
+### 哪些 `koreplay` 字样必须留着
+
+品牌已统一为「视界」，但下面这些是**功能性标识**，改名会破坏兼容或在用户设备上失联，一律不动：
+
+| 标识 | 位置 | 改名的后果 |
+| --- | --- | --- |
+| `.koreplugin` 扩展名 | 打包、市场 catalog、安装器 | 已装插件和市场里全部旧包失效 |
+| `koreplay.mobile.backup` | `data/backup/LocalBackupManager.kt` 的 `FORMAT` | 旧备份无法导入 |
+| `koreplay_local_script_sources` | Hawk 键（站源与备份） | 用户已添加的站源/备份条目全部读不到 |
+| `assets/koreplay/protection.*` | 封装产物路径与 `CapabilityBootstrap` | 封装校验找不到载荷，安装即失败 |
+| `freeplay` / `freeplay-debug` | `build.gradle` 的 `deepLinkScheme` + 站点回调页 | Trakt「返回应用」跳转断链 |
+
+其余纯装饰的残留（类名、注释、测试里的包名字符串）应改成视界自己的命名，例如测试 provider 用 `com.freeplay.mobile.*`。
+
 ## 四、提交前必须跑完
 
 ```powershell

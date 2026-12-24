@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（请勿公开）
+    url: https://github.com/fandouniuniune-prog/Shijie/security/advisories/new
+    about: 私有漏洞报告渠道，说明见 SECURITY.md
+  - name: 使用问题与站源相关
+    url: https://github.com/fandouniuniune-prog/Shijie/blob/main/README.md
+    about: 先读 README 的「常见问题」一节，多数播放/授权问题在那里有答案
+  - name: 插件开发
+    url: https://github.com/fandouniuniune-prog/Shijie/blob/main/CONTRIBUTING.md
+    about: 新增或改动插件前必读的工程纪律
