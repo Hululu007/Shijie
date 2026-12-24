@@ -183,6 +183,8 @@ flowchart TD
 
 ### 插件开发
 
+新增或修改插件前，先过一遍 [CONTRIBUTING.md](CONTRIBUTING.md)：入口契约、命名与目录、提交前必跑的四条命令、谁该升版、安装被拒提示对照都在那里。
+
 **独立开发**可以从 [Shijie Plugin SDK](https://github.com/fandouniuniune-prog/shijie-plugin-sdk) 的计算器或网页示例开始。在 `plugins/<id>/` 实现扩展，通过 `dev-host` 调试。使用 `MobileExtension` 和 `ExtensionRegistry` 注册导航、设置入口、独立页面或详情页签。
 
 [开发与调试](https://github.com/fandouniuniune-prog/shijie-plugin-sdk/blob/main/docs/development.md) · [扩展接口](https://github.com/fandouniuniune-prog/shijie-plugin-sdk/blob/main/docs/extension-api.md) · [打包与送审](https://github.com/fandouniuniune-prog/shijie-plugin-sdk/blob/main/docs/distribution.md)
