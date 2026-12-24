@@ -38,15 +38,49 @@ ARCHIVE_NAME = "native-libs.tar.gz"
 MANIFEST_NAME = "manifest.json"
 
 
+def tracked_paths(root: Path) -> set[str] | None:
+    """git 索引里的仓库相对路径；拿不到 git 时返回 None（退化为「磁盘上有什么就打包什么」）。"""
+    import subprocess
+
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            capture_output=True,
+            check=True,
+        )
+    except Exception:
+        return None
+    return {item for item in done.stdout.decode("utf-8", "replace").split("\0") if item}
+
+
 def managed_files(root: Path) -> list[Path]:
+    """受管目录下的 .so，且只取 git 索引里的那些。
+
+    为什么必须按索引过滤：编译产物会落在 jniLibs 里（例如 libmobile_guard.so），
+    本机打包时它躺在工作区，CI 干净 checkout 里却没有。不过滤的话，「本机重打一次
+    归档」和「CI 打的归档」内容就不一样（本机 31 个、CI 29 个），而两者共用同一个
+    标签，消费端只能靠 sha256 撞运气。
+    """
+    tracked = tracked_paths(root)
     files: list[Path] = []
+    skipped: list[str] = []
     for entry in MANAGED_ROOTS:
         base = root / entry
         if not base.exists():
             continue
         for path in sorted(base.rglob("*.so")):
-            if path.is_file():
-                files.append(path)
+            if not path.is_file():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if tracked is not None and relative not in tracked:
+                skipped.append(relative)
+                continue
+            files.append(path)
+    if skipped:
+        print(
+            "跳过未被 git 跟踪的 .so（编译产物，不属于归档）：" + "、".join(skipped),
+            file=sys.stderr,
+        )
     return files
 
 
