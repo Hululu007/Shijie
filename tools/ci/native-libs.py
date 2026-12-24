@@ -53,35 +53,50 @@ def tracked_paths(root: Path) -> set[str] | None:
     return {item for item in done.stdout.decode("utf-8", "replace").split("\0") if item}
 
 
-def managed_files(root: Path) -> list[Path]:
-    """受管目录下的 .so，且只取 git 索引里的那些。
-
-    为什么必须按索引过滤：编译产物会落在 jniLibs 里（例如 libmobile_guard.so），
-    本机打包时它躺在工作区，CI 干净 checkout 里却没有。不过滤的话，「本机重打一次
-    归档」和「CI 打的归档」内容就不一样（本机 31 个、CI 29 个），而两者共用同一个
-    标签，消费端只能靠 sha256 撞运气。
-    """
-    tracked = tracked_paths(root)
+def disk_files(root: Path) -> list[Path]:
+    """受管目录下实际存在的 .so（不管 git 是否跟踪）。"""
     files: list[Path] = []
-    skipped: list[str] = []
     for entry in MANAGED_ROOTS:
         base = root / entry
         if not base.exists():
             continue
         for path in sorted(base.rglob("*.so")):
-            if not path.is_file():
-                continue
-            relative = path.relative_to(root).as_posix()
-            if tracked is not None and relative not in tracked:
-                skipped.append(relative)
-                continue
-            files.append(path)
+            if path.is_file():
+                files.append(path)
+    return files
+
+
+def managed_files(root: Path, *, only_tracked: bool = False) -> list[Path]:
+    """受管目录下的 .so，可选只保留 git 索引里的那些。
+
+    为什么默认要按索引过滤：编译产物会落在 jniLibs 里（例如 libmobile_guard.so），
+    本机打包时它躺在工作区，CI 干净 checkout 里却没有。不过滤的话，「本机重打一次
+    归档」和「CI 打的归档」内容就不一样（本机 31 个、CI 29 个），而两者共用同一个
+    标签，消费端只能靠 sha256 撞运气。
+
+    注意：这些 .so 已经从 git 索引里退出（见 .gitignore），所以「索引里一个都不剩」
+    是正常状态；此时本机要重新打包必须显式 --allow-untracked。
+    """
+    files = disk_files(root)
+    if not only_tracked:
+        return files
+    tracked = tracked_paths(root)
+    if tracked is None:
+        return files
+    kept: list[Path] = []
+    skipped: list[str] = []
+    for path in files:
+        relative = path.relative_to(root).as_posix()
+        if relative in tracked:
+            kept.append(path)
+        else:
+            skipped.append(relative)
     if skipped:
         print(
             "跳过未被 git 跟踪的 .so（编译产物，不属于归档）：" + "、".join(skipped),
             file=sys.stderr,
         )
-    return files
+    return kept
 
 
 def digest(path: Path) -> str:
@@ -100,8 +115,15 @@ def is_pointer(path: Path) -> bool:
     return head.startswith(b"version https://git-lfs.github.com/spec/v1")
 
 
-def pack(root: Path, out: Path) -> dict:
-    files = managed_files(root)
+def pack(root: Path, out: Path, *, allow_untracked: bool = False) -> dict:
+    files = managed_files(root, only_tracked=not allow_untracked)
+    if not files and not allow_untracked:
+        raise SystemExit(
+            "受管目录里没有一个 .so 在 git 索引里（原生库已退出索引，这是正常状态）。\n"
+            "要重新打包归档，二选一：\n"
+            "  - 本机：加 --allow-untracked（会把你工作区里的全部 .so 打进去）\n"
+            "  - CI：跑 publish-native-libs 工作流，source_ref 指向仍含 .so 的历史提交"
+        )
     if not files:
         raise SystemExit(f"{root} 下没有可打包的原生库")
     pointers = [path for path in files if is_pointer(path)]
@@ -176,14 +198,17 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--out", type=Path, help="pack 的输出目录")
     parser.add_argument("--archive", type=Path, help="verify/extract 的归档目录")
+    parser.add_argument("--allow-untracked", action="store_true",
+                        help="pack 时把工作区里未被 git 跟踪的 .so 也打进去（本机重打包用）")
     args = parser.parse_args()
 
     if args.command == "paths":
-        for path in managed_files(args.root):
+        for path in disk_files(args.root):
             print(path.relative_to(args.root).as_posix())
         return 0
     if args.command == "pack":
-        pack(args.root, args.out or (args.root / "dist/native-libs"))
+        pack(args.root, args.out or (args.root / "dist/native-libs"),
+             allow_untracked=args.allow_untracked)
         return 0
     if args.command == "verify":
         verify(args.archive or (args.root / "dist/native-libs"))
