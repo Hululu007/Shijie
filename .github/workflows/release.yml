@@ -17,8 +17,13 @@ on:
         description: '预期本体版本（可选，不匹配时停止发布）'
         type: string
         default: ''
+      guard_mode:
+        description: 'native guard 编译方式（portable=可复现，与已发布版本字节一致；obfuscated=混淆，会改 guard 摘要、需重封全部插件）'
+        type: choice
+        options: ['portable', 'obfuscated']
+        default: 'portable'
       guard_abis:
-        description: '本次编译混淆 guard 的 ABI（逗号分隔：arm64-v8a / armeabi-v7a）'
+        description: '仅 guard_mode=obfuscated 时生效：本次编译混淆 guard 的 ABI（逗号分隔：arm64-v8a / armeabi-v7a）'
         type: string
         default: 'arm64-v8a,armeabi-v7a'
       bootstrap_baseline:
@@ -195,6 +200,9 @@ jobs:
               --dist "$GITHUB_WORKSPACE/dist" --apk "$host_dir/$host_asset"
           fi
       - name: Restore obfuscating toolchain
+        # 默认 portable：guard 由 CMake 正常编译，字节与已发布版本一致（插件 AAD 绑 guard 摘要，
+        # 换 guard 等于已发布插件全部解不开）。只有显式选择 obfuscated 才走混淆工具链。
+        if: inputs.guard_mode == 'obfuscated'
         env:
           TOOLCHAIN_TAG: toolchain-llvm14-pluto
         run: |
@@ -229,7 +237,7 @@ jobs:
             echo "本次没有混淆工具链，按未混淆方式构建" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Cache obfuscated guard
-        if: env.KOREPLAY_OLLVM_DIR != ''
+        if: inputs.guard_mode == 'obfuscated' && env.KOREPLAY_OLLVM_DIR != ''
         uses: actions/cache@v4
         with:
           path: build/ollvm-cache
@@ -238,14 +246,14 @@ jobs:
             guard-
 
       - name: Install obfuscation toolchain dependencies
-        if: env.KOREPLAY_OLLVM_DIR != ''
+        if: inputs.guard_mode == 'obfuscated' && env.KOREPLAY_OLLVM_DIR != ''
         run: |
           # 混淆工具链的 clang 依赖 libz3，链接用 llvm-lld
           sudo apt-get update -qq
           sudo apt-get install -y -qq z3 libz3-4 lld
           ldconfig -p | grep -c libz3
       - name: Compile obfuscated guard
-        if: env.KOREPLAY_OLLVM_DIR != ''
+        if: inputs.guard_mode == 'obfuscated' && env.KOREPLAY_OLLVM_DIR != ''
         env:
           GUARD_ABIS: ${{ inputs.guard_abis || 'arm64-v8a,armeabi-v7a' }}
         run: |
