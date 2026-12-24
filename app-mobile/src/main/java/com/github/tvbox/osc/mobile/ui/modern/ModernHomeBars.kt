@@ -118,7 +118,7 @@ internal fun ModernHomeHeader(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    sourceName.ifBlank { "Free" },
+                    sourceName.ifBlank { "视界" },
                     color = palette.label,
                     // 20 太抢眼，压过了下面的分类和内容；17 和右侧 20 的图标视觉重量相当
                     fontSize = 17.sp,

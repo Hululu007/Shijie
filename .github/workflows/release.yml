@@ -290,7 +290,7 @@ jobs:
           mapfile -d '' -t release_assets < <(find "$release_dir" -type f ! -name 'release-notes.md' -print0 | sort -z)
           gh release create "$RELEASE_TAG" "${release_assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Koreplay $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
+            --title "视界 $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
             "${flags[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
       - name: Upload component release decisions
@@ -310,35 +310,3 @@ jobs:
       - name: Remove signing material
         if: always()
         run: rm -f -- keystore.properties "$RUNNER_TEMP/koreplay-release.jks"
-
-  publish-site:
-    name: Update public website and version metadata
-    needs: [prepare, build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    environment: release
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-      PUBLIC_SITE_REPOSITORY: ingriddaleusag-dotcom/Koreplay-site
-    steps:
-      - uses: actions/checkout@v4
-      - uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY }}
-      - name: Trust GitHub SSH host
-        run: mkdir -p ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
-      - name: Assemble public version metadata without installer links
-        run: python3 tools/ci/prepare-site.py --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --site-root website
-      - name: Verify restricted website catalog
-        run: python3 tools/ci/test-site-release.py
-      - name: Publish website files and metadata only
-        run: python3 tools/ci/sync-site.py --public-repo "$PUBLIC_SITE_REPOSITORY" --site-root website --tag "$RELEASE_TAG"
-      - name: Publish verified Android domain association
-        env:
-          PUBLIC_APP_LINKS_DEPLOY_KEY: ${{ secrets.PUBLIC_APP_LINKS_DEPLOY_KEY }}
-        run: python3 tools/ci/sync-app-links.py --public-repo ingriddaleusag-dotcom/ingriddaleusag-dotcom.github.io --source website-domain
-      - name: Add site URL to run summary
-        run: 'echo "Official site: https://ingriddaleusag-dotcom.github.io/Koreplay-site/" >> "$GITHUB_STEP_SUMMARY"'

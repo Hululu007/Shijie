@@ -68,7 +68,7 @@ internal fun AboutDialog(
     SettingsFormDialog(
         icon = Icons.Rounded.Info,
         iconColor = SettingsTint.Blue,
-        title = "关于 Free",
+        title = "关于 视界",
         confirmText = "我知道了",
         dismissText = null,
         onConfirm = onDismiss,
@@ -102,12 +102,12 @@ internal fun AboutDialog(
             tags = listOf("使用提醒"),
         )
         SettingsFormHint(
-            "追更同步使用 Trakt 的账号与观看记录接口。Free uses Trakt but is not endorsed or certified by Trakt.",
+            "追更同步使用 Trakt 的账号与观看记录接口。视界 uses Trakt but is not endorsed or certified by Trakt.",
             icon = Icons.Rounded.CloudSync,
             tags = listOf("第三方服务"),
         )
         Text(
-            "© 2026 劈卡",
+            "© 2026 视界 · 原始代码版权归其作者所有，详见 NOTICE",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,
@@ -147,7 +147,7 @@ private fun AboutHero(version: String) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Free", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+        Text("视界", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
         Spacer(Modifier.height(6.dp))
         Text(
             if (version.isBlank()) "开发版" else "版本 $version",

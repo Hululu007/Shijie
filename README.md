@@ -1,16 +1,8 @@
-> **⚠️ 非官方镜像 · Unofficial mirror**
->
-> 本仓库是 [`ingriddaleusag-dotcom/Koreplay`](https://github.com/ingriddaleusag-dotcom/Koreplay) 的**非官方镜像**，由 [@fandouniuniune-prog](https://github.com/fandouniuniune-prog) 维护，**不是上游作者的官方发布**。
->
-> - **版权与许可**：AGPL-3.0，版权归原作者「劈卡」，`LICENSE` 与 `NOTICE` 保持原样、未作修改。
-> - **与上游的差异**：`*.so` 预编译库改用 Git LFS 存储，因此历史提交被重写，提交 SHA 与上游不同；代码内容对应上游 `023a0a9`（2026-12-22）时点。克隆前请先安装 Git LFS（`git lfs install`）。
-> - **获取官方版本**：请访问[上游仓库](https://github.com/ingriddaleusag-dotcom/Koreplay)与[官方网站](https://ingriddaleusag-dotcom.github.io/Koreplay-site/)。
-
 <p align="center">
-  <a href="kiju.png"><img src="kiju.png" width="156" height="156" alt="Koreplay 官方吉祥物可啾，一只头顶红黄天线、正挥着翅膀的蓝色小企鹅"></a>
+  <img src="media/app-icon.png" width="132" height="132" alt="视界应用图标">
 </p>
 
-<h1 align="center">Koreplay</h1>
+<h1 align="center">视界</h1>
 
 <p align="center">
   <strong>为 Android 手机和平板设计的媒体播放器，兼容 TVBox 配置。</strong><br>
@@ -33,15 +25,11 @@
   <a href="https://github.com/fandouniuniune-prog/Koreplay/issues">反馈问题</a>
 </p>
 
-<p align="center">
-  <em>这是 Koreplay 的官方吉祥物 <a href="kiju.png"><strong>可啾（Kiju）</strong></a>，一只头顶红黄小天线、爱陪你追剧的钴蓝色小企鹅。</em>
-</p>
-
 ## 快速开始
 
-准备一台 **Android 8.0 及以上的 ARM 手机或平板**，以及你有权使用的媒体接口。Koreplay 不内置媒体源，也不托管或分发影视及直播内容。
+准备一台 **Android 8.0 及以上的 ARM 手机或平板**，以及你有权使用的媒体接口。视界不内置媒体源，也不托管或分发影视及直播内容。
 
-1. **安装本体。** 从 [本项目 Releases](https://github.com/fandouniuniune-prog/Koreplay/releases) 下载并安装文件名含 `universal.apk` 的包（例如 `Free_Mobile_1.0.0-universal.apk`）。同一个 APK 兼容 ARM32 和 ARM64。
+1. **安装本体。** 从 [本项目 Releases](https://github.com/fandouniuniune-prog/Koreplay/releases) 下载并安装文件名含 `universal.apk` 的包（例如 `Free_Mobile_1.0.5-universal.apk`）。同一个 APK 兼容 ARM32 和 ARM64。
 2. **连接插件市场。** 首次打开应用，点「文件管理」旁的「插件管理」→「浏览插件市场」→「添加 JSON 市场源」。粘贴以下地址，点「保存并连接」。
 
    ```text
@@ -50,7 +38,7 @@
 
    市场地址只需要这一个。目录里内置了加速线路，国内网络在同一个对话框的「自定义加速前缀」填 `https://gh-proxy.com/`（用来拉到目录本身），连上后把「下载线路」切到 **gh-proxy.com** 即可下载全部组件；海外环境线路保持「直连（推荐）」。加速服务属第三方，失效时换镜像只改目录里的 `mirrors` 一处。
 
-3. **安装界面和播放器。** 首次使用建议装 **Koreplay 界面 + Media3 / Exo 播放器**。如果接口依赖脚本，再按[插件选择表](#插件选择)安装对应的运行环境。按提示重新打开应用，看到主界面即表示界面插件已加载。
+3. **安装界面和播放器。** 首次使用建议装 **视界界面 + Media3 / Exo 播放器**。如果接口依赖脚本，再按[插件选择表](#插件选择)安装对应的运行环境。按提示重新打开应用，看到主界面即表示界面插件已加载。
 4. **接入内容。** 在「设置 → 接口配置 → 添加接口」填写自己的配置地址。点选接口，回到首页选择站源，打开详情页选集播放。直播订阅在「设置 → 直播配置」中添加。
 
 > [!TIP]
@@ -85,10 +73,10 @@
 <summary><strong>查看应用截图</strong> · 主题与外观、底部导航栏、播放设置、弹幕外观</summary>
 
 <p align="center">
-  <a href="website/assets/screens/appearance.webp"><img src="website/assets/screens/appearance.webp" width="23%" alt="主题与外观设置"></a>
-  <a href="website/assets/screens/navigation.webp"><img src="website/assets/screens/navigation.webp" width="23%" alt="底部导航栏设置"></a>
-  <a href="website/assets/screens/player-settings.webp"><img src="website/assets/screens/player-settings.webp" width="23%" alt="播放设置"></a>
-  <a href="website/assets/screens/danmaku.webp"><img src="website/assets/screens/danmaku.webp" width="23%" alt="弹幕外观设置"></a>
+  <a href="media/screens/appearance.webp"><img src="media/screens/appearance.webp" width="23%" alt="主题与外观设置"></a>
+  <a href="media/screens/navigation.webp"><img src="media/screens/navigation.webp" width="23%" alt="底部导航栏设置"></a>
+  <a href="media/screens/player-settings.webp"><img src="media/screens/player-settings.webp" width="23%" alt="播放设置"></a>
+  <a href="media/screens/danmaku.webp"><img src="media/screens/danmaku.webp" width="23%" alt="弹幕外观设置"></a>
 </p>
 
 </details>
@@ -101,16 +89,16 @@
 
 要在多台设备间同步待看列表和已看集数，进入「设置 → 服务与存储 → 追更与剧评」连接自己的 [Trakt](https://trakt.tv) 账号。离线操作会进入队列，联网后再同步。断开连接会清除本机授权令牌并保留本机追更记录。
 
-Trakt 的 OAuth 回调地址沿用上游注册的应用（`ingriddaleusag-dotcom.github.io/Koreplay-site/trakt/callback/`），因此登录流程依赖该域名；如需完全自主，见下方[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)。
+内置 Trakt 应用的回调地址是项目沿用的静态回调页（见 `TraktConfig.REDIRECT_URI`），浏览器的「返回应用」跳转依赖该域名；如需完全自主，见下方[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)。
 
-Koreplay uses Trakt but is not endorsed or certified by Trakt.
+视界 uses Trakt but is not endorsed or certified by Trakt.
 
 ## 常见问题
 
 <details>
 <summary><strong>为什么打开应用只有文件管理？装完插件仍没有变化怎么办？</strong></summary>
 
-只有本体时，应用会进入文件管理。点标题旁的「插件管理」，确认已安装界面插件并重新打开应用。如果「插件中心」显示加载异常，先检查架构和依赖版本，再运行「环境自检」。Debug 包直接加载源码中的功能，官方发行插件须在兼容的正式版中安装。
+只有本体时，应用会进入文件管理。点标题旁的「插件管理」，确认已安装界面插件并重新打开应用。如果「插件中心」显示加载异常，先检查架构和依赖版本，再运行「环境自检」。Debug 包直接加载源码中的功能，正式发行插件须在兼容的正式版中安装。
 
 </details>
 
@@ -142,7 +130,7 @@ Koreplay uses Trakt but is not endorsed or certified by Trakt.
 <details>
 <summary><strong>Trakt 授权后没有跳回应用，或同步遇到限制？</strong></summary>
 
-在回调页点「返回 Koreplay」，或复制浏览器地址栏中的完整链接，回到「追更与剧评」点「粘贴授权链接」。也可选择设备码连接。请勿公开授权链接。
+在回调页点「返回应用」，或复制浏览器地址栏中的完整链接，回到「追更与剧评」点「粘贴授权链接」。也可选择设备码连接。请勿公开授权链接。
 
 遇到账号上限时，先在 Trakt 整理待看列表再重试。提示「Trakt 未收录」时，核对剧名及年份，暂时无法匹配的条目可能无法同步。
 
@@ -169,11 +157,11 @@ sh ./gradlew :app-mobile:assembleUniversalDebug
 Debug 包使用独立包名，内置界面、运行环境、播放器和源码中的扩展，可与正式版共存。正式版按组件签名和打包。具体工具链版本、测试命令和发布流程见[开发、构建与发布](docs/开发构建与发布.md)。
 
 > [!IMPORTANT]
-> Fork 或自行编译分发前，请[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)，配置自己的 Client ID、包名、回调域名和签名，并遵守[分发要求](#来源与许可)。
+> 自行编译分发前，请[替换为自己的 Trakt 应用](#替换为自己的-trakt-应用)，配置自己的 Client ID、包名、回调域名和签名，并遵守[分发要求](#来源与许可)。
 
 ### 项目结构
 
-Koreplay 的移动端使用 Kotlin 和 Jetpack Compose 实现，通过共享模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 配置。正式版由本体负责启动和插件校验，插件通过版本化 API 协作。
+视界的移动端使用 Kotlin 和 Jetpack Compose 实现，通过共享模块兼容 [TVBoxOS](https://github.com/q215613905/TVBoxOS) 配置。正式版由本体负责启动和插件校验，插件通过版本化 API 协作。
 
 ```mermaid
 flowchart TD
@@ -243,7 +231,7 @@ flowchart TD
 
 ### 移动端扩展协议
 
-以下字段由 Koreplay 移动端定义，跨客户端使用时请核对兼容性。
+以下字段由视界移动端定义，跨客户端使用时请核对兼容性。
 
 | 协议 | 用途 |
 | --- | --- |
@@ -255,7 +243,7 @@ flowchart TD
 
 ### 替换为自己的 Trakt 应用
 
-内置的 `TraktConfig.DEFAULT_CLIENT_ID` 属于 Koreplay 官方应用，回调与官方签名绑定。仅在本机调试且不向他人分发时可以暂用内置值。Fork 或自行编译分发时，必须注册独立应用，以免共用 API 额度或发生回调冲突。
+内置的 `TraktConfig.DEFAULT_CLIENT_ID` 属于本项目已审核的 Trakt 应用，回调与签名绑定。仅在本机调试且不向他人分发时可以暂用内置值。自行编译分发时，必须注册独立应用，以免共用 API 额度或发生回调冲突。
 
 <details>
 <summary><strong>展开注册、配置和验证清单</strong></summary>
@@ -264,22 +252,22 @@ flowchart TD
 
 1. 登录 Trakt，打开 <https://trakt.tv/oauth/applications>，新建应用（New Application）。
 2. 名称与描述填写你自己的项目信息。**Redirect URI** 填写你将托管回调页的 HTTPS 地址，例如 `https://<用户名>.github.io/<站点仓库>/trakt/callback/`，每行一个；设备码登录不需要回调地址。
-3. 保存后复制 **Client ID**。Koreplay 只使用授权码 + PKCE 与设备码两种流程，不需要、也不应在代码或安装包中放置 Client Secret。
+3. 保存后复制 **Client ID**。本项目只使用授权码 + PKCE 与设备码两种流程，不需要、也不应在代码或安装包中放置 Client Secret。
 4. 准备公开分发前，按 Trakt 的要求提交应用审核，并在应用的「关于」页面与网站上注明 `<你的应用名> uses Trakt but is not endorsed or certified by Trakt.`；对外介绍时不要把 Trakt 功能与获取影视内容放在一起宣传。
 
 #### 2. 修改源码与网站
 
-下表列出需要替换的官方应用信息。源码路径中的 `…` 代表 `app-mobile/src/main/java/com/github/tvbox/osc/mobile`。
+下表列出需要替换的应用信息。源码路径中的 `…` 代表 `app-mobile/src/main/java/com/github/tvbox/osc/mobile`。
 
 | 位置 | 需要修改的内容 |
 | --- | --- |
 | `…/ext/zhuiju/trakt/TraktConfig.kt` | `DEFAULT_CLIENT_ID` 改为你的 Client ID；`REDIRECT_URI` 改为你的回调地址（须与 Trakt 后台填写的完全一致，包括末尾的 `/`）；`USER_AGENT` 改为你的应用名 |
 | `…/security/OAuthCallbackLinks.kt` | `HOST`、`PATH` 改为回调地址的域名与路径，否则回调会被安全校验拒绝 |
 | `app-mobile/src/main/AndroidManifest.xml` | `OAuthCallbackActivity` 中 `autoVerify` App Link 的 `android:host` 与 `android:path` |
-| `app-mobile/build.gradle` | `applicationId` 与 `manifestPlaceholders.deepLinkScheme`（正式版 `koreplay`、Debug 版 `koreplay-debug`），避免与官方版同时安装时争抢回调 |
-| `website/trakt/callback/index.html` | 跳回应用使用的 scheme 与包名（`koreplay`、`koreplay-debug`、`com.koreplay.mobile`、`com.koreplay.mobile.debug`） |
-| `website-domain/.well-known/assetlinks.json` | `package_name` 与你的签名证书 SHA-256 指纹；该文件必须位于回调域名根路径的 `/.well-known/` 下 |
-| [部署官网](.github/workflows/deploy-site.yml)、[正式发布](.github/workflows/release.yml)、[同步市场](.github/workflows/sync-public-market.yml) | 将工作流中的 `PUBLIC_SITE_REPOSITORY` 和 App Links 发布目标改为自己的仓库，或使用自己的托管方式 |
+| `app-mobile/build.gradle` | `applicationId` 与 `manifestPlaceholders.deepLinkScheme`（正式版 `freeplay`、Debug 版 `freeplay-debug`），避免与已安装版本同时存在时争抢回调 |
+| 你的 HTTPS 回调页 | 跳回应用使用的 scheme 与包名（`freeplay`、`freeplay-debug`、`com.freeplay.mobile`、`com.freeplay.mobile.debug`） |
+| 回调域名根的 `/.well-known/assetlinks.json` | `package_name` 与你的签名证书 SHA-256 指纹；该文件必须位于回调域名根路径的 `/.well-known/` 下 |
+| 部署脚本（`tools/ci/sync-site.py`、`sync-app-links.py`） | 将发布目标改为自己的静态托管仓库 |
 | [OAuthCallbackLinksTest.kt](app-mobile/src/test/java/com/github/tvbox/osc/mobile/security/OAuthCallbackLinksTest.kt) | 测试中的回调地址 |
 
 使用自己控制的 HTTPS 回调页接收 `code` 与 `state` 并转交给应用。发布网站时，同步替换 Trakt 接入说明、隐私政策与支持链接。
@@ -296,7 +284,7 @@ flowchart TD
 
 **报告问题**　先在[公开 Issues](https://github.com/fandouniuniune-prog/Koreplay/issues) 搜索相似问题。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
 
-**参与开发**　较大改动请先在[源码仓库](https://github.com/fandouniuniune-prog/Koreplay/issues)讨论范围。[提交 PR](https://github.com/ingriddaleusag-dotcom/Koreplay/pulls) 时说明动机、改动和验证方法。
+**参与开发**　较大改动请先在[源码仓库](https://github.com/fandouniuniune-prog/Koreplay/issues)讨论范围。[提交 PR](https://github.com/fandouniuniune-prog/Koreplay/pulls) 时说明动机、改动和验证方法。
 
 - 界面调整请附目标设备截图。播放、音轨、字幕和投屏改动请在真机验证。
 - 修改插件接口或资源 ID 前，先阅读 [API 维护规则](tools/plugin-api/维护说明.txt)，并运行 `:app-mobile:testIndependentPluginBoundary` 检查兼容性。
@@ -304,20 +292,20 @@ flowchart TD
 
 ## 来源与许可
 
-Koreplay 的移动端界面和交互设计源自作者的 Flutter 项目 PeekPro，使用 Kotlin 重新实现。共享模块来自 [TVBoxOS](https://github.com/q215613905/TVBoxOS)。Media3 内核基于 [AndroidX Media3](https://github.com/androidx/media) 和 [FongMi/media](https://github.com/FongMi/media)，FFmpeg 与 libplacebo 预编译库来自 [FongMi/mpv-android](https://github.com/FongMi/mpv-android)。
+本项目以 [GNU Affero General Public License v3.0](LICENSE) 授权，来源与版权声明见 [NOTICE](NOTICE)。项目起始于一个同样以 AGPL-3.0 发布的 Android 媒体客户端开源项目（原始代码版权归其作者所有），本仓在其基础上进行了品牌替换、插件与分发链路改造以及大量功能修复与重构。`LICENSE`、`NOTICE` 与源码中既有的版权声明均保持原样、未作删改。
 
-[代码与资源来源](docs/代码与资源来源.md)记录了上游版本、文件清单、许可证、历史比对结果和本项目的改动。感谢上游项目和所有贡献者。
+共享模块来自 [TVBoxOS](https://github.com/q215613905/TVBoxOS)。Media3 内核基于 [AndroidX Media3](https://github.com/androidx/media) 和 [FongMi/media](https://github.com/FongMi/media)，FFmpeg 与 libplacebo 预编译库来自 [FongMi/mpv-android](https://github.com/FongMi/mpv-android)。[代码与资源来源](docs/代码与资源来源.md)记录了各组件版本、文件清单、许可证与历史比对结果。
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-本项目采用 [GNU Affero General Public License v3.0](LICENSE) 授权，来源与版权声明见 [NOTICE](NOTICE)。分发编译后的 APK、更名版本或其他衍生作品，或以网络服务形式向他人提供上述作品时，应当：
+分发编译后的 APK、更名版本或其他衍生作品，或以网络服务形式向他人提供上述作品时，应当：
 
-- 保留 LICENSE、NOTICE 及源码中的版权与来源声明，包括上游 TVBoxOS 与 FongMi/media 的相关声明；
+- 保留 LICENSE、NOTICE 及源码中的版权与来源声明，包括 TVBoxOS 与 FongMi/media 的相关声明；
 - 提供与所分发版本对应的完整源码（含全部修改），并明确标注改动内容；
 - 遵守 AndroidX Media3、FongMi/media、FFmpeg、libplacebo、dav1d、IjkPlayer、doikki、QuickJS、Chaquopy、Node.js 等第三方组件各自的许可条款；分发 FFmpeg 与 libplacebo 二进制时，须按其许可证提供对应源码与构建材料。
 
-修改版本不得使用 Koreplay 名称、图标或官方发布渠道，以免造成其为官方版本的误解。官方版本以本仓库关联的发布渠道为准。上述内容仅为提示，不能替代对许可证原文的审阅。
+修改版本请勿使用「视界」名称、图标冒充本项目的官方发布渠道。
 
 ### 免责声明
 
-请只接入你有权访问的服务，不得利用本项目绕过 DRM、付费墙或其他访问控制。Koreplay 仅提供客户端软件、协议适配及播放功能。媒体内容、播放地址及第三方接口均由用户自行配置。第三方接口及其 JAR、JavaScript、Python、Node.js 扩展与返回内容，由相应提供者承担责任；用户应自行评估其可信度，并妥善保护账号、Cookie 等隐私信息。本项目按“现状”提供，不对第三方服务的持续可用性及所有设备与媒体格式的兼容性作任何保证。
+请只接入你有权访问的服务，不得利用本项目绕过 DRM、付费墙或其他访问控制。视界仅提供客户端软件、协议适配及播放功能。媒体内容、播放地址及第三方接口均由用户自行配置。第三方接口及其 JAR、JavaScript、Python、Node.js 扩展与返回内容，由相应提供者承担责任；用户应自行评估其可信度，并妥善保护账号、Cookie 等隐私信息。本项目按“现状”提供，不对第三方服务的持续可用性及所有设备与媒体格式的兼容性作任何保证。

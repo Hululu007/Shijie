@@ -125,7 +125,7 @@ fun HomeTopBar(
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
-                text = sourceName.ifBlank { "Free" },
+                text = sourceName.ifBlank { "视界" },
                 style = MaterialTheme.typography.titleMedium,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
