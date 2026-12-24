@@ -5,6 +5,9 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("6b9d042", "2026-12-24", "docs: 允许提交 CONTRIBUTING.md（解除 *.md 忽略）"),
+        Entry("ccc25a2", "2026-12-24", "docs: 新增 CONTRIBUTING，收敛新插件接入流程与提交前检查"),
+        Entry("005d0ef", "2026-12-24", "Trakt 改用已核准 Production 应用的 Client ID；版本 1.0.8"),
         Entry("356f605", "2026-12-24", "feat(trakt): 接入自有 Trakt 应用 Client ID；升 1.0.7；更新日志基线随历史重写同步并加健壮性判断"),
         Entry("18e4211", "2026-12-24", "feat(trakt): 接入自有 Trakt 应用（视界），回调走 Shijie-site"),
         Entry("388bc77", "2026-12-24", "chore(release): 新增签名轮换与 assetlinks 同步脚本，补迁移说明"),
