@@ -1,8 +1,8 @@
 {
   "hostApi": 1,
-  "hostVersion": "1.0.7",
+  "hostVersion": "1.0.8",
   "plugins": {
-    "ui": { "api": 1, "versions": { "arm64-v8a": "1.0.7", "armeabi-v7a": "1.0.7" } },
+    "ui": { "api": 1, "versions": { "arm64-v8a": "1.0.8", "armeabi-v7a": "1.0.8" } },
     "java": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
     "python": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
     "node": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
