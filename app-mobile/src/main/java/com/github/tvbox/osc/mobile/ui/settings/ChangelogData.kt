@@ -5,6 +5,9 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("91078a7", "2026-12-24", "docs(readme): Trakt 表里改为通用部署流程，去掉已删除的同步脚本引用"),
+        Entry("c0f2646", "2026-12-24", "feat(brand): 应用名改为「视界」；重写 README、剔除上游站点与相关 CI"),
+        Entry("46bbbf5", "2026-12-23", "revert(mobile): 短剧侧栏恢复源驱动，无合格短剧站源时不占位；ui 插件升 1.0.5"),
         Entry("00a2ab6", "2026-12-23", "fix(mobile): 站源聚合写失败不再崩进程、侧栏短剧固定占位；修弹幕时钟缓冲后长时间不同步；升 1.0.5（ui 1.0.4）"),
         Entry("9f7bf8d", "2026-12-23", "feat(signing): 重签发行证书，清除证书主体里的上游痕迹；升 1.0.4，全量插件随新密钥重封"),
         Entry("4926a78", "2026-12-23", "chore(release): 固化市场发版流程（钉标签地址 + publish-market 脚本 + 文档）"),
