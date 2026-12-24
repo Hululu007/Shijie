@@ -4,8 +4,8 @@ import java.net.URI
 
 /** Restrict browser callbacks to our exact HTTPS endpoint before extension dispatch. */
 internal object OAuthCallbackLinks {
-    private const val HOST = "ingriddaleusag-dotcom.github.io"
-    private const val PATH = "/Koreplay-site/trakt/callback/"
+    private const val HOST = "fandouniuniune-prog.github.io"
+    private const val PATH = "/Shijie-site/trakt/callback/"
 
     fun route(raw: String, appScheme: String): String? {
         val uri = runCatching { URI(raw) }.getOrNull() ?: return null
