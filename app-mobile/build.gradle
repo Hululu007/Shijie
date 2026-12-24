@@ -82,7 +82,7 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.freeplay.mobile'
         targetSdk 28
-        versionName '1.0.6'
+        versionName '1.0.7'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
@@ -373,7 +373,7 @@ def syncChangelog = tasks.register('syncChangelog') {
         sb << '    data class Entry(val hash: String, val date: String, val message: String)\n\n'
         sb << '    val entries: List<Entry> = listOf(\n'
         def count = 0
-        text.readLines().findAll { it.trim() }.findAll { !it.split('\\|', 3)[2].startsWith('chore:') }.each { line ->
+        text.readLines().findAll { it.trim() }.findAll { it.split('\\|', 3).length == 3 }.findAll { !it.split('\\|', 3)[2].startsWith('chore:') }.each { line ->
             def parts = line.split('\\|', 3)
             if (parts.length == 3) {
                 // 面向用户的更新日志：把历史提交里涉及第三方来源的措辞收敛为中性表述
