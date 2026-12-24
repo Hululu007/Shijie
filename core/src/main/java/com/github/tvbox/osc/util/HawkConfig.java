@@ -95,5 +95,7 @@ public class HawkConfig {
     public static final String DIAGNOSTIC_LOG_FLOATING_OVERLAY = "diagnostic_log_floating_overlay";
     /** 局域网遥控：false（默认）= 本机服务只绑 127.0.0.1，局域网完全连不上；true = 绑全部网卡并要求 6 位配对码 */
     public static final String LAN_REMOTE_ENABLED = "lan_remote_enabled";
+    /** 网络安全：false（默认）= 所有 HTTPS 按系统 CA 校验证书与主机名；true = 接受自签名/过期/主机名不匹配的证书 */
+    public static final String ALLOW_INSECURE_TLS = "allow_insecure_tls";
     public static boolean hotVodDelete;
 }

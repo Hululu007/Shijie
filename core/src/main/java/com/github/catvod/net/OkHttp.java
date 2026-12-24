@@ -2,14 +2,10 @@ package com.github.catvod.net;
 
 import androidx.collection.ArrayMap;
 
-import com.github.tvbox.osc.util.SSL.SSLSocketFactoryCompat;
 import com.github.tvbox.osc.util.OkGoHelper;
 
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
-
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.X509TrustManager;
 
 import okhttp3.Call;
 import okhttp3.FormBody;
@@ -166,28 +162,10 @@ public class OkHttp {
     }
 
     private static void setOkHttpSsl(OkHttpClient.Builder builder) {
-        try {
-            SSLSocketFactory sslSocketFactory = new SSLSocketFactoryCompat(TRUST_ALL_CERT);
-            builder.sslSocketFactory(sslSocketFactory, TRUST_ALL_CERT);
-            builder.hostnameVerifier((hostname, session) -> true);
-        } catch (Throwable ignored) {
-        }
+        // 默认严格校验；只有在 设置 → 网络与安全 里允许了不安全证书，才换成「信任所有」。
+        TlsPolicy.apply(builder);
+        TlsPolicy.attach(builder);
     }
-
-    private static final X509TrustManager TRUST_ALL_CERT = new X509TrustManager() {
-        @Override
-        public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {
-        }
-
-        @Override
-        public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {
-        }
-
-        @Override
-        public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-            return new java.security.cert.X509Certificate[]{};
-        }
-    };
 
     private static HttpUrl buildUrl(String url, ArrayMap<String, String> params) {
         HttpUrl.Builder builder = HttpUrl.parse(url).newBuilder();
