@@ -92,9 +92,11 @@ python tools/new-plugin.py --self-test     # 新增插件脚手架自测
 
 推 main 和每个 PR 都会跑 `.github/workflows/ci.yml`（上面这些校验脚本），不用等发版才发现纪律问题。
 
-**插件市场不靠主仓推**：`release.yml` 只负责发主仓 Release（含 `versions.json` 资产）。市场仓 `Shijie-market` 的 `sync-from-main` 工作流每小时自己来取，用市场仓自己的 `GITHUB_TOKEN` 发布成 `market-<版本>` 并上传包体。为什么反过来：主仓的 `GITHUB_TOKEN` 无权跨仓触发工作流，要么配一个能写市场仓的 PAT（等于把凭据放在主仓 secret 里），要么让市场仓自己拉——选了后者，不需要任何 PAT。
+**插件市场不靠主仓推**：`release.yml` 只负责发主仓 Release（含 `versions.json` 资产）。市场仓 `Shijie-market` 的 `sync-from-main` 工作流每小时三次（`:07` / `:27` / `:47`）自己来取，用市场仓自己的 `GITHUB_TOKEN` 发布成 `market-<版本>` 并上传包体。为什么反过来：主仓的 `GITHUB_TOKEN` 无权跨仓触发工作流，要么配一个能写市场仓的 PAT（等于把凭据放在主仓 secret 里），要么让市场仓自己拉——选了后者，不需要任何 PAT。
 
-因此“主仓发完了市场还是空的”最多存在一小时，且不会静默：市场仓那次运行会红。要立刻同步，去市场仓手动 Run workflow。手工 `tools\publish-market.ps1` / `tools/ci/sync-market.py` 只在市场挂掉时人工补发。
+**代价是定时的可靠性只能按尽力而为算**：2026-12-24 实测 `:17` 这个整点连续三次（15:17 / 16:17 / 17:17 UTC）都没投递，`event:schedule` 零条、工作流未禁用、`githubstatus` 上 Actions 正常。所以每小时留三次；发版后两小时还没出现 `market-<版本>`，就按“定时掉了”处理，去市场仓手动 Run workflow 补一次。
+
+因此“主仓发完了市场还是空的”最多存在约二十分钟到一小时，且只要定时真跑起来就不会静默：市场仓那次运行会红。要立刻同步，去市场仓手动 Run workflow。手工 `tools\publish-market.ps1` / `tools/ci/sync-market.py` 只在市场挂掉时人工补发。
 
 本机没有配 wrapper 时可把 `.\gradlew.bat` 换成 `& 'H:\_gradle_dist\gradle-9.6.0\bin\gradle.bat'`；PowerShell 脚本务必用 pwsh 直接 `&` 调用，`powershell -File` 会因 UTF-8 中文解析失败。
 
