@@ -295,8 +295,9 @@
 
 # 已发布的 ui 1.0.8 字节码里导入的是 ThemeKt.KoreplayTheme（1.0.9 改名为 ShijieTheme）。
 # 没有匿名调用者，R8 会把转发函数裁掉，宿主导出面就没有这个符号，老 ui 升级后直接崩。
+# 用 ... 通配参数：Compose 会给带默认值的函数加 (Composer, int, int)，写死签名容易漏。
 -keepclassmembers class com.github.tvbox.osc.mobile.ui.theme.ThemeKt {
-    public static void KoreplayTheme(com.github.tvbox.osc.mobile.ui.theme.ThemeConfig, kotlin.jvm.functions.Function2, androidx.compose.runtime.Composer, int);
+    public static void KoreplayTheme(...);
 }
 
 # Keep only the member so R8 preserves the released facade's class shape.
