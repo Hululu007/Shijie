@@ -9,9 +9,10 @@ on:
         type: string
         default: ''
       prerelease:
-        description: '标记为预发布 / Prerelease'
-        type: boolean
-        default: false
+        description: '标记为预发布 / Prerelease（true / false）'
+        type: choice
+        options: ['false', 'true']
+        default: 'false'
       expected_host_version:
         description: '预期本体版本（可选，不匹配时停止发布）'
         type: string
@@ -21,9 +22,10 @@ on:
         type: string
         default: 'arm64-v8a,armeabi-v7a'
       bootstrap_baseline:
-        description: '基线缺失时新建（一次性：历史 Release 没有 mobile-release-state.json 时才用）'
-        type: boolean
-        default: false
+        description: '基线缺失时新建（一次性；历史 Release 没有 mobile-release-state.json 时才填 true）'
+        type: choice
+        options: ['false', 'true']
+        default: 'false'
 
 permissions:
   contents: read
@@ -80,9 +82,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          # 原生库（ffmpeg/ijk/p2p/node）走 Git LFS 存储，默认 checkout 只落指针文件，
-          # verifyNativeDependencies 会因 sha256 不符直接失败。必须真拉取。
-          lfs: true
+      # 原生库（ffmpeg/ijk/p2p/node/placebo）走 Git LFS，约 350 MiB。每次发布都 git lfs pull
+      # 会很快吃满 LFS 月流量（免费 1 GiB/月），所以先按 LFS 指针内容做缓存：
+      # 指针里的 oid 变了才真的重新拉，指针不变就直接命中缓存。
+      - name: Restore native libraries
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: |
+            app-mobile/prebuilt/libnode
+            app-mobile/src/main/jniLibs
+            player/src/main/jniLibs
+            third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs
+            third_party/media3/libraries/decoder_ffmpeg/src/main/renderer-sdk
+          key: native-libs-v1-${{ hashFiles('**/jniLibs/**', 'app-mobile/prebuilt/libnode/**', 'third_party/media3/libraries/decoder_ffmpeg/src/main/renderer-sdk/**') }}
+      - name: Fetch native libraries from LFS
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          # 未命中缓存才会走到这里：checkout 默认只落指针文件，必须真拉取，
+          # 否则 verifyNativeDependencies 会因 sha256 不符直接失败。
+          git lfs install --local
+          git lfs pull
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
