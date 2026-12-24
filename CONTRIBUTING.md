@@ -75,10 +75,15 @@
 # 3. 发布结构与保护校验
 python tools/ci/test-mobile-release.py
 python tools/ci/test-protection.py
+python tools/ci/test-sync-market.py        # 市场目录与构建产物是否一致
 
 # 4. 出正式包（同时生成更新日志、按内容指纹决定谁升版）
 & 'tools\package-mobile.ps1'
 ```
+
+推 main 和每个 PR 都会跑 `.github/workflows/ci.yml`（上面这些校验脚本），不用等发版才发现纪律问题。
+
+**插件市场已经进流水线**：`release.yml` 在发完主仓 Release 后会调用 `tools/ci/sync-market.py`。仓库里配了 `MARKET_TOKEN`（能推 `Shijie-market` 的 PAT）就直接发布并打 `market-<版本>` 标签；没配就只做目录校验，**漂移会让流水线变红**，不会再出现“主仓发完了市场还是空的”。手工 `tools\publish-market.ps1` 只在需要补发/回滚时用。
 
 本机没有配 wrapper 时可把 `.\gradlew.bat` 换成 `& 'H:\_gradle_dist\gradle-9.6.0\bin\gradle.bat'`；PowerShell 脚本务必用 pwsh 直接 `&` 调用，`powershell -File` 会因 UTF-8 中文解析失败。
 

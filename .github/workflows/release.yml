@@ -293,6 +293,17 @@ jobs:
             --title "视界 $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
             "${flags[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
+      - name: Sync plugin market
+        # 市场仓必须跟同一次构建走：有 MARKET_TOKEN 就发布，没有就只校验目录一致性。
+        # 只校验也会在「市场与构建漂移」时让流水线变红，不再靠人手记得跑 publish-market.ps1。
+        env:
+          MARKET_TOKEN: ${{ secrets.MARKET_TOKEN }}
+        run: |
+          python3 tools/ci/test-sync-market.py
+          python3 tools/ci/sync-market.py \
+            --run-number "${{ github.run_number }}" \
+            --apk "$(find build -maxdepth 1 -name 'Shijie_Mobile_*-universal.apk' | sort | tail -n 1)" \
+            --plugins-dir app-mobile/build/outputs/mobile-plugins/universalRelease
       - name: Upload component release decisions
         if: always()
         # Diagnostic storage quota/network failures must not block a valid release or site update.
