@@ -267,7 +267,7 @@ flowchart TD
 | `app-mobile/build.gradle` | `applicationId` 与 `manifestPlaceholders.deepLinkScheme`（正式版 `freeplay`、Debug 版 `freeplay-debug`），避免与已安装版本同时存在时争抢回调 |
 | 你的 HTTPS 回调页 | 跳回应用使用的 scheme 与包名（`freeplay`、`freeplay-debug`、`com.freeplay.mobile`、`com.freeplay.mobile.debug`） |
 | 回调域名根的 `/.well-known/assetlinks.json` | `package_name` 与你的签名证书 SHA-256 指纹；该文件必须位于回调域名根路径的 `/.well-known/` 下 |
-| 部署脚本（`tools/ci/sync-site.py`、`sync-app-links.py`） | 将发布目标改为自己的静态托管仓库 |
+| 你的静态站点部署流程 | 把 `trakt/callback/` 回调页与 `/.well-known/assetlinks.json` 部署到自己的静态托管 |
 | [OAuthCallbackLinksTest.kt](app-mobile/src/test/java/com/github/tvbox/osc/mobile/security/OAuthCallbackLinksTest.kt) | 测试中的回调地址 |
 
 使用自己控制的 HTTPS 回调页接收 `code` 与 `state` 并转交给应用。发布网站时，同步替换 Trakt 接入说明、隐私政策与支持链接。
