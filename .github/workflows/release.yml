@@ -92,7 +92,7 @@ jobs:
       # 指针里的 oid 变了才真的重新拉，指针不变就直接命中缓存。
       - name: Restore native libraries
         id: native
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             app-mobile/prebuilt/libnode
@@ -238,7 +238,7 @@ jobs:
           fi
       - name: Cache obfuscated guard
         if: inputs.guard_mode == 'obfuscated' && env.KOREPLAY_OLLVM_DIR != ''
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/ollvm-cache
           key: guard-${{ hashFiles('app-mobile/src/main/cpp/*.cpp', 'app-mobile/src/main/cpp/*.h', 'app-mobile/src/main/cpp/guard.map') }}
