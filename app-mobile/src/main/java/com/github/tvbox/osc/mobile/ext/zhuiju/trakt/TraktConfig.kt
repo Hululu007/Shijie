@@ -20,7 +20,7 @@ object TraktConfig {
     const val DEFAULT_CLIENT_ID = "3OWylGMIcUjtlc-Ho8m1T4wUH3ySLcgPT3aLHsIkXn0"
 
     /** 正式版通过已验证的 HTTPS App Link 接收；静态回调页为旧版和开发版提供返回入口。 */
-    const val REDIRECT_URI = "https://ingriddaleusag-dotcom.github.io/Koreplay-site/trakt/callback/"
+    const val REDIRECT_URI = "https://fandouniuniune-prog.github.io/Shijie-site/trakt/callback/"
 
     /** 浏览器授权页所在的域名 */
     const val AUTH_BASE = "https://auth.trakt.tv"
