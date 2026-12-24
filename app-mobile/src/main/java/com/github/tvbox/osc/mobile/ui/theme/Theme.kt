@@ -166,6 +166,17 @@ fun ShijieTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -> 
 }
 
 /**
+ * 兼容别名：1.0.8 及更早发布的 ui 插件在字节码里导入的是 `ThemeKt.KoreplayTheme`，
+ * 改名成 [ShijieTheme] 会直接从宿主导出的接口里消失，导致老 ui 在新宿主上崩。
+ * 插件二进制契约优先于命名整洁，这里保留一个转发函数（宿主升级不破坏已安装的 ui）。
+ * 等下一次 ui 协议大版本（pluginApi 提升、ui 与宿主强制同升）时再删。
+ */
+@Deprecated("Renamed to ShijieTheme", ReplaceWith("ShijieTheme(config, content)"))
+@Composable
+fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -> Unit) =
+    ShijieTheme(config, content)
+
+/**
  * 手机（短边 < 600dp）按短边 360dp 定密度：竖屏和原来 AutoSize 的观感一致，横屏宽度按比例放大到六百多 dp，
  * 不会再出现「横屏也只有 360dp 宽、控件放大三倍」。平板/折叠屏展开用系统原生密度。
  * 短边不随转屏变化，转屏前后控件大小一致。
