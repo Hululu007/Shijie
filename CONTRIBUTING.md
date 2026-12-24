@@ -1,0 +1,111 @@
+# 参与 视界 开发
+
+面向要新增插件、扩展、运行时或播放内核的贡献者。这里是入门路径和提交前的硬性检查；**规则本身**以两份文件为准，冲突时按它们执行：
+
+- [`docs/插件开发思路与架构.md`](docs/插件开发思路与架构.md) — 为什么这样设计、开发时怎么沿架构走
+- [`tools/plugin-api/维护说明.txt`](tools/plugin-api/维护说明.txt) — 不许违反的硬规则（构建与发布脚本会自动校验）
+
+独立开发（不依赖本仓）走 [Shijie Plugin SDK](https://github.com/fandouniuniune-prog/shijie-plugin-sdk)；本文件讲主项目内的流程，两者共用同一套入口契约和签发要求。
+
+## 一、三条铁律
+
+1. **产物不许手改。** `plugin.json`、`plugin.sig`、`payload.kpg` 只能由 `tools/package-mobile.ps1` 或 CI 生成，手工编辑必然过不了签名与摘要校验。
+2. **接口只增不改。** `com.github.tvbox.osc.mobile.extension` 一旦发布，不能删除、改名、改签名。需要不兼容变更时提升 `tools/plugin-api/versions.json` 的 `extensionApi`，并重新发布所有扩展。
+3. **依赖方向单向。** 本体、界面插件、其他扩展都不得引用扩展里的类（打包会以 `must not reference extension` 失败）；扩展可以引用本体与界面插件的公开类，这些引用会记进 imports。
+
+## 二、新增一个插件（主项目内）
+
+1. 先判断归属：能独立安装、独立更新的业务做成**扩展**；通用能力（运行时、播放器、界面）才是**内置插件**，内置插件增删属于系统级变化，需要显式迁移。
+2. 建目录 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/`，`<id>` 只用小写字母和数字，且终身稳定。
+3. 写入口类，完整类名固定、无参构造：
+
+   ```kotlin
+   package com.github.tvbox.osc.mobile.ext.<id>
+
+   class PluginEntry : MobileExtension {
+       override fun register(registry: ExtensionRegistry) {
+           // 只在这里登记 settingsEntry / page / navTab / detailTab / tmdbAction / playbackListener / playSource
+       }
+   }
+   ```
+
+4. 写 `plugin.properties`，`title` 与 `description` 会进签名清单，插件管理页和官网都读它。
+5. 首次发布前在 `tools/plugin-api/versions.json` 的 `extensions` 里登记两个 ABI 的 `1.0.0`。
+6. Debug 包验证功能（debug 不拆插件，源码里的扩展全部加载）。
+7. 跑第四节命令，再出正式包。
+
+不允许的做法：给宿主页面加“如果装了某扩展就显示”的分支、让界面插件写死扩展 id、通过反射访问宿主私有类。缺的能力先沉淀成公开 API，再由宿主实现。
+
+## 三、命名与目录速查
+
+| 项 | 规则 |
+| --- | --- |
+| 扩展 id | `[a-z][a-z0-9-]{0,39}`，稳定不变 |
+| 目录 | `app-mobile/src/main/java/com/github/tvbox/osc/mobile/ext/<id>/` |
+| 入口类 | `com.github.tvbox.osc.mobile.ext.<id>.PluginEntry` |
+| 元数据 | 主项目内 `plugin.properties`；SDK 内根目录 `plugin.json` |
+| 安装包 | `<id>-<abi>.koreplugin`，包内固定三件：`plugin.json` / `plugin.sig` / `payload.kpg` |
+| 设备安装位置 | `/data/data/com.freeplay.mobile/no_backup/plugins/`（应用私有，只能经应用内导入） |
+| 版本文档 | `tools/plugin-api/versions.json` + `dist/versions.json` |
+| 资源编号 | `tools/plugin-api/resource-ids.txt`，只增不删、不重排 |
+
+## 四、提交前必须跑完
+
+```powershell
+# 1. Debug 包，先验页面、导航、详情、播放
+.\gradlew.bat :app-mobile:assembleUniversalDebug
+
+# 2. 边界测试：真实 DEX 验共享类传递依赖、空本体不依赖 ui、多实现共存
+.\gradlew.bat :app-mobile:testIndependentPluginBoundary --offline
+
+# 3. 发布结构与保护校验
+python tools/ci/test-mobile-release.py
+python tools/ci/test-protection.py
+
+# 4. 出正式包（同时生成更新日志、按内容指纹决定谁升版）
+& 'tools\package-mobile.ps1'
+```
+
+本机没有配 wrapper 时可把 `.\gradlew.bat` 换成 `& 'H:\_gradle_dist\gradle-9.6.0\bin\gradle.bat'`；PowerShell 脚本务必用 pwsh 直接 `&` 调用，`powershell -File` 会因 UTF-8 中文解析失败。
+
+真机回归顺序：安装 → 重启加载 → **只更新这一个插件**（确认其余插件内容摘要不变）→ 卸载。
+
+## 五、谁该升版
+
+| 变化 | 升什么 |
+| --- | --- |
+| 本体代码变化 | 只升 `hostVersion`（`app-mobile/build.gradle` 的 `versionName`） |
+| 某个插件内容变化 | 只升该插件该 ABI 的版本；其余不动 |
+| 新扩展首次出现 | 从 `1.0.0` 开始，不要求迁移 |
+| 接口不兼容变化 | 升 `extensionApi` 或对应插件 `api`，并全量重发受影响组件 |
+| 无内容变化 | 不重复发布二进制 |
+
+判定依据是插件清单里的 `contentSha256`（逐类摘要 + 非 DEX 文件摘要），与 DEX 布局无关。注意：更新日志 `ChangelogData` 属于界面插件，**只改本体的提交也会让 ui 升一版**，这是设计如此，不是 bug。
+
+## 六、构建与发布环境（不要改）
+
+- Temurin JDK `21.0.13+9`
+- `SOURCE_DATE_EPOCH=0`、`PYTHONHASHSEED=0`（消除 `.pyc` 时间戳与集合序列化顺序漂移）
+- 打 `jsonpath` wheel 固定 `pip==26.2`、`setuptools==84.1.0`，关闭构建隔离
+
+这些参数一旦漂移，会出现“没改代码但插件版本上涨”的假更新。
+
+## 七、安装被拒时先看这条表
+
+| 提示 | 含义 |
+| --- | --- |
+| 插件包结构无效 | ZIP 内不只是 `plugin.json`/`plugin.sig`/`payload.kpg`，或含重复条目 |
+| 不支持的插件格式 | `schema` 不是 1~2（当前正式格式为 schema 2） |
+| 插件不适用于此软件 | `applicationId` 不是 `com.freeplay.mobile` |
+| 插件与本体版本不匹配 | 构建 variant（flavor）不符 |
+| 插件不是官方发行版本 | 签名证书 SHA-256 与当前发行证书不一致（换过签名会全量报这个） |
+| 插件签名无效 | `plugin.sig` 与 `plugin.json` 不匹配，或被手工改过 |
+| 插件编号无效 | id 不符合 `[a-z][a-z0-9-]{0,39}` |
+
+## 八、相关文档
+
+- [插件架构与开发](docs/插件开发思路与架构.md) · [API 维护规则](tools/plugin-api/维护说明.txt)
+- [开发构建与发布](docs/开发构建与发布.md) · [签名轮换与 assetlinks 同步](docs/开发构建与发布.md)
+- [播放器插件增量发布](docs/player-plugin-release.md) · [混淆与构建说明](docs/混淆与构建说明.md)
+- [代码与资源来源](docs/代码与资源来源.md) — 第三方组件来源与许可
+- [首页 DIY 主题开发](docs/首页DIY主题开发文档.md) · [Node.js 项目管理器](docs/移动端Node项目管理器.md)

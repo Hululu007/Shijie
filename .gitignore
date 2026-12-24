@@ -99,6 +99,7 @@ lint/tmp/
 
 *.hprof
 *.md
+!/CONTRIBUTING.md
 !/website/README.md
 !/website-domain/README.md
 docs/
