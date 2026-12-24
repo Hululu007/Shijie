@@ -1,0 +1,47 @@
+name: Verify
+
+# 每次推 main 和每个 PR 都跑一遍仓库自带的校验脚本：
+# 工程纪律（版本、资源编号、封装格式、发布计划）不该等到发版那天才被检查。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install verification dependencies
+        run: python3 -m pip install --upgrade pip cryptography
+
+      - name: Plugin API contracts and resource ids
+        run: |
+          python3 tools/ci/test-plugin-inputs.py
+          python3 tools/ci/test-plugin-reuse.py
+
+      - name: Protection and sealing rules
+        run: python3 tools/ci/test-protection.py
+
+      - name: Release plan and versioning
+        run: |
+          python3 tools/ci/test-mobile-release.py
+          python3 tools/ci/test-release-metadata.py
+
+      - name: Plugin market sync
+        run: python3 tools/ci/test-sync-market.py
+
+      - name: Gradle wrapper integrity
+        run: |
+          test -f gradle/wrapper/gradle-wrapper.properties
+          grep -q distributionUrl gradle/wrapper/gradle-wrapper.properties
