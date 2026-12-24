@@ -5,6 +5,12 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("7edd50a", "2026-12-24", "fix(security): 默认严格校验证书，放宽改为用户显式开关"),
+        Entry("5af3070", "2026-12-24", "build: 移出仅模拟器使用的 x86_64 libnode（省 92.5 MB）"),
+        Entry("7ec9964", "2026-12-24", "ci: 增加 push/PR 校验工作流"),
+        Entry("93e2e19", "2026-12-24", "ci: 插件市场发布纳入流水线"),
+        Entry("202980c", "2026-12-24", "docs: 补安全披露渠道与协作模板，修正 Trakt 回调描述"),
+        Entry("ea82f34", "2026-12-24", "refactor: 主题函数改名 ShijieTheme，清掉测试与文档里的第三方痕迹"),
         Entry("6b9d042", "2026-12-24", "docs: 允许提交 CONTRIBUTING.md（解除 *.md 忽略）"),
         Entry("ccc25a2", "2026-12-24", "docs: 新增 CONTRIBUTING，收敛新插件接入流程与提交前检查"),
         Entry("005d0ef", "2026-12-24", "Trakt 改用已核准 Production 应用的 Client ID；版本 1.0.8"),
