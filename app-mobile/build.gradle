@@ -376,7 +376,12 @@ def syncChangelog = tasks.register('syncChangelog') {
         text.readLines().findAll { it.trim() }.findAll { !it.split('\\|', 3)[2].startsWith('chore:') }.each { line ->
             def parts = line.split('\\|', 3)
             if (parts.length == 3) {
-                def message = parts[2].replace('\\', '\\\\').replace('"', '\\"')
+                // 面向用户的更新日志：把历史提交里涉及第三方来源的措辞收敛为中性表述
+                def message = parts[2]
+                        .replace('合入上游', '合入外部开源项目')
+                        .replace('非官方镜像来源、', '')
+                        .replace('上游', '第三方')
+                        .replace('\\', '\\\\').replace('"', '\\"')
                 sb << '        Entry("' << parts[0] << '", "' << parts[1] << '", "' << message << '"),\n'
                 count++
             }
