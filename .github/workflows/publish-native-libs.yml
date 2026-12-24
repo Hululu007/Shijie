@@ -1,11 +1,15 @@
 name: Publish native libraries
 
-# 把仓库里的原生库（29 个 .so，约 350 MiB，原本走 Git LFS）打成一份 tar.gz 挂到
-# Release 上，构建时按需下载。和混淆工具链同一套模式：二进制不进 git 历史、不烧
-# LFS 月流量（免费额度只有 1 GiB/月，一次 checkout+pull 就是 350 MiB）。
+# 把原生库（29 个 .so，约 350 MiB）打成一份 tar.gz 挂到 Release 上，构建时按需下载。
+# 和混淆工具链同一套模式：二进制不进 git 历史、不烧 LFS 月流量。
 #
-# 换原生库时重跑一次本工作流（换 tag 或用新的 tag），并同步 release.yml 里的
-# NATIVE_LIBS_TAG；建包后本工作流会把资产下载回来解压校验一遍，确认消费端可用。
+# 这些 .so 已经不在 git 索引里（.gitignore 兜住），所以本工作流必须从**还带着它们的
+# 历史提交**取源码：source_ref 默认取 native-libs-src 这个「最后一个仍含 .so 的标签」，
+# 拉取时用 lfs: true 把指针换成真文件。这是唯一还会碰 LFS 的路径，且只在「原生库本身
+# 要换」时才手动跑一次。
+#
+# 换原生库时：改 source_ref/tag 后重跑，并同步 release.yml 的 NATIVE_LIBS_TAG；
+# 建包后本工作流会把资产下载回来解压校验一遍，确认消费端可用。
 
 on:
   workflow_dispatch:
@@ -14,6 +18,10 @@ on:
         description: '归档挂到哪个 Release 标签（已存在则追加资产）'
         type: string
         default: 'native-libs-1'
+      source_ref:
+        description: '从哪个提交/标签打包（必须是仍含 .so 的提交；留空=当前分支）'
+        type: string
+        default: 'native-libs-src'
 
 permissions:
   contents: write
@@ -29,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.source_ref }}
           lfs: true
           fetch-depth: 1
 

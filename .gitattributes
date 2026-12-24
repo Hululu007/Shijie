@@ -2,6 +2,5 @@
 pyramid/src/python/** text eol=lf
 app-mobile/src/main/assets/** text=auto eol=lf
 core/src/main/assets/** text=auto eol=lf
-*.so filter=lfs diff=lfs merge=lfs -text
 # 固定 guard 是发布链路的输入，必须随仓库二进制提交，不进 LFS（只有 141 KB）
 tools/ci/guard/** -filter -diff -merge -text binary

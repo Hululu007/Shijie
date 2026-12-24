@@ -130,3 +130,12 @@ app-mobile/src/androidTest/java/com/github/tvbox/osc/mobile/js/
 app-mobile/src/main/jniLibs/*/libmobile_guard.so
 !/docs/混淆与构建说明.md
 !/docs/player-plugin-release.md
+
+# 原生库（29 个 .so，约 350 MiB）不进 git：由 tools/ci/native-libs.py 从 Release 资产
+# native-libs-<N> 取（CI 里是 release.yml 的 Fetch native libraries，本机是
+# tools/fetch-native-libs.ps1）。要换原生库走 publish-native-libs 工作流，别直接 add。
+/app-mobile/prebuilt/libnode/**/*.so
+/app-mobile/src/main/jniLibs/**/*.so
+/player/src/main/jniLibs/**/*.so
+/third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs/**/*.so
+/third_party/media3/libraries/decoder_ffmpeg/src/main/renderer-sdk/**/*.so

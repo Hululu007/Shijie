@@ -87,28 +87,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # 原生库（ffmpeg/ijk/p2p/node/placebo）走 Git LFS，约 350 MiB。每次发布都 git lfs pull
-      # 会很快吃满 LFS 月流量（免费 1 GiB/月），所以先按 LFS 指针内容做缓存：
-      # 指针里的 oid 变了才真的重新拉，指针不变就直接命中缓存。
+      # 原生库（ffmpeg/ijk/p2p/node/placebo，29 个 .so，约 350 MiB）已经不在 git 索引里，
+      # 只存在于 Release 资产 `native-libs-<N>`。checkout 拿不到它们，必须从归档取；
+      # 归档缺失就直接失败，不做 LFS 回退——索引里已经没有被 LFS 管理的 .so 了，
+      # 回退只会静默拿到「零个原生库」，然后在编译中途才炸。
       - name: Fetch native libraries
-        # 优先从 Release 资产取（tools/ci/native-libs.py 打的 tar.gz）：Git LFS 免费额度
-        # 只有 1 GiB/月，一次 pull 就是 350 MiB。没有归档才回退到 git lfs pull。
         env:
           GH_TOKEN: ${{ github.token }}
           NATIVE_LIBS_TAG: native-libs-1
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/native-libs"
-          if gh release download "$NATIVE_LIBS_TAG" --repo "$GITHUB_REPOSITORY" \
+          if ! gh release download "$NATIVE_LIBS_TAG" --repo "$GITHUB_REPOSITORY" \
                --pattern 'native-libs.tar.gz' --pattern 'manifest.json' \
-               --dir "$RUNNER_TEMP/native-libs" 2>/dev/null; then
-            python3 tools/ci/native-libs.py extract --archive "$RUNNER_TEMP/native-libs" --root "$GITHUB_WORKSPACE"
-            echo "原生库：来自 Release \`$NATIVE_LIBS_TAG\`（未消耗 LFS 流量）" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "没有 $NATIVE_LIBS_TAG 归档，回退 git lfs pull" >> "$GITHUB_STEP_SUMMARY"
-            git lfs install --local
-            git lfs pull
+               --dir "$RUNNER_TEMP/native-libs"; then
+            echo "取不到原生库归档 $NATIVE_LIBS_TAG：确认该 Release 存在且含 native-libs.tar.gz + manifest.json；" >&2
+            echo "如果是标签写错，改 release.yml 的 NATIVE_LIBS_TAG 与 publish-native-libs.yml 的默认值（两处必须一致）；" >&2
+            echo "本机开发用 tools/fetch-native-libs.ps1 取同一份归档。" >&2
+            exit 1
           fi
+          python3 tools/ci/native-libs.py extract --archive "$RUNNER_TEMP/native-libs" --root "$GITHUB_WORKSPACE"
+          echo "原生库：来自 Release \`$NATIVE_LIBS_TAG\`（未消耗 LFS 流量）" >> "$GITHUB_STEP_SUMMARY"
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:

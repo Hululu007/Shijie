@@ -220,10 +220,12 @@ def check_guard() -> None:
 
 
 def check_native_libs() -> None:
-    """原生库归档的标签在两处必须一致，且消费端必须能回退。
+    """原生库既不在 git 索引里，又要保证发布构建一定拿得到。
 
     publish-native-libs.yml 决定归档挂到哪个 Release，release.yml 决定构建时去哪儿取；
     两边写死同一个字符串，改一边忘另一边就会在构建中途才发现「下载不到」，所以进 CI 断言。
+    另外：.so 已经退出索引，一旦有人在 release.yml 里加回 git lfs pull，那条路只会拿到
+    零个原生库；打包工作流也必须从「仍含 .so 的历史提交」取源码，否则打出来是空包。
     """
     publish_wf = ROOT / ".github" / "workflows" / "publish-native-libs.yml"
     if not publish_wf.is_file():
@@ -238,10 +240,36 @@ def check_native_libs() -> None:
         return
     if published.group(1) != consumed.group(1):
         fail(f"原生库归档标签不一致：发布端 {published.group(1)}，构建端 {consumed.group(1)}")
-    if "git lfs pull" not in release:
-        fail("release.yml 取原生库时没有 LFS 回退分支：归档缺失会直接把构建打断")
     if "native-libs.py extract" not in release:
         fail("release.yml 没有用 tools/ci/native-libs.py extract 落地归档（会拿到半套 .so）")
+    if "git lfs pull" in release:
+        fail("release.yml 还留着 git lfs pull：.so 已退出索引，那条回退只会拿到零个原生库")
+    if "source_ref" not in publish:
+        fail("publish-native-libs.yml 没有 source_ref：在当前分支打包会得到空归档")
+    ignore = read(ROOT / ".gitignore")
+    for entry in (
+        "/app-mobile/prebuilt/libnode/**/*.so",
+        "/app-mobile/src/main/jniLibs/**/*.so",
+        "/player/src/main/jniLibs/**/*.so",
+        "/third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs/**/*.so",
+        "/third_party/media3/libraries/decoder_ffmpeg/src/main/renderer-sdk/**/*.so",
+    ):
+        if entry not in ignore:
+            fail(f".gitignore 没兜住原生库目录：{entry}")
+    if (ROOT / "tools" / "fetch-native-libs.ps1").is_file() is False:
+        fail("缺少 tools/fetch-native-libs.ps1：新克隆的仓库没有取原生库的入口")
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "*.so"],
+            capture_output=True,
+            check=True,
+        )
+    except Exception:
+        return
+    tracked = [item for item in done.stdout.decode("utf-8", "replace").split("\0") if item]
+    stray = [item for item in tracked if not item.startswith("tools/ci/guard/")]
+    if stray:
+        fail("有原生库又回到了 git 索引（应只走 Release 归档）：" + "、".join(stray[:5]))
 
 
 def main() -> int:

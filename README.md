@@ -144,6 +144,18 @@
 
 在 Android Studio 中打开仓库根目录，配置 Android SDK Platform 37、NDK 和 CMake 3.22.1。建议使用 JDK 21。Python 模块使用 Python 3.10，默认调用 `python3`，可通过 `-PpythonExe=解释器路径` 指定。
 
+首次编译前先取一次原生库：ffmpeg、ijk、p2p、node、player 共 29 个 `.so`（约 350 MiB）不在仓库里，放在 Release 资产 `native-libs-<N>` 上，编译和发布都按需下载。
+
+```powershell
+# Windows PowerShell
+pwsh -File tools/fetch-native-libs.ps1
+
+# macOS / Linux（python3 + curl）
+curl -L -o "$TMPDIR/native-libs.tar.gz" https://github.com/fandouniuniune-prog/Shijie/releases/download/native-libs-1/native-libs.tar.gz
+curl -L -o "$TMPDIR/manifest.json"     https://github.com/fandouniuniune-prog/Shijie/releases/download/native-libs-1/manifest.json
+python3 tools/ci/native-libs.py extract --archive "$TMPDIR" --root .
+```
+
 ```powershell
 # Windows PowerShell
 .\gradlew.bat :app-mobile:assembleUniversalDebug
