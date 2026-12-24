@@ -21,7 +21,10 @@ def load_tool(name):
 
 
 def host_filename(version):
-    return f"Koreplay-mobile-universal-v{version}.apk"
+    return f"Shijie_Mobile_{version}-universal.apk"
+
+
+LEGACY_HOST_PATTERNS = ("Koreplay-mobile-universal-v*.apk", "Free_Mobile_*-universal.apk")
 
 
 def plugin_filename(identity, abi, version):
@@ -364,9 +367,10 @@ def publish(args):
     if plan_data["hostChanged"]:
         target_apk = host_filename(versions["hostVersion"])
         shutil.copy2(stage / apk_name, release / target_apk)
-        for old_apk in baseline_dir.glob("Koreplay-mobile-universal-v*.apk"):
-            if old_apk.name != target_apk:
-                old_apk.unlink()
+        for pattern in ("Shijie_Mobile_*-universal.apk",) + LEGACY_HOST_PATTERNS:
+            for old_apk in baseline_dir.glob(pattern):
+                if old_apk.name != target_apk:
+                    old_apk.unlink()
         shutil.copy2(stage / apk_name, baseline_dir / target_apk)
         copied.append(target_apk)
     for key in plan_data["changedPlugins"]:
@@ -436,7 +440,7 @@ def write_notes(args):
     metadata = read_json(release / "release.json")
     lines = [f"Mobile release `{args.tag}`.\n\n", "Changed installable packages:\n"]
     if metadata["changedHostContent"]:
-        lines.append(f"- Host APK: `Koreplay-mobile-universal-v{metadata['releaseVersion']}.apk`\n")
+        lines.append(f"- Host APK: `{host_filename(metadata['releaseVersion'])}`\n")
     for plugin in metadata["changedPlugins"]:
         filename = plugin_filename(plugin["id"], plugin["abi"], plugin["version"])
         lines.append(f"- `{plugin['id']}` ({plugin['abi']}): `{filename}`\n")

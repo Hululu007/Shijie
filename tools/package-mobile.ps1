@@ -178,8 +178,13 @@ try {
         }
         $restored = Get-Content -LiteralPath $baselineState -Raw | ConvertFrom-Json
         if ($restored.hostFingerprintScheme -ne "host-content-v1") {
-            $hostAsset = "Koreplay-mobile-universal-v$($restored.hostVersion).apk"
+            $hostAsset = "Shijie_Mobile_$($restored.hostVersion)-universal.apk"
+            $legacyHostAsset = "Koreplay-mobile-universal-v$($restored.hostVersion).apk"
             $hostPath = Join-Path $baselineDirectory $hostAsset
+            if (-not (Test-Path -LiteralPath $hostPath) -and (Test-Path -LiteralPath (Join-Path $baselineDirectory $legacyHostAsset))) {
+                $hostAsset = $legacyHostAsset
+                $hostPath = Join-Path $baselineDirectory $hostAsset
+            }
             if (-not (Test-Path -LiteralPath $hostPath)) {
                 if ($LocalBaseline) { throw "-LocalBaseline requires the exact cached host APK for migration: $hostPath. No download was attempted." }
                 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "GitHub CLI is required for this legacy host fingerprint migration." }

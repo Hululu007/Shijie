@@ -14,7 +14,7 @@ spec.loader.exec_module(mobile_release)
 
 class MobileReleaseVersionTests(unittest.TestCase):
     def test_artifact_file_names_include_semantic_version(self):
-        self.assertEqual(mobile_release.host_filename("1.0.0"), "Koreplay-mobile-universal-v1.0.0.apk")
+        self.assertEqual(mobile_release.host_filename("1.0.0"), "Shijie_Mobile_1.0.0-universal.apk")
         self.assertEqual(mobile_release.plugin_filename("media3", "armeabi-v7a", "1.0.0"),
                          "media3-armeabi-v7a-v1.0.0.koreplugin")
 

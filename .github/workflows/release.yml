@@ -20,6 +20,10 @@ on:
         description: '本次编译混淆 guard 的 ABI（逗号分隔：arm64-v8a / armeabi-v7a）'
         type: string
         default: 'arm64-v8a,armeabi-v7a'
+      bootstrap_baseline:
+        description: '基线缺失时新建（一次性：历史 Release 没有 mobile-release-state.json 时才用）'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -115,10 +119,18 @@ jobs:
         run: python3 -m pip install 'cryptography==48.0.0'
       - name: Restore latest component baseline
         id: baseline
+        env:
+          BOOTSTRAP_BASELINE: ${{ inputs.bootstrap_baseline }}
         run: |
           python3 tools/ci/test-release-baseline.py
+          bootstrap=()
+          if [[ "$BOOTSTRAP_BASELINE" == "true" ]]; then
+            bootstrap=(--allow-bootstrap)
+            echo "Baseline bootstrap requested; versions declared in the repository become the new baseline." >&2
+          fi
           python3 tools/ci/restore-release-baseline.py --root "$GITHUB_WORKSPACE" \
-            --dist "$GITHUB_WORKSPACE/dist" --published "$RUNNER_TEMP/published-plugins"
+            --dist "$GITHUB_WORKSPACE/dist" --published "$RUNNER_TEMP/published-plugins" \
+            "${bootstrap[@]}"
       - name: Restore release signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

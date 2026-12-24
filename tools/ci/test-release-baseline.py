@@ -73,6 +73,19 @@ class BaselineSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refusing to reset"):
             baseline.select_baseline([release("v1.6.0-build.1")])
 
+    def test_bootstrap_is_explicit_when_state_was_never_published(self):
+        products = [release("v1.0.8", [asset("Shijie_Mobile_1.0.8-universal.apk")], day=2)]
+        with self.assertRaisesRegex(ValueError, "refusing to reset"):
+            baseline.select_baseline(products)
+        self.assertIsNone(baseline.select_baseline(products, allow_bootstrap=True))
+
+    def test_host_asset_names_prefer_the_current_scheme(self):
+        self.assertEqual(baseline.host_asset_names("1.0.9"), [
+            "Shijie_Mobile_1.0.9-universal.apk",
+            "Koreplay-mobile-universal-v1.0.9.apk",
+            "Free_Mobile_1.0.9-universal.apk",
+        ])
+
     def test_arbitrary_tag_with_apk_counts_as_product_history(self):
         with self.assertRaisesRegex(ValueError, "refusing to reset"):
             baseline.select_baseline([release("android-preview", [asset("app.apk")])])

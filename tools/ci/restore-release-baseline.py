@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -221,11 +222,26 @@ def is_product(release):
         or asset["name"] in (STATE_ASSET, "release.json") for asset in release["assets"])
 
 
-def select_baseline(releases):
+HOST_ASSET_PATTERNS = ("Shijie_Mobile_{version}-universal.apk",
+                       "Koreplay-mobile-universal-v{version}.apk",
+                       "Free_Mobile_{version}-universal.apk")
+
+
+def host_asset_names(version):
+    """Current asset name first, then the names historical releases used."""
+    return [pattern.format(version=version) for pattern in HOST_ASSET_PATTERNS]
+
+
+def select_baseline(releases, allow_bootstrap=False):
     products = sorted((release for release in releases if is_product(release)), key=release_time, reverse=True)
     for release in products:
         if any(asset["name"] == STATE_ASSET for asset in release["assets"]):
             return release
+    if allow_bootstrap:
+        # Releases published before this pipeline ever ran carry no state asset.
+        # An explicit bootstrap request starts a fresh baseline instead of
+        # re-deriving fingerprints from packages that were never recorded.
+        return None
     require(not products, "Published product releases exist but no component state is available; refusing to reset versions")
     return None
 
@@ -362,12 +378,23 @@ def run_mobile_release(root, dist, command, state_file=None):
     subprocess.run(arguments, check=True)
 
 
+def fetch_url(url, destination):
+    """Fetch a pinned original over HTTPS; callers verify its recorded digest."""
+    require(isinstance(url, str) and url.startswith("https://") and " " not in url, "Invalid supported UI url")
+    request = urllib.request.Request(url, headers={"User-Agent": "Shijie-release-baseline"})
+    with urllib.request.urlopen(request, timeout=120) as response, destination.open("wb") as output:
+        shutil.copyfileobj(response, output)
+
+
 def supported_ui(root, dist, published, client=None):
     """Keep the supported UI originals even when the versioning baseline moves."""
     policy = json.loads((root / "tools/plugin-api/supported-ui.json").read_text(encoding="utf-8"))
     version, pins = policy["version"], policy["sha256"]
     require(VERSION.fullmatch(version) and set(pins) == set(ABIS) and all(SHA256.fullmatch(v) for v in pins.values()),
             "Invalid supported UI policy")
+    urls = policy.get("url")
+    if urls is not None:
+        require(isinstance(urls, dict) and set(urls) == set(ABIS), "Invalid supported UI url policy")
     cache = dist / "supported-ui"
     cache.mkdir(parents=True, exist_ok=True)
     assets = None
@@ -381,6 +408,8 @@ def supported_ui(root, dist, published, client=None):
                 staged = Path(temporary) / name
                 if matches(published / name):
                     staged.write_bytes((published / name).read_bytes())
+                elif urls is not None:
+                    fetch_url(urls[abi], staged)
                 else:
                     require(client is not None, f"Missing original supported UI: {name}. Restore {policy['release']} or cache it in {cache}.")
                     if assets is None:
@@ -395,10 +424,10 @@ def supported_ui(root, dist, published, client=None):
     return paths
 
 
-def restore(client, root, dist, published, with_host=False):
+def restore(client, root, dist, published, with_host=False, allow_bootstrap=False):
     root, dist, published = root.resolve(), dist.resolve(), published.resolve()
     releases = client.releases()
-    selected = select_baseline(releases)
+    selected = select_baseline(releases, allow_bootstrap)
     published.mkdir(parents=True, exist_ok=True)
     if selected is None:
         require(not any(published.glob("*.koreplugin")), "Fresh baseline package directory must be empty")
@@ -430,11 +459,16 @@ def restore(client, root, dist, published, with_host=False):
             manifest = validate_package(path, package)
             requires_content_digests |= manifest.get("contentSha256") is None
         if with_host:
-            name = f"Koreplay-mobile-universal-v{payload['versions']['hostVersion']}.apk"
-            host = next((a for a in selected["assets"] if a["name"] == name), None)
-            if host is None:
-                history = [r for r in releases if release_time(r) <= release_time(selected)]
-                host = find_packages(history, {"host": {"name": name}})["host"]
+            history = [r for r in releases if release_time(r) <= release_time(selected)]
+            candidates = host_asset_names(payload["versions"]["hostVersion"])
+            host = None
+            for name in candidates:
+                host = next((a for a in selected["assets"] if a["name"] == name), None)
+                if host is None:
+                    host = find_packages(history, {"host": {"name": name}})["host"]
+                if host is not None:
+                    break
+            require(host is not None, "Published host APK is missing: " + ", ".join(candidates))
             client.download(host, folder / name)
             expected_names.add(name)
         state_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -452,10 +486,13 @@ def main():
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--published", type=Path, default=Path("build/published-plugins"))
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    parser.add_argument("--allow-bootstrap", action="store_true",
+                        help="start a fresh baseline when published releases carry no state asset")
     arguments = parser.parse_args()
     client = GitHub(arguments.repo, os.environ.get("GH_TOKEN", ""),
                     os.environ.get("GITHUB_API_URL", "https://api.github.com"))
-    result = restore(client, arguments.root, arguments.dist, arguments.published, with_host=True)
+    result = restore(client, arguments.root, arguments.dist, arguments.published,
+                     with_host=True, allow_bootstrap=arguments.allow_bootstrap)
     supported_ui(arguments.root.resolve(), arguments.dist.resolve(), arguments.published.resolve(), client)
     output_file = os.environ.get("GITHUB_OUTPUT")
     if output_file:

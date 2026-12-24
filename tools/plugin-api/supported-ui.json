@@ -1,8 +1,12 @@
 {
-  "release": "v1.6.0-build.13",
-  "version": "1.0.12",
+  "release": "market-1.0.8",
+  "version": "1.0.8",
   "sha256": {
-    "arm64-v8a": "79a8a82fcdc95c7f48995c40057405c67db74db0e4088794376bb370e117d868",
-    "armeabi-v7a": "18a5b88145ff43274e0f674aba5fd2ab7c48e28bd98f754a7c8b02aea1e86cfc"
+    "arm64-v8a": "cc27896d7a8d554f29bafffdb59b5863a619336058b57b1a1858b67cd443eed4",
+    "armeabi-v7a": "e7c0e4732506777541ca7d68b5ca218b29c8346ca9087c8f2399337a9b0dd613"
+  },
+  "url": {
+    "arm64-v8a": "https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market/market-1.0.8/ui-arm64-v8a.koreplugin",
+    "armeabi-v7a": "https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market/market-1.0.8/ui-armeabi-v7a.koreplugin"
   }
 }
