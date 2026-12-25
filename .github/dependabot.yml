@@ -38,6 +38,12 @@ updates:
       # assembleUniversalRelease 才能发现（unit test 不解析依赖）。
       - dependency-name: "cachetools"
         versions: [">=8"]
+      # cssselect 1.6.0 也要求 Python 3.11+（1.5.0 是最后一个 3.10 能装的），
+      # 而 pyquery 2.1.0 要求 cssselect>=1.5.0 —— 只有 1.5.0 这一个解。
+      - dependency-name: "cssselect"
+        versions: [">=1.6"]
+      - dependency-name: "pyquery"
+        versions: [">=2.2"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
