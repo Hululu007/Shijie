@@ -108,10 +108,34 @@ jobs:
           python3 tools/ci/native-libs.py extract --archive "$RUNNER_TEMP/native-libs" --root "$GITHUB_WORKSPACE"
           echo "原生库：来自 Release \`$NATIVE_LIBS_TAG\`（未消耗 LFS 流量）" >> "$GITHUB_STEP_SUMMARY"
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        id: java
+        uses: actions/setup-java@v5
+        # api.adoptium.net 是整个 Temurin 分发链的单点：2026-12-25 它整体下线
+        # （返回 "API temporarily offline" 页面 + 403），这一步就把发版卡死过一次。
+        # 因此允许失败，并退到「从 Temurin 发布页直取同一份 JDK」的备用步骤。
+        continue-on-error: true
         with:
           distribution: temurin
           java-version: '21.0.13+9.0.LTS'
+      - name: Set up Java 21 (备用：绕过 api.adoptium.net)
+        if: steps.java.outcome == 'failure'
+        # 与上面同一个 Temurin 构建（21.0.13+9，x64 Linux），只是换一个下载源：
+        # 走 adoptium/temurin21-binaries 的 Release 资产，不经过 api.adoptium.net。
+        # 保持同一份字节，本地 package-mobile.ps1 的 21.0.13 校验继续成立。
+        env:
+          LAUNCHER: 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13%2B9/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13_9.tar.gz'
+          SHA256: 'd7f5d5cf865a2902b70ff549b97586a7d3f234e016f041ab447ea740c7d66d1c'
+        run: |
+          set -euo pipefail
+          echo "api.adoptium.net 不可用，改从 Temurin 发布页取同一份 JDK" >> "$GITHUB_STEP_SUMMARY"
+          archive="$RUNNER_TEMP/jdk21.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 "$LAUNCHER" -o "$archive"
+          echo "$SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/jdk21"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/jdk21" --strip-components=1
+          "$RUNNER_TEMP/jdk21/bin/java" -version
+          echo "JAVA_HOME=$RUNNER_TEMP/jdk21" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/jdk21/bin" >> "$GITHUB_PATH"
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
