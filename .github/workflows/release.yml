@@ -256,7 +256,7 @@ jobs:
           fi
       - name: Cache obfuscated guard
         if: inputs.guard_mode == 'obfuscated' && env.KOREPLAY_OLLVM_DIR != ''
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/ollvm-cache
           key: guard-${{ hashFiles('app-mobile/src/main/cpp/*.cpp', 'app-mobile/src/main/cpp/*.h', 'app-mobile/src/main/cpp/guard.map') }}
