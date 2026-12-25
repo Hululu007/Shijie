@@ -3,7 +3,7 @@
 # 同时锁定直接依赖和传递依赖，避免重新构建时依赖漂移。
 # 通过 pip --constraint 使用，保持原有的直接依赖声明和安装元数据。
 beautifulsoup4==4.15.0
-cachetools==8.0.5
+cachetools==7.2.8
 certifi==2026.10.23
 chaquopy-libcxx==180000
 chaquopy-libxml2==2.9.8
