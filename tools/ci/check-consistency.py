@@ -293,6 +293,29 @@ def check_release_inputs() -> None:
         fail("release.yml 没有做 bootstrap_baseline 取值归一与拒绝：认不出的值会被当成 false 静默放过")
 
 
+def check_pyramid_pins() -> None:
+    """pyramid/build.gradle 里写死的 pip 版本必须和锁文件一致。
+
+    2026-12-25 的 Run 18 就是死在这上面：dependabot 把 requirements-lock.txt 的
+    pyquery 升到 2.1.0，而 build.gradle 还写着 install "pyquery==2.0.2"，pip 报
+    「The user requested pyquery==2.0.2 / The user requested (constraint) pyquery==2.1.0」
+    直接 ResolutionImpossible。两边任意一边单独改都会被这条断言挡住。
+    """
+    gradle = read(ROOT / "pyramid" / "build.gradle")
+    lock = read(ROOT / "pyramid" / "requirements-lock.txt")
+    locked = {
+        line.split("==")[0].strip().lower(): line.split("==")[1].strip()
+        for line in lock.splitlines()
+        if "==" in line and not line.strip().startswith("#")
+    }
+    for name, version in re.findall(r"install\s+['\"]([A-Za-z0-9_.\-]+)==([^'\"]+)['\"]", gradle):
+        have = locked.get(name.lower())
+        if have is None:
+            fail(f"pyramid/build.gradle 钉了 {name}=={version}，但 requirements-lock.txt 没有这个包")
+        elif have != version:
+            fail(f"pyramid 版本两处不一致：build.gradle 是 {name}=={version}，锁文件是 {name}=={have}")
+
+
 def main() -> int:
     check_versions()
     check_trakt()
@@ -300,12 +323,13 @@ def main() -> int:
     check_guard()
     check_native_libs()
     check_release_inputs()
+    check_pyramid_pins()
     if problems:
         print("一致性检查未通过：", file=sys.stderr)
         for item in problems:
             print(f"  - {item}", file=sys.stderr)
         return 1
-    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置）")
+    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）")
     return 0
 
 

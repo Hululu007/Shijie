@@ -42,7 +42,8 @@ android {
                 options "--constraint", pythonRequirements.absolutePath
                 install "lxml"
                 install "ujson"
-                install "pyquery==2.0.2"
+                // 版本只由 requirements-lock.txt 一份决定；这里再钉一次会和 dependabot 的改动打架
+                install "pyquery"
                 install "requests"
                 install "jsonpath"
                 install "cachetools"
