@@ -1,20 +1,82 @@
 {
   "hostApi": 1,
-  "hostVersion": "1.0.11",
+  "hostVersion": "1.0.12",
   "plugins": {
-    "ui": { "api": 1, "versions": { "arm64-v8a": "1.0.11", "armeabi-v7a": "1.0.11" } },
-    "java": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "python": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "node": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "quickjs": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "media3": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "ijk": { "api": 1, "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } }
+    "ui": {
+      "api": 1,
+      "versions": {
+        "arm64-v8a": "1.0.12",
+        "armeabi-v7a": "1.0.12"
+      }
+    },
+    "java": {
+      "api": 1,
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "python": {
+      "api": 1,
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "node": {
+      "api": 1,
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "quickjs": {
+      "api": 1,
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "media3": {
+      "api": 1,
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "ijk": {
+      "api": 1,
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    }
   },
   "extensionApi": 1,
   "extensions": {
-    "webpages": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "zhuiju": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "demo": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } },
-    "nodeprojects": { "versions": { "arm64-v8a": "1.0.1", "armeabi-v7a": "1.0.1" } }
+    "webpages": {
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "zhuiju": {
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "demo": {
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    },
+    "nodeprojects": {
+      "versions": {
+        "arm64-v8a": "1.0.1",
+        "armeabi-v7a": "1.0.1"
+      }
+    }
   }
 }
