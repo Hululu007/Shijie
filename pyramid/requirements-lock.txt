@@ -14,7 +14,7 @@ idna==3.20
 jsonpath==0.82.2
 lxml==5.3.0
 pycryptodome==3.21.0
-pyquery==2.0.2
+pyquery==2.1.0
 requests==2.34.2
 soupsieve==2.10
 typing-extensions==4.16.0
