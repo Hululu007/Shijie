@@ -404,7 +404,7 @@ jobs:
         # Diagnostic storage quota/network failures must not block a valid release or site update.
         continue-on-error: true
         timeout-minutes: 3
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: component-release-decisions-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7

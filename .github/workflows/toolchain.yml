@@ -90,7 +90,7 @@ jobs:
           gh release upload "${{ inputs.publish_tag }}" "$TOOLCHAIN_ASSET" --repo "$GITHUB_REPOSITORY" --clobber
           echo "已上传到 release ${{ inputs.publish_tag }}" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.publish_tag == ''
         continue-on-error: true
         with:
