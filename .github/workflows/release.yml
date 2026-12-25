@@ -57,7 +57,7 @@ jobs:
             echo "Release must be dispatched from main, got $REF" >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate release request
         id: metadata
         env:
@@ -83,7 +83,7 @@ jobs:
       EXPECTED_HOST_VERSION: ${{ inputs.expected_host_version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       # 原生库（ffmpeg/ijk/p2p/node/placebo，29 个 .so，约 350 MiB）已经不在 git 索引里，
