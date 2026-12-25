@@ -29,6 +29,15 @@ updates:
     open-pull-requests-limit: 2
     commit-message:
       prefix: "chore"
+    ignore:
+      # pyramid 的依赖是打进 APK 的：Chaquopy 里的解释器固定在 Python 3.10，
+      # 因此凡是要 3.11+ 的版本都装不进去。2026-12-25 就是 cachetools 8.0.5
+      # （Requires-Python >=3.11）把 release.yml 直接卡在
+      # :pyramid:installUniversalReleasePythonRequirements 上。
+      # 这条 ignore 只是挡住已知的那一类；新出现的同类升级仍然只有真跑一次
+      # assembleUniversalRelease 才能发现（unit test 不解析依赖）。
+      - dependency-name: "cachetools"
+        versions: [">=8"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
