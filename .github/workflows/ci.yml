@@ -30,6 +30,11 @@ jobs:
           python3 tools/ci/test-plugin-inputs.py
           python3 tools/ci/test-plugin-reuse.py
 
+      - name: New plugin scaffold
+        # 脚手架必须一直能跑（规则 14/15/21）。这里只跑自检：CI 不装 Android 工具链，
+        # 生成物「能编译」由 2026-12-25 的本地验证背书（生成 → compileUniversalDebugKotlin → 2m36s 通过）
+        run: python3 tools/new-plugin.py --self-test
+
       - name: Protection and sealing rules
         run: python3 tools/ci/test-protection.py
 
