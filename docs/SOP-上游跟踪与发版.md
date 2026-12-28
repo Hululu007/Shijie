@@ -160,6 +160,9 @@ $adb='D:\Android\Sdk\platform-tools\adb.exe'
 
 ## 5. 血泪清单（已踩过的坑，别再踩）
 
+0. **发版别再用浏览器点弹窗**：本机已装 GitHub CLI（`C:\Users\Administrator\Tools\gh\bin\gh.exe`，已写入用户 PATH）。首次登录要过 GitHub 的 sudo 验证（passkey / 验证器 App / 邮箱验证码），之后直接
+   `gh workflow run release.yml -f expected_host_version=1.0.18 -f bootstrap_baseline=false -R fandouniuniune-prog/Shijie`
+   再 `gh run list --workflow release.yml -L 3`、`gh run watch <id>` 看结果；日志 `gh run view <id> --log`。内置浏览器只剩“看页面”的用处（且当前视口常为 0x0，坐标点击不可用）。
 1. 用 `origin` 推送会 fatal —— 远端叫 **`mine`**。
 2. 用 `raw.githubusercontent.com` 取上游会拿到旧内容 —— 只用 `H:\up-fresh`。
 3. 整份覆盖会冲掉手工补丁（VPM 占位、`DetailUiState` 字段）—— 覆盖后必须立刻编译，报错即补丁丢了。
