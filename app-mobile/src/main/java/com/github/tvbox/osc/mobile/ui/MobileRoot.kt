@@ -327,8 +327,16 @@ fun MobileRoot() {
     // 文件夹浏览页（搜索结果里的文件夹等）：返回时回到来的那页
     var browseOrigin by remember { mutableStateOf(Page.Search) }
 
+    // 全局播放会话：允许播放实例脱离详情页存活（小窗/跨站续播）。
+    // 必须在进详情之前建好，否则详情首帧拿不到 externalSession，会另建一个自持会话，
+    // 返回时全局会话里没有在播的实例，小窗就挂不出来。
+    val globalPlayer = remember { com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession(context) }
+    val tmdbInline = remember { com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInline(context) }
+
     val enterDetail: () -> Unit = {
         if (page != Page.Detail) detailOrigin = page
+        // 认领会话归属：同一个详情保留进度，换一个详情释放旧实例
+        detailItem?.let { globalPlayer.prepareOwner(it) }
         navForward = true
         page = Page.Detail
     }
@@ -361,10 +369,7 @@ fun MobileRoot() {
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()
     val openingItem by detailVm.openingItem.collectAsStateWithLifecycle()
-    // 全局播放会话：允许播放实例脱离详情页存活（小窗/跨站续播）。
-    // 目前只挂运行时（进度上报 + 失败自动换源），页面接线在后续提交完成，未接线时不产生可见变化。
-    val globalPlayer = remember { com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession(context) }
-    val tmdbInline = remember { com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInline(context) }
+    // 全局播放会话的运行时（进度上报 + 失败自动换源）：会话在 enterDetail 里就已建好
     globalPlayer.session?.let { playbackSession ->
         com.github.tvbox.osc.mobile.ui.player.GlobalPlayerRuntime(
             session = playbackSession,
