@@ -190,7 +190,7 @@ def check_installed_ui(verifier, ui, host, *, pinned=False):
             ("UI resources", contract.get("resources"), system.get("resources")),
         ):
             if needed:
-                missing = verifier.interface_symbols(needed) - (verifier.interface_symbols(offered) if offered else set())
+                missing = verifier.missing_symbols(needed, offered) if offered else verifier.interface_symbols(needed)
                 if missing:
                     details.append(f"{label}: {len(missing)} missing; " + ", ".join(sorted(missing)[:3]))
         raise ValueError(f"Host upgrade breaks released UI {ui['pluginVersion']} ({abi}): {error}. "

@@ -80,8 +80,42 @@ def canonical_symbol(symbol):
     return symbol[:last_sep + 1] + str(flags & ~0x10)
 
 
+def missing_symbols(required, provided):
+    """Symbols a consumer needs but the provider lacks.
+
+    Classes are allowed to gain interfaces (the class name, access flags,
+    superclass and every old interface must stay). Any other missing symbol,
+    including a dropped interface, is reported.
+    """
+    needed = interface_symbols(required)
+    available = interface_symbols(provided)
+    missing = needed - available
+    if not missing:
+        return set()
+    if not all(symbol.startswith("C|") for symbol in missing):
+        return missing
+    classes = {}
+    for symbol in available:
+        if symbol.startswith("C|"):
+            classes[symbol.rsplit("|", 1)[0]] = symbol
+    unresolved = set()
+    for symbol in missing:
+        if symbol.count("|") != 4:
+            unresolved.add(symbol)
+            continue
+        offered = classes.get(symbol.rsplit("|", 1)[0])
+        if offered is None:
+            unresolved.add(symbol)
+            continue
+        interfaces = offered.rsplit("|", 1)[1].split(",")
+        if not all(part == "" or part in interfaces
+                   for part in symbol.rsplit("|", 1)[1].split(",")):
+            unresolved.add(symbol)
+    return unresolved
+
+
 def require_symbols(required, provided):
-    if required and not interface_symbols(required) <= interface_symbols(provided):
+    if required and missing_symbols(required, provided):
         raise ValueError("Missing required binary interface")
 
 
