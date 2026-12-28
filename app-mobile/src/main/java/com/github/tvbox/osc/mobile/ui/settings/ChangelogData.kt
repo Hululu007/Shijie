@@ -5,6 +5,15 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("5bcae692", "2026-12-28", "docs(audit): 第三方 2ccb93e..5e9759f 三提交逐文件审查结论（跟6/改造后跟2/不跟6）"),
+        Entry("72d5d1e3", "2026-12-28", "docs(sop): 发版改用 gh CLI 触发，记下首次登录的 sudo 门槛"),
+        Entry("c2c2ec8f", "2026-12-28", "chore(release): 版本声明回落到 1.0.18（发布计划=基线 1.0.17+1）"),
+        Entry("008f79ed", "2026-12-28", "docs(sop): 加第 14 条——版本号由已发布基线 +1 决定，别看仓库声明想当然"),
+        Entry("795a980c", "2026-12-28", "docs(sop): 补界面插件与 APK 分离的验收前置，登记两条新踩坑"),
+        Entry("c959e723", "2026-12-28", "merge: 第三批 3a 播放层（含小窗修复）合入 main"),
+        Entry("bf4ae662", "2026-12-28", "chore(release): 1.0.19"),
+        Entry("be3c4de3", "2026-12-28", "fix(player): 小窗画面层补手势层，避免点击穿透到下层卡片"),
+        Entry("f1507403", "2026-12-28", "fix(player): 进详情前先认领全局会话，返回才能挂住小窗"),
         Entry("4cd0b147", "2026-12-28", "chore(release): 1.0.18"),
         Entry("fced9b59", "2026-12-28", "feat(player): 详情页共用全局会话并挂载站内小窗"),
         Entry("6e6cbed4", "2026-12-28", "feat(player): 内联播放切到全局会话"),
