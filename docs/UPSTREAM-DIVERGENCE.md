@@ -89,3 +89,22 @@ upstream_baseline: 9b06ae7 2026-12-28（第三批 3a 开工点）
 | `package-apk.py` 提前校验 `EXPECTED_HOST_VERSION` | 已完成 | `b802ac06` |
 
 两项「改造后跟」按计划留到第四批：旧插件全量回归闸、`check_rolling_upgrade` 双向顺序校验。
+
+## 七、第三批 3b（阅读全集）落地记录（2026-12-28）
+
+上游 `5e9759f` 的阅读域相对本仓落后很多，本轮按「整域对齐」处理，不是逐行摘抄：
+
+| 范围 | 处理 | 依据 |
+| --- | --- | --- |
+| `reading/data/*` | 基本一致，仅 `ReadingSource` 增 `episodeBook` 绑定（`@Transient`） | 逐文件 `--numstat` 只有 +1 |
+| `reading/ui/*` 13 个文件 | 全量取上游：`ReadingDesign.kt`（设计令牌 + `ReadingDomain`）、`ReadingBookshelf3D.kt`（书架 3D）、`ReadingAudioAlbumShelf.kt`（听书专辑架）、`ReadingKit`/`ReadingHomeKit`/`ReadingShelfScreen`/`ReadingSearchScreen`/`ReaderControls`/`ReaderSheet`/`ReadingTocDrawer`/`DownloadCenterScreen`/`ReadingFullscreen`/`ReadingFilterBar` | 本地版全部是旧版；`ReadingFilterBar` 本地只是早期版式注释，上游新版带 `domain` 参数 |
+| `ext/novel/**` | 全量取上游，含新增 `ui/NovelPageTurnEngine.kt`（翻页引擎） | 本地落后 ~1400 行 |
+| `ext/comic/**` | 全量取上游 | 本地落后 ~1800 行 |
+| 宿主契约 | `MobileExtension.kt` 增 `readingPositions`、`episodeReaders`；新增 `data/EpisodeReading.kt`（`ReadingPosition`/`readingKey`/`readingTarget`/`EpisodeReading`） | 插件登记阅读位置与「把某一集当书读」的入口 |
+| `README.md` | 工作区有，但本仓 `.gitignore` 忽略 `*.md`，故不入库 | 与既有约定一致 |
+
+**本轮不做（留 3b-2 / 听书批）**：
+
+- `DetailViewModel` 的 `ResolveOutcome.Read`（`novel://`/`pics://` 播放地址转成 `EpisodeReading`）+ `DetailState.reading` + `closeReading`：需要动 `MobileRoot`（本地已偏离上游 1 384 行，含刚验收过的 3a 播放栈），单独一轮做、单独验收。
+- `ext/audio/**`（14 个文件，听书插件）：按既定安排单独一批。
+- `plugin.properties` 文案取上游版本（`title=小说` / `description=小说书架、分类与搜索…`）。
