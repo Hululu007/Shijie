@@ -284,7 +284,9 @@ E CapabilityBootstrap: java.lang.IllegalArgumentException: 插件需要的本体
 1. `tools/plugin-api/versions.json` 是**声明**。某项声明的版本高于已发布版本时，
    即使内容一个字节没变，也按声明重发（`changedPlugins` 强制包含该项、`requiresRebuild=true`）；
    本体 `hostVersion` 同理（`hostChanged=true`，APK 会重出）。
-2. 声明的版本低于已发布版本视为笔误，直接失败——不允许让已装设备被动降级。
+2. 声明的版本低于已发布版本时**忽略该声明**：仓库里的种子值本来就会落后于线上
+   （已发布版本以 Release 资产里的 ersions.json 为准），既不重发也不降级。
+   2026-12-28 Run 31 就是因为把落后的 python 1.0.1 当笔误直接 fail，白跑 11 分钟。
 3. 因此修「同版本不同内容」的固定三步：抬 `versions.json` → 该版本就是本次发布版本 →
    真机确认插件版本号变成新号、`CapabilityBootstrap` 无 `Rejected`。
 4. `publish()` 侧新增两条硬门禁：

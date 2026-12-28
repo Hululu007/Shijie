@@ -277,11 +277,13 @@ class DeclaredVersionTests(unittest.TestCase):
         current = self.versions("1.0.19", "1.0.19", "1.0.1")
         self.assertEqual(mobile_release.declared_versions(seed, current, {"ui/arm64-v8a": {}}), {})
 
-    def test_declaration_below_published_is_rejected(self):
+    def test_declaration_below_published_is_ignored(self):
+        # 仓库里的种子值落后于线上（python 1.0.1 vs 已发布 1.0.2）是常态，不是笔误：
+        # 已发布版本以 Release 资产的 versions.json 为准，落后的声明既不能重发也不能降级。
         seed = self.versions("1.0.18", "1.0.18", "1.0.1")
         current = self.versions("1.0.19", "1.0.19", "1.0.1")
-        with self.assertRaises(ValueError):
-            mobile_release.declared_versions(seed, current, {"ui/arm64-v8a": {}})
+        self.assertEqual(mobile_release.declared_versions(
+            seed, current, {"ui/arm64-v8a": {}, "novel/arm64-v8a": {}}), {})
 
 
 if __name__ == "__main__":

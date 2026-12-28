@@ -147,7 +147,8 @@ def declared_versions(seed, current, plugins):
 
     声明的版本高于已发布版本时，即使内容一个字节没变也按声明的版本重发——修
     「同版本不同内容」这类事故时，唯一的出路就是抬版本号，不能靠改内容凑出来。
-    声明的版本低于已发布版本是笔误，直接失败，避免用户设备被动降级。
+    声明的版本低于已发布版本时忽略声明：仓库里的种子值本来就可能落后于线上
+    （已发布版本以 Release 资产里的 versions.json 为准），既不能重发也不能降级。
     """
     overrides = {}
     for key in plugins:
@@ -157,11 +158,8 @@ def declared_versions(seed, current, plugins):
         except KeyError:
             continue
         published = component_versions(current, identity)[abi]
-        if declared == published:
+        if version_key(declared) <= version_key(published):
             continue
-        if version_key(declared) < version_key(published):
-            raise ValueError(f"versions.json declares {identity}/{abi} {declared}, "
-                             f"below the published {published}")
         overrides[key] = declared
     return overrides
 
@@ -366,7 +364,7 @@ def publish(args):
         context = reuse_context(root, stage, args.published.resolve(), previous, current, protection, plugins, dist)
         # 与 plan 同一口径：被 versions.json 显式抬高版本、或新本体加载不了的包，必须重建
         overrides = declared_versions(read_json(root / "tools/plugin-api/versions.json"), current, plugins)
-        context["reusedPlugins"] = [key for key in context["reusedPlugins"] if key not in overrides]
+        context["reusedPlugins"] = sorted(key for key in context["reusedPlugins"] if key not in overrides)
         context["requiredPluginUpdates"] = sorted(set(context["requiredPluginUpdates"]) | set(overrides))
         if any(context[key] != plan_data[key] for key in context):
             raise ValueError("Plugin inputs or reuse selection changed after planning")
