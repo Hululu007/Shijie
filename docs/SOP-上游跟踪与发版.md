@@ -191,3 +191,26 @@ $adb='D:\Android\Sdk\platform-tools\adb.exe'
 - `docs/市场目录格式.md`、`docs/插件包与版本清单.md`、`docs/source-protocol/源协议现状与缺口.md`
 - `.github/workflows/upstream-audit.yml`：L2/L2'/L1 的自动化载体
 
+## 8. 本机（Windows 工作站）构建环境三条硬规矩
+
+本节记录 2026-12-28 实测踩到的坑，避免下次重跑一遍才发现：
+
+1. **必须传 Python 解释器**：走 `:app-mobile:*` 任何带 `pyramid` 的任务，都要
+   `-PpythonExe='C:\Users\Administrator\AppData\Local\Programs\Python\Python310\python.exe'`，
+   否则 Chaquopy 报 `[python3] is not a valid Python 3.10 command`（本机 PATH 上没有 `python3` 这个名字）。
+2. **Gradle 9.6.0 分发从镜像取**：`services.gradle.org` 在本机会卡在 0 字节。
+   用腾讯镜像 `https://mirrors.cloud.tencent.com/gradle/gradle-9.6.0-bin.zip`，
+   解包进 `~/.gradle/wrapper/dists/gradle-9.6.0-bin/<hash>/gradle-9.6.0/`，直接调 `gradle.bat`，
+   不要指望 wrapper 自己装（它会不断重下、写坏 `.part`）。
+3. **`~/.gradle` 被句柄锁住时换 Gradle Home**：出现
+   `Unable to delete directory ...\caches\9.6.0\groovy-dsl\...` 时，用
+   `-g H:\gradle-home`，并把 `caches\modules-2`、`caches\transforms`、`caches\jdks`、`wrapper`
+   用 `mklink /J` 软链回原目录复用缓存——不要清空用户级缓存，也不要改项目配置。
+
+例行验证命令（Kotlin 编译 + 插件兼容单测，约 8 分钟）：
+
+```powershell
+& "$env:USERPROFILE\.gradle\wrapper\dists\gradle-9.6.0-bin\*\gradle-9.6.0\bin\gradle.bat" `
+  -g H:\gradle-home -PpythonExe='C:\Users\Administrator\AppData\Local\Programs\Python\Python310\python.exe' `
+  :app-mobile:testUniversalDebugUnitTest --tests "*PluginCompatibilityTest*" --console=plain
+```

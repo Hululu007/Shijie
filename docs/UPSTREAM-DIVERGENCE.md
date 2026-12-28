@@ -78,3 +78,14 @@ upstream_baseline: 9b06ae7 2026-12-28（第三批 3a 开工点）
 | `app-mobile/build.gradle` | `versionName` 1.6.0 → 2.0.0 | 上游自己的版本节奏；我们的版本由发布基线 +1 决定（SOP 第 14 条） |
 
 **结论**：这批增量安全面干净、无后门特征；`跟`6 项属于兼容性修复（低风险、可直接做），`改造后跟`2 项属于发布闸补强（第四批做），`不跟`6 项全部是上游放宽 guard 与自家发布链。
+
+### 落地记录（2026-12-28）
+
+| 项 | 状态 | 提交 |
+| --- | --- | --- |
+| `checkSymbols` 允许类新增接口 + 发布闸同口径（`verify-protection.missing_symbols`、`mobile-release`） | 已完成，含单测 `oldUiAndExtensionAcceptAddedInterfacesButRejectRemovedOnes`（10/10 通过） | `1a8399ca` |
+| `WindowLayout` / `SystemBarIcons` 描述符桥 + 4 条 R8 keep | 已完成 | `2df86353` |
+| Android 12+ 启动图标 | 已完成 | `8485fafc` |
+| `package-apk.py` 提前校验 `EXPECTED_HOST_VERSION` | 已完成 | `b802ac06` |
+
+两项「改造后跟」按计划留到第四批：旧插件全量回归闸、`check_rolling_upgrade` 双向顺序校验。
