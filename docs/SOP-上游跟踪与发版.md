@@ -232,3 +232,45 @@ material 图标类不再被任何代码引用，R8 整包裁剪把它们删掉�
    （`-keep` 会把类形状固定成 `public final` `0x11`，老包记的是 `public abstract` `0x401`，形状对不上照样不合格）。
 
 顺带一条：这一步比等 CI 跑 8 分钟再失败要快，而且能直接拿到完整缺口清单（CI 日志会截断长行）。
+
+## 10. 扩展插件与第三方源的两条硬规矩（1.0.19 教训，2026-12-28）
+
+### 10.1 扩展插件「内容变了就必须抬插件版本」
+
+`extensions.novel` / `extensions.comic` 在 3b 里内容整批换过（160 665 B → 249 486 B），
+但 `tools/plugin-api/versions.json` 里版本号仍是 `1.0.1`。后果：已装 1.0.18 的设备升级到 1.0.19 时，
+安装器按版本号判断「不必替换」，旧插件继续留着，而它 import 的 ui 符号已被 3b 换掉：
+
+```
+E CapabilityBootstrap: Rejected installed extension novel
+E CapabilityBootstrap: java.lang.IllegalArgumentException: 插件需要的本体接口不可用，请更新此插件或本体
+    at PluginCompatibility.checkSymbols
+```
+
+规矩：
+
+1. 任何扩展插件只要产物变了，`versions.json` 里对应插件版本 **必须 +1**（即便只是内部重构）。
+2. 发布前跑一遍设备侧确认：`CapabilityBootstrap` 日志里不应出现 `Rejected installed extension <id>`；
+   插件列表里 `<id>` 的版本号应是本次抬上去的版本。
+3. 版本号不动而内容动的提交，视为发布缺陷，不进 release。
+
+### 10.2 门禁必须同时校验扩展包的 imports
+
+`mobile-release.py: check_installed_ui` 只比对「已发布 ui 包 imports ↔ 新本体 exports」，
+扩展插件（novel / comic / audio …）没进这条链路，所以 10.1 的断裂发布前看不出来。
+
+固定动作：对本次构建产出的**每个**扩展 koreplugin 调 `verify_plugin_package`，
+用新本体 `pluginSystem.exports` 做 `missing_symbols`，非空即 fail；诊断与第 9 节同口径
+（缺什么补可达性锚点，不用 `-keep`）。
+
+### 10.3 第三方源的三个一票否决项
+
+审核第三方「接口/源」时，出现下列任一形态直接判 **不跟**（不进默认配置、不进市场目录、不写向导推荐位）：
+
+1. **远端可执行 bundle**：源只是引导壳，`require`/`eval` 一个远端的 JS/py 包。
+2. **完整性靠同通道下发的校验值**：url 与 md5 由同一个配置响应给出（尤其配置是明文 HTTP），
+   等于没有签名，替换即可通过。
+3. **可执行代码伪装成资源**：JS bundle 托管成 `.jpg/.png/.txt` 之类。
+
+参考判例：`docs/audit/catpaw-20261228.md`（猫源：引导壳 + 明文 HTTP 配置 + md5 同通道 + 6.8 MB 兜底 bundle 伪装 jpg）。
+
