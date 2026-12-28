@@ -163,6 +163,10 @@ data class PlayRequest(
     val isLive: Boolean = LivePlaybackPolicy.isLiveUrl(url),
     val historyApi: String = "",
     val historyEntry: com.github.tvbox.osc.bean.VodInfo? = null,
+    /** 跨源共享记录用的 TMDB ID（详情页匹配结果），0 = 无匹配走弱身份 */
+    val sharedTmdbId: Int = 0,
+    val sharedSourceName: String = "",
+    val episodeReference: String = "",
     /** 命中下一集预加载 / 预缓存，首次起播失败时可静默回退实时重解析。 */
     val fromPreload: Boolean = false,
     val preloadEpisodeIndex: Int = -1,
@@ -171,6 +175,8 @@ data class PlayRequest(
     val preloadHitSummary: String = "",
     /** 非空表示 Media3 播放器已无缝过渡到该集，DetailScreen 监听到后不再重复调用 session.play()。 */
     val adoptedSeamlessToken: String? = null,
+    /** 同一次播放中切换失败线路，续播位置不受历史记录开关影响。 */
+    val recoveringPlayback: Boolean = false,
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
 )
 
@@ -228,6 +234,7 @@ enum class EpisodeDisplayMode(val label: String) {
 /** 详情页状态 */
 data class DetailUiState(
     val phase: LoadPhase = LoadPhase.Loading,
+    val searchingFallback: Boolean = false,
     val message: String = "",
     val info: DetailInfo? = null,
     val sources: List<PlaySource> = emptyList(),
@@ -267,6 +274,10 @@ data class DetailUiState(
     val displayInfo: DetailInfo? = null,
     /** 已收藏 */
     val isFavorite: Boolean = false,
+    /** 弱身份命中的跨源续播提示（疑似同一部剧），用户点击才跳转；空 = 无提示 */
+    val sharedResumeHint: String = "",
+    val sharedResumeEpisode: Int = -1,
+    val sharedResumePositionMs: Long = 0,
     /** 快搜：全站源并发结果按源分组 */
     val quickKeyword: String = "",
     val quickSearching: Boolean = false,

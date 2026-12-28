@@ -15,10 +15,13 @@ object PlaybackPrefs {
     private const val KEY_PIP_ACTIONS = "mobile_pip_actions"
     private const val KEY_PIP_HIDE_DANMAKU = "mobile_pip_hide_danmaku"
     private const val KEY_BG_PLAY = "mobile_bg_play"
+    private const val KEY_CROSS_AREA_MINI = "mobile_cross_area_mini"
     private const val KEY_AUDIO_FOCUS = "mobile_audio_focus"
     private const val KEY_NOISY_PAUSE = "mobile_noisy_pause"
     private const val KEY_AUTO_PLAY = "mobile_auto_play"
     private const val KEY_PLAYER_BG = "mobile_player_bg"
+    private const val KEY_AUTO_FALLBACK = "mobile_auto_fallback"
+    private const val KEY_FALLBACK_WAIT = "mobile_fallback_wait"
     private const val KEY_AUTO_NEXT = "mobile_auto_next"
     private const val KEY_NEXT_PRELOAD = "mobile_next_preload"
     private const val KEY_NEXT_PRECACHE = "mobile_next_precache"
@@ -31,6 +34,7 @@ object PlaybackPrefs {
     private const val KEY_FULLSCREEN_ORIENTATION = "mobile_fullscreen_orientation"
     private const val KEY_CELLULAR_HINT = "mobile_cellular_hint"
     private const val KEY_DANMAKU_TOAST = "mobile_danmaku_toast"
+    private const val KEY_PAN_LINK_CHECK = "mobile_pan_link_check"
     private const val KEY_DOUBLE_TAP = "mobile_double_tap"
     private const val KEY_SEEK_STEP = "mobile_seek_step"
     private const val KEY_LONG_PRESS_SPEED = "mobile_long_press_speed"
@@ -127,6 +131,15 @@ object PlaybackPrefs {
             Hawk.put(KEY_BG_PLAY, value)
         }
 
+    /** 站内跨页面小窗总开关；默认开启，关掉后按返回会结束当前播放。 */
+    private val crossAreaMiniState = mutableStateOf(runCatching { Hawk.get(KEY_CROSS_AREA_MINI, true) }.getOrDefault(true))
+    var crossAreaMini: Boolean
+        get() = crossAreaMiniState.value
+        set(value) {
+            crossAreaMiniState.value = value
+            Hawk.put(KEY_CROSS_AREA_MINI, value)
+        }
+
     var audioFocus: Boolean
         get() = Hawk.get(KEY_AUDIO_FOCUS, true)
         set(value) { Hawk.put(KEY_AUDIO_FOCUS, value) }
@@ -144,6 +157,17 @@ object PlaybackPrefs {
     var playerBackground: Boolean
         get() = Hawk.get(KEY_PLAYER_BG, true)
         set(value) { Hawk.put(KEY_PLAYER_BG, value) }
+
+    var autoFallback: Boolean
+        get() = Hawk.get(KEY_AUTO_FALLBACK, false)
+        set(value) { Hawk.put(KEY_AUTO_FALLBACK, value) }
+
+    internal var fallbackWait: FallbackWait
+        get() {
+            val stored = Hawk.get(KEY_FALLBACK_WAIT, FallbackWait.DEFAULT.name)
+            return FallbackWait.entries.firstOrNull { it.name == stored } ?: FallbackWait.DEFAULT
+        }
+        set(value) { Hawk.put(KEY_FALLBACK_WAIT, value.name) }
 
     var autoNext: Boolean
         get() = Hawk.get(KEY_AUTO_NEXT, true)
@@ -210,6 +234,15 @@ object PlaybackPrefs {
         get() = Hawk.get(KEY_DANMAKU_TOAST, true)
         set(value) { Hawk.put(KEY_DANMAKU_TOAST, value) }
 
+    /** 选集列表自动检测网盘分享链接有效性；包一层 Compose 状态，开关后立即生效 */
+    private val panLinkCheckState = mutableStateOf(runCatching { Hawk.get(KEY_PAN_LINK_CHECK, true) }.getOrDefault(true))
+    var panLinkCheck: Boolean
+        get() = panLinkCheckState.value
+        set(value) {
+            panLinkCheckState.value = value
+            Hawk.put(KEY_PAN_LINK_CHECK, value)
+        }
+
     /** 0 播放/暂停，1 左右两侧快退快进、中间播放/暂停 */
     var doubleTap: Int
         get() = Hawk.get(KEY_DOUBLE_TAP, 0)
@@ -239,14 +272,17 @@ object PlaybackPrefs {
         listOf(
             HawkConfig.PLAY_SCALE, HawkConfig.EXO_FFMPEG_AUDIO, HawkConfig.EXO_BUFFER_MODE,
             KEY_AUTO_PIP, KEY_PIP_ACTIONS, KEY_PIP_HIDE_DANMAKU, KEY_BG_PLAY, KEY_AUDIO_FOCUS,
-            KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT,
+            KEY_CROSS_AREA_MINI,
+            KEY_NOISY_PAUSE, KEY_AUTO_PLAY, KEY_PLAYER_BG, KEY_AUTO_NEXT, KEY_AUTO_FALLBACK, KEY_FALLBACK_WAIT,
             KEY_NEXT_PRELOAD, KEY_NEXT_PRECACHE, KEY_NEXT_PRECACHE_WIFI_ONLY,
             KEY_NEXT_PRECACHE_LEVEL, KEY_NEXT_SEAMLESS,
             KEY_RESUME_PROGRESS, KEY_REMEMBER_SPEED,
-            KEY_AUTO_FULLSCREEN, KEY_FULLSCREEN_ORIENTATION, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
+            KEY_AUTO_FULLSCREEN, KEY_FULLSCREEN_ORIENTATION, KEY_CELLULAR_HINT, KEY_DANMAKU_TOAST, KEY_PAN_LINK_CHECK, KEY_DOUBLE_TAP, KEY_SEEK_STEP,
             KEY_LONG_PRESS_SPEED, KEY_GESTURE_SEEK, KEY_GESTURE_LEVEL,
         ).forEach { Hawk.delete(it) }
         backgroundPlayState.value = false
+        crossAreaMiniState.value = true
+        panLinkCheckState.value = true
         controlStyle = STYLE_CLASSIC
         render = 1
         engine = 2

@@ -21,8 +21,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
+import com.github.tvbox.osc.mobile.data.history.SharedHistoryStore
+import com.github.tvbox.osc.mobile.data.history.WorkIdentity
+import com.github.tvbox.osc.mobile.data.history.locateEpisode
+import com.github.tvbox.osc.mobile.data.history.seasonOf
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.withPermit
@@ -34,6 +41,128 @@ import xyz.doikki.videoplayer.exo.ExoMediaSourceHelper
 
 /** 详情页：详情走 core 的 getDetail，播放地址走 core 的 getPlay */
 class DetailViewModel : ViewModel() {
+
+    private var fallbackJob: Job? = null
+    private val failedLines = mutableSetOf<Pair<String, Int>>()
+    private val failedSources = mutableSetOf<String>()
+    private var fallbackQuality: String? = null
+
+    fun cancelFallbackSearch() {
+        fallbackJob?.cancel()
+        _state.update { it.copy(searchingFallback = false) }
+    }
+
+    private fun resetFallback() {
+        cancelFallbackSearch()
+        fallbackJob = null
+        failedLines.clear()
+        failedSources.clear()
+        fallbackQuality = null
+    }
+
+    private data class Replacement(
+        val item: VodItem, val xml: AbsXml, val line: Int, val episode: Int, val position: Long,
+    )
+
+    fun onPlaybackError(failed: PlayRequest, positionMs: Long): Boolean {
+        val current = _state.value
+        if (failed.isLive || !failed.autoplay || current.inlinePlay !== failed ||
+            current.resolving || current.sourceIndex != current.playingSourceIndex ||
+            current.episodeIndex != current.playingEpisodeIndex) return false
+        return recover(current, positionMs.coerceAtLeast(0L))
+    }
+
+    private fun recover(current: DetailUiState, positionMs: Long): Boolean {
+        val info = current.info ?: return false
+        if (!PlaybackPrefs.autoFallback || info.article != null || info.sourceKey == "push_fallback" || info.name.isBlank() ||
+            ApiConfig.get().getSource(info.sourceKey)?.isChangeable != true) return false
+        if (fallbackJob?.isActive == true) return true
+        val line = current.currentSource ?: return false
+        val episode = line.episodes.getOrNull(current.episodeIndex) ?: return false
+        if (!failedLines.add(info.sourceKey to current.sourceIndex)) return false
+        val target = FallbackEpisode(episode.name, info.name, line.episodes.size)
+        if (fallbackQuality == null) fallbackQuality = current.currentQuality?.name
+        for ((index, other) in current.sources.withIndex()) {
+            if ((info.sourceKey to index) in failedLines) continue
+            val match = target.find(other.episodes.map { it.name }) ?: continue
+            switchLine(index)
+            _state.update { it.copy(message = "播放失败，切换线路 ${other.flag}") }
+            resumeFallback(match, positionMs)
+            return true
+        }
+        failedSources.add(info.sourceKey)
+        _state.update { it.copy(searchingFallback = true) }
+        val generation = playRequestId
+        fallbackJob = viewModelScope.launch {
+            // 允许本次解析收尾，再启动跨站查询。
+            kotlinx.coroutines.yield()
+            val replacement = withTimeoutOrNull(20_000L) {
+                channelFlow {
+                    for (bean in ApiConfig.get().sourceBeanList.visibleSources()) {
+                        if (!bean.isSearchable() || !bean.isChangeable || bean.key in failedSources) continue
+                        launch {
+                            val result = try {
+                                searchSemaphore.withPermit {
+                                    findReplacement(bean.key, info, target, positionMs)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) { null }
+                            if (result != null) send(result)
+                        }
+                    }
+                }.firstOrNull()
+            }
+            ensureActive()
+            _state.update { it.copy(searchingFallback = false) }
+            if (generation != playRequestId || _state.value.info !== info) return@launch
+            if (replacement == null || !PlaybackPrefs.autoFallback) {
+                _state.update { it.copy(message = "播放失败，未找到匹配的剧集，请手动选择") }
+                return@launch
+            }
+            val item = replacement.item
+            linkedDetailCache.clear()
+            linkedDetailJob?.cancel()
+            preloader.resetAll(appContextOrNull())
+            fallbackJob = null
+            fetch(item.sourceKey, item.id, sourceNameOf(item.sourceKey), item, replacement = replacement)
+        }
+        return true
+    }
+
+    private fun resumeFallback(index: Int, position: Long) {
+        pendingResumeEpisode = index
+        pendingResumeSource = _state.value.sourceIndex
+        pendingResumePosition = position
+        resolveEpisode(index, true, preferredQualityName = fallbackQuality, bypassPreload = true, recovering = true)
+    }
+
+    private suspend fun findReplacement(
+        key: String, info: DetailInfo, target: FallbackEpisode, position: Long,
+    ): Replacement? {
+        val source = SourceViewModel().apply { setResolvePushDetails(false) }
+        val search = source.detailFallbackSearchResult.request(6000L) {
+            withContext(Dispatchers.IO) { source.getDetailFallbackSearch(key, info.name, "autoFallback") }
+        }
+        fun matches(video: Movie.Video) = video.name.orEmpty().trim() == info.name.trim() &&
+            (info.year <= 0 || video.year <= 0 || video.year == info.year)
+        for (hit in search?.movie?.videoList.orEmpty()) {
+            if (hit.id.isNullOrBlank() || hit.tag == "folder" || !matches(hit)) continue
+            val details = SourceViewModel().apply { setResolvePushDetails(false) }
+            val xml = details.detailResult.request(6000L) {
+                withContext(Dispatchers.IO) { details.getDetail(key, hit.id, true) }
+            } ?: continue
+            val video = xml.movie?.videoList?.firstOrNull() ?: continue
+            if (!matches(video) || DetailArticle.parse(video.contentJson) != null) continue
+            if (!video.sourceKey.isNullOrBlank() && video.sourceKey != key) continue
+            val lines = video.urlBean?.infoList.orEmpty().filter { !it.beanList.isNullOrEmpty() }
+            for ((index, line) in lines.withIndex()) {
+                val episode = target.find(line.beanList.map { it.name.orEmpty() }) ?: continue
+                return Replacement(hit.toVodItem(key), xml, index, episode, position)
+            }
+        }
+        return null
+    }
 
     private var detailJob: Job? = null
     private var recommendJob: Job? = null
@@ -144,6 +273,30 @@ class DetailViewModel : ViewModel() {
     private var pendingResumePosition = 0L
     private var pendingResumeEpisode = -1
     private var pendingResumeSource = -1
+    private var pendingSharedIdentity: WorkIdentity? = null
+
+    /** 弱身份续播提示被点击确认：学习绑定，之后自动续播。 */
+    fun confirmSharedResume() {
+        val identity = pendingSharedIdentity ?: return
+        val state = _state.value
+        SharedHistoryStore.confirmWeak(identity)
+        pendingResumeEpisode = state.sharedResumeEpisode
+        pendingResumeSource = state.sourceIndex
+        pendingResumePosition = state.sharedResumePositionMs
+        dismissSharedResume()
+        play(pendingResumeEpisode)
+    }
+
+    /** 弱身份续播提示被否认：记住并隐藏提示。 */
+    fun rejectSharedResume() {
+        pendingSharedIdentity?.let { SharedHistoryStore.rejectWeak(it) }
+        dismissSharedResume()
+    }
+
+    private fun dismissSharedResume() {
+        pendingSharedIdentity = null
+        _state.update { it.copy(sharedResumeHint = "", sharedResumeEpisode = -1, sharedResumePositionMs = 0L) }
+    }
 
     /** 演员头像缓存：movie:id / tv:id -> cast，避免重试重复请求 */
     private val tmdbCastCache = HashMap<String, List<DetailTmdbCast>>()
@@ -258,20 +411,39 @@ class DetailViewModel : ViewModel() {
         return true
     }
 
-    fun close() {
+    fun close(keepPlayback: Boolean = false) {
+        resetFallback()
+        _openingItem.value = null
+        endQuickSearch()
+        recommendJob?.cancel()
+        searchJob?.cancel()
+        if (keepPlayback) {
+            // 详情页退入站内小窗：保留正在播放的剧集、在途解析与下一集预载/无缝队列
+            if (detailJob?.isActive == true && _state.value.info == null) {
+                ++detailRequestId
+                detailJob?.cancel()
+            }
+            return
+        }
         episodeMetaJob?.cancel()
         ++detailRequestId
         ++playRequestId
         resolvingTarget = null
         pushRedirects.clear()
         preloader.resetAll(appContextOrNull())
-        endQuickSearch()
-        _openingItem.value = null
         detailJob?.cancel()
-        recommendJob?.cancel()
-        searchJob?.cancel()
         playJob?.cancel()
         linkedDetailJob?.cancel()
+    }
+
+    /** 当 TMDB 等其他播放会话接管播放时清空旧详情页的 inlinePlay，避免返回底层详情页自动重播。 */
+    fun clearInlinePlay() {
+        resetFallback()
+        ++playRequestId
+        playJob?.cancel()
+        resolvingTarget = null
+        preloader.resetAll(appContextOrNull())
+        _state.update { it.copy(inlinePlay = null, resolving = false) }
     }
 
     /** 结束快搜会话：还在跑的源回包直接丢弃 */
@@ -306,7 +478,9 @@ class DetailViewModel : ViewModel() {
         resumeFlag: String? = null,
         resumeIndex: Int = -1,
         requestedAutoplay: Boolean? = null,
+        replacement: Replacement? = null,
     ) {
+        if (replacement == null) resetFallback()
         val historyApi = RoomDataManger.currentHistoryApi()
         episodeMetaJob?.cancel()
         val requestId = ++detailRequestId
@@ -322,7 +496,7 @@ class DetailViewModel : ViewModel() {
             try {
                 android.util.Log.i("MobileVodClick", "detail-request=start source=$sourceKey id=$vodId")
                 val source = SourceViewModel().apply { setResolvePushDetails(false) }
-                val xml = source.detailResult.request { withContext(Dispatchers.IO) { source.getDetail(sourceKey, vodId) } }
+                val xml = replacement?.xml ?: source.detailResult.request { withContext(Dispatchers.IO) { source.getDetail(sourceKey, vodId) } }
                 if (requestId != detailRequestId) return@launch
                 val video = xml?.movie?.videoList?.firstOrNull()
                 android.util.Log.i("MobileVodClick", "detail-request=result source=$sourceKey id=$vodId hasVideo=${video != null}")
@@ -378,20 +552,65 @@ class DetailViewModel : ViewModel() {
                 }
                 lastVodInfo = historyFactory?.invoke()
                 val vId = video.id.orEmpty().ifEmpty { vodId }
-                val record = PlaybackHistory.read(historyApi, resolvedSourceKey, vId)
+                val record = if (replacement == null) PlaybackHistory.read(historyApi, resolvedSourceKey, vId) else null
                 if (requestId != detailRequestId) return@launch
                 val target = record?.let {
                     com.github.tvbox.osc.mobile.ui.tmdb.HistoryResume(historyApi, it).target(playSources)
                 }
                 val fallback = playSources.indexOfFirst { it.flag == resumeFlag }
-                val resumeSource = target?.first ?: fallback.coerceAtLeast(0)
+                val resumeSource = replacement?.line ?: target?.first ?: fallback.coerceAtLeast(0)
                 val episodes = playSources.getOrNull(resumeSource)?.episodes.orEmpty()
-                val startEpisode = target?.second
+                var startEpisode = replacement?.episode ?: target?.second
                     ?: resumeIndex.takeIf { record == null && fallback >= 0 && it in episodes.indices }
                     ?: if (episodes.isEmpty()) -1 else 0
                 pendingResumePosition = if (target != null && record != null) record.playPosition.coerceAtLeast(0L) else 0L
                 pendingResumeEpisode = if (pendingResumePosition > 0) startEpisode else -1
                 pendingResumeSource = resumeSource
+                // 跨源共享记录：本源无记录时查共享表。强身份（TMDB）直接续播，
+                // 弱身份（标题+年份）只出提示，用户点击才跳，防误匹配串进度。
+                var sharedHint = ""
+                var sharedHintEpisode = -1
+                var sharedHintPosition = 0L
+                pendingSharedIdentity = null
+                if (replacement == null && record == null && episodes.isNotEmpty()) {
+                    val tmdbInfo = tmdbInfoFor(
+                        resolvedSourceKey, vId,
+                        vodId.takeIf { resolvedSourceKey == sourceKey },
+                    )
+                    val identity = WorkIdentity(
+                        tmdbId = tmdbInfo?.tmdbId?.toLong(),
+                        title = video.name.orEmpty().ifEmpty { openingItem?.name.orEmpty() },
+                        year = video.year,
+                        season = seasonOf(video.name.orEmpty().ifEmpty { openingItem?.name.orEmpty() }),
+                        movie = tmdbInfo?.isMovie == true,
+                    )
+                    val shared = withContext(Dispatchers.IO) { SharedHistoryStore.lookup(identity) }
+                    if (requestId != detailRequestId) return@launch
+                    val located = shared?.let {
+                        locateEpisode(episodes.map { e -> e.name }, it.progress)
+                    }
+                    if (shared != null && located != null) {
+                        val pos = if (shared.progress.finished) 0L else shared.progress.positionMs
+                        if (shared.strong) {
+                            pendingResumePosition = pos
+                            pendingResumeEpisode = located
+                            pendingResumeSource = resumeSource
+                            startEpisode = located
+                        } else {
+                            pendingSharedIdentity = identity
+                            val mins = shared.progress.positionMs / 60000
+                            val isMovie = episodes.size <= 1
+                            sharedHint = if (isMovie) {
+                                "疑似同一部影片：已在「${shared.sourceName}」看到 ${mins} 分钟，点此继续"
+                            } else {
+                                "疑似同一部剧：已在「${shared.sourceName}」看到第 ${shared.progress.episode} 集" +
+                                    (if (mins > 0) " ${mins} 分钟" else "") + "，点此继续"
+                            }
+                            sharedHintEpisode = located
+                            sharedHintPosition = pos
+                        }
+                    }
+                }
                 _state.update {
                     it.copy(
                         detailLoading = false,
@@ -416,6 +635,9 @@ class DetailViewModel : ViewModel() {
                         sourceIndex = resumeSource,
                         // 选中态只代表已经实际交给播放器的线路/集；自动播放成功后由 play() 写入。
                         episodeIndex = -1,
+                        sharedResumeHint = sharedHint,
+                        sharedResumeEpisode = sharedHintEpisode,
+                        sharedResumePositionMs = sharedHintPosition,
                         episodeMeta = emptyList(),
                         tmdb = tmdbInfoFor(
                             resolvedSourceKey,
@@ -438,7 +660,10 @@ class DetailViewModel : ViewModel() {
                 // 进页面直接放第一集（关掉「自动播放」就只选中这一集、铺封面等用户点）；
                 // 图文详情不自动起播，正文视频由文章页预置首帧
                 if (_state.value.info?.article == null && startEpisode >= 0) {
-                    if (record != null && target == null && resumeIndex >= 0) {
+                    if (replacement != null) {
+                        _state.update { it.copy(message = "已切换到 $resolvedSourceName") }
+                        resumeFallback(startEpisode, replacement.position)
+                    } else if (record != null && target == null && resumeIndex >= 0) {
                         _state.update { it.copy(episodeIndex = -1) }
                         onError?.invoke("上次播放的线路或剧集已变更，请重新选集")
                     } else if (requestedAutoplay != null || PlaybackPrefs.autoPlay) {
@@ -597,8 +822,14 @@ class DetailViewModel : ViewModel() {
         }
 
     fun selectSource(index: Int) {
+        resetFallback()
+        switchLine(index)
+    }
+
+    private fun switchLine(index: Int) {
         if (index !in _state.value.sources.indices) return
         if (index == _state.value.sourceIndex) return
+        if (pendingSharedIdentity != null) dismissSharedResume()
         val previous = _state.value
         ++playRequestId
         playJob?.cancel()
@@ -692,6 +923,7 @@ class DetailViewModel : ViewModel() {
     )
 
     fun selectEpisode(index: Int) {
+        resetFallback()
         if (index < 0) return
         _state.update { it.copy(episodeIndex = index) }
     }
@@ -716,6 +948,7 @@ class DetailViewModel : ViewModel() {
 
     /** 解析当前集；优先复用已命中的 L1/L2 预加载结果（或合并在途请求），未命中再走实时解析。 */
     fun play(episodeIndex: Int, autoplay: Boolean = true) {
+        resetFallback()
         val current = _state.value
         val preferredName = if (current.sourceIndex == current.playingSourceIndex) {
             current.qualities.getOrNull(current.qualityIndex)?.name
@@ -900,12 +1133,13 @@ class DetailViewModel : ViewModel() {
             },
             historyApi = sourceInfo.historyApi,
             historyEntry = createHistory?.invoke()?.apply { recordEpisode(playSource, episodeIndex) },
+            sharedTmdbId = _state.value.tmdb?.tmdbId ?: 0,
+            episodeReference = episode.url,
+            sharedSourceName = sourceInfo.sourceName.ifBlank { sourceInfo.sourceKey },
             title = "${sourceInfo.name} · ${episode.name}",
             url = playUrl,
             headers = headers,
-            danmaku = result.optString("danmaku").ifBlank {
-                result.optJSONObject("extra")?.optString("danmaku").orEmpty()
-            },
+            danmaku = result.danmakuUrl(),
             subtitle = subtitles.firstOrNull()?.url.orEmpty(),
             externalSubtitles = subtitles,
             poster = result.optString("pic").ifBlank {
@@ -975,6 +1209,7 @@ class DetailViewModel : ViewModel() {
         preferredQualityName: String? = null,
         preferredQualityIndex: Int = 0,
         bypassPreload: Boolean = false,
+        recovering: Boolean = false,
     ) {
         val current = _state.value
         val sourceInfo = current.info ?: return
@@ -998,10 +1233,11 @@ class DetailViewModel : ViewModel() {
             preferredQualityIndex = preferredQualityIndex,
         )
         playJob = viewModelScope.launch {
+            var resumeAt = 0L
             try {
                 // 续播：只有要起的这一集正好是进页面时从 Room 恢复的那一集，才带起播定位，
                 // 用一次即清，手动切集不会带着旧进度。
-                val resumeAt = if (pendingResumeSource == current.sourceIndex && pendingResumeEpisode == episodeIndex) {
+                resumeAt = if (pendingResumeSource == current.sourceIndex && pendingResumeEpisode == episodeIndex) {
                     pendingResumePosition
                 } else {
                     0L
@@ -1050,7 +1286,9 @@ class DetailViewModel : ViewModel() {
                 )) {
                     is ResolveOutcome.Failure -> {
                         if (requestId != playRequestId) return@launch
-                        _state.update { it.copy(message = outcome.message) }
+                        if (!autoplay || !recover(_state.value, resumeAt)) {
+                            _state.update { it.copy(message = outcome.message) }
+                        }
                     }
                     is ResolveOutcome.PushRedirect -> {
                         if (requestId != playRequestId) return@launch
@@ -1083,7 +1321,7 @@ class DetailViewModel : ViewModel() {
                                 playingSourceIndex = current.sourceIndex,
                                 playingEpisodeIndex = episodeIndex,
                                 episodeIndex = episodeIndex,
-                                inlinePlay = payload.request,
+                                inlinePlay = if (recovering) payload.request.copy(recoveringPlayback = true) else payload.request,
                             )
                         }
                     }
@@ -1091,7 +1329,7 @@ class DetailViewModel : ViewModel() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (requestId == playRequestId) _state.update {
+                if (requestId == playRequestId && (!autoplay || !recover(_state.value, resumeAt))) _state.update {
                     it.copy(message = error.message?.takeIf(String::isNotBlank) ?: "解析播放地址失败")
                 }
             } finally {
@@ -1107,6 +1345,7 @@ class DetailViewModel : ViewModel() {
      * 换线路/换集时列表会重置。
      */
     fun selectQuality(index: Int) {
+        resetFallback()
         val current = _state.value
         val quality = current.qualities.getOrNull(index) ?: return
         val request = current.inlinePlay ?: return
@@ -1281,3 +1520,7 @@ class DetailViewModel : ViewModel() {
 }
 
 private const val EPISODE_DISPLAY_MODE_KEY = "detailEpisodeDisplayMode"
+
+internal fun JSONObject.danmakuUrl(): String =
+    optString("danmaku").takeUnless { isNull("danmaku") || it.isBlank() }
+        ?: optJSONObject("extra")?.takeUnless { it.isNull("danmaku") }?.optString("danmaku").orEmpty()
