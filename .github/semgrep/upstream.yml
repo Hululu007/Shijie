@@ -1,0 +1,59 @@
+# 上游代码审核规则（Semgrep）
+# 用途：只扫「从上游新进来的改动」，配套 .github/workflows/upstream-audit.yml
+# 判定口径：命中即需人工解释；测试代码（**/src/androidTest/**、**/src/test/**）在 CI 里被 paths 排除。
+rules:
+  - id: upstream-runtime-exec
+    languages: [java, kotlin]
+    severity: ERROR
+    message: 运行时命令执行（可能导致任意命令下发）
+    patterns:
+      - pattern-either:
+          - pattern: Runtime.getRuntime().exec(...)
+          - pattern: ProcessBuilder(...).start()
+  - id: upstream-native-load
+    languages: [java, kotlin]
+    severity: WARNING
+    message: 动态加载本地库，需确认 .so 来源可信
+    patterns:
+      - pattern-either:
+          - pattern: System.load(...)
+          - pattern: System.loadLibrary(...)
+  - id: upstream-js-bridge
+    languages: [java, kotlin]
+    severity: ERROR
+    message: WebView JS 桥接，可能被网页侧调用原生能力
+    patterns:
+      - pattern: $W.addJavascriptInterface(...)
+  - id: upstream-okhttp-logging
+    languages: [java, kotlin]
+    severity: WARNING
+    message: OkHttp 日志拦截器可能把请求头/正文打进日志
+    patterns:
+      - pattern-either:
+          - pattern: new HttpLoggingInterceptor(...)
+          - pattern: HttpLoggingInterceptor(...)
+  - id: upstream-sensitive-collect
+    languages: [java, kotlin]
+    severity: ERROR
+    message: 读取通讯录/短信/通话记录/录音，必须与产品功能自洽
+    patterns:
+      - pattern-either:
+          - pattern: $C.query(ContactsContract.$X, ...)
+          - pattern: $C.query(Telephony.$X, ...)
+          - pattern: SmsManager.$M(...)
+          - pattern: AudioRecord(...)
+          - pattern: MediaRecorder(...)
+  - id: upstream-accessibility
+    languages: [java, kotlin]
+    severity: ERROR
+    message: 无障碍服务可读屏与代点，属高危能力
+    patterns:
+      - pattern-either:
+          - pattern: class $A extends AccessibilityService
+          - pattern: BIND_ACCESSIBILITY_SERVICE
+  - id: upstream-reflection-shell
+    languages: [java, kotlin]
+    severity: WARNING
+    message: 反射调用 + 字符串拼接常见于隐藏行为，需确认用途
+    patterns:
+      - pattern: Class.forName(...).getMethod(...).invoke(...)

@@ -146,3 +146,6 @@ app-mobile/src/main/jniLibs/*/libmobile_guard.so
 !/docs/播放模块化方案.md
 !/docs/source-protocol/
 !/docs/source-protocol/**
+!/docs/*.md
+!/docs/audit/
+!/docs/audit/**

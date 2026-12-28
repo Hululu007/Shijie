@@ -1,0 +1,94 @@
+name: Upstream audit
+
+run-name: Upstream audit (${{ inputs.ref || 'HEAD' }}) by @${{ github.actor }}
+
+# 用途：从上游拉取代码后，一次性跑完 L1(密钥) / L2(CodeQL 语义) / L2'(Semgrep 规则)。
+# 只手动触发，避免每次 push 都跑；L3(MobSF 扫 APK) 在发版之后单独跑。
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: '要审核的提交（留空=当前分支 HEAD）'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-audit-${{ github.repository }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  semgrep:
+    name: Semgrep 危险 API 规则
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install semgrep
+        run: python -m pip install --quiet semgrep
+      - name: Scan (production sources only)
+        run: |
+          semgrep --config .github/semgrep/upstream.yml \
+            --error --metrics=off --timeout 60 \
+            app-mobile/src/main core/src player/src 2>&1 | tee semgrep.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: semgrep-report
+          path: semgrep.txt
+
+  codeql:
+    name: CodeQL 污点分析
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:java-kotlin
+
+  secrets:
+    name: 密钥历史扫描
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/latest/download/gitleaks_linux_x64.tar.gz \
+            | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --report-format sarif \
+            --report-path gitleaks.sarif --no-banner || true
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: gitleaks-report
+          path: gitleaks.sarif
