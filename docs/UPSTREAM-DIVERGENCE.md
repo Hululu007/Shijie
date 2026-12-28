@@ -42,3 +42,39 @@ upstream_baseline: 9b06ae7 2026-12-28（第三批 3a 开工点）
 2. 接线后真机验小窗、跨站续播、失败自动换源，再升 1.0.18 发版。
 3. 第四批 VPM 接回 `VpmEvent` 占位；reading 全集、听书单列一批。
 
+## 六、上游增量审查：`2ccb93e..5e9759f`（3 个提交，26 文件，+475/−68）
+
+审查方式：先 `git diff --stat` 看变更面 → 正则扫危险面（`Runtime.exec`/`System.load`/`addJavascriptInterface`/无障碍/录音/短信/通讯录/明文 http）**全部 0 命中** → 逐文件读 diff。唯一外联是上游自己的 `Koreplay-site` raw，与既有站点一致；唯一新增文件 `tools/ci/verify-upgrade.py`。
+
+上游这批的核心是一件事：**把「native guard 可以轮换」写进协议**（签名清单认证 `guardSha256` + GCM 把它当 AAD），于是删掉运行时的 guard 摘要比对，并配套改了插件兼容判定与发布闸。
+
+### 跟（可直接吸收）
+
+| 文件 | 内容 | 理由 |
+| --- | --- | --- |
+| `plugins/manager/PluginCompatibility.kt` `checkSymbols` | 类符号缺失时允许「新增接口」：`C|` 开头且旧接口是超集即兼容 | 修真实 bug：旧插件 import 的类新增接口不该判不兼容。需与我们 `verify-protection.py` 的 `missing_symbols` 语义对齐 |
+| `ui/adaptive/WindowLayout.kt` | 补 `tabContentPadding()` / `bottomNavClearance(portrait)` 的 `@Deprecated(HIDDEN)` 桥 | 已发布旧插件按 JVM 描述符链接这些签名；我们亲身踩过「旧 ui 插件仍在设备上」 |
+| `ui/theme/SystemBarIcons.kt` | `@JvmName("getEffective")` 的 `Boolean?` 兼容 getter | 同上，旧 ui 插件链接原始 getter 描述符 |
+| `proguard-rules.pro` | 4 条 `-keepclassmembers`（`SystemBarIcons.getEffective`、`CollectionsKt.minus`、`TmdbApi.getXxxImages$default`、`WindowLayoutKt` 两个方法） | 配合上面三条桥，防止 R8 裁掉旧插件依赖的描述符 |
+| `res/values-v31/styles.xml`、`values-night-v31/styles.xml` | `windowSplashScreenAnimatedIcon` 指向 `@mipmap/ic_launcher_foreground` | Android 12+ 启动图标缺失的视觉修复 |
+| `tools/ci/package-apk.py` | 新增 `EXPECTED_HOST_VERSION` 与 APK `versionName` 的比对 | 更早失败（打包时就报），不用等 15 分钟构建完才被拦 |
+
+### 改造后跟（借思路，不照抄）
+
+| 上游做法 | 我们的做法 |
+| --- | --- |
+| `tools/ci/verify-upgrade.py`：用**固定 SHA 的 SDK 契约快照** + 从市场 catalog 与 Release 资产拉**全部 46 个历史插件包**，逐个对新本体做兼容校验，少一个就失败 | 值得学的正是这一层「旧插件全量回归闸」，我们目前完全没有。做法要按我们的目录改：源改成本仓 `H:\Koreplay-market` 的 `catalog.json` 与 `mine` 的 Release 资产，数量断言改成「基线里登记的全部插件」而不是硬编码 46。计划与第四批一起做 |
+| `tools/ci/plugin-reuse.py` 新增 `check_rolling_upgrade()`：对 `(已发布, 本次选中)` 与 `(本次选中, 已发布)` 两种安装顺序都验证依赖符号 | 我们是「包指纹复用 + guard 固定」，同样存在「用户先更新插件再更新本体」的顺序问题，值得照这个双向思路补一条闸 |
+
+### 不跟
+
+| 文件 | 内容 | 不跟理由 |
+| --- | --- | --- |
+| `bootstrap/CapabilityBootstrap.java` | 删除运行时 `guardDigest()` 比对，改为只校验 `guardSha256` 是 64 位十六进制 | 这是把安全边界放宽。我们的模型是「固定 guard（1.0.8 那两份）+ 插件必须与本体同源 guard」，跟了等于自废校验 |
+| `plugins/PluginPackageInstaller.kt`、`PluginCompatibility.checkGuard` | 删除安装期的 guard 匹配检查 | 同上 |
+| `tools/ci/mobile-release.py`、`verify-protection.py`、`market-compatibility.py`、`plugin-reuse.py` 的 `acceptsSignedGuardChanges` 分支 | 允许 guard 轮换后复用旧包、放宽 UI 兼容检查 | 与我们的 `KOREPLAY_OLLVM` 固定 guard 流程冲突；我们宁可强制重封 |
+| `plugins/market/MarketModels.kt`、`MarketRepository.kt`、`MarketViewModel.kt` | 市场目录新增 `currentEntries`、`incompatibleHostVersions`、`acceptsSignedGuardChanges` | 属于上游 catalog schema 演进；我们的 catalog 格式已单独成篇，不能跟着漂 |
+| `.github/workflows/release.yml`（+83） | 独立 SDK 构建与 DEX 依赖核验步骤 | 我们发布链已定型（含 5 个内嵌 test + guard 校验）；只借鉴思路，不合并工作流 |
+| `app-mobile/build.gradle` | `versionName` 1.6.0 → 2.0.0 | 上游自己的版本节奏；我们的版本由发布基线 +1 决定（SOP 第 14 条） |
+
+**结论**：这批增量安全面干净、无后门特征；`跟`6 项属于兼容性修复（低风险、可直接做），`改造后跟`2 项属于发布闸补强（第四批做），`不跟`6 项全部是上游放宽 guard 与自家发布链。
