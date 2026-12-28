@@ -1706,6 +1706,7 @@ fun MobileRoot() {
             TmdbStackHost(
                 top = top,
                 hazeState = hazeState,
+                globalPlayer = globalPlayer,
                 onBack = popTmdb,
                 onOpenPerson = { personId -> tmdbStack = tmdbStack + TmdbRoute.Person(personId) },
                 onOpenSeason = { tvId, seasonNumber ->
@@ -2041,6 +2042,7 @@ internal fun ExtensionPageHost(page: ExtensionPage, onBack: () -> Unit) {
 private fun TmdbStackHost(
     top: TmdbRoute,
     hazeState: HazeState,
+    globalPlayer: com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
     onOpenSeason: (Int, Int) -> Unit,
@@ -2071,6 +2073,7 @@ private fun TmdbStackHost(
         is TmdbRoute.Detail -> TmdbDetailWithPlay(
             route = top,
             hazeState = hazeState,
+            globalPlayer = globalPlayer,
             onBack = onBack,
             onOpenPerson = onOpenPerson,
             onOpenSeason = onOpenSeason,
@@ -2103,6 +2106,7 @@ private class TmdbInlinePlaybackRequest(val binding: TmdbPlaybackBinding) {
 internal fun TmdbDetailWithPlay(
     route: TmdbRoute.Detail,
     hazeState: HazeState,
+    globalPlayer: com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
     onOpenSeason: (Int, Int) -> Unit,
@@ -2155,8 +2159,10 @@ internal fun TmdbDetailWithPlay(
         }
     }
 
+    // 内联播放改用全局会话：会话由 GlobalPlayerSession 持有，运行时（进度上报 / 失败自动换源）
+    // 与页面看到的是同一个实例，不再由页面自建、自释放。
     val session = remember(context, binding, inlineMode) {
-        if (inlineMode) com.github.tvbox.osc.mobile.ui.player.PlayerSession(context) else null
+        if (inlineMode) globalPlayer.ensure() else null
     }
     var playingEpisode by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
     val inlinePlayback = remember(session, binding, inlineMode) { TmdbInlinePlaybackRequest(binding) }
@@ -2167,7 +2173,8 @@ internal fun TmdbDetailWithPlay(
             vm.clearPreloadState()
             inlinePlayback.active = false
             inlinePlayback.invalidate()
-            session?.release()
+            // 释放交给全局持有者，保证运行时不会继续挂在一个已销毁页面的实例上。
+            globalPlayer.close()
         }
     }
 
