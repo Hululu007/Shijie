@@ -69,6 +69,23 @@ $env:JAVA_HOME='D:\reverse-tools\jdk-21.0.12.1+1'; $env:ANDROID_HOME='D:\Android
 
 出口条件：三条全绿；`H:\build-<批号>.log` 留档（作为下一批的回归基线）。
 
+#### D'：真机验收的前置——界面是插件，不是 APK
+
+界面代码（`ui/MobileRoot.kt`、`ui/detail/*`、`ui/player/*` 等）跑在 **`ui-<abi>-v<ver>.koreplugin`** 里，装 APK 只换宿主，不会替换已安装的界面插件。2026-12-28 踩过一次：连续两次打 1.0.19 装 APK，设备上一直是 14:24 那份旧 ui 插件，验证结论全错。
+
+装完 APK 必须先确认插件也换了，再谈验收：
+
+```powershell
+$adb='D:\Android\Sdk\platform-tools\adb.exe'
+& $adb shell su -c "ls -l /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin"   # 时间戳必须是本次构建
+# 不一致就手动换成构建产物（同签名，可直接覆盖）
+& $adb push H:\Koreplay\app-mobile\build\outputs\mobile-plugins\universalRelease\ui\arm64-v8a\ui-arm64-v8a.koreplugin /sdcard/ui-new.koreplugin
+& $adb shell su -c "cp /sdcard/ui-new.koreplugin /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin && chown u0_a148:u0_a148 /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin && chmod 600 /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin"
+& $adb shell am force-stop com.freeplay.mobile   # 必须重启进程，插件在启动时加载
+```
+
+排障技巧：release 包里 `Log.*` 会被保护流程改写/吞掉，**用 `Toast` 做临时探针**（`Toast.makeText(...).show()`）比读 logcat 可靠；探针用完必须删干净再发版。
+
 ### E. 发版与市场
 
 1. 升版本（`build.gradle` + `tools/plugin-api/versions.json`；`bump()` 跳过含 4 的版本）→ 重跑 D 的 `check-consistency.py`。
@@ -154,6 +171,8 @@ $env:JAVA_HOME='D:\reverse-tools\jdk-21.0.12.1+1'; $env:ANDROID_HOME='D:\Android
 9. 改发布链的 dependabot PR（gradle-actions / upload-artifact）**必须有真发版才算验证**，不能盲合后挂账。
 10. 市场 cron 很稀疏（不是每小时），等不到就按 2 小时兜底手补。
 11. **发版 ≠ 验收 ≠ 对外分发**：1.0.17 曾在验收前被市场 cron 自动收录（market-1.0.17）。现在由 `acceptance.json` 门禁拦住，别再绕过它直接手补 catalog。
+12. **装 APK 不等于换了界面**：界面在 `ui-*.koreplugin` 里，插件版本没变设备就继续跑旧界面（1.0.19 连错两轮）。验收前先核插件时间戳，见 D'。
+13. **小窗有了不代表能点**：`PlayerSurface` 是 AndroidView，触摸不冒泡到 Compose 卡片，点小窗会穿透打到下层卡片上。小窗画面的手势层不能删（`MiniPlayerHost` 的 `detectTapGestures`）。
 
 ## 6. 回滚与降级
 
