@@ -139,3 +139,10 @@ app-mobile/src/main/jniLibs/*/libmobile_guard.so
 /player/src/main/jniLibs/**/*.so
 /third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs/**/*.so
 /third_party/media3/libraries/decoder_ffmpeg/src/main/renderer-sdk/**/*.so
+# 工程纪律文档需随代码入库（1.0.18 起）
+!/docs/UPSTREAM-DIVERGENCE.md
+!/docs/市场目录格式.md
+!/docs/插件包与版本清单.md
+!/docs/播放模块化方案.md
+!/docs/source-protocol/
+!/docs/source-protocol/**
