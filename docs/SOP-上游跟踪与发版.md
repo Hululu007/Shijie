@@ -173,6 +173,7 @@ $adb='D:\Android\Sdk\platform-tools\adb.exe'
 11. **发版 ≠ 验收 ≠ 对外分发**：1.0.17 曾在验收前被市场 cron 自动收录（market-1.0.17）。现在由 `acceptance.json` 门禁拦住，别再绕过它直接手补 catalog。
 12. **装 APK 不等于换了界面**：界面在 `ui-*.koreplugin` 里，插件版本没变设备就继续跑旧界面（1.0.19 连错两轮）。验收前先核插件时间戳，见 D'。
 13. **小窗有了不代表能点**：`PlayerSurface` 是 AndroidView，触摸不冒泡到 Compose 卡片，点小窗会穿透打到下层卡片上。小窗画面的手势层不能删（`MiniPlayerHost` 的 `detectTapGestures`）。
+14. **版本号不是你想要多少就是多少**：发布计划 = 已发布基线的 `hostVersion`/插件版本各 +1（`bump()`，跳过含 4 的数字），仓库里的 `versionName` 与 `tools/plugin-api/versions.json` 必须**等于这个结果**。1.0.18 当年没真发布出去（最新 Release 仍是 1.0.17），仓库却抬到了 1.0.19，Run 27 因此在 publish 前被 `expected_host_version` 挡下：计划产出 1.0.18、输入要求 1.0.19。判断下一个版本号的唯一可靠办法：看 GitHub Releases 里最新一个产品 Release 的 tag，再 +1。
 
 ## 6. 回滚与降级
 
