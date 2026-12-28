@@ -1,3 +1,5 @@
+upstream_baseline: 9b06ae7 2026-12-28（第三批 3a 开工点）
+
 # 与上游 Koreplay 的差异台账（Divergence Ledger）
 
 上游：`ingriddaleusag-dotcom/Koreplay`，跟踪镜像 `H:\up-fresh`（浅克隆，`git cat-file -p HEAD:<path>` 取权威内容）。
@@ -39,3 +41,4 @@
 1. `MobileRoot.kt` 播放接线：`LocalGlobalTmdbInline` provider + `GlobalPlayerRuntime`/`GlobalTmdbInlineRuntime` + `MiniPlayerHost` + `PlaybackPrefs.crossAreaMini` 分支，内联播放改走全局会话。
 2. 接线后真机验小窗、跨站续播、失败自动换源，再升 1.0.18 发版。
 3. 第四批 VPM 接回 `VpmEvent` 占位；reading 全集、听书单列一批。
+

@@ -149,3 +149,4 @@ app-mobile/src/main/jniLibs/*/libmobile_guard.so
 !/docs/*.md
 !/docs/audit/
 !/docs/audit/**
+!/docs/upstream-watchlist.md
