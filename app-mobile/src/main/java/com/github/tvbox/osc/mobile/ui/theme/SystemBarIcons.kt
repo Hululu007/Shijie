@@ -33,6 +33,10 @@ object SystemBarIcons {
     val effective: Appearance?
         get() = claims.asReversed().maxByOrNull { it.priority.ordinal }?.appearance
 
+    // 旧版 ui 插件按原始 JVM 描述符链接这个 Boolean getter。
+    @JvmName("getEffective")
+    fun legacyEffective(): Boolean? = effective?.lightStatusIcons
+
     internal fun update(claim: Claim, appearance: Appearance, priority: SystemBarIconPriority) {
         val changed = claim.appearance != appearance || claim.priority != priority || claim !in claims
         claim.appearance = appearance

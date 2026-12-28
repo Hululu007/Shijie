@@ -293,6 +293,22 @@
     public boolean contains(int);
 }
 
+# 已发布的 ui / zhuiju 基线包仍按这些精确描述符链接本体。
+-keepclassmembers class com.github.tvbox.osc.mobile.ui.theme.SystemBarIcons {
+    public java.lang.Boolean getEffective();
+}
+-keepclassmembers class kotlin.collections.CollectionsKt___CollectionsKt {
+    public static java.util.List minus(java.lang.Iterable, java.lang.Iterable);
+}
+-keepclassmembers class com.github.tvbox.osc.mobile.tmdb.TmdbApi {
+    public static *** getMovieImages$default(...);
+    public static *** getTvImages$default(...);
+}
+-keepclassmembers class com.github.tvbox.osc.mobile.ui.adaptive.WindowLayoutKt {
+    public static *** bottomNavClearance-*(...);
+    public static *** tabContentPadding(...);
+}
+
 # 已发布的 ui 1.0.8 字节码里导入的是 ThemeKt.KoreplayTheme（1.0.9 改名为 ShijieTheme）。
 # 没有匿名调用者，R8 会把转发函数裁掉，宿主导出面就没有这个符号，老 ui 升级后直接崩。
 # 用 ... 通配参数：Compose 会给带默认值的函数加 (Composer, int, int)，写死签名容易漏。
@@ -319,3 +335,4 @@
 -keep class androidx.media3.exoplayer.** { *; }
 -keep class xyz.doikki.videoplayer.exo.** { *; }
 -keep class com.github.tvbox.osc.player.Exo** { *; }
+
