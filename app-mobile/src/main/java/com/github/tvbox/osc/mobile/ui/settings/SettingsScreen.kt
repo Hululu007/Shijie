@@ -75,7 +75,7 @@ fun SettingsScreen(
     onTmdbConfig: () -> Unit = {},
     onExtensionEntry: (com.github.tvbox.osc.mobile.extension.SettingsEntry) -> Unit = {},
     onWallpaperSetting: () -> Unit = {},
-    onShortDramaSources: () -> Unit = {},
+    onSpecialSources: () -> Unit = {},
     onThemeSetting: () -> Unit = {},
     onRfwTheme: () -> Unit = {},
     onNavigationSetting: () -> Unit = {},
@@ -174,7 +174,7 @@ fun SettingsScreen(
                 ExtensionRows("内容源", before = true)
                 SettingsRow(icon = Icons.Rounded.Link, iconColor = SettingsTint.Blue, title = "接口配置", onClick = onEditApi)
                 SettingsRow(icon = Icons.Rounded.LiveTv, iconColor = SettingsTint.Red, title = "直播配置", onClick = onLiveConfig)
-                SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "短剧源归类", onClick = onShortDramaSources)
+                SettingsRow(icon = Icons.Rounded.VideoLibrary, iconColor = SettingsTint.Orange, title = "特殊源归类", onClick = onSpecialSources)
                 SettingsRow(icon = Icons.Rounded.Movie, iconColor = SettingsTint.Teal, title = "TMDB 配置",
                     value = if (tmdbConfigured) "已配置" else "未配置",
                     onClick = onTmdbConfig,

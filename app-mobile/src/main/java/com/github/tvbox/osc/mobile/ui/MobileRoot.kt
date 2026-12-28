@@ -225,7 +225,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, LanRemote, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, SpecialSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, LanRemote, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 internal sealed interface TmdbRoute {
@@ -368,7 +368,17 @@ fun MobileRoot() {
     val dramaSourceRevision by com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository.sourceRevision.collectAsStateWithLifecycle()
     var sourceCatalogRevision by remember { mutableIntStateOf(0) }
     // 分类标记来自接口，也可由用户手动归类；无合格站源时不占主导航位置。
-    val shortDramaAvailable = remember(homeState.sites, homeState.phase, activeApiUrl, nodeState, dramaSourceRevision, sourceCatalogRevision) {
+    val specialRevision by com.github.tvbox.osc.mobile.reading.data.site.SpecialSources.revision.collectAsStateWithLifecycle()
+    val readingPushRevision by com.github.tvbox.osc.mobile.extension.ReadingPushes.revision.collectAsStateWithLifecycle()
+    val readingRevision = specialRevision + readingPushRevision
+    val (specialSites, specialCatalog) = remember(
+        homeState.sites, homeState.phase, configurationReady, activeApiUrl, nodeState,
+        dramaSourceRevision, readingRevision, sourceCatalogRevision,
+    ) {
+        val sites = com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository.allSources()
+        sites to com.github.tvbox.osc.mobile.reading.data.site.SpecialSources.catalog(sites)
+    }
+    val shortDramaAvailable = remember(specialCatalog) {
         com.github.tvbox.osc.mobile.data.shortdrama.ShortDramaRepository.sources().isNotEmpty()
     }
     val searchVm: com.github.tvbox.osc.mobile.data.SearchViewModel = viewModel()
@@ -901,7 +911,7 @@ fun MobileRoot() {
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
-                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
+                page == Page.WallpaperSetting || page == Page.SpecialSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
                 page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings || page == Page.BackupSync ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
@@ -1150,9 +1160,9 @@ fun MobileRoot() {
                                     navForward = true
                                     page = Page.WallpaperSetting
                                 },
-                                onShortDramaSources = {
+                                onSpecialSources = {
                                     navForward = true
-                                    page = Page.ShortDramaSources
+                                    page = Page.SpecialSources
                                 },
                                 onThemeSetting = {
                                     navForward = true
@@ -1471,8 +1481,8 @@ fun MobileRoot() {
                 else ExtensionPageHost(extension, close)
             }
 
-            Page.ShortDramaSources -> WallpaperBackground(Modifier.fillMaxSize()) {
-                com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaSourceAssignments(onBack = {
+            Page.SpecialSources -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.SpecialSourceAssignments(specialSites, specialCatalog, onBack = {
                     navForward = false
                     page = Page.Tabs
                 })
