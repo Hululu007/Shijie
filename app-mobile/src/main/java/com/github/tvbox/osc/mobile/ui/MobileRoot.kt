@@ -381,6 +381,17 @@ fun MobileRoot() {
             holder = tmdbInline,
         )
     }
+    // 关掉「跨页面小窗」时，离开详情就结束播放：否则会出现看不见的页面在后台出声（幽灵播放）。
+    LaunchedEffect(
+        com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini,
+        page,
+        globalPlayer.session,
+    ) {
+        if (!com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini && page != Page.Detail) {
+            if (globalPlayer.session != null) globalPlayer.close()
+            detailVm.close(keepPlayback = false)
+        }
+    }
     val apiVm: ApiConfigViewModel = viewModel()
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
     val activeApiUrl by apiVm.activeUrl.collectAsStateWithLifecycle()
@@ -482,7 +493,10 @@ fun MobileRoot() {
             when {
                 detailVm.cancelOpening() -> true
                 page == Page.Detail -> {
-                    detailVm.close()
+                    val keepMini = com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                        globalPlayer.isActiveForMini()
+                    detailVm.close(keepPlayback = keepMini)
+                    if (!keepMini) globalPlayer.close()
                     vodLinkUnderDetail = false
                     page = detailOrigin
                     detailOrigin = Page.Tabs
@@ -939,7 +953,10 @@ fun MobileRoot() {
             }
             page == Page.Detail -> {
                 navForward = false
-                detailVm.close()
+                val keepMini = com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                    globalPlayer.isActiveForMini()
+                detailVm.close(keepPlayback = keepMini)
+                if (!keepMini) globalPlayer.close()
                 vodLinkUnderDetail = false
                 page = detailOrigin
                 detailOrigin = Page.Tabs
@@ -1398,13 +1415,22 @@ fun MobileRoot() {
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
             ) {
+                // 进详情前先认领会话归属：换一个详情就换实例，同一个详情保留进度。
+                LaunchedEffect(detailItem) {
+                    if (page == Page.Detail && tmdbStack.isEmpty()) globalPlayer.prepareOwner(detailItem)
+                }
                 DetailScreen(
                     state = detailState,
                     playbackState = detailVm.state,
+                    externalSession = globalPlayer.session,
+                    surfaceActive = page == Page.Detail,
                     showKey = detailItem?.let { "${it.sourceKey}#${it.id}" }.orEmpty(),
                     onBack = {
                         navForward = false
-                        detailVm.close()
+                        val keepMini = com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                            globalPlayer.isActiveForMini()
+                        detailVm.close(keepPlayback = keepMini)
+                        if (!keepMini) globalPlayer.close()
                         vodLinkUnderDetail = false
                         page = detailOrigin
                         detailOrigin = Page.Tabs
@@ -1802,6 +1828,104 @@ fun MobileRoot() {
                     }
                 },
             )
+        }
+
+        // 站内小窗：播放中的 VOD 会话离开详情页后收成悬浮窗，跨页面继续播。
+        // 3a 只接 VOD 会话；TMDB 内联小窗（tmdbInline）随后续批次接入。
+        val miniSession = globalPlayer.session?.takeIf {
+            com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                globalPlayer.isActiveForMini() && page != Page.Detail && !liveFullscreen
+        }
+        if (miniSession != null) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val shellWindow = windowLayout()
+                var miniPosition by remember { mutableStateOf<Offset?>(null) }
+                var miniLongSidePx by remember { mutableStateOf<Float?>(null) }
+                var miniPortrait by remember { mutableStateOf(shellWindow.portrait) }
+                val hasBottomNav = page == Page.Tabs && !shellWindow.landscape
+                val bottomClearance = if (hasBottomNav) {
+                    navigationBarHeight(navigationConfig) + 12.dp
+                } else {
+                    12.dp
+                }
+                val bounds = com.github.tvbox.osc.mobile.ui.player.MiniPlayerBounds(
+                    containerWidthPx = constraints.maxWidth.toFloat(),
+                    containerHeightPx = constraints.maxHeight.toFloat(),
+                    startInsetPx = with(density) { safeStartInset().toPx() },
+                    endInsetPx = with(density) { safeEndInset().toPx() },
+                    topInsetPx = with(density) {
+                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx()
+                    },
+                    bottomInsetPx = with(density) {
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
+                    },
+                    imeBottomPx = WindowInsets.ime.getBottom(density).toFloat(),
+                    bottomGapPx = with(density) { bottomClearance.toPx() },
+                    marginPx = with(density) { 12.dp.toPx() },
+                    minLongBasePx = with(density) {
+                        com.github.tvbox.osc.mobile.ui.player.MiniPlayerMinLongSide.toPx()
+                    },
+                    maxLongCapPx = with(density) {
+                        com.github.tvbox.osc.mobile.ui.player.MiniPlayerMaxLongSide.toPx()
+                    },
+                    defaultLongPx = with(density) {
+                        com.github.tvbox.osc.mobile.ui.player.MiniPlayerDefaultLongSide.toPx()
+                    },
+                )
+                val currentLong = bounds.clampLongPx(miniLongSidePx, miniPortrait)
+                val widthPx = bounds.widthFor(currentLong, miniPortrait)
+                val heightPx = bounds.heightFor(currentLong, miniPortrait)
+                val visible = bounds.resolvePosition(miniPosition, widthPx, heightPx)
+                val widthDp = with(density) { widthPx.toDp() }
+                val heightDp = with(density) { heightPx.toDp() }
+                com.github.tvbox.osc.mobile.ui.player.MiniPlayerHost(
+                    session = miniSession,
+                    portrait = miniPortrait,
+                    onExpand = enterDetail,
+                    onClose = {
+                        globalPlayer.close()
+                        detailVm.close(keepPlayback = false)
+                    },
+                    onDrag = { delta ->
+                        miniPosition = bounds.drag(miniPosition, delta, widthPx, heightPx)
+                    },
+                    onResize = { delta ->
+                        val (nextPos, nextLong) = bounds.resize(
+                            storedPosition = miniPosition,
+                            storedLongSidePx = miniLongSidePx,
+                            delta = delta,
+                            portrait = miniPortrait,
+                        )
+                        miniPosition = nextPos
+                        miniLongSidePx = nextLong
+                    },
+                    onToggleOrientation = {
+                        val (nextPos, nextLong, nextPortrait) = bounds.toggleOrientation(
+                            storedPosition = miniPosition,
+                            storedLongSidePx = miniLongSidePx,
+                            currentPortrait = miniPortrait,
+                        )
+                        miniPosition = nextPos
+                        miniLongSidePx = nextLong
+                        miniPortrait = nextPortrait
+                    },
+                    surfaceSyncKey = androidx.compose.ui.unit.IntOffset(
+                        java.lang.Math.round(visible.x),
+                        java.lang.Math.round(visible.y),
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset {
+                            androidx.compose.ui.unit.IntOffset(
+                                java.lang.Math.round(visible.x),
+                                java.lang.Math.round(visible.y),
+                            )
+                        }
+                        .size(widthDp, heightDp)
+                        .zIndex(2f),
+                )
+            }
         }
 
         // 悬浮实时日志球：挂在这个根 Box 的最后一个子项，保证盖在任意页面和 TMDB 全屏层之上；
@@ -3203,3 +3327,4 @@ private fun Context.findActivity(): Activity? {
 private fun versionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 }.getOrDefault("")
+

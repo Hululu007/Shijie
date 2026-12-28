@@ -249,9 +249,15 @@ fun DetailScreen(
     onToggleFavorite: () -> Unit = {},
     /** 播放控制直接收集源状态，后台不依赖页面的生命周期收集与重组。 */
     playbackState: StateFlow<DetailUiState>? = null,
+    /** 主壳传入的全局会话；不传时由页面自持（嵌入式调用 / 回归测试）。 */
+    externalSession: com.github.tvbox.osc.mobile.ui.player.PlayerSession? = null,
+    /** 退场动画期间为 false，避免退场页抢回已交接给小窗的视频宿主。 */
+    surfaceActive: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val isLocalSession = externalSession == null
+    val session = externalSession ?: remember(context) { PlayerSession(context) }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     // 用户壁纸：有壁纸时海报沉浸背景让位
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
@@ -318,7 +324,6 @@ fun DetailScreen(
     // 播放器弹层：提升到这里，详情页 bar 的弹幕搜索按钮也能打开
     var playerSheet by remember { mutableStateOf(PlayerSheet.None) }
 
-    val session = remember(context) { PlayerSession(context) }
     val currentState by rememberUpdatedState(state)
     val currentOnPlay by rememberUpdatedState(onPlay)
     val currentOnRefreshLive by rememberUpdatedState(onRefreshLive)
@@ -409,11 +414,12 @@ fun DetailScreen(
             session.onLiveResolutionState(latest.resolving, request)
         }
     }
-    DisposableEffect(session) {
+    DisposableEffect(session, isLocalSession) {
         currentOnAttachSeamlessDriver(session)
         onDispose {
             currentOnAttachSeamlessDriver(null)
-            session.release()
+            // 全局会话交给持有者释放，页面只解绑；自持会话才由页面收尾。
+            if (isLocalSession) session.release()
         }
     }
     SideEffect {
@@ -536,6 +542,9 @@ fun DetailScreen(
             }
             PlayerHost(
                 session = session,
+                manageBackgroundPlayback = isLocalSession,
+                manageLifecycle = isLocalSession,
+                surfaceActive = surfaceActive,
                 fullscreen = fullscreen,
                 poster = state.info?.pic.orEmpty(),
                 resolving = state.resolving,
@@ -833,6 +842,9 @@ fun DetailScreen(
 
         PlayerHost(
             session = session,
+            manageBackgroundPlayback = isLocalSession,
+            manageLifecycle = isLocalSession,
+            surfaceActive = surfaceActive,
             fullscreen = fullscreen || pip,
             poster = state.tmdb?.posterPath?.takeIf { it.isNotEmpty() }
                 ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w500") }

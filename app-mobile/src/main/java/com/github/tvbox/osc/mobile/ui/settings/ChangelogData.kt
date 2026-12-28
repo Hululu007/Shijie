@@ -5,6 +5,7 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("6e6cbed4", "2026-12-28", "feat(player): 内联播放切到全局会话"),
         Entry("b8d8c7f8", "2026-12-28", "docs(sop): 建立批次基线机制与第三方观察名单"),
         Entry("a2a2baca", "2026-12-28", "feat(player): MobileRoot 挂载全局播放运行时（仅运行时，页面未接线）"),
         Entry("03c060a0", "2026-12-28", "docs(sop): 补验收门禁（acceptance.json）与发版/验收/分发三态区分"),
