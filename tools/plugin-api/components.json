@@ -1,0 +1,13 @@
+{
+  "_comment": "市场 catalog 里尚未出现过的组件的展示信息（publish-market.py --components-file 的缺省来源）。新增插件/扩展时在这里补一条，否则市场里只会显示组件标识。",
+  "novel": {
+    "name": "小说",
+    "description": "底部导航里的书城：支持多书源聚合搜索、书架、章节下载与离线阅读",
+    "icon": ""
+  },
+  "comic": {
+    "name": "漫画",
+    "description": "底部导航里的漫画库：支持多站点检索、书架、章节预加载与在线阅读",
+    "icon": ""
+  }
+}

@@ -66,6 +66,48 @@ def vtuple(text):
     return tuple(parts)
 
 
+def ensure_entries(entries, by_id, versions, components, notes):
+    """把 versions.json 里有、catalog 里没有的组件补成空条目。
+
+    历史缺陷：下面的插件循环只遍历 ``catalog["entries"]``，所以新增的插件/扩展永远
+    进不了市场——``novel``/``comic`` 两个扩展就是这么被挡在外面的（本体与 ui 都同步了，
+    市场里却搜不到它们，只能在客户端用直链安装）。
+    """
+    created = []
+    for group in ("plugins", "extensions"):
+        for pid, node in (versions.get(group) or {}).items():
+            if pid in by_id:
+                continue
+            abis = [abi for abi in PLUGIN_ABIS if (node.get("versions") or {}).get(abi)]
+            if not abis:
+                continue
+            meta = components.get(pid) or {}
+            entry = {
+                "id": pid,
+                "name": meta.get("name") or pid,
+                "kind": "plugin",
+                "description": meta.get("description") or "",
+                "icon": meta.get("icon") or "",
+                "versions": [
+                    {
+                        "version": "0",
+                        "abi": abi,
+                        "url": "",
+                        "size": 0,
+                        "sha256": "",
+                        "minSdk": 26,
+                    }
+                    for abi in abis
+                ],
+            }
+            if not meta:
+                notes.append(f"{pid}：catalog 里没有该组件，也没有展示信息，先用组件标识占位")
+            entries.append(entry)
+            by_id[pid] = entry
+            created.append(pid)
+    return created
+
+
 def pin_prefix(base: str, tag: str, url: str) -> str:
     prefix = base + "/"
     if not url.startswith(prefix):
@@ -89,6 +131,11 @@ def main() -> int:
         default=r"H:\Koreplay\app-mobile\build\outputs\mobile-plugins\universalRelease",
     )
     ap.add_argument("--versions-file", default=r"H:\Koreplay\tools\plugin-api\versions.json")
+    ap.add_argument(
+        "--components-file",
+        default="",
+        help="新组件的展示信息（id -> name/description/icon）；缺省读 tools/plugin-api/components.json",
+    )
     ap.add_argument(
         "--base-url",
         default="https://raw.githubusercontent.com/fandouniuniune-prog/Shijie-market",
@@ -148,6 +195,18 @@ def main() -> int:
     changes, notes, errors = [], [], []
     copied = []
     staged = []
+
+    components = {}
+    components_path = (
+        Path(args.components_file)
+        if args.components_file
+        else versions_file.parent / "components.json"
+    )
+    if components_path.exists():
+        components = load_json(components_path)
+    new_ids = ensure_entries(entries, by_id, versions, components, notes)
+    if new_ids:
+        notes.append("本次新增组件：" + "、".join(new_ids))
 
     # ---- 本体 ----
     apk_name = f"Shijie_Mobile_{version}-universal.apk"

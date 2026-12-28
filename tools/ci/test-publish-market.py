@@ -212,14 +212,79 @@ def test_legacy_copy() -> None:
         )
 
 
+def test_new_components() -> None:
+    """新增组件（catalog 里没有的 id）必须被补进市场目录。
+
+    历史缺陷：脚本只遍历 catalog 里已有的条目，新增的插件/扩展永远进不了市场——
+    novel/comic 就是这样被挡在外面的（本体和 ui 都同步了，市场里却没有它们）。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        fx = build_fixture(Path(tmp))
+        versions = json.loads(Path(fx["versions"]).read_text(encoding="utf-8"))
+        versions["extensions"] = {
+            "novel": {"api": 1, "versions": {"arm64-v8a": "1.0.0", "armeabi-v7a": "1.0.0"}}
+        }
+        write_json(Path(fx["versions"]), versions)
+
+        for abi in ("arm64-v8a", "armeabi-v7a"):
+            target = fx["plugins"] / "novel" / abi / f"novel-{abi}.koreplugin"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(f"novel-{abi}-1.0.0".encode())
+
+        # 展示信息走缺省路径：versions.json 同目录的 components.json
+        write_json(
+            Path(tmp) / "components.json",
+            {"novel": {"name": "小说", "description": "书城", "icon": ""}},
+        )
+
+        stage = Path(tmp) / "stage"
+        result = run_publish(fx, stage, "market-1.0.9", ["--release-assets", "--stage-dir", str(stage)])
+        check(result.returncode == 0, f"含新组件时应成功，实际 {result.returncode}：{result.stderr}")
+
+        catalog = json.loads((fx["market"] / "catalog.json").read_text(encoding="utf-8"))
+        entries = {e["id"]: e for e in catalog["entries"]}
+        check("novel" in entries, f"novel 没被补进 catalog，现有 {sorted(entries)}")
+        if "novel" in entries:
+            entry = entries["novel"]
+            check(entry.get("kind") == "plugin", f"novel 类型应为 plugin，实际 {entry.get('kind')}")
+            check(entry.get("name") == "小说", f"novel 展示名应取 components.json，实际 {entry.get('name')}")
+            nodes = {n["abi"]: n for n in entry["versions"]}
+            for abi in ("arm64-v8a", "armeabi-v7a"):
+                node = nodes.get(abi)
+                check(node is not None, f"novel 缺 {abi} 节点")
+                if node is None:
+                    continue
+                check(node["version"] == "1.0.0", f"novel({abi}) 版本应为 1.0.0，实际 {node['version']}")
+                check(
+                    node["url"] == f"{BASE}/market-1.0.9/novel-{abi}.koreplugin",
+                    f"novel({abi}) 地址不对：{node['url']}",
+                )
+                source = fx["plugins"] / "novel" / abi / f"novel-{abi}.koreplugin"
+                check(node["sha256"] == sha(source), f"novel({abi}) sha256 与包不一致")
+
+        staged = sorted(p.name for p in stage.glob("*"))
+        check("novel-arm64-v8a.koreplugin" in staged, f"新组件包没进 stage：{staged}")
+
+        # 重复跑不该再补一条重复条目
+        again = Path(tmp) / "stage2"
+        second = run_publish(fx, again, "market-1.0.9", ["--release-assets", "--stage-dir", str(again)])
+        check(second.returncode == 0, f"重复跑应成功，实际 {second.returncode}：{second.stderr}")
+        catalog = json.loads((fx["market"] / "catalog.json").read_text(encoding="utf-8"))
+        check(
+            len([e for e in catalog["entries"] if e["id"] == "novel"]) == 1,
+            "重复跑出现了重复的 novel 条目",
+        )
+
+
 def main() -> int:
     test_release_assets()
     test_legacy_copy()
+    test_new_components()
     if failures:
         for item in failures:
             print(f"FAIL: {item}", file=sys.stderr)
         return 1
-    print("publish-market 测试通过（release 资产模式 + 传统复制模式）")
+    print("publish-market 测试通过（release 资产模式 + 传统复制模式 + 新增组件）")
     return 0
 
 
