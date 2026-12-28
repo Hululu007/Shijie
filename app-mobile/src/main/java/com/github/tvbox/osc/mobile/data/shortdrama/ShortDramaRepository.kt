@@ -58,7 +58,8 @@ object ShortDramaRepository {
     fun isAutomatic(source: SourceBean): Boolean =
         source.category.trim().lowercase() in dramaTags || source.genre.trim().lowercase() in dramaTags ||
             source.name.contains("[短]")
-    fun isManual(source: SourceBean): Boolean = Hawk.get(scoped("assignments"), arrayListOf<String>()).contains(source.key)
+    fun manualKeys(): Set<String> = Hawk.get(scoped("assignments"), arrayListOf<String>()).toSet()
+    fun isManual(source: SourceBean): Boolean = source.key in manualKeys()
     fun isShortDramaSource(source: SourceBean): Boolean = isAutomatic(source) || isManual(source)
     fun sources(): List<SourceBean> = allSources().filter(::isShortDramaSource)
     fun selectedSource(): SourceBean? {
