@@ -5,6 +5,13 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("09f65cb6", "2026-12-28", "chore(release): 1.0.19（host+ui 随版本，novel/comic 扩展升 1.0.1）"),
+        Entry("61180b24", "2026-12-28", "docs(audit): 记录 3b 阅读全集落地范围与留到下一轮的两项"),
+        Entry("045b69b0", "2026-12-28", "chore(changelog): 构建重新生成的变更记录"),
+        Entry("7ada7bce", "2026-12-28", "feat(comic): 漫画扩展对齐第三方（含详情/阅读/搜索/书源选择）"),
+        Entry("3a0ae1f6", "2026-12-28", "feat(novel): 小说扩展对齐第三方（含翻页引擎、进度与剧集阅读入口）"),
+        Entry("9a57279b", "2026-12-28", "feat(reading): 阅读域界面全量对齐第三方（含 ReadingDesign、书架 3D、听书专辑架）"),
+        Entry("7576b0c1", "2026-12-28", "feat(host): 扩展注册表新增阅读位置与剧集阅读器，补 EpisodeReading 与 ReadingSource 绑定"),
         Entry("bd9dec29", "2026-12-28", "docs(audit): 记录第三方增量落地情况与本机 Gradle 构建三条硬规矩"),
         Entry("ba9e00d2", "2026-12-28", "chore(changelog): 构建时重新生成的变更记录"),
         Entry("b802ac06", "2026-12-28", "ci(release): 打包阶段提前校验 EXPECTED_HOST_VERSION"),
