@@ -118,9 +118,8 @@ final class FrameClock {
         }
         if (!advancing) {
             if (running) {
-                // 缓冲可能比通知早停：把锚点对齐到真实停点，不能沿用此前外推出来的超前位置。
-                // 显示时间由 frameTime 的单调保护兜住，锚点回退不会让画面倒退。
-                anchorPos = Math.min(pos, predicted);
+                // 缓冲可能比通知早停：靠近真实停点，但不能倒退已经显示的画面。
+                anchorPos = Math.max(lastFrameTime(), Math.min(pos, predicted));
                 anchorNs = ns;
                 correction = targetCorrection = 0d;
                 running = false;
@@ -129,9 +128,9 @@ final class FrameClock {
         }
         if (!running) {
             // Resume from a stopped clock at the latest observed media position. Reusing the
-            // pre-stall anchor leaves the first resumed frame behind by the entire sample gap;
-            // clipping to lastFrameTime() instead keeps the display clock ahead of the media
-            // for as long as it takes the 10% correction limit to catch up (seconds).
+            // pre-stall anchor leaves the first resumed frame behind by the entire sample gap.
+            // frameTime already clamps visible output. If buffering was detected late,
+            // let the media catch up instead of carrying the overshoot into the new anchor.
             anchorPos = pos;
             anchorNs = ns;
             correction = targetCorrection = 0d;
