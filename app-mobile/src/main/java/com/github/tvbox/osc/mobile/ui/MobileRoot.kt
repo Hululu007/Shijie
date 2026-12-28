@@ -361,6 +361,26 @@ fun MobileRoot() {
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()
     val openingItem by detailVm.openingItem.collectAsStateWithLifecycle()
+    // 全局播放会话：允许播放实例脱离详情页存活（小窗/跨站续播）。
+    // 目前只挂运行时（进度上报 + 失败自动换源），页面接线在后续提交完成，未接线时不产生可见变化。
+    val globalPlayer = remember { com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession(context) }
+    val tmdbInline = remember { com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInline(context) }
+    globalPlayer.session?.let { playbackSession ->
+        com.github.tvbox.osc.mobile.ui.player.GlobalPlayerRuntime(
+            session = playbackSession,
+            detailVm = detailVm,
+            context = context,
+            ownerKey = globalPlayer.ownerKey,
+            holder = globalPlayer,
+        )
+    }
+    tmdbInline.session?.let { tmdbSession ->
+        com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInlineRuntime(
+            session = tmdbSession,
+            context = context,
+            holder = tmdbInline,
+        )
+    }
     val apiVm: ApiConfigViewModel = viewModel()
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
     val activeApiUrl by apiVm.activeUrl.collectAsStateWithLifecycle()
