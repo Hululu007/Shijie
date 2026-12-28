@@ -5,6 +5,12 @@ object ChangelogData {
     data class Entry(val hash: String, val date: String, val message: String)
 
     val entries: List<Entry> = listOf(
+        Entry("bd9dec29", "2026-12-28", "docs(audit): 记录第三方增量落地情况与本机 Gradle 构建三条硬规矩"),
+        Entry("ba9e00d2", "2026-12-28", "chore(changelog): 构建时重新生成的变更记录"),
+        Entry("b802ac06", "2026-12-28", "ci(release): 打包阶段提前校验 EXPECTED_HOST_VERSION"),
+        Entry("8485fafc", "2026-12-28", "fix(ui): Android 12+ 启动画面图标补齐"),
+        Entry("2df86353", "2026-12-28", "fix(ui): 补旧插件依赖的 Compose/JVM 描述符桥与对应 R8 keep"),
+        Entry("1a8399ca", "2026-12-28", "fix(plugins): 兼容判定允许类新增接口，与发布闸同口径（取自第三方 5e9759f）"),
         Entry("5bcae692", "2026-12-28", "docs(audit): 第三方 2ccb93e..5e9759f 三提交逐文件审查结论（跟6/改造后跟2/不跟6）"),
         Entry("72d5d1e3", "2026-12-28", "docs(sop): 发版改用 gh CLI 触发，记下首次登录的 sudo 门槛"),
         Entry("c2c2ec8f", "2026-12-28", "chore(release): 版本声明回落到 1.0.18（发布计划=基线 1.0.17+1）"),
