@@ -108,3 +108,36 @@ upstream_baseline: 9b06ae7 2026-12-28（第三批 3a 开工点）
 - `DetailViewModel` 的 `ResolveOutcome.Read`（`novel://`/`pics://` 播放地址转成 `EpisodeReading`）+ `DetailState.reading` + `closeReading`：需要动 `MobileRoot`（本地已偏离上游 1 384 行，含刚验收过的 3a 播放栈），单独一轮做、单独验收。
 - `ext/audio/**`（14 个文件，听书插件）：按既定安排单独一批。
 - `plugin.properties` 文案取上游版本（`title=小说` / `description=小说书架、分类与搜索…`）。
+
+## 8. 3b 首跑被发布门禁拦住：老 ui 依赖的 material 图标被 R8 裁掉
+
+1.0.19 第一次 dispatch（Run 29，`52309453805`）在 `Build, compare, version and publish changed packages`
+里被 `check_installed_ui` 拦下：
+
+```
+ValueError: Host upgrade breaks released UI 1.0.18 (arm64-v8a): Missing required binary interface.
+UI -> host: 18 missing; ...
+```
+
+**根因**：ui 插件里的阅读/播放界面从本体取 Compose material 图标类。3b 把 `reading/ui/**`
+换成上游版本后，本体与 ui 侧都不再引用这 9 个类，R8 整包裁剪把它们删了：
+
+| 类 | 老 ui 1.0.18 要的符号 |
+| --- | --- |
+| `androidx.compose.material.icons.automirrored.outlined.ArrowBackKt` | 类 + `getArrowBack` |
+| `filled.BookmarkKt` / `filled.PauseKt` / `filled.PlayArrowKt` | 类 + getter |
+| `outlined.CheckKt` / `ChevronLeftKt` / `ChevronRightKt` / `CloseKt` / `FilterAltKt` | 类 + getter |
+
+**为什么不用 proguard `-keep`**：实测 `-keep class ... { *; }` 会把 `<init>` 一起保住，
+类形状变成 `public final`（`0x11`），而 R8 正常裁剪这类只有静态成员的 facade 时产出的是
+`public abstract`（`0x401`，门禁记为 `1025`）。老包导入清单记的是后者，形状对不上仍旧判缺符号。
+只保 getter（`-keep ... { public static *** getX(...); }`）实测仍是 `0x11`，一样不行。
+
+**落地做法**：新增 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/plugins/ReleasedUiIconBridge.kt`，
+一个 `@Keep` 的、永不调用的 `releasedUiIconBridge()` 列出这 9 个图标。它只提供可达性，
+不给图标类打 keep，R8 照旧把它们裁成 `0x401` 形状——与老 ui 记录的符号完全一致。
+本地复验：`missing count: 0`，类形状全部 `1025`。
+
+**纪律（写进 SOP 第 9 节）**：任何「整批替换 UI 代码」的批次，发版前必须本地
+`assembleUniversalRelease` + 用 `verify-protection.py` 比对**已发布**的 ui 包导入表，
+确认 `missing_symbols` 为空再 dispatch；缺图标按门禁列出的清单往 `ReleasedUiIconBridge.kt` 补一行。

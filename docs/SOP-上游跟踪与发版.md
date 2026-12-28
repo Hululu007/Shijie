@@ -214,3 +214,21 @@ $adb='D:\Android\Sdk\platform-tools\adb.exe'
   -g H:\gradle-home -PpythonExe='C:\Users\Administrator\AppData\Local\Programs\Python\Python310\python.exe' `
   :app-mobile:testUniversalDebugUnitTest --tests "*PluginCompatibilityTest*" --console=plain
 ```
+
+## 9. 换 UI 代码的预检（3b 教训，2026-12-28）
+
+发布门禁 `check_installed_ui` 会比较「已发布 ui 包记录的宿主导入表」和「新本体的导出表」。
+整批替换 UI 代码（比如这次把 `reading/ui/**` 换成上游版本）会让一批只在老 UI 用到的
+material 图标类不再被任何代码引用，R8 整包裁剪把它们删掉，门禁立刻报 `Missing required binary interface`。
+
+固定动作，dispatch 之前做完：
+
+1. 本地 `:app-mobile:assembleUniversalRelease`（见第 8 节三条硬规矩）。
+2. 用 `tools/ci/verify-protection.py` 读出本地包的 `pluginSystem.exports`，与
+   `H:/dl/r1018/ui-arm64-v8a-v1.0.18.koreplugin` 这类**已发布**包的
+   `compatibility.imports.host` 做 `missing_symbols` 比对，必须为空。
+3. 缺的图标类往 `app-mobile/.../plugins/ReleasedUiIconBridge.kt` 的
+   `releasedUiIconBridge()` 里补一行——只做可达性锚点，**不要**用 proguard `-keep`
+   （`-keep` 会把类形状固定成 `public final` `0x11`，老包记的是 `public abstract` `0x401`，形状对不上照样不合格）。
+
+顺带一条：这一步比等 CI 跑 8 分钟再失败要快，而且能直接拿到完整缺口清单（CI 日志会截断长行）。
