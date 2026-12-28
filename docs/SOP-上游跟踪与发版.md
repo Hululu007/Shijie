@@ -274,3 +274,20 @@ E CapabilityBootstrap: java.lang.IllegalArgumentException: 插件需要的本体
 
 参考判例：`docs/audit/catpaw-20261228.md`（猫源：引导壳 + 明文 HTTP 配置 + md5 同通道 + 6.8 MB 兜底 bundle 伪装 jpg）。
 
+## 11. 版本号是操作员声明，不是推导结果（1.0.20 教训，2026-12-28）
+
+1.0.19 的教训不是「忘了一次抬版本」，而是**流水线没有抬版本的入口**：内容没变时
+`calculate_plan` 不会 bump，想重发一个包就只能改代码凑指纹，这是错的。
+
+现在的口径（`mobile-release.py: declared_versions`）：
+
+1. `tools/plugin-api/versions.json` 是**声明**。某项声明的版本高于已发布版本时，
+   即使内容一个字节没变，也按声明重发（`changedPlugins` 强制包含该项、`requiresRebuild=true`）；
+   本体 `hostVersion` 同理（`hostChanged=true`，APK 会重出）。
+2. 声明的版本低于已发布版本视为笔误，直接失败——不允许让已装设备被动降级。
+3. 因此修「同版本不同内容」的固定三步：抬 `versions.json` → 该版本就是本次发布版本 →
+   真机确认插件版本号变成新号、`CapabilityBootstrap` 无 `Rejected`。
+4. `publish()` 侧新增两条硬门禁：
+   - 本次构建的每个包必须能被**新本体**加载（`check_plugin_compatibility`，扩展不再豁免）；
+   - 已发布组件若内容变了而版本号没抬，直接 fail（提示去抬 `versions.json`）；
+   - 已发布的旧包若在新本体上加载不了，就不允许复用，强制重建。

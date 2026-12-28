@@ -255,5 +255,34 @@ class ReleaseVersionSkipTests(unittest.TestCase):
             self.assertNotIn("4", version)
 
 
+class DeclaredVersionTests(unittest.TestCase):
+    """versions.json 是操作员声明：抬高的版本必须重发，写低了必须失败。"""
+
+    def versions(self, host, ui, novel):
+        return {
+            "hostVersion": host,
+            "plugins": {"ui": {"api": 1, "versions": {abi: ui for abi in mobile_release.ABIS}}},
+            "extensions": {"novel": {"versions": {abi: novel for abi in mobile_release.ABIS}}},
+        }
+
+    def test_declaration_above_published_wins(self):
+        seed = self.versions("1.0.20", "1.0.20", "1.0.2")
+        current = self.versions("1.0.19", "1.0.19", "1.0.1")
+        plugins = {"ui/arm64-v8a": {}, "novel/arm64-v8a": {}, "comic/arm64-v8a": {}}
+        self.assertEqual(mobile_release.declared_versions(seed, current, plugins),
+                         {"ui/arm64-v8a": "1.0.20", "novel/arm64-v8a": "1.0.2"})
+
+    def test_declaration_equal_to_published_is_not_an_override(self):
+        seed = self.versions("1.0.19", "1.0.19", "1.0.1")
+        current = self.versions("1.0.19", "1.0.19", "1.0.1")
+        self.assertEqual(mobile_release.declared_versions(seed, current, {"ui/arm64-v8a": {}}), {})
+
+    def test_declaration_below_published_is_rejected(self):
+        seed = self.versions("1.0.18", "1.0.18", "1.0.1")
+        current = self.versions("1.0.19", "1.0.19", "1.0.1")
+        with self.assertRaises(ValueError):
+            mobile_release.declared_versions(seed, current, {"ui/arm64-v8a": {}})
+
+
 if __name__ == "__main__":
     unittest.main()

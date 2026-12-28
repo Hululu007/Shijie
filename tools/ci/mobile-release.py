@@ -138,6 +138,34 @@ def with_new_extensions(current, plugins):
     return versions
 
 
+def version_key(value):
+    return tuple(int(part) for part in value.split("-")[0].split("."))
+
+
+def declared_versions(seed, current, plugins):
+    """versions.json 是操作员的版本声明，不是推导结果。
+
+    声明的版本高于已发布版本时，即使内容一个字节没变也按声明的版本重发——修
+    「同版本不同内容」这类事故时，唯一的出路就是抬版本号，不能靠改内容凑出来。
+    声明的版本低于已发布版本是笔误，直接失败，避免用户设备被动降级。
+    """
+    overrides = {}
+    for key in plugins:
+        identity, abi = key.split("/")
+        try:
+            declared = component_versions(seed, identity)[abi]
+        except KeyError:
+            continue
+        published = component_versions(current, identity)[abi]
+        if declared == published:
+            continue
+        if version_key(declared) < version_key(published):
+            raise ValueError(f"versions.json declares {identity}/{abi} {declared}, "
+                             f"below the published {published}")
+        overrides[key] = declared
+    return overrides
+
+
 def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins=(), required_plugins=()):
     current = with_new_extensions(current, plugins)
     versions = json.loads(json.dumps(current))
@@ -248,6 +276,12 @@ def reuse_context(root, stage, published, baseline, current, protection, plugins
         old[key] = manifest
         if key in prior_ui:
             check_installed_ui(verifier, manifest, protection)
+        else:
+            # 已发布的扩展包如果在新本体上加载不了，就不能「复用」，必须抬版本重建。
+            try:
+                verifier.check_plugin_compatibility(manifest, protection)
+            except ValueError:
+                eligible.discard(key)
     reused, decisions = load_tool("plugin-reuse").select_plugins(protection, candidates, old, eligible, verifier)
     for key in source_inputs.keys() & plugins.keys():
         decisions.setdefault(key, "initial-release" if not baseline else "plugin-inputs-changed")
@@ -269,9 +303,21 @@ def plan(args):
     baseline = read_json(baseline_path) if baseline_path.exists() else None
     apk_name, protection, host_fp, plugins = fingerprints(stage)
     context = reuse_context(root, stage, args.published.resolve(), baseline, current, protection, plugins, dist) if args.published else {}
-    plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name,
-                               context.get("reusedPlugins", ()), context.get("requiredPluginUpdates", ()))
+    overrides = declared_versions(seed, current, plugins)
+    reused = [key for key in context.get("reusedPlugins", ()) if key not in overrides]
+    required = sorted(set(context.get("requiredPluginUpdates", ())) | set(overrides))
+    plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name, reused, required)
     plan_data.update(context)
+    plan_data["reusedPlugins"] = sorted(reused)
+    plan_data["requiredPluginUpdates"] = required
+    for key, declared in overrides.items():
+        identity, abi = key.split("/")
+        component_versions(plan_data["versions"], identity)[abi] = declared
+    declared_host = seed.get("hostVersion")
+    if declared_host and version_key(declared_host) > version_key(plan_data["versions"]["hostVersion"]):
+        plan_data["versions"]["hostVersion"] = declared_host
+        plan_data["hostChanged"] = True
+    plan_data["requiresRebuild"] = plan_data["versions"] != current
     write_json(root / "build/mobile-release-plan.json", plan_data)
     write_json(root / "build/mobile-release-versions.json", plan_data["versions"])
     print(json.dumps({key: plan_data[key] for key in ("hostChanged", "changedPlugins", "reusedPlugins", "requiresRebuild", "initialized", "versions")}, ensure_ascii=False))
@@ -318,6 +364,10 @@ def publish(args):
             raise ValueError("Publishing this plan requires its verified published plugin inventory")
         current = read_json(dist / "versions.json")
         context = reuse_context(root, stage, args.published.resolve(), previous, current, protection, plugins, dist)
+        # 与 plan 同一口径：被 versions.json 显式抬高版本、或新本体加载不了的包，必须重建
+        overrides = declared_versions(read_json(root / "tools/plugin-api/versions.json"), current, plugins)
+        context["reusedPlugins"] = [key for key in context["reusedPlugins"] if key not in overrides]
+        context["requiredPluginUpdates"] = sorted(set(context["requiredPluginUpdates"]) | set(overrides))
         if any(context[key] != plan_data[key] for key in context):
             raise ValueError("Plugin inputs or reuse selection changed after planning")
     versions = plan_data["versions"]
@@ -334,6 +384,25 @@ def publish(args):
         identity, abi = plugin["pluginId"], plugin["abis"][0]
         if plugin["pluginVersion"] != component_versions(versions, identity)[abi]:
             raise ValueError(f"Plugin version mismatch: {identity}/{abi}")
+        # 扩展/播放器包与 ui 包同一口径：新本体必须还能加载它（否则已装设备上会被
+        # CapabilityBootstrap 判为「插件需要的本体接口不可用」直接拒装）。
+        contract = plugin.get("compatibility")
+        if contract is not None:
+            try:
+                verifier.check_plugin_compatibility(plugin, protection)
+            except ValueError as error:
+                needed = contract.get("imports", {}).get("host")
+                missing = verifier.missing_symbols(needed, protection["pluginSystem"]["exports"]) if needed else set()
+                detail = f"{len(missing)} missing: " + ", ".join(sorted(missing)[:3]) if missing else ""
+                raise ValueError(f"Staged package {identity}/{abi} does not load on this host: {error}. {detail}") from error
+        published_old = (previous or {}).get("plugins", {}).get(f"{identity}/{abi}")
+        if f"{identity}/{abi}" in plan_data["changedPlugins"] and published_old:
+            # 内容变了但版本号没抬，已装设备按版本号判断「不必替换」，插件会停在旧包上。
+            if published_old.get("version") == plugin["pluginVersion"] and \
+                    published_old.get("fingerprint") != plugins[f"{identity}/{abi}"]["fingerprint"]:
+                raise ValueError(
+                    f"{identity}/{abi} content changed but version is still {plugin['pluginVersion']}: "
+                    "bump it in tools/plugin-api/versions.json before publishing")
 
     market_report = None
     if getattr(args, "published", None):
