@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -267,9 +268,16 @@ internal fun MiniPlayerHost(
             clipCornerRadius = MiniPlayerCornerRadius,
             surfaceSyncKey = surfaceSyncKey,
         )
+        // 视频层是 AndroidView，触摸不会冒泡到下面的 Compose 卡片，
+        // 必须在画面之上再铺一层手势层，否则点小窗会穿透到下层页面的卡片上。
         Box(
             Modifier
                 .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        onExpand()
+                    }
+                }
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = 0.38f),

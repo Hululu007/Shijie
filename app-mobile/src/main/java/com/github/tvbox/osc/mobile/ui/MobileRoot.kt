@@ -327,8 +327,16 @@ fun MobileRoot() {
     // 文件夹浏览页（搜索结果里的文件夹等）：返回时回到来的那页
     var browseOrigin by remember { mutableStateOf(Page.Search) }
 
+    // 全局播放会话：允许播放实例脱离详情页存活（小窗/跨站续播）。
+    // 必须在进详情之前建好，否则详情首帧拿不到 externalSession，会另建一个自持会话，
+    // 返回时全局会话里没有在播的实例，小窗就挂不出来。
+    val globalPlayer = remember { com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession(context) }
+    val tmdbInline = remember { com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInline(context) }
+
     val enterDetail: () -> Unit = {
         if (page != Page.Detail) detailOrigin = page
+        // 认领会话归属：同一个详情保留进度，换一个详情释放旧实例
+        detailItem?.let { globalPlayer.prepareOwner(it) }
         navForward = true
         page = Page.Detail
     }
@@ -361,10 +369,7 @@ fun MobileRoot() {
     val detailVm: DetailViewModel = viewModel()
     val detailState by detailVm.state.collectAsStateWithLifecycle()
     val openingItem by detailVm.openingItem.collectAsStateWithLifecycle()
-    // 全局播放会话：允许播放实例脱离详情页存活（小窗/跨站续播）。
-    // 目前只挂运行时（进度上报 + 失败自动换源），页面接线在后续提交完成，未接线时不产生可见变化。
-    val globalPlayer = remember { com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession(context) }
-    val tmdbInline = remember { com.github.tvbox.osc.mobile.ui.player.GlobalTmdbInline(context) }
+    // 全局播放会话的运行时（进度上报 + 失败自动换源）：会话在 enterDetail 里就已建好
     globalPlayer.session?.let { playbackSession ->
         com.github.tvbox.osc.mobile.ui.player.GlobalPlayerRuntime(
             session = playbackSession,
@@ -380,6 +385,17 @@ fun MobileRoot() {
             context = context,
             holder = tmdbInline,
         )
+    }
+    // 关掉「跨页面小窗」时，离开详情就结束播放：否则会出现看不见的页面在后台出声（幽灵播放）。
+    LaunchedEffect(
+        com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini,
+        page,
+        globalPlayer.session,
+    ) {
+        if (!com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini && page != Page.Detail) {
+            if (globalPlayer.session != null) globalPlayer.close()
+            detailVm.close(keepPlayback = false)
+        }
     }
     val apiVm: ApiConfigViewModel = viewModel()
     val apiLines by apiVm.lines.collectAsStateWithLifecycle()
@@ -482,7 +498,10 @@ fun MobileRoot() {
             when {
                 detailVm.cancelOpening() -> true
                 page == Page.Detail -> {
-                    detailVm.close()
+                    val keepMini = com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                        globalPlayer.isActiveForMini()
+                    detailVm.close(keepPlayback = keepMini)
+                    if (!keepMini) globalPlayer.close()
                     vodLinkUnderDetail = false
                     page = detailOrigin
                     detailOrigin = Page.Tabs
@@ -939,7 +958,10 @@ fun MobileRoot() {
             }
             page == Page.Detail -> {
                 navForward = false
-                detailVm.close()
+                val keepMini = com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                    globalPlayer.isActiveForMini()
+                detailVm.close(keepPlayback = keepMini)
+                if (!keepMini) globalPlayer.close()
                 vodLinkUnderDetail = false
                 page = detailOrigin
                 detailOrigin = Page.Tabs
@@ -1398,13 +1420,22 @@ fun MobileRoot() {
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
             ) {
+                // 进详情前先认领会话归属：换一个详情就换实例，同一个详情保留进度。
+                LaunchedEffect(detailItem) {
+                    if (page == Page.Detail && tmdbStack.isEmpty()) globalPlayer.prepareOwner(detailItem)
+                }
                 DetailScreen(
                     state = detailState,
                     playbackState = detailVm.state,
+                    externalSession = globalPlayer.session,
+                    surfaceActive = page == Page.Detail,
                     showKey = detailItem?.let { "${it.sourceKey}#${it.id}" }.orEmpty(),
                     onBack = {
                         navForward = false
-                        detailVm.close()
+                        val keepMini = com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                            globalPlayer.isActiveForMini()
+                        detailVm.close(keepPlayback = keepMini)
+                        if (!keepMini) globalPlayer.close()
                         vodLinkUnderDetail = false
                         page = detailOrigin
                         detailOrigin = Page.Tabs
@@ -1706,6 +1737,7 @@ fun MobileRoot() {
             TmdbStackHost(
                 top = top,
                 hazeState = hazeState,
+                globalPlayer = globalPlayer,
                 onBack = popTmdb,
                 onOpenPerson = { personId -> tmdbStack = tmdbStack + TmdbRoute.Person(personId) },
                 onOpenSeason = { tvId, seasonNumber ->
@@ -1801,6 +1833,104 @@ fun MobileRoot() {
                     }
                 },
             )
+        }
+
+        // 站内小窗：播放中的 VOD 会话离开详情页后收成悬浮窗，跨页面继续播。
+        // 3a 只接 VOD 会话；TMDB 内联小窗（tmdbInline）随后续批次接入。
+        val miniSession = globalPlayer.session?.takeIf {
+            com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs.crossAreaMini &&
+                globalPlayer.isActiveForMini() && page != Page.Detail && !liveFullscreen
+        }
+        if (miniSession != null) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val shellWindow = windowLayout()
+                var miniPosition by remember { mutableStateOf<Offset?>(null) }
+                var miniLongSidePx by remember { mutableStateOf<Float?>(null) }
+                var miniPortrait by remember { mutableStateOf(shellWindow.portrait) }
+                val hasBottomNav = page == Page.Tabs && !shellWindow.landscape
+                val bottomClearance = if (hasBottomNav) {
+                    navigationBarHeight(navigationConfig) + 12.dp
+                } else {
+                    12.dp
+                }
+                val bounds = com.github.tvbox.osc.mobile.ui.player.MiniPlayerBounds(
+                    containerWidthPx = constraints.maxWidth.toFloat(),
+                    containerHeightPx = constraints.maxHeight.toFloat(),
+                    startInsetPx = with(density) { safeStartInset().toPx() },
+                    endInsetPx = with(density) { safeEndInset().toPx() },
+                    topInsetPx = with(density) {
+                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx()
+                    },
+                    bottomInsetPx = with(density) {
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
+                    },
+                    imeBottomPx = WindowInsets.ime.getBottom(density).toFloat(),
+                    bottomGapPx = with(density) { bottomClearance.toPx() },
+                    marginPx = with(density) { 12.dp.toPx() },
+                    minLongBasePx = with(density) {
+                        com.github.tvbox.osc.mobile.ui.player.MiniPlayerMinLongSide.toPx()
+                    },
+                    maxLongCapPx = with(density) {
+                        com.github.tvbox.osc.mobile.ui.player.MiniPlayerMaxLongSide.toPx()
+                    },
+                    defaultLongPx = with(density) {
+                        com.github.tvbox.osc.mobile.ui.player.MiniPlayerDefaultLongSide.toPx()
+                    },
+                )
+                val currentLong = bounds.clampLongPx(miniLongSidePx, miniPortrait)
+                val widthPx = bounds.widthFor(currentLong, miniPortrait)
+                val heightPx = bounds.heightFor(currentLong, miniPortrait)
+                val visible = bounds.resolvePosition(miniPosition, widthPx, heightPx)
+                val widthDp = with(density) { widthPx.toDp() }
+                val heightDp = with(density) { heightPx.toDp() }
+                com.github.tvbox.osc.mobile.ui.player.MiniPlayerHost(
+                    session = miniSession,
+                    portrait = miniPortrait,
+                    onExpand = enterDetail,
+                    onClose = {
+                        globalPlayer.close()
+                        detailVm.close(keepPlayback = false)
+                    },
+                    onDrag = { delta ->
+                        miniPosition = bounds.drag(miniPosition, delta, widthPx, heightPx)
+                    },
+                    onResize = { delta ->
+                        val (nextPos, nextLong) = bounds.resize(
+                            storedPosition = miniPosition,
+                            storedLongSidePx = miniLongSidePx,
+                            delta = delta,
+                            portrait = miniPortrait,
+                        )
+                        miniPosition = nextPos
+                        miniLongSidePx = nextLong
+                    },
+                    onToggleOrientation = {
+                        val (nextPos, nextLong, nextPortrait) = bounds.toggleOrientation(
+                            storedPosition = miniPosition,
+                            storedLongSidePx = miniLongSidePx,
+                            currentPortrait = miniPortrait,
+                        )
+                        miniPosition = nextPos
+                        miniLongSidePx = nextLong
+                        miniPortrait = nextPortrait
+                    },
+                    surfaceSyncKey = androidx.compose.ui.unit.IntOffset(
+                        java.lang.Math.round(visible.x),
+                        java.lang.Math.round(visible.y),
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset {
+                            androidx.compose.ui.unit.IntOffset(
+                                java.lang.Math.round(visible.x),
+                                java.lang.Math.round(visible.y),
+                            )
+                        }
+                        .size(widthDp, heightDp)
+                        .zIndex(2f),
+                )
+            }
         }
 
         // 悬浮实时日志球：挂在这个根 Box 的最后一个子项，保证盖在任意页面和 TMDB 全屏层之上；
@@ -2041,6 +2171,7 @@ internal fun ExtensionPageHost(page: ExtensionPage, onBack: () -> Unit) {
 private fun TmdbStackHost(
     top: TmdbRoute,
     hazeState: HazeState,
+    globalPlayer: com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
     onOpenSeason: (Int, Int) -> Unit,
@@ -2071,6 +2202,7 @@ private fun TmdbStackHost(
         is TmdbRoute.Detail -> TmdbDetailWithPlay(
             route = top,
             hazeState = hazeState,
+            globalPlayer = globalPlayer,
             onBack = onBack,
             onOpenPerson = onOpenPerson,
             onOpenSeason = onOpenSeason,
@@ -2103,6 +2235,7 @@ private class TmdbInlinePlaybackRequest(val binding: TmdbPlaybackBinding) {
 internal fun TmdbDetailWithPlay(
     route: TmdbRoute.Detail,
     hazeState: HazeState,
+    globalPlayer: com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession,
     onBack: () -> Unit,
     onOpenPerson: (Int) -> Unit,
     onOpenSeason: (Int, Int) -> Unit,
@@ -2155,8 +2288,10 @@ internal fun TmdbDetailWithPlay(
         }
     }
 
+    // 内联播放改用全局会话：会话由 GlobalPlayerSession 持有，运行时（进度上报 / 失败自动换源）
+    // 与页面看到的是同一个实例，不再由页面自建、自释放。
     val session = remember(context, binding, inlineMode) {
-        if (inlineMode) com.github.tvbox.osc.mobile.ui.player.PlayerSession(context) else null
+        if (inlineMode) globalPlayer.ensure() else null
     }
     var playingEpisode by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
     val inlinePlayback = remember(session, binding, inlineMode) { TmdbInlinePlaybackRequest(binding) }
@@ -2167,7 +2302,8 @@ internal fun TmdbDetailWithPlay(
             vm.clearPreloadState()
             inlinePlayback.active = false
             inlinePlayback.invalidate()
-            session?.release()
+            // 释放交给全局持有者，保证运行时不会继续挂在一个已销毁页面的实例上。
+            globalPlayer.close()
         }
     }
 
@@ -3196,3 +3332,4 @@ private fun Context.findActivity(): Activity? {
 private fun versionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 }.getOrDefault("")
+
