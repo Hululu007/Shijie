@@ -1,0 +1,131 @@
+# SOP：上游跟踪、审核与发版
+
+适用范围：从 `ingriddaleusag-dotcom/Koreplay`（上游）把修复与新功能带入 `H:\Koreplay`（本仓「视界」），并完成审核、验证、发版、市场收录。
+状态：**已固化，按此执行**。任何偏离必须在 `docs/UPSTREAM-DIVERGENCE.md` 登记原因。
+
+## 0. 五条不可破的规则
+
+1. **引擎层整份覆盖，不在其中手改**（`ui/player/**`、`data/DetailViewModel.kt`、`data/DetailUiState.kt`）。
+2. **取上游内容只走 `H:\up-fresh`**（`git sparse-checkout add` + `git checkout HEAD`，或 `git cat-file -p HEAD:<path>`）。**禁止 `raw.githubusercontent.com`**——它返回陈旧 CDN 内容（实测 21 个文件里 18 个体积不符）。
+3. **临时降级必须登记**（台账第三节），不登记等于隐瞒。
+4. **一次提交一个主题**：`feat(player)` / `fix(detail)` / `docs` / `chore(ci)`，禁止“整批一个 commit”。
+5. **不可见改动不发版**：先接线让功能真实生效，再升版本号。
+
+## 1. 流水线（A → E，逐段过闸）
+
+### A. 拉取与变化面
+
+```powershell
+cd H:\up-fresh; git fetch --deepen=200 origin main    # 需要提交历史时才加深
+git log --oneline -20                                 # 读提交主题，判断影响面
+git diff --stat HEAD~1 HEAD                           # 变化面清单
+```
+
+出口条件：能列出「本次上游改了哪些目录、哪些是我们也改过的文件（冲突面）」。
+
+### B. 审核（详见第 2 节）
+
+出口条件：`docs/audit/<上游commit>.md` 已写，结论为「可跟 / 部分跟 / 不跟」并逐条给依据。
+
+### C. 移植
+
+```powershell
+cd H:\up-fresh; git sparse-checkout add '/<path>'; git checkout HEAD
+Copy-Item 'H:\up-fresh\<path>' 'H:\Koreplay\<path>' -Force
+```
+
+出口条件：`git diff --stat` 只包含本批预期文件；本地独有改动没被覆盖（对照台账第二节 56 块）。
+
+### D. 验证（三闸，缺一不可）
+
+```powershell
+$py='C:\Users\Administrator\AppData\Local\Programs\Python\Python310\python.exe'
+& $py H:\Koreplay\tools\ci\check-consistency.py                       # 必须“一致性检查通过”
+Get-ChildItem H:\Koreplay\tools\ci\test-*.py | % { & $py $_.FullName } # 8 个，必须全 0 退出
+
+$env:JAVA_HOME='D:\reverse-tools\jdk-21.0.12.1+1'; $env:ANDROID_HOME='D:\Android\Sdk'; $env:GRADLE_USER_HOME='D:\gradle-home'
+& 'D:\gradle-setup\gradle-9.6.0\bin\gradle.bat' -p H:\Koreplay :app-mobile:compileUniversalDebugKotlin `
+  -PpythonExe=$py --console=plain *> H:\build-<批号>.log
+```
+
+出口条件：三条全绿；`H:\build-<批号>.log` 留档（作为下一批的回归基线）。
+
+### E. 发版与市场
+
+1. 升版本（`build.gradle` + `tools/plugin-api/versions.json`；`bump()` 跳过含 4 的版本）→ 重跑 D 的 `check-consistency.py`。
+2. 还原构建噪声后再提交：`git checkout -- app-mobile/.../ui/settings/ChangelogData.kt`。
+3. 推送：远端名是 **`mine`**（没有 `origin`）：`git push mine HEAD:main`。
+4. 浏览器 dispatch `release.yml`（`tag=v1.0.X`，`expected_host_version` 留空；移动视口下用 `pressKey('Tab')` 逐格 + `Enter`）。
+5. 验产物：APK 大小 + `sha256` 与 `SHA256SUMS` 一致；`adb install -r`；版本号 / 更新日志 / 首页三处核对。
+6. 市场：等 cron 自愈（**按 2 小时兜底，超时手补**：补包 → 补 `catalog.json` 条目 → 推市场仓）。
+7. 归档：本批提交哈希、build 日志、真机截图、市场 `updatedAt` 写入 `docs/audit/` 对应报告。
+
+## 2. 审核分层（L0→L4，能跑必跑，跑不了要写明原因）
+
+| 层 | 工具 | 回答什么问题 | 何时跑 |
+| --- | --- | --- | --- |
+| L0 变化面 | `git diff --stat` / `--numstat` | 改了哪些文件、新增哪些依赖与权限 | 每次拉取，必跑 |
+| L1 密钥历史 | `gitleaks --all-history` | 历史里是否提交过密钥（只扫 HEAD 会漏） | 每次拉取，必跑 |
+| L2 源码语义 | **CodeQL**（`java-kotlin`, `build-mode: none`, `security-extended`） | 敏感数据（通讯录/短信/录音/定位/IMEI）有没有流向网络（source→sink） | 每次拉取，必跑 |
+| L2' 模式规则 | Semgrep 自定义规则 | `Runtime.exec` / `System.load` / `addJavascriptInterface` / 无障碍 / 麦克风 / 短信通讯录 / OkHttp 日志劫持 | 每次拉取，必跑（秒级） |
+| L3 APK | MobSF（静态） | 导出组件、明文流量、硬编码密钥、证书链、三方 SDK | 每次发版后，扫 Release APK |
+| L4 动态 | Camille（Frida，需 root 设备）/ AppShark | 运行时真的读了什么、隐私政策同意前读没读 | 每批一次抽检；上游新增权限/SDK 时必跑 |
+
+**域名与 IP 复核**（人工，不可省）：把本轮新增/改动的全部 URL 聚合，只允许「自有仓库 / 自有 pages / 网盘官方 API / OpenAI / DeepSeek / Trakt」。出现未知域或 `https://user@host` 形式，一律判“不跟”。
+
+## 3. 审核报告模板（`docs/audit/<上游commit前7位>-<日期>.md`）
+
+```markdown
+# 审核报告 <上游commit前7位> <日期>
+## 变化面
+- 文件数 / 新增 / 删除 / 冲突面（我们也改过的文件）
+## 结论
+可跟 / 部分跟 / 不跟（逐条列“不跟”的项与理由）
+## L1 密钥
+- 0 条 / N 条（列 文件:行，说明是否测试代码）
+## L2 CodeQL
+- security-extended 告警数、按严重度分组、是否含 source→sink 链路
+## L2' Semgrep
+- 各规则命中数（exec / load / jsInterface / 无障碍 / 麦克风 / 短信通讯录 / OkHttp 日志）
+## L3 MobSF（如已发版）
+- 导出组件数、明文流量、硬编码密钥、证书有效期
+## 域名/IP
+- 新增域名清单 + 判定（允许 / 不允许）
+## 权限与依赖
+- manifest 权限 diff；依赖 diff（新增 jar/aar 及用途）
+## 落地动作
+- 跟进了哪些文件、做了哪些临时降级（与台账同步）
+```
+
+## 4. 门禁与断言（机器判定，不靠记性）
+
+- `tools/ci/check-consistency.py`：版本三处一致、Trakt 回调域名、市场 base url、`applicationId` 未变、固定 guard、原生库归档、pyramid 版本。
+- 8 个 `tools/ci/test-*.py`：插件 API 契约、资源 id、新组件补条目等。
+- 编译闸：`:app-mobile:compileUniversalDebugKotlin` 必须 SUCCESS。
+- 插件 ABI 闸：非“插件边界”改动时，`ui` 双 ABI 版本不得变化。
+
+## 5. 血泪清单（已踩过的坑，别再踩）
+
+1. 用 `origin` 推送会 fatal —— 远端叫 **`mine`**。
+2. 用 `raw.githubusercontent.com` 取上游会拿到旧内容 —— 只用 `H:\up-fresh`。
+3. 整份覆盖会冲掉手工补丁（VPM 占位、`DetailUiState` 字段）—— 覆盖后必须立刻编译，报错即补丁丢了。
+4. `ChangelogData.kt` 每次本地编译会被重写 —— 提交前 `git checkout --`。
+5. `am start -n com.freeplay.mobile/.ui.MainActivity` 会失败 —— 用 `adb shell monkey -p com.freeplay.mobile -c android.intent.category.LAUNCHER 1`。
+6. 移动视口下 GitHub dispatch 弹窗控件常不可见 —— `pressKey('Tab')` 逐格 + `Enter`。
+7. Release 资产是扁平名（`ui-<abi>-<ver>.koreplugin`），不是仓库目录形式。
+8. `bootstrap_baseline` 是**手填 `true`**，不是勾选框（勾选状态读不出来）。
+9. 改发布链的 dependabot PR（gradle-actions / upload-artifact）**必须有真发版才算验证**，不能盲合后挂账。
+10. 市场 cron 很稀疏（不是每小时），等不到就按 2 小时兜底手补。
+
+## 6. 回滚与降级
+
+- 单批回滚：按提交粒度 `git revert <sha>`（这就是“一次提交一个主题”的价值）。
+- 功能级降级：用设置项/`PlaybackPrefs` 关闭，不删代码；并在台账“临时降级”表登记接回版本。
+- 发版失败：不覆盖已有 tag，改用新版本号重发；`expected_host_version` 用于防错版本发布。
+
+## 7. 关联文档
+
+- `docs/UPSTREAM-DIVERGENCE.md`：本地差异与临时降级台账
+- `docs/播放模块化方案.md`：`:player` 模块化四步走
+- `docs/市场目录格式.md`、`docs/插件包与版本清单.md`、`docs/source-protocol/源协议现状与缺口.md`
+- `.github/workflows/upstream-audit.yml`：L2/L2'/L1 的自动化载体
