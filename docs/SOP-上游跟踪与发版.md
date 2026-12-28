@@ -57,8 +57,26 @@ $env:JAVA_HOME='D:\reverse-tools\jdk-21.0.12.1+1'; $env:ANDROID_HOME='D:\Android
 3. 推送：远端名是 **`mine`**（没有 `origin`）：`git push mine HEAD:main`。
 4. 浏览器 dispatch `release.yml`（`tag=v1.0.X`，`expected_host_version` 留空；移动视口下用 `pressKey('Tab')` 逐格 + `Enter`）。
 5. 验产物：APK 大小 + `sha256` 与 `SHA256SUMS` 一致；`adb install -r`；版本号 / 更新日志 / 首页三处核对。
-6. 市场：等 cron 自愈（**按 2 小时兜底，超时手补**：补包 → 补 `catalog.json` 条目 → 推市场仓）。
-7. 归档：本批提交哈希、build 日志、真机截图、市场 `updatedAt` 写入 `docs/audit/` 对应报告。
+6. **真机验收**（外观 + 功能 + 不回退）：通过后用浏览器往该 Release **上传 `acceptance.json`**（内容见下）。这是对外分发的开关。
+7. 市场：带 `acceptance.json` 才会被收录——cron 会在下一次 tick 自动收，等不到就手动 dispatch `sync-from-main.yml`（**2 小时兜底**，超时手补：补包 → 补 `catalog.json` 条目 → 推市场仓）。
+8. 归档：本批提交哈希、build 日志、真机截图、市场 `updatedAt` 写入 `docs/audit/` 对应报告。
+
+**`acceptance.json` 模板**（最小字段，客户端/CI 都只认“存在 + version 匹配”）：
+
+```json
+{
+  "version": "1.0.18",
+  "acceptedAt": "2026-12-28T10:35:00+08:00",
+  "device": "OPPO_R11 / lineage_R11 / Android 13",
+  "checks": ["安装覆盖升级", "首页起播", "小窗", "跨站续播", "失败自动换源", "插件市场 14 项"],
+  "acceptedBy": "@fandouniuniune-prog"
+}
+```
+
+> 为什么要有这一步：2026-12-28 的 1.0.17 在真机验收前就被市场 cron 自动收录（`market-1.0.17`），
+> 用户已能在市场拿到未验收版本。上游的做法是 Release 先出、市场同步只允许人工 dispatch、
+> 官网只发布“不带安装链接”的版本元数据。我们保留 cron 自愈，但用 `acceptance.json` 当门禁，
+> 效果等价：**验收之后才对外分发**。
 
 ## 2. 审核分层（L0→L4，能跑必跑，跑不了要写明原因）
 
@@ -116,6 +134,7 @@ $env:JAVA_HOME='D:\reverse-tools\jdk-21.0.12.1+1'; $env:ANDROID_HOME='D:\Android
 8. `bootstrap_baseline` 是**手填 `true`**，不是勾选框（勾选状态读不出来）。
 9. 改发布链的 dependabot PR（gradle-actions / upload-artifact）**必须有真发版才算验证**，不能盲合后挂账。
 10. 市场 cron 很稀疏（不是每小时），等不到就按 2 小时兜底手补。
+11. **发版 ≠ 验收 ≠ 对外分发**：1.0.17 曾在验收前被市场 cron 自动收录（market-1.0.17）。现在由 `acceptance.json` 门禁拦住，别再绕过它直接手补 catalog。
 
 ## 6. 回滚与降级
 
@@ -129,3 +148,4 @@ $env:JAVA_HOME='D:\reverse-tools\jdk-21.0.12.1+1'; $env:ANDROID_HOME='D:\Android
 - `docs/播放模块化方案.md`：`:player` 模块化四步走
 - `docs/市场目录格式.md`、`docs/插件包与版本清单.md`、`docs/source-protocol/源协议现状与缺口.md`
 - `.github/workflows/upstream-audit.yml`：L2/L2'/L1 的自动化载体
+
