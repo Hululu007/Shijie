@@ -652,3 +652,33 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 - 升级前先 `grep` 引用面（jsoup 10 处、gson 142 处、commons-io 1 处、zxing 2 处），按引用面估回归成本。
 - 依赖批次的真机验收必须**先只装 APK 看 `Validated N`**，再按 `market-compatibility.json` 补齐，两次日志都留档；只看补齐后的 15 组件会漏掉「谁被丢了」。
 - `plugins/` 的旧包走市场更新路径清理（插件管理 → 插件市场 → 更新），不要手工 `cp` 覆盖：本批 9 个 1.0.1/1.0.2/1.0.3 级包全部走市场升到 1.0.27，UI 显示「安装成功」，重启后「版本状态：全部为最新」。
+
+## 附九：B11-B 未落地——supported-ui 兼容底线阻断 androidx/coil 补丁升级
+
+### 事实（两次 CI 都被同一门禁拦下）
+
+1.0.37 试图一起升 activity-compose 1.13.1 / lifecycle-compose 2.11.1 / coil3 3.7.0，并为此补上 `compileSdkMinor 1`（compose ui 1.13.x 的 AAR 元数据要求 API 37.1）、`release.yml` 同装 `platforms;android-37.1`。本地 `checkUniversalReleaseAarMetadata` 通过、333 项单测全绿、一致性检查九项通过，CI 构建也**成功出包**（17,439,017 bytes，签名校验通过），但卡在计划阶段的 `reuse_context -> check_installed_ui(pinned=True)`：
+
+```
+ValueError: Host upgrade breaks released UI 1.0.8 (arm64-v8a): Missing required binary interface.
+UI -> host: 10 missing; C|Lorg/jsoup/nodes/Element;|1|Lorg/jsoup/nodes/Node;|,
+M|Landroidx/compose/foundation/lazy/LazyDslKt;->LazyColumn(...)V|9, ...LazyRow(...)V|9
+```
+
+第二次把 activity-compose / lifecycle-compose 回退到 1.0.36 的版本、只留 coil 3.7.0，**仍然同样 10 个符号缺失**；`dependencyInsight` 已确认 compose `ui-android` 与 `foundation-android` 都仍是 1.13.0，与 1.0.36 完全一致。即：真正改动宿主导出符号面的不是 compose 版本，而是 coil 3.7.0 带进来的 R8 保留面变化（连带 jsoup `Element` 字段与 `LazyDsl` 重载一起从 APK 的导出集里消失）。
+
+### 这条门禁是什么
+
+`tools/plugin-api/supported-ui.json` 用 sha256 钉住一个**必须一直能加载**的老 ui（现为 `market-1.0.8` 的 ui 1.0.8，两个 ABI）。每次发版，`restore-release-baseline.supported_ui()` 会把这两个包拉下来，逐个对它做 `check_installed_ui(..., pinned=True)`：宿主导出集必须仍然覆盖它的 import 集，且 `libmobile_guard.so` 的 sha256 必须一致。它的含义是「老用户手里那张界面插件，装上新本体后不能变白屏」。1.0.36 是能过的，1.0.37 过不了。
+
+### 结论与处置
+
+- androidx / coil 这一档（activity-compose、lifecycle-compose、coil3）**当前不可升**：它们会改动宿主导出符号面，而兼容底线的处置口径是「显式 UI 协议迁移」——即把 `hostApi` 的 ui 协议抬版、让老 ui 合法失效、并要求用户同批更新 ui。这与用户「不要每次都强制更新插件」的口径冲突，因此**不做**，本轮不发布 1.0.37。
+- 处置动作：`git checkout c73c5cc2 -- .github/workflows/release.yml app-mobile/build.gradle tools/plugin-api/versions.json` 全量撤回，`git diff --stat c73c5cc2 HEAD` 为空即证明树与 1.0.36 完全一致；撤回 commit `2c5345ce`。
+- 顺带保留的经验（下次要升时必须先做）：`compileSdkMinor 1` 这个写法 AGP 9.3 认、能用（本地已验证）；`release.yml` 的 `sdkmanager` 行必须同批加 `'platforms;android-37.1'`，否则云上只在 37.0 上编译会直接失败。
+
+### 判据（对「依赖升级」这一类的通用修正）
+
+- 依赖升级的**唯一否决权**在 `supported-ui.json` 的钉住包，而不是本地构建是否通过。本地全绿 + CI 出包成功，仍可能在计划阶段被它拦下；所以依赖批次必须预留「一次 CI 试跑」的成本，不能按「本地过了就发」。
+- 看 `Missing required binary interface` 的明细（`UI -> host: N missing`）就够了：那里列出的就是「你动了宿主导出面」的证据。若明细里出现 compose 的 `LazyDsl` 这类 UI 宿主符号，说明这批依赖实质上是一次 UI 协议变更，要么按协议迁移办，要么整档放弃。
+- 想验证「到底是谁动的」，别只看直接依赖版本：用 `dependencyInsight` 查 `ui-android` / `foundation-android` 的**解析结果**，解析一致还要考虑 R8 保留规则（`consumer-rules`）带来的间接影响——本批就是后者。
