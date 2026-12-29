@@ -7,24 +7,145 @@
   "upstream_ref": "ingriddaleusag-dotcom/Koreplay ext/audio 全包 + 短剧协议文档 b443272 系",
   "build": "assembleUniversalRelease BUILD SUCCESSFUL 5m13s（本轮 1.0.28 本地包）；CI release run 52458619655",
   "checks": [
-    {"id": "b5-1", "item": "ext/audio 14 文件落地并可被插件打包器识别", "expected": "universalRelease 下出现 audio/arm64-v8a 与 audio/armeabi-v7a 两个包", "actual": "产物 audio-arm64-v8a.koreplugin 194 748 B、audio-armeabi-v7a.koreplugin 194 749 B", "pass": true},
-    {"id": "b5-2", "item": "audio 插件清单声明为 extension 且带 title/description", "expected": "kind=extension, pluginId=audio, pluginVersion=1.0.1, title=听书", "actual": "解包 plugin.json 校验一致（requires 为空、abis=arm64-v8a）", "pass": true},
-    {"id": "b5-3", "item": "冷启插件装载数由 14 → 15", "expected": "Loaded 列表出现 audio，无 Rejected、无 FATAL", "actual": "logcat: Validated 14 plugins / Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel]（13:41）", "pass": true},
-    {"id": "b5-4", "item": "底部「更多」出现听书入口并可打开", "expected": "更多菜单含「听书」，点入渲染听书首页", "actual": "真机：更多菜单首项「听书」(693,1020)；点入后渲染骨架屏（b5_b）", "pass": true},
-    {"id": "b5-5", "item": "听书首页真实拉取到书目与分类", "expected": "推荐/听书/相声评书/历史 等分类 + 封面网格 + 耳机角标", "actual": "截图 b5_c：小马|听书 源、分类 tab 正常、9 本书目带封面与时长；整条链路（源→DrpyReadingSite→audio 插件 UI）打通", "pass": true},
-    {"id": "b5-6", "item": "audio 与 ui 版本配对兼容", "expected": "无「audio 与 ui 插件接口不兼容」告警", "actual": "首轮曾报不兼容（设备 ui 为 12:00 旧 5 725 609 B 包），换成本次构建的 ui 5 737 322 B 后配对通过；说明升级必须本体+ui+audio 同批装", "pass": true},
-    {"id": "b6-1", "item": "短剧源协议/短剧HTTP接口协议两篇文档与实现口径一致", "expected": "category 兼容中文键「类型」；名称含短剧/短劇/漫短或独立「短」自动归类", "actual": "docs 已更新并随本版提交，与 B2 单测断言一致", "pass": true},
-    {"id": "b6-2", "item": "reading/README 纳入版本管理并补五类分派说明", "expected": "文件被 git 跟踪", "actual": "本次提交含 reading/README.md（此前 untracked）", "pass": true},
-    {"id": "b6-3", "item": "MusicSubtitleDeviceTest 落地", "expected": "androidTest 存在（4 222 B）", "actual": "已从上游取出并提交；本轮未接真机跑 androidTest（见 pending）", "pass": true}
+    {
+      "id": "b5-1",
+      "item": "ext/audio 14 文件落地并可被插件打包器识别",
+      "expected": "universalRelease 下出现 audio/arm64-v8a 与 audio/armeabi-v7a 两个包",
+      "actual": "产物 audio-arm64-v8a.koreplugin 194 748 B、audio-armeabi-v7a.koreplugin 194 749 B",
+      "pass": true
+    },
+    {
+      "id": "b5-2",
+      "item": "audio 插件清单声明为 extension 且带 title/description",
+      "expected": "kind=extension, pluginId=audio, pluginVersion=1.0.1, title=听书",
+      "actual": "解包 plugin.json 校验一致（requires 为空、abis=arm64-v8a）",
+      "pass": true
+    },
+    {
+      "id": "b5-3",
+      "item": "冷启插件装载数由 14 → 15",
+      "expected": "Loaded 列表出现 audio，无 Rejected、无 FATAL",
+      "actual": "logcat: Validated 14 plugins / Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel]（13:41）",
+      "pass": true
+    },
+    {
+      "id": "b5-4",
+      "item": "底部「更多」出现听书入口并可打开",
+      "expected": "更多菜单含「听书」，点入渲染听书首页",
+      "actual": "真机：更多菜单首项「听书」(693,1020)；点入后渲染骨架屏（b5_b）",
+      "pass": true
+    },
+    {
+      "id": "b5-5",
+      "item": "听书首页真实拉取到书目与分类",
+      "expected": "推荐/听书/相声评书/历史 等分类 + 封面网格 + 耳机角标",
+      "actual": "截图 b5_c：小马|听书 源、分类 tab 正常、9 本书目带封面与时长；整条链路（源→DrpyReadingSite→audio 插件 UI）打通",
+      "pass": true
+    },
+    {
+      "id": "b5-6",
+      "item": "audio 与 ui 版本配对兼容",
+      "expected": "无「audio 与 ui 插件接口不兼容」告警",
+      "actual": "首轮曾报不兼容（设备 ui 为 12:00 旧 5 725 609 B 包），换成本次构建的 ui 5 737 322 B 后配对通过；说明升级必须本体+ui+audio 同批装",
+      "pass": true
+    },
+    {
+      "id": "b6-1",
+      "item": "短剧源协议/短剧HTTP接口协议两篇文档与实现口径一致",
+      "expected": "category 兼容中文键「类型」；名称含短剧/短劇/漫短或独立「短」自动归类",
+      "actual": "docs 已更新并随本版提交，与 B2 单测断言一致",
+      "pass": true
+    },
+    {
+      "id": "b6-2",
+      "item": "reading/README 纳入版本管理并补五类分派说明",
+      "expected": "文件被 git 跟踪",
+      "actual": "本次提交含 reading/README.md（此前 untracked）",
+      "pass": true
+    },
+    {
+      "id": "b6-3",
+      "item": "MusicSubtitleDeviceTest 落地",
+      "expected": "androidTest 存在（4 222 B）",
+      "actual": "已从上游取出并提交；本轮未接真机跑 androidTest（见 pending）",
+      "pass": true
+    },
+    {
+      "id": "b5-7",
+      "item": "听书详情页节目单与集数",
+      "expected": "显示总集数、节目单分页、章节标题",
+      "actual": "真机《我的老千江湖》详情：共 2509 集，节目单 1-50 分页，第 01/02 章标题正常（截图 a1_detail）",
+      "pass": true
+    },
+    {
+      "id": "b5-8",
+      "item": "单集起播真实出声",
+      "expected": "进播放页后进度前进且有音频输出",
+      "actual": "黑胶播放页 00:05 / 13:33、1/2509、暂停图标（播放态）；logcat 出现 audio_hw_primary: low-latency-playback（截图 a2_play）",
+      "pass": true
+    },
+    {
+      "id": "b5-9",
+      "item": "下一集切换",
+      "expected": "切到第 2 集且标题/序号同步",
+      "actual": "点下一集 → 第002章彩门老千、2/2509",
+      "pass": true
+    },
+    {
+      "id": "b5-10",
+      "item": "后台播放与回前台续播",
+      "expected": "退后台不中断，回前台进度继续",
+      "actual": "按 Home 30 秒后回前台：00:04 → 00:34 继续推进、仍为播放态；dumpsys audio 显示 media3 sink 持 USAGE_MEDIA 焦点（AudioHardening 行仅为系统加固评估日志）（截图 a3_bg）",
+      "pass": true
+    },
+    {
+      "id": "b5-11",
+      "item": "设备插件目录无旧包残留",
+      "expected": "每个组件仅一份，无历史手工包",
+      "actual": "no_backup/plugins 共 14 个 .koreplugin，各组件一份，时间戳集中在 1.0.28 安装后（08:53）与后续市场更新（python 09:41 / zhuiju 11:05 / audio 13:32 / ui 13:41），未见 1.0.19 遗留副本",
+      "pass": true
+    },
+    {
+      "id": "b6-4",
+      "item": "市场 catalog 1.0.28 对客户端生效",
+      "expected": "1.0.28 客户端能读到市场组件并提示可更新",
+      "actual": "短剧页弹「发现 12 项更新」；插件市场页：共 15 个组件、可更新 12、本体已安装 v1.0.28、Python v1.0.3 → v1.0.27 等（截图 a6_market）",
+      "pass": true
+    }
   ],
   "pending": [
-    {"item": "听书播放/后台播放/章节切换实测", "reason": "需要点开具体书目并播放音频，本轮只验到目录拉取与 UI 渲染；下一轮补"},
-    {"item": "MusicSubtitleDeviceTest 真机执行", "reason": "androidTest 需 connectedAndroidTest 环境，本轮只做编译与文件落地"},
-    {"item": "B1 音乐页歌词字幕回归（1.0.23 遗留 pass:null）", "reason": "当前接口配置仍无音频类音乐源，音乐模式不可达；听书链路已通，音乐源到位后回归"}
+    {
+      "item": "聚合搜索摘要「N 个源 · 画质 · 集数」真机目视",
+      "reason": "当前接口配置只有 1 个短剧源（短剧|星芽）+ 听书源，多源聚合行不呈现，页面只有单源摘要「24 部内容 · 点击站源名切换站源」；需再配一个影视/短剧源后回归，单测 HealthSearchTest 已覆盖合并规则"
+    },
+    {
+      "item": "MusicSubtitleDeviceTest 真机执行",
+      "reason": "androidTest 需 connectedAndroidTest 环境，本批只做编译与文件落地"
+    },
+    {
+      "item": "B1 音乐页歌词字幕回归（1.0.23 遗留 pass:null）",
+      "reason": "当前接口配置无音频类音乐源，音乐模式不可达；听书链路已通，音乐源到位后回归"
+    },
+    {
+      "item": "小说/漫画真实取章节与翻页",
+      "reason": "当前配置小说 0 源、漫画 0 源，只有短剧与听书可用；B4 分派逻辑已由代码走查 + 单测覆盖，缺源无法真机验"
+    },
+    {
+      "item": "自定义请求头（B4 mergeRequestHeaders/headerCache）在防盗链站源上的实际效果",
+      "reason": "同因缺带防盗链的小说/漫画源"
+    },
+    {
+      "item": "上游 2ccb93e「按播放返回链接自动打开小说/漫画阅读器」行为核对",
+      "reason": "B4 只落 DrpyReadingSite 五类分派与阅读页空态，该跳转分支未逐条对齐上游 diff"
+    },
+    {
+      "item": "ZhuijuFollowStore.all() 即时顶出「周历」Tab",
+      "reason": "追更数量 0→1 未挂 notifyNavTabsChanged()，是否改动待产品决策"
+    }
   ],
   "false_alarms": [
     "首轮「audio 与 ui 不兼容」不是代码问题，是设备上 ui 插件仍是上一批构建产物（5 725 609 B），同批换包后即通过",
     "1.0.28 CI run 52458619655 长时间 queued（runner 排队），与代码无关"
   ],
-  "notes": "B5 只在 ext/audio 新增 14 个文件并登记 extensions.audio（双 ABI 1.0.1），host/ui 抬到 1.0.28；无权限变更、无新增外联域名。B6 仅文档与 androidTest。"
+  "notes": "B5 只在 ext/audio 新增 14 个文件并登记 extensions.audio（双 ABI 1.0.1），host/ui 抬到 1.0.28；无权限变更、无新增外联域名。B6 仅文档与 androidTest。 真机复验（13:41 起）补记听书全链路与市场侧取证；聚合/小说/漫画/字幕仍受「缺源」限制，非代码缺陷。"
 }
