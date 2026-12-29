@@ -90,14 +90,12 @@ def check_versions() -> None:
     ui = (versions.get("plugins") or {}).get("ui") or {}
     host_api = int(versions.get("hostApi") or 1)
     for abi, value in sorted((ui.get("versions") or {}).items()):
-        # ui 版本是插件自己的语义版本，不是本体的影子：本体升版而 ui 代码没变时允许不抬，
+        # ui 版本是插件自己的语义版本，与本体各算一套号：上游实证 APK 1.0.22 配 ui 1.0.25，
+        # ui 高于本体是常态（只改界面时就该只抬 ui）。本体升版而 ui 代码没变时也允许不抬，
         # 「旧 ui 能否装进新本体」由 mobile-release.py 的 check_installed_ui 在出包前实测把关
         # （hostApi 范围 + 符号面 + guard 摘要），不靠版本号硬对齐。
-        if version_key(str(value)) > version_key(version_name):
-            fail(
-                f"ui 插件 {abi} 是 {value}，高于本体 {version_name}。"
-                "ui 版本不得高于本体，否则市场会把新界面推给装不上的旧本体。"
-            )
+        if not str(value).strip():
+            fail(f"ui 插件 {abi} 没有版本号，市场与复用判定都无法工作。")
         if int(ui.get("api") or host_api) < host_api:
             fail(
                 f"ui 插件的接口版本是 {ui.get('api')}，本体接口是 {host_api}。"
