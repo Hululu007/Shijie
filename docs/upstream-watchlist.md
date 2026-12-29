@@ -11,7 +11,7 @@
 
 | sha | 主题 | 处置 | 理由 / 复查条件 |
 | --- | --- | --- | --- |
-| `9245fc1` | 修复听书插件独立升级时与旧版界面的章节解析兼容问题 | 两半都已跟（B7 → 1.0.29 代码侧；B8-B → 1.0.31 打包侧） | 代码侧：audio 不再依赖宿主 `DrpyReadingSite.chapterFlag`，改本地 `substringBefore` 解析。打包侧：同一条提交还改了 `classCapability`，把 `reading.data.ReadingSource` 与 `data.EpisodeReading/ReadingPosition/ReadingResponse` 判给 host（B8-B 照抄，含 4 条断言）；它的 `R$font→ui / 其他 R$→host` 两条未跟（本仓扩展无 R 类 import，跟了只会挪已发布包的符号面） |
+| `9245fc1` | 修复听书插件独立升级时与旧版界面的章节解析兼容问题 | 两半都已跟（B7 → 1.0.29 代码侧；B8-B → 1.0.31 打包侧） | 代码侧：audio 不再依赖宿主 `DrpyReadingSite.chapterFlag`，改本地 `substringBefore` 解析。打包侧：同一条提交还改了 `classCapability`，把 `reading.data.ReadingSource` 与 `data.EpisodeReading/ReadingPosition/ReadingResponse` 判给 host（B8-B 照抄，含 4 条断言）；它的 `R$font→ui / 其他 R$→host` 两条在 B8-C（1.0.32）已跟（先前判定「扩展无 R 类 import」有误：zhuiju 的 `RecommendDesign.kt` 确实只用 `R.font.style2_inter_*`，归属后随 ui 一起解析） |
 | `658be0f` | 百变 Emby 通透轮播玻璃视差与分区卡片，修滑动卡顿与海报居中黑块 | 待跟（B8 候选） | 只动 `ui/home/rfw/**` 与 `.rfwtxt` 模板，本仓已有该目录（自研首页共用），属纯视觉/性能批次，排在 B7 之后单独验 |
 | `6471e70` | 重构官网页面、院线海报墙、TMDB 详情页 | 不跟 | 只动 `website/**`，与客户端无关 |
 | `2ccb93e` | 移动端按播放返回链接自动打开小说或漫画阅读器 | 待跟（EpisodeReading 接入） | 已确认在 `origin/main` 历史内；落地需 `EpisodeReading.kt` + `DetailViewModel/DetailUiState` + comic/novel `PluginEntry` 与两个阅读器改动（15 文件 / +270−50），单独立批 |
@@ -26,6 +26,10 @@
 | B4 | 1.0.27 | 阅读·漫画·听书全类型站源 + 请求头透传（b443272/b9639b3） | 已跟，已发版 |
 | B5 | 1.0.28 | ext/audio 听书整包（14 文件） | 已跟，随 1.0.28 发版 |
 | B6 | 1.0.28 | 短剧协议文档口径 + reading README + MusicSubtitleDeviceTest | 已跟，随 1.0.28 发版 |
+| B7 | 1.0.29 | 听书章节解析本地化 + 阅读/漫画边界（9245fc1 代码侧） | 已跟，已发版 |
+| B8-A | 1.0.30 | 发布链治理：host-only 发布、扩展复用判定（SOP 附三） | 已跟，已发版 |
+| B8-B | 1.0.31 | 包边界：reading 协议层判 host + ui 独立计数（SOP 附四） | 已跟，已发版 |
+| B8-C | 1.0.32 | 包边界：`R$font`→ui、其余 `R`/`R$*`→host + 更新日志生成器 `$` 转义（SOP 附五） | 已跟，已发版；changed 仅 ui |
 
 ## 缓跟 / 不跟（长期）
 

@@ -521,3 +521,28 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 - 组件重发只看内容指纹，不看版本号人情：`release.json` 的 `changedPlugins` 就是清单。
 - 想「只发 ui」时直接抬 `plugins.ui`，不用动 `hostVersion`；想「只发本体」时抬 `hostVersion`，ui 原样复用。
 - 搬类跨 ui/host 边界属于破坏性变更：必须同批重发所有 import 它的组件，否则老包会在启动时报「接口不兼容」。本批就是这样做的（audio/comic/novel 三个一起发）。
+
+## 附五：B8-C（1.0.32）R 资源归属 + 发布链转义
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | host 1.0.32 / ui 1.0.32 / audio 1.0.3 / comic 1.0.29 / novel 1.0.28 / zhuiju 1.0.27 |
+| 分支 | `feat/batch-r-resource`（1923d621），发布链修复 b25f3d0e |
+| 发布 | 首轮 run 52495728363 失败；修复后 run 52498910857 success |
+| 复用 | changed 2 包（仅 ui 两 ABI），reused 26 包（扩展全部不动，判定 `unchanged-inputs-compatible-published-package`） |
+| 真机 | 冷启 Loaded 15 / rebuilt 15，零 Rejected；插件管理「本体 v1.0.32 · 界面 v1.0.32 · 14 项运行中」；zhuiju 推荐页字体渲染正常 |
+
+### 本批改了什么
+
+1. `classCapability()` 在扩展规则之后插入上游两条 R 规则：`R$font` → `ui`，`R` 与其余 `R$*` → `host`，并写 2 条断言（`R$style`→host、`R$font`→ui）。
+2. 发布链补转义：`app-mobile/build.gradle` 的 `syncChangelog` 与 `tools/gen-changelog.ps1` 都加 `.Replace('$','\$')`。
+
+### 附四 §3 的更正
+
+`R$font→ui / 其他 R$→host` 这两条**应当跟**。附四写「本仓扩展无 R 类 import」是错的：`ext/zhuiju/recommend/ui/RecommendDesign.kt` 确实 `import ...mobile.R` 且只用 `R.font.style2_inter_400/500/600/700/800`，与上游同文件同名同用法。归属后 `R$font` 仍在 ui，zhuiju 旧包复用即可解析，无需重发 —— 这也是本批 `changedPlugins` 只有 ui 的原因。
+
+### 判据（往后照此办）
+
+- **提交信息是发布输入**：`syncChangelog` 把 git 提交标题拼进 Kotlin 字符串，`$`、`"`、`\` 都必须转义。任何新提交信息里出现 `$`（如 `R$font`）都会在编译期炸成 `Unresolved reference`，且报错位置指向生成文件、看上去像业务代码问题。发布前若失败在 `ChangelogData.kt`，先怀疑生成器转义，不要怀疑业务代码。
+- 提交信息里写类名时优先用 `R.font` 形式，或确认生成器已转义，再把 `R$xxx` 写进标题。
+- 包边界批次只发受影响包：本轮只动 `classCapability()`，实测只有 ui 需要重发，26 项扩展全部"输入未变 + 契约兼容"复用 —— 说明扩展确实不消费 `R$*`（除 zhuiju 的 `R$font`，而它留在 ui）。

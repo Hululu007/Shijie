@@ -1,0 +1,135 @@
+{
+  "version": "1.0.32",
+  "batch": "B8-C R 资源类归属对齐上游（R$font 留 ui，其余 R/R$* 归 host）",
+  "commit": "1923d621 + b25f3d0e（更新日志生成器转义 $ 的发布链修复）",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / arm64-v8a / 1080x1920",
+  "upstream_ref": "9245fc1",
+  "build": "GitHub Actions release.yml run 52498910857（success）；首轮 run 52495728363 失败于 ChangelogData.kt 的 $ 未转义，已修复后重发",
+  "release_assets": [
+    "Shijie_Mobile_1.0.32-universal.apk",
+    "ui-arm64-v8a-v1.0.32.koreplugin",
+    "ui-armeabi-v7a-v1.0.32.koreplugin",
+    "market-compatibility.json",
+    "mobile-release-state.json",
+    "release.json",
+    "SHA256SUMS",
+    "versions.json"
+  ],
+  "plan": {
+    "changedPlugins": ["ui/arm64-v8a 1.0.32", "ui/armeabi-v7a 1.0.32"],
+    "reusedPlugins": "26 项（audio/comic/demo/ijk/java/media3/node/nodeprojects/novel/python/quickjs/webpages/zhuiju 各 2 ABI）",
+    "decisions": "全部 unchanged-inputs-compatible-published-package"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "CI 发布成功并产出 v1.0.32 Release",
+      "expected": "run success + Release 存在",
+      "actual": "run 52498910857 success；v1.0.32 含 8 项资产",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "只发 ui、扩展全部复用（R 归属不影响扩展契约）",
+      "expected": "changedPlugins 仅 ui 两 ABI",
+      "actual": "release.json：changedPlugins = ui/arm64-v8a + ui/armeabi-v7a；reused 26 项",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "classCapability 归属断言",
+      "expected": "R$font→ui、R/R$*→host 可被单测证明",
+      "actual": "本地 testIndependentPluginBoundary 通过（含新增 2 条断言：R$style→host、R$font→ui）",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "真机冷启插件装载",
+      "expected": "15 组件全部 Loaded，无 Rejected",
+      "actual": "Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel] in 4214 ms（rebuilt 15），0 Rejected",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "插件管理版本对账",
+      "expected": "本体 v1.0.32、界面插件 v1.0.32、14 项运行中",
+      "actual": "插件中心 本体 v1.0.32 · arm64-v8a；界面插件 v1.0.32；已装组件 14 项运行中",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "R$font 消费方（zhuiju 推荐页）字体渲染",
+      "expected": "复用旧包 + 新 ui 下字体资源可解析，页面无缺字/异常",
+      "actual": "推荐页海报墙与英文/数字文本（ORIOL PAULO、EDUARD FERNÁNDEZ 等）渲染正常，无方框/回退字体",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "更新日志编译与展示",
+      "expected": "ChangelogData 编译通过、设置页显示 v1.0.32",
+      "actual": "设置→更新日志 v1.0.32、关于 视界 v1.0.32；编译期未再出现 Unresolved reference",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "一致性检查",
+      "expected": "check-consistency.py 全绿",
+      "actual": "版本/Trakt 回调/市场地址/包名/固定 guard/原生库归档/发布开关/发布前置/pyramid 版本 全部通过",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "扩展插件是否真的不消费 R（除 R$font）",
+      "status": "本轮实证",
+      "reason": "zhuiju 只用 R.font.style2_inter_400/500/600/700/800；audio/comic/novel 无 R 引用，因此 R$* 从 ui 挪到 host 后 26 项扩展复用判定为 compatible，无需重发。与上游「扩展不 import R 类」口径一致。"
+    },
+    {
+      "item": "R$font→ui 与上游逐条对齐",
+      "status": "已对齐",
+      "reason": "上游 classCapability 对 R 的两条规则（R$font 归 ui、其余归 host）已原样落地，未自创第三条。"
+    },
+    {
+      "item": "acceptsSignedGuardChanges（签名轮换）",
+      "status": "既定不跟（含义已核实）",
+      "reason": "消费点在 plugins/market/MarketModels.kt：为 true 时市场允许推荐 guardSha256 与已装 guard 不一致的插件。我们固定 guard，保持 false。"
+    },
+    {
+      "item": "drpyReadingSite / ReadingDownload 仍在 ui",
+      "status": "与上游一致",
+      "reason": "上游同样留在 ui 包，未擅自扩大搬动范围。"
+    },
+    {
+      "item": "comic 1.0.29 / novel 1.0.28 高版本号",
+      "status": "待归一化",
+      "reason": "历史批次遗留高号，等下次真有内容变化时按上游节奏（各组件独立小步）归一。"
+    },
+    {
+      "item": "设备 /data/.../no_backup/plugins/ 旧包",
+      "status": "待清理",
+      "reason": "media3/ijk/node/quickjs/python 仍为 1.0.1 级旧包，插件页显示「10 项有新版本」；运行时不受影响，翻日志时易误判。"
+    },
+    {
+      "item": "上游 2ccb93e（EpisodeReading 接入）",
+      "status": "待跟",
+      "reason": "播放返回自动打开小说/漫画阅读器，独立一批，不在边界批次内。"
+    },
+    {
+      "item": "上游 658be0f（Rfw 首页玻璃视差等）",
+      "status": "待跟",
+      "reason": "首页视觉与滑动性能，独立一批。"
+    }
+  ],
+  "false_alarms": [
+    {
+      "item": "首轮 CI 红：ChangelogData.kt:8:71 Unresolved reference 'font'",
+      "conclusion": "非代码缺陷，是发布链缺陷",
+      "reason": "提交标题含 R$font，syncChangelog 生成 Kotlin 字符串时只转义了反斜杠与引号、没转义 $，被当成字符串模板。已在 app-mobile/build.gradle 与 tools/gen-changelog.ps1 补 .replace('$','\\$')，本地 compileUniversalReleaseKotlin 26s 通过后重发。"
+    }
+  ],
+  "notes": [
+    "本批只改包边界（classCapability）与发布链转义，不动业务代码，故只有 ui 需要重发。",
+    "ui 版本独立计数（1.0.32 与本体重号属巧合，非强制同号）。"
+  ]
+}
