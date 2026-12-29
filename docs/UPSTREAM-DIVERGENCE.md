@@ -201,3 +201,10 @@ UI -> host: 18 missing; ...
 
 **遗留**：`ZhuijuFollowStore.all()` 非快照（周历 Tab 不随追更数量即时出现）；
 Hawk `apply()` 落盘延迟（1 s 内杀进程可能丢写，验收等 3 s）；设备 plugins 目录仍有旧包残留。
+
+**发布资产核验（发版后补记）**：`v1.0.22` 11 个资产 sha256 与 `SHA256SUMS` 逐项一致
+（APK `4e512596…` 17 160 451 B；ui arm64 `fb3b8961…` 5 709 725 B；zhuiju arm64 `fede28bc…` 638 350 B）。
+把 Release 上的 APK 与 ui 1.0.22 / zhuiju 1.0.2 装回机器后复测：`Validated 13 plugins`、
+`Loaded [...]` 14 项、底栏扩展项在位、追剧推荐开关双向即时生效（无重启），
+`dumpsys package` 显示 versionName=1.0.22 / versionCode=1000022。市场收录 `market-1.0.22`
+（catalog：host 1.0.22 / ui 1.0.22 / zhuiju 1.0.2 / python 1.0.3）。
