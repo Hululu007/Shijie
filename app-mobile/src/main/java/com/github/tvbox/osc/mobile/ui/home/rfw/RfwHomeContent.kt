@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
 import android.os.Build
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
 import android.content.res.Resources
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -52,7 +54,6 @@ import com.github.tvbox.osc.mobile.ui.home.rememberRefreshFeedback
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconPriority
 import com.github.tvbox.osc.mobile.data.VodItem
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
@@ -405,29 +406,52 @@ private fun RfwHomeViewport(
         } else emptyMap()
         mutableStateOf(initial)
     }
-    fun heroImage(vod: com.github.tvbox.osc.mobile.data.VodItem): String =
-        tmdbArt[vod.id]?.hero?.takeIf { it.isNotBlank() } ?: vod.pic
+    // 竖屏使用了 tmdbPoster 的主题（如百变Emby），竖屏取色直接取当前展示的竖版海报，让画布颜色与画面完全吻合
+    val prefersPortraitPoster = remember(compiled) {
+        val uncommented = compiled.theme.source.lineSequence().joinToString("\n") { it.substringBefore("//") }
+        Regex("""\btmdbPoster\b""").containsMatchIn(uncommented)
+    }
+    fun heroImage(vod: com.github.tvbox.osc.mobile.data.VodItem): String {
+        val art = tmdbArt[vod.id]
+        return if (!landscape && prefersPortraitPoster) {
+            art?.poster?.takeIf { it.isNotBlank() } ?: vod.pic.ifBlank { art?.backdrop.orEmpty() }
+        } else {
+            art?.hero?.takeIf { it.isNotBlank() } ?: vod.pic
+        }
+    }
 
     fun setImmersiveIndex(index: Int, force: Boolean = false) {
         val recommend = currentState.recommend
         if (recommend.isEmpty()) return
         val safe = index.coerceIn(0, recommend.size - 1)
         val url = heroImage(recommend[safe])
-        if (safe != immersive.index || url != immersive.imageUrl || force) {
-            immersive = immersive.copy(index = safe, imageUrl = url)
+        val cachedColors = if (url.isBlank() || RfwSkeleton.isPlaceholderPic(url)) null else RfwPalette.cached(url)
+        val nextColors = cachedColors ?: immersive.colors
+        if (safe != immersive.index || url != immersive.imageUrl || nextColors != immersive.colors || force) {
+            immersive = immersive.copy(index = safe, imageUrl = url, colors = nextColors)
         }
         // 骨架的占位图没有可取的颜色，沉浸色保持主题默认
         if (url.isBlank() || RfwSkeleton.isPlaceholderPic(url)) return
         val request = ++paletteRequest
         scope.launch {
-            val colors = RfwPalette.extract(context, url)
-            if (request == paletteRequest) immersive = immersive.copy(colors = colors)
-            listOf(safe - 1, safe + 1).forEach { n ->
-                recommend.getOrNull(n)?.let(::heroImage)?.takeIf { it.isNotBlank() }?.let { launch { RfwPalette.extract(context, it) } }
+            if (cachedColors == null) {
+                val colors = RfwPalette.extract(context, url)
+                if (request == paletteRequest && colors != immersive.colors) {
+                    immersive = immersive.copy(colors = colors)
+                }
+            }
+            val size = recommend.size
+            listOf(-1, 1, 2, -2).forEach { delta ->
+                if (size > 1) {
+                    val n = ((safe + delta) % size + size) % size
+                    recommend.getOrNull(n)?.let(::heroImage)?.takeIf { it.isNotBlank() && RfwPalette.cached(it) == null }?.let {
+                        launch { RfwPalette.extract(context, it) }
+                    }
+                }
             }
         }
     }
-    LaunchedEffect(compiled, state.recommend) {
+    LaunchedEffect(compiled, state.recommend, landscape) {
         if (state.recommend.isEmpty()) {
             if (immersive.imageUrl.isNotEmpty()) {
                 paletteRequest++
@@ -520,6 +544,8 @@ private fun RfwHomeViewport(
 
     val gridState = rememberLazyListState()
     val hazeState = rememberHazeState()
+    val categoryHazeState = rememberHazeState()
+    val canvasTarget = topBackdrop ?: scheme.surface
     val textDefaults = remember(scheme.onSurface) { materialBodyMedium(scheme.onSurface) }
     val iconDefaults = remember(scheme.surface) {
         RfwIconTheme(if (scheme.surface.luminance() < 0.5f) Color.White else Color(0xDD000000))
@@ -561,7 +587,25 @@ private fun RfwHomeViewport(
         var loadMoreRequestedForPage by remember { mutableStateOf<Int?>(null) }
         LaunchedEffect(state.page, state.listPhase) { loadMoreRequestedForPage = null }
 
-        CompositionLocalProvider(
+        val allowTrailer = tmdbActive && TmdbStore.trailerAutoplayEnabled && options.inspector == null
+        val effectiveHomeVisible = LocalRfwHomeVisible.current && !categoryActive
+        val currentImmersiveSetter by rememberUpdatedState<(Int) -> Unit>({ index -> setImmersiveIndex(index) })
+        // 使用稳定的目标画布色而非逐帧 animateColorAsState，避免每次换页触发 550ms 全树重组与 Haze 着色器反复重建。
+        val peekHost = remember(
+            hazeState, canvasTarget, scheme.surfaceContainerHigh, scheme.onSurfaceVariant, effectiveHomeVisible, allowTrailer,
+        ) {
+            RfwPeekHost(
+                onOpenRecommend = { index -> currentState.recommend.getOrNull(index)?.let(currentCallbacks.onOpenItem) },
+                onImmersivePage = { index -> currentImmersiveSetter(index) },
+                placeholderColor = scheme.surfaceContainerHigh,
+                onSurfaceVariant = scheme.onSurfaceVariant,
+                hazeState = hazeState,
+                canvasColor = canvasTarget,
+                homeVisible = effectiveHomeVisible,
+                allowTrailerPreview = allowTrailer,
+            )
+        }
+            CompositionLocalProvider(
             LocalRfwEvents provides { event ->
                 stateStore.handle(event) { e ->
                     val navNow = RfwNav(
@@ -590,15 +634,7 @@ private fun RfwHomeViewport(
             LocalRfwIconTheme provides iconDefaults,
             LocalRfwViewPadding provides viewPadding,
             LocalRfwMediaPadding provides viewPadding,
-            LocalRfwPeekHost provides RfwPeekHost(
-                onOpenRecommend = { index -> currentState.recommend.getOrNull(index)?.let(currentCallbacks.onOpenItem) },
-                onImmersivePage = { index -> setImmersiveIndex(index) },
-                placeholderColor = scheme.surfaceContainerHigh,
-                onSurfaceVariant = scheme.onSurfaceVariant,
-                hazeState = hazeState,
-                homeVisible = LocalRfwHomeVisible.current && !categoryActive,
-                allowTrailerPreview = tmdbActive && TmdbStore.trailerAutoplayEnabled && options.inspector == null,
-            ),
+            LocalRfwPeekHost provides peekHost,
             LocalRfwScrollHost provides RfwScrollHost(
                 gridState = gridState,
                 onNearEnd = {
@@ -618,17 +654,15 @@ private fun RfwHomeViewport(
             }
             val pulse = refresh.pulse
             androidx.compose.foundation.layout.Box(
-                Modifier
-                    .hazeSource(hazeState)
-                    .then(
-                        if (!gridless) Modifier else Modifier.graphicsLayer {
-                            val p = pulse.value
-                            if (p < 1f) {
-                                val t = (p * 1.6f).coerceIn(0f, 1f)
-                                alpha = 0.5f + 0.5f * (1f - (1f - t) * (1f - t) * (1f - t))
-                            }
-                        },
-                    ),
+                Modifier.then(
+                    if (!gridless) Modifier else Modifier.graphicsLayer {
+                        val p = pulse.value
+                        if (p < 1f) {
+                            val t = (p * 1.6f).coerceIn(0f, 1f)
+                            alpha = 0.5f + 0.5f * (1f - (1f - t) * (1f - t) * (1f - t))
+                        }
+                    },
+                ),
                 propagateMinConstraints = true,
             ) {
                 if (root == null) {
@@ -652,6 +686,8 @@ private fun RfwHomeViewport(
                             androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240)),
                     ) {
                         CompositionLocalProvider(
+                            LocalRfwPeekHost provides peekHost.copy(hazeState = categoryHazeState),
+                            LocalRfwInsideHazeSource provides false,
                             LocalRfwScrollHost provides RfwScrollHost(gridState = categoryGrid, onNearEnd = LocalRfwScrollHost.current.onNearEnd),
                         ) {
                             if (categoryRoot != null) RfwNode(categoryRoot)

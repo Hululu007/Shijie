@@ -6,8 +6,10 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -239,7 +241,6 @@ private fun RfwContainer(e: RfwElement, modifier: Modifier) {
     val padding = implicit(RfwArgs.edgeInsets(e.args["padding"]), duration, curve) { a, b, t -> a.lerp(b, t) }
     // AnimatedContainer：decoration ?? (color != null ? BoxDecoration(color) : null)
     val rawDecoration = RfwArgs.decoration(e.args["decoration"]) ?: RfwArgs.color(e.args["color"])?.let { RDecoration(color = it) }
-    val decoration = implicit(rawDecoration, duration, curve) { a, b, t -> a.lerp(b, t) }
     val foreground = RfwArgs.decoration(e.args["foregroundDecoration"])
     val width = e.double("width")?.toFloat()
     val height = e.double("height")?.toFloat()
@@ -250,6 +251,11 @@ private fun RfwContainer(e: RfwElement, modifier: Modifier) {
     val constraints = implicit(rawConstraints, duration, curve) { a, b, t -> a.lerp(b, t) }
     val margin = implicit(RfwArgs.edgeInsets(e.args["margin"]), duration, curve) { a, b, t -> a.lerp(b, t) }
     val clip = e.string("clipBehavior")?.takeIf { it != "none" }
+    // 纯背景色/渐变/描边颜色过渡时仅在绘制阶段读插值，避免每次切换主题色以 120Hz 重组整棵子树；
+    // 只有需要依赖圆角裁剪或动态边框内边距时才走组合阶段插值。
+    val decorationState = implicitState(rawDecoration, duration, curve) { a, b, t -> a.lerp(b, t) }
+    val needsLayoutDecoration = clip != null || rawDecoration?.border != null
+    val layoutDecoration = if (needsLayoutDecoration) decorationState() else rawDecoration
     val child = e.child()
 
     val layers = ArrayList<Wrapper>(6)
@@ -268,19 +274,21 @@ private fun RfwContainer(e: RfwElement, modifier: Modifier) {
         layers += { m, c -> FAlign(alignment, modifier = m, content = c) }
     }
     // 2. padding + decoration.padding（边框宽度）
-    val decorationPadding = decoration?.padding?.takeUnless { it.isZero }
+    val decorationPadding = layoutDecoration?.padding?.takeUnless { it.isZero }
     val effectivePadding = when {
         padding != null && decorationPadding != null -> padding + decorationPadding
         else -> padding ?: decorationPadding
     }
     if (effectivePadding != null) layers += { m, c -> FPadding(effectivePadding, m, c) }
     // 3. clip / decoration / foregroundDecoration
-    if (clip != null || decoration != null || foreground != null) {
+    if (clip != null || rawDecoration != null || foreground != null) {
         layers += { m, c ->
             var mod = m
-            if (decoration != null) mod = mod.rfwDecoration(decoration)
-            if (clip != null && decoration != null) {
-                mod = mod.clip(if (decoration.circle) CircleShape else RfwRRectShape(decoration.corners ?: RCorners.Zero))
+            if (rawDecoration != null) {
+                mod = if (needsLayoutDecoration) mod.rfwDecoration(layoutDecoration) else mod.rfwDecoration(decorationState)
+            }
+            if (clip != null && layoutDecoration != null) {
+                mod = mod.clip(if (layoutDecoration.circle) CircleShape else RfwRRectShape(layoutDecoration.corners ?: RCorners.Zero))
             }
             if (foreground != null) mod = mod.rfwDecoration(foreground, foreground = true)
             FProxy(mod, c)
@@ -344,13 +352,30 @@ private fun RfwStack(e: RfwElement, modifier: Modifier) {
             height = c.double("height")?.toFloat(),
         )
     }
+    val haze = LocalRfwPeekHost.current.hazeState
+    val insideSource = LocalRfwInsideHazeSource.current
+    val static = LocalRfwStatic.current
+    val hasBackdropGlass = remember(children) { children.map(::containsBackdropGlass) }
+    val lastGlassIndex = hasBackdropGlass.indexOfLast { it }
     FStack(
         alignment = RfwArgs.alignment(e.args["alignment"]) ?: RAlign.TopLeft,
         fit = e.string("fit") ?: "loose",
         clip = e.string("clipBehavior") != "none",
         positions = positions,
         modifier = modifier,
-        children = children.map { c -> @Composable { RfwNode(c) } },
+        children = children.mapIndexed { i, c ->
+            // 仅对玻璃浮层之下的非玻璃同级节点挂 hazeSource，满足 Haze 2.0 禁止采样祖先源的约束
+            val asHazeSource = !static && haze != null && !insideSource && i < lastGlassIndex && !hasBackdropGlass[i]
+            @Composable {
+                if (asHazeSource && haze != null) {
+                    CompositionLocalProvider(LocalRfwInsideHazeSource provides true) {
+                        RfwNode(c, Modifier.hazeSource(haze, zIndex = i.toFloat()))
+                    }
+                } else {
+                    RfwNode(c)
+                }
+            }
+        },
     )
 }
 
