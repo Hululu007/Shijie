@@ -22,7 +22,9 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine('    val entries: List<Entry> = listOf(')
 foreach ($l in $lines) {
     $p = $l -split '\|', 3
-    $msg = $p[2] -replace '\\', '\\\\' -replace '"', '\"'
+    # 反斜杠与引号要转义；$ 也要转义，否则提交信息里出现 $xxx（例如 R$font）会被 Kotlin
+    # 当成字符串模板，直接编译失败（1.0.32 首次发布就栽在这）。.Replace 不走正则替换，避免 $ 的歧义。
+    $msg = ($p[2] -replace '\\', '\\\\' -replace '"', '\"').Replace('$', '\$')
     [void]$sb.AppendLine('        Entry("' + $p[0] + '", "' + $p[1] + '", "' + $msg + '"),')
 }
 [void]$sb.AppendLine('    )')
