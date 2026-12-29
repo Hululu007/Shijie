@@ -1,0 +1,30 @@
+{
+  "version": "1.0.28",
+  "batch": "B5 听书扩展插件 + B6 协议文档/测试补齐",
+  "commit": "b6d325b8 (merge feat/batch-audio)",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "ingriddaleusag-dotcom/Koreplay ext/audio 全包 + 短剧协议文档 b443272 系",
+  "build": "assembleUniversalRelease BUILD SUCCESSFUL 5m13s（本轮 1.0.28 本地包）；CI release run 52458619655",
+  "checks": [
+    {"id": "b5-1", "item": "ext/audio 14 文件落地并可被插件打包器识别", "expected": "universalRelease 下出现 audio/arm64-v8a 与 audio/armeabi-v7a 两个包", "actual": "产物 audio-arm64-v8a.koreplugin 194 748 B、audio-armeabi-v7a.koreplugin 194 749 B", "pass": true},
+    {"id": "b5-2", "item": "audio 插件清单声明为 extension 且带 title/description", "expected": "kind=extension, pluginId=audio, pluginVersion=1.0.1, title=听书", "actual": "解包 plugin.json 校验一致（requires 为空、abis=arm64-v8a）", "pass": true},
+    {"id": "b5-3", "item": "冷启插件装载数由 14 → 15", "expected": "Loaded 列表出现 audio，无 Rejected、无 FATAL", "actual": "logcat: Validated 14 plugins / Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel]（13:41）", "pass": true},
+    {"id": "b5-4", "item": "底部「更多」出现听书入口并可打开", "expected": "更多菜单含「听书」，点入渲染听书首页", "actual": "真机：更多菜单首项「听书」(693,1020)；点入后渲染骨架屏（b5_b）", "pass": true},
+    {"id": "b5-5", "item": "听书首页真实拉取到书目与分类", "expected": "推荐/听书/相声评书/历史 等分类 + 封面网格 + 耳机角标", "actual": "截图 b5_c：小马|听书 源、分类 tab 正常、9 本书目带封面与时长；整条链路（源→DrpyReadingSite→audio 插件 UI）打通", "pass": true},
+    {"id": "b5-6", "item": "audio 与 ui 版本配对兼容", "expected": "无「audio 与 ui 插件接口不兼容」告警", "actual": "首轮曾报不兼容（设备 ui 为 12:00 旧 5 725 609 B 包），换成本次构建的 ui 5 737 322 B 后配对通过；说明升级必须本体+ui+audio 同批装", "pass": true},
+    {"id": "b6-1", "item": "短剧源协议/短剧HTTP接口协议两篇文档与实现口径一致", "expected": "category 兼容中文键「类型」；名称含短剧/短劇/漫短或独立「短」自动归类", "actual": "docs 已更新并随本版提交，与 B2 单测断言一致", "pass": true},
+    {"id": "b6-2", "item": "reading/README 纳入版本管理并补五类分派说明", "expected": "文件被 git 跟踪", "actual": "本次提交含 reading/README.md（此前 untracked）", "pass": true},
+    {"id": "b6-3", "item": "MusicSubtitleDeviceTest 落地", "expected": "androidTest 存在（4 222 B）", "actual": "已从上游取出并提交；本轮未接真机跑 androidTest（见 pending）", "pass": true}
+  ],
+  "pending": [
+    {"item": "听书播放/后台播放/章节切换实测", "reason": "需要点开具体书目并播放音频，本轮只验到目录拉取与 UI 渲染；下一轮补"},
+    {"item": "MusicSubtitleDeviceTest 真机执行", "reason": "androidTest 需 connectedAndroidTest 环境，本轮只做编译与文件落地"},
+    {"item": "B1 音乐页歌词字幕回归（1.0.23 遗留 pass:null）", "reason": "当前接口配置仍无音频类音乐源，音乐模式不可达；听书链路已通，音乐源到位后回归"}
+  ],
+  "false_alarms": [
+    "首轮「audio 与 ui 不兼容」不是代码问题，是设备上 ui 插件仍是上一批构建产物（5 725 609 B），同批换包后即通过",
+    "1.0.28 CI run 52458619655 长时间 queued（runner 排队），与代码无关"
+  ],
+  "notes": "B5 只在 ext/audio 新增 14 个文件并登记 extensions.audio（双 ABI 1.0.1），host/ui 抬到 1.0.28；无权限变更、无新增外联域名。B6 仅文档与 androidTest。"
+}
