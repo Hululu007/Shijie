@@ -333,3 +333,16 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 **dependabot 分档（长期）**：`pyramid/` 的 patch 级（requirements-lock 单行）核对 CI 绿即可合并；
 改 `gradle/actions`、`upload-artifact`、`setup-android`、`setup-python` 这类**发布链自身**的，
 必须攒到下一次真发版跑绿才算验过，不单独合。
+
+## 13. `plugins/` 目录是活的，不要当缓存清（2026-12-29 实测）
+
+1. `capabilities/plugin-v2/cache` **不是**插件包的独立副本：它由 `no_backup/plugins/*.koreplugin`
+   现算出来，包删了缓存也跟着废。清掉 `plugins/` 后重启，`CapabilityBootstrap` 只剩 `core`，
+   界面退化成「文件管理 / 插件管理」空壳，底栏消失（issue #18）。
+2. APK 只带 `assets/koreplay/core.kpg`，**没有随包发布任何 `.koreplugin`**，所以不存在
+   「删了让本体从 APK 自愈」这条路。
+3. 恢复流程（已跑通）：按市场 `catalog.json` 的 `arm64-v8a` 条目下载 13 个包 → 校验 `sha256`
+   → `adb push` 到 `/data/local/tmp/pl` → `su -c cp` 到 `plugins/` → `chown u0_a148:u0_a148`
+   / `chmod 600` → `am force-stop` + 重启 → 看 `Loaded [...]` 是否回到 14 项。
+   脚本：`H:\tmp-gh\getplugins.py`（按目录取 URL，自动走 gh-proxy 与断点续传）。
+4. 想「清干净点」只允许删 `*.token` 与被替换掉的同名旧包；不要 `rm -rf plugins/*`。
