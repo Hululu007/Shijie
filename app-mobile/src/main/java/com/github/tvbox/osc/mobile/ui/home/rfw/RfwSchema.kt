@@ -51,10 +51,11 @@ object RfwSchema {
         "Wrap" to mapOf("spacing" to "D", "runSpacing" to "D", "direction" to "S", "alignment" to "S", "runAlignment" to "S", "crossAxisAlignment" to "S", "textDirection" to "S", "verticalDirection" to "S", "clipBehavior" to "S", "children" to "WL"),
         // peek.home
         "PeekThemeInspector" to mapOf("name" to "S", "line" to "I", "child" to "W"),
-        // fadeBottom / fadeLeft / fadeLeftMin / drift 是壳子扩展：边缘渐隐、慢推拉
+        // fadeBottom / fadeLeft / fadeLeftMin / drift / parallax / dropShadow 是壳子扩展
         "T4Image" to mapOf(
             "url" to "S", "fit" to "S", "alignment" to "S", "placeholderColor" to "C", "useOldImageOnUrlChange" to "B",
-            "fadeBottom" to "D", "fadeBottomCurve" to "S", "fadeLeft" to "D", "fadeLeftMin" to "D", "drift" to "B", "blur" to "D", "trailerPreview" to "B",
+            "fadeBottom" to "D", "fadeBottomCurve" to "S", "fadeLeft" to "D", "fadeLeftMin" to "D", "drift" to "B", "blur" to "D",
+            "trailerPreview" to "B", "parallax" to "D", "dropShadow" to "B",
         ),
         "PeekMdbRatings" to mapOf("tmdbId" to "I", "isMovie" to "B", "color" to "C", "alignment" to "A"),
         "PeekTrailerSlide" to mapOf("tmdbId" to "I", "isMovie" to "B", "poster" to "W", "child" to "W"),
@@ -67,7 +68,10 @@ object RfwSchema {
         ),
         // 独立背景与子轮播共用滑动进度和预告片，背景可延伸到轮播下方的首分区。
         "PeekCarouselScene" to mapOf("backgrounds" to "WL", "backgroundHeight" to "D", "child" to "W"),
-        "PeekGlass" to mapOf("child" to "W", "blur" to "D", "radius" to "D", "tintColor" to "C", "borderColor" to "C"),
+        "PeekGlass" to mapOf(
+            "child" to "W", "blur" to "D", "radius" to "D", "tintColor" to "C", "borderColor" to "C",
+            "material" to "S", "refraction" to "D", "elevation" to "D",
+        ),
         "PeekImmersiveScaffold" to mapOf("imageUrl" to "S", "primaryColor" to "C", "secondaryColor" to "C", "backgroundColor" to "C", "child" to "W"),
         "PeekImmersiveHero" to mapOf(
             "imageUrl" to "S", "primaryColor" to "C", "secondaryColor" to "C", "backgroundColor" to "C", "fit" to "S",
@@ -86,7 +90,9 @@ object RfwSchema {
         // 壳子扩展：原地变形的液态玻璃块（胶囊 ↔ 面板）
         "PeekMorph" to mapOf(
             "open" to "B", "onDismiss" to "E", "alignment" to "S", "padding" to "P", "safeArea" to "B", "fillWidth" to "B",
-            "radius" to "D", "expandedRadius" to "D", "tintColor" to "C", "borderColor" to "C", "blur" to "D", "scrimColor" to "C",
+            "radius" to "D", "expandedRadius" to "D", "tintColor" to "C", "expandedTintColor" to "C",
+            "borderColor" to "C", "blur" to "D", "expandedBlur" to "D", "material" to "S", "expandedMaterial" to "S",
+            "refraction" to "D", "elevation" to "D", "scrimColor" to "C",
             "stiffness" to "D", "damping" to "D", "collapsed" to "W", "expanded" to "W", "hideWhenCollapsed" to "B",
         ),
         // 壳子扩展：抽屉 / 底部弹层
