@@ -325,7 +325,7 @@ androidComponents {
 }
 
 dependencies {
-    testImplementation 'org.json:json:20160810'
+    testImplementation 'org.json:json:20261213'
     implementation project(":core")
 
     implementation platform('androidx.compose:compose-bom:2026.09.00')
