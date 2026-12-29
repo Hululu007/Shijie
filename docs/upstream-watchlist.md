@@ -4,14 +4,17 @@
 
 ## 当前基线
 
-- `upstream_baseline: 2102ad2`（2026-12-29，B1–B6 全批收尾点；上一基线 39f7256）
+- `upstream_baseline: 9245fc1`（2026-12-29 15:16，B7 收尾点；上一基线 2102ad2）
+- 注：上游本次对 `main` 做了强制推送（`+ 2102ad2...9245fc1 (forced update)`），但 `9245fc1` 仍以 `2102ad2` 为祖先，本仓历史未被牵连
 
 ## 基线之后、尚未跟的提交
 
 | sha | 主题 | 处置 | 理由 / 复查条件 |
 | --- | --- | --- | --- |
-| `2ccb93e` | 移动端按播放返回链接自动打开小说或漫画阅读器 | 待核 | B4 已落 DrpyReadingSite 分派与阅读页空态，但「播放返回自动打开阅读器」这一跳转行为尚未逐条回归；等有可用小说/漫画源后按 2ccb93e diff 复核 |
-| `2102ad2` | 官网改版 | 不跟 | 与客户端无关 |
+| `9245fc1` | 修复听书插件独立升级时与旧版界面的章节解析兼容问题 | 已跟（B7 → 1.0.29） | audio 不再依赖宿主 `DrpyReadingSite.chapterFlag`，改本地 `substringBefore` 解析；补 `AudioChapterFlagTest`；`extensions.audio` 抬至 1.0.2 |
+| `658be0f` | 百变 Emby 通透轮播玻璃视差与分区卡片，修滑动卡顿与海报居中黑块 | 待跟（B8 候选） | 只动 `ui/home/rfw/**` 与 `.rfwtxt` 模板，本仓已有该目录（自研首页共用），属纯视觉/性能批次，排在 B7 之后单独验 |
+| `6471e70` | 重构官网页面、院线海报墙、TMDB 详情页 | 不跟 | 只动 `website/**`，与客户端无关 |
+| `2ccb93e` | 移动端按播放返回链接自动打开小说或漫画阅读器 | 待跟（EpisodeReading 接入） | 已确认在 `origin/main` 历史内；落地需 `EpisodeReading.kt` + `DetailViewModel/DetailUiState` + comic/novel `PluginEntry` 与两个阅读器改动（15 文件 / +270−50），单独立批 |
 
 ## 本轮（39f7256 → 2102ad2，14 提交 / 78 文件 / +5880−1507）分批处置
 

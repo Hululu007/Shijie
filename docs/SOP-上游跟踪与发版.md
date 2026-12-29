@@ -441,3 +441,28 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 ### 市场收录缺口
 
 - `market-1.0.23` 未生成：当时 v1.0.23 的 Release 还没挂 `acceptance.json`，门禁按设计跳过；后续 1.0.25 起的 catalog 已覆盖该版本内容，因此不回填（回填会把 catalog 写回旧版本）。
+
+---
+
+## 附二：B7（1.0.29）执行记录
+
+| 批次 | 版本 | 分支 | 内容 | 上游对照 |
+| --- | --- | --- | --- | --- |
+| B7 | 1.0.29 | `feat/batch-audio-compat` | 听书插件自解析章节 flag，兼容旧版界面独立升级 | `9245fc1`（2 文件 / +18−1） |
+
+### 改动面
+
+- `ext/audio/data/AudioRepository.kt`：`track()` 不再调用宿主 `DrpyReadingSite.chapterFlag`，改为本插件内 `internal fun chapterFlag(id) = id.substringBefore("|||", "")`；注释写明「旧版 UI 未导出 chapterFlag」的兼容动因。
+- 新增 `ext/audio/.../AudioChapterFlagTest.kt`：四种形态（带线路+多段、空线路、纯 URL、空串）与宿主实现逐字对齐。
+- `tools/plugin-api/versions.json`：`hostVersion` 与 `plugins.ui` → 1.0.29，`extensions.audio` → 1.0.2；其余组件版本一字未动（合并后按老规矩逐表校验）。
+- `app-mobile/build.gradle`：`versionName '1.0.29'`。
+
+### 为什么单独成批
+
+这条是上游在 15:16 才补的兼容修复，正好命中我们 1.0.28 真机遇到的「audio 与 ui 插件接口不兼容」场景：当时靠同批换包解决，根因是 audio 依赖了宿主才有的符号。少这一行，未来任何时候单独升级 audio 都会再炸一次。改动只有 1 个函数 + 1 个测试，风险可控，先发。
+
+### 凭据固化（本轮新增，写进纪律）
+
+- 本机 SSH key 对主仓**只有读权限**：`git ls-remote` 能过，`git push` 报 `Please make sure you have the correct access rights and the repository exists`。不要再把这条误判成网络或代理问题。
+- 固化做法：`gh auth setup-git` 后把远端改成 HTTPS（`https://github.com/fandouniuniune-prog/Shijie.git`），凭据走 gh 的 helper；仓库本地 `git config http.proxy http://127.0.0.1:7890`。**不要在远端 URL 里塞 token**。
+- 首次推送偶发 `schannel: failed to receive handshake`，同命令重试即过，属于代理抖动，不是权限问题。
