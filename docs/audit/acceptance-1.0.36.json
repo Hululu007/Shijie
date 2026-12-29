@@ -1,0 +1,132 @@
+{
+  "version": "1.0.36",
+  "batch": "B11-A 纯 Java 库安全升级 + 发布链 actions 版本归一化",
+  "commit": "f07cf077（feat）+ 803ebf72（merge）",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / arm64-v8a / 1080x1920",
+  "build": "GitHub Actions release.yml run 52540191309（success，prepare + Build incremental universal release）",
+  "scope": {
+    "upgraded": [
+      "core: gson 2.10.1 -> 2.15.0",
+      "core: jsoup 1.14.1 -> 1.24.1（CVE-2021-37714 DoS 修复线，修复版为 1.14.2+）",
+      "core: commons-io 2.11.0 -> 2.22.0（CVE-2024-47554 XmlStreamReader DoS 修复线，修复版为 2.17.0+）",
+      "app-mobile: com.google.zxing:core 3.3.0 -> 3.6.0（二维码生成，纯 Java）",
+      ".github/workflows/upstream-audit.yml: actions/setup-python v5 -> v7、actions/upload-artifact v6 -> v7"
+    ],
+    "not_upgraded_on_purpose": [
+      "androidx.activity:activity-compose 1.13.0 -> 1.13.1、androidx.lifecycle 2.11.0 -> 2.11.1、coil3 3.6.3 -> 3.7.0：本地实测会引入 androidx.compose.ui:ui-android 1.13.0，要求 compileSdk 37.1，本仓当前 compileSdk 37（android-37.0），已在第一轮构建被 AGP 拦下（Dependency requires compileSdk 37.1）。属独立批次。",
+      "core 里的 androidx.appcompat 1.3.0 / media 1.2.1 / room 2.3.0 / lifecycle-extensions 2.2.0 / multidex 2.0.1：与 compileSdk、AGP、Room 注解处理器耦合，单升会连带改构建链，独立立项。",
+      "okhttp3 3.12.11（3.x 终版）-> 4/5 需要 okio 3，属跨大版本；cling 2.1.2 / nanohttpd 2.3.1 / okgo 3.0.4 / picasso 2.71828 / glide 4.16.0 / DanmakuFlameMaster 0.9.25 / juniversalchardet 1.0.3 均无更高稳定版或不跟。"
+    ],
+    "evidence": "版本判断不用 Dependabot（本仓 dependabot/alerts 返回 403「Dependabot alerts are disabled」），改用 maven-metadata.xml 权威清单（repo1 + dl.google.com），脚本 tools/dev/audit_dep_metadata.py；本仓 org.json 20261213 与 upstream 20160810 比已是更新版、javax.servlet 4.0.1 与上游 3.1.0 比同为新，故「27 项」不是照抄上游而是本仓自身待升级面。"
+  },
+  "release": {
+    "changedPlugins": "ui 两 ABI（1.0.36）、novel 两 ABI（1.0.29 -> 1.0.30）、quickjs 两 ABI（1.0.27 -> 1.0.28）",
+    "reusedPlugins": "22 包（audio / comic / demo / ijk / java / media3 / node / nodeprojects / python / webpages / zhuiju）",
+    "why": "core 的 jsoup / gson 升级改变了 novel 与 quickjs 插件所引用的宿主符号面，两插件必须同批重建；ui 侧 ChangelogData 随提交变化照旧重建。"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "依赖盘点口径",
+      "expected": "给出可核对的「现版本 / 最新稳定版」清单，而不是凭记忆",
+      "actual": "maven-metadata 拉取：jsoup release=1.24.1、commons-io 2.22.0、gson 2.15.0、zxing core 3.6.0、ktor 3.6.3、okio 3.19.0、org.json 20261213（与本仓一致）、appcompat 1.8.0、media 1.8.0、room 2.8.5、coil 3.7.0；solrsearch 索引被证不可用（会把 commons-io 的 20030203.000550 当版本、把 coil 3.2.0 当最新）",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "第一轮构建拦截（compileSdk 37.1）",
+      "expected": "依赖抬升如果越过 compileSdk 门槛，必须在批次内被识别并剥离",
+      "actual": "首次 assembleUniversalRelease 失败：androidx.compose.ui:ui-android:1.13.0 要求 compileSdk 37.1，本仓为 37.0；确认由 activity-compose/lifecycle/coil 抬版引入，已回退这三处，本批只保留纯 Java 库",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "编译",
+      "expected": "assembleUniversalRelease 成功",
+      "actual": "BUILD SUCCESSFUL in 10m 40s，产物 Shijie_Mobile_release-universal.apk 16.49 MB",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "单元测试全绿",
+      "expected": "333 项单测 0 失败",
+      "actual": "首跑 333 tests / 2 failed，失败项为 OAuthCallbackLinksTest 里遗留的 koreplay scheme 断言（生产 manifestPlaceholders 是 freeplay，与本次依赖改动无关，属历史遗留）；修正断言后 testUniversalDebugUnitTest BUILD SUCCESSFUL，333 项全通过",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "增量发布只发受影响包",
+      "expected": "changedPlugins 只含真正受影响组件",
+      "actual": "release.json：ui 1.0.36 / novel 1.0.30 / quickjs 1.0.28，reused 22；ignoredBuildDrift 为空",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "真机：只装 APK 的后果（重要）",
+      "expected": "宿主升级后插件配对校验会按符号合同重新判定",
+      "actual": "只 install APK 后冷启：Validated 12 plugins（少 2），Loaded 13 组件，novel 与 quickjs 被丢弃；market-compatibility.json 同步给出 novel 1.0.29 对 host 1.0.36 = incompatible、quickjs 1.0.27 对 1.0.36 = incompatible。结论：依赖级批次会改宿主符号面，novel/quickjs 属于「必须同批装」的扩展，ui 1.0.35 反而对两版宿主都 passed",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "真机：三件装齐后全量加载",
+      "expected": "14 插件全通过，0 Rejected",
+      "actual": "补装 novel 1.0.30 + quickjs 1.0.28 + ui 1.0.36 后冷启：Validated 14 plugins in 1565 ms, pair checks 190 ms；Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel] 15 组件 in 2682 ms（cache hits 12, rebuilt 3）",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "B12：设备 1.0.1 时代旧包清理（走市场更新路径，不手工推包）",
+      "expected": "把 ui 之外 9 个仍是 1.0.1/1.0.2/1.0.3 的运行时插件对齐到已发布 1.0.27",
+      "actual": "插件管理页显示「9 项有新版本」（java/node/python/media3/ijk/webpages/zhuiju/demo/nodeprojects）；逐个走市场「更新」下载安装：Python 12.3 MB、IJK、Java、Media3 13.4 MB、Node 35.5 MB、网页、Demo、追剧、节点项目，全部弹出「安装成功 … v1.0.27 已安装完成」；可更新计数 9 -> 0（共 0 个组件）",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "B12：更新后版本状态归零",
+      "expected": "插件管理「版本状态」不再报有新版本，运行项数不减",
+      "actual": "重启后冷启：Validated 14 plugins in 1550 ms, pair checks 193 ms；Loaded 15 组件（cache hits 6, rebuilt 9）；插件中心 本体 v1.0.36、已装组件 14 项运行中、版本状态「全部为最新」",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "回归：首页与推荐页数据",
+      "expected": "新依赖（gson/jsoup）下解析链路不退化",
+      "actual": "首页推荐 hero 正常轮播（紫色大丽花 / 艾米丽在巴黎 第六季），热门电影行三张海报与评分正常；设置页更新日志 v1.0.36、关于 视界 v1.0.36、插件管理 14 个已安装",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "androidx/compose 补丁级升级（activity-compose 1.13.1、lifecycle 2.11.1、coil 3.7.0）",
+      "status": "待独立批次",
+      "reason": "需要 compileSdk 37.1（androidx.compose.ui 1.13.0 的 AAR 元数据强制）。本地已装 platforms;android-37.1，CI release.yml 目前只装 platforms;android-37.0，需同批改 workflow；AGP 侧要确认 compileSdkMinor 写法。"
+    },
+    {
+      "item": "okhttp 3.12.11 -> 4/5 + okio 3",
+      "status": "待独立批次",
+      "reason": "跨大版本，core 里 okhttp 调用面广（146 处引用），必须单批回归。"
+    },
+    {
+      "item": "pyramid ujson 5.11 -> 6.1",
+      "status": "待独立批次",
+      "reason": "Python 运行时依赖跨大版本，影响 python 插件包内容。"
+    },
+    {
+      "item": "启动时缺插件未自动补装",
+      "status": "待评估",
+      "reason": "只装 APK 后 novel/quickjs 被丢弃，应用未自动从市场补装，需要用户自行进市场更新；本次未观测到缺失时的界面提示（因为随后即手工补装）。建议后续批次做「启动发现 requiredPluginUpdates 时引导/自动补装」。"
+    },
+    {
+      "item": "comic 1.0.30 / novel 号段归一化",
+      "status": "部分完成",
+      "reason": "novel 本批因真实内容变化已走到 1.0.30；comic 仍是历史遗留高号且本批复用了旧包（无内容变化）。按既定口径：等它下次真有内容变化时再归一。"
+    }
+  ],
+  "notes": [
+    "依赖审计工具沉淀：tools/dev/audit_dep_metadata.py（maven-metadata.xml 权威清单，务必带 HTTPS_PROXY）、audit_dep_versions.py（solr 版，索引会返回更旧的「最新版」，仅作交叉参考）、diff_deps.py / diff_build_deps.py（与上游 build.gradle 逐行比对）。",
+    "真机验证出的机制：宿主依赖升级会改变插件侧所引用的宿主成员/类型面，binaryContracts 会把老插件判为 incompatible 并直接不加载（日志表现为 Validated N-2、Loaded 少 2 项），因此「依赖批次」天然属于「本体 + 受影响扩展同批装」的场景，不是版本号空转。",
+    "设备 no_backup/plugins/ 的旧包不再手工 cp 覆盖：市场更新路径（插件管理 -> 插件市场 -> 更新）可用且会落盘替换，UI 显示「安装成功」，是 B12 的正规清理方式。"
+  ]
+}

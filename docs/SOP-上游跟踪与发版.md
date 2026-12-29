@@ -618,3 +618,37 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 - 「滑动卡顿」未做 gfxinfo 帧数据对比（主观顺滑、无白屏掉帧）。
 - B9 阅读器端到端仍未验（见附六）。
 - 设备 10 项旧扩展包清理与 comic/novel 版本号归一化属 B12。
+
+## 附八：B11-A（1.0.36）依赖安全升级与「插件符号面」实证
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | host 1.0.36 / ui 1.0.36 / novel 1.0.30 / quickjs 1.0.28 / audio 1.0.3 / comic 1.0.30 |
+| 分支 | `feat/batch-b11a`（f07cf077）→ main 803ebf72 |
+| 发布 | run 52540191309 success；changed 6 包（ui / novel / quickjs 各两 ABI），reused 22 |
+| 升级 | core: gson 2.10.1→2.15.0、jsoup 1.14.1→1.24.1（CVE-2021-37714）、commons-io 2.11.0→2.22.0（CVE-2024-47554）；app-mobile: zxing core 3.3.0→3.6.0 |
+| 发布链 | `upstream-audit.yml` 的 setup-python v5→v7、upload-artifact v6→v7（全仓 action 版本至此一致） |
+| 真机 | 只装 APK：`Validated 12 plugins`、Loaded 13 组件（**novel / quickjs 被丢弃**）；补装三包后：`Validated 14 plugins`、Loaded 15 组件、零 Rejected；插件管理 14 项运行中、版本状态「全部为最新」 |
+
+### 「27 项依赖」到底该怎么盘
+
+1. `dependabot/alerts` 在本仓是 **403（未启用）**，此路不通；solrsearch（`search.maven.org`）索引会返回比实际更旧的「最新版」（把 coil 报成 3.2.0、commons-io 报成 20030203.000550），不能当依据。
+2. 权威口径：`https://repo1.maven.org/maven2/<g>/<a>/maven-metadata.xml`（androidx 走 `https://dl.google.com/dl/android/maven2/...`）。脚本 `tools/dev/audit_dep_metadata.py`，记得带 `$env:HTTPS_PROXY`。
+3. 先和上游对齐再判「落后」：本仓 org.json 20261213 已新于上游 20160810、javax.servlet 4.0.1 新于上游 3.1.0 —— 所谓 27 项是本仓自身的待升级面，不是照抄上游清单。
+
+### 依赖升级会改插件符号面（本批最重要的实证）
+
+宿主依赖（jsoup / gson 等被插件间接引用的库）一升级，`tools/mobile-protection.gradle::binaryContracts` 会把老插件判为 `incompatible` 并**直接不加载**：日志表现是 `Validated N-2`、`Loaded [...]` 少两项，没有 crash、没有 Rejected 行。本批 novel 1.0.29 与 quickjs 1.0.27 就是这样被丢掉的。
+
+因此：
+
+- 「依赖批次」天然属于「本体 + 受影响扩展同批装」，**不是**版本号空转；但只装 APK 时应用**不会**自动从市场补装，需要手工进插件市场更新（本批即为手工补齐）。
+- 出包后先看 `market-compatibility.json` 的 `hostChecks`：显示 `incompatible` 的插件就是必须同批推的清单，不用猜。
+- ui 反过来是「向后兼容」的：ui 1.0.35 对 host 1.0.36 仍 `passed`，所以「界面插件必须跟着抬版」只在 ui 内容真变时成立。
+
+### 判据（往后照此办）
+
+- 依赖批次先按「纯 Java 库 / androidx / 跨大版本」分三档：纯 Java 库（无 compileSdk 牵连）可一批；androidx 抬版先本地试构建，被 AAR 元数据要求 `compileSdk X` 拦下就整档剥离、另立批次。
+- 升级前先 `grep` 引用面（jsoup 10 处、gson 142 处、commons-io 1 处、zxing 2 处），按引用面估回归成本。
+- 依赖批次的真机验收必须**先只装 APK 看 `Validated N`**，再按 `market-compatibility.json` 补齐，两次日志都留档；只看补齐后的 15 组件会漏掉「谁被丢了」。
+- `plugins/` 的旧包走市场更新路径清理（插件管理 → 插件市场 → 更新），不要手工 `cp` 覆盖：本批 9 个 1.0.1/1.0.2/1.0.3 级包全部走市场升到 1.0.27，UI 显示「安装成功」，重启后「版本状态：全部为最新」。
