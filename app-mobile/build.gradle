@@ -77,16 +77,12 @@ android {
     tasks.named('preBuild') { dependsOn generateWebpagesBridge }
 
     compileSdk 37
-    // 为 androidx compose 1.13.x 铺路：其 AAR 元数据要求 API 37.1（Android 16 QPR 的 minor SDK）。
-    // B11-B 曾把 activity-compose 1.13.1 拉上来，触发 supported-ui 1.0.8 的 LazyColumn 符号失效，
-    // 故本批只留 coil 3.7.0；minor SDK 提前就位，等显式 UI 协议迁移那批再用。
-    compileSdkMinor 1
     namespace 'com.github.tvbox.osc.mobile'
     defaultConfig {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.freeplay.mobile'
         targetSdk 28
-        versionName '1.0.37'
+        versionName '1.0.36'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
@@ -349,12 +345,12 @@ dependencies {
     implementation 'dev.chrisbanes.haze:haze-blur-materials:2.0.1'
     implementation 'dev.chrisbanes.haze:haze-glass:2.0.1'
 
-    implementation 'io.coil-kt.coil3:coil-compose:3.7.0'
+    implementation 'io.coil-kt.coil3:coil-compose:3.6.3'
     // 自定义首页主题的沉浸取色（与 PeekPro 的 palette_generator 同源算法）
     implementation 'androidx.palette:palette-ktx:1.0.0'
-    implementation 'io.coil-kt.coil3:coil-network-ktor3:3.7.0'
-    implementation 'io.coil-kt.coil3:coil-svg:3.7.0'
-    implementation 'io.coil-kt.coil3:coil-gif:3.7.0'
+    implementation 'io.coil-kt.coil3:coil-network-ktor3:3.6.3'
+    implementation 'io.coil-kt.coil3:coil-svg:3.6.3'
+    implementation 'io.coil-kt.coil3:coil-gif:3.6.3'
     implementation 'io.ktor:ktor-client-android:3.1.0'
     implementation 'com.google.zxing:core:3.6.0'
 
