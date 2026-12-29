@@ -665,7 +665,7 @@ UI -> host: 10 missing; C|Lorg/jsoup/nodes/Element;|1|Lorg/jsoup/nodes/Node;|,
 M|Landroidx/compose/foundation/lazy/LazyDslKt;->LazyColumn(...)V|9, ...LazyRow(...)V|9
 ```
 
-第二次把 activity-compose / lifecycle-compose 回退到 1.0.36 的版本、只留 coil 3.7.0，**仍然同样 10 个符号缺失**；`dependencyInsight` 已确认 compose `ui-android` 与 `foundation-android` 都仍是 1.13.0，与 1.0.36 完全一致。即：真正改动宿主导出符号面的不是 compose 版本，而是 coil 3.7.0 带进来的 R8 保留面变化（连带 jsoup `Element` 字段与 `LazyDsl` 重载一起从 APK 的导出集里消失）。
+第二次把 activity-compose / lifecycle-compose 回退到 1.0.36 的版本、只留 coil 3.7.0，**仍然同样 10 个符号缺失**；`dependencyInsight` 已确认 compose `ui-android` 与 `foundation-android` 都仍是 1.13.0，与 1.0.36 完全一致。即：在 compose 版本没动的前提下，唯一剩下的变量是 coil 3.7.0，最可能的直接原因是它带进来的 R8 保留规则（consumer-rules）改变了宿主导出集（连带 jsoup `Element` 字段与 `LazyDsl` 重载一起从 APK 的导出集里消失）。
 
 ### 这条门禁是什么
 
