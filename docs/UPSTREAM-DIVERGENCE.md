@@ -1,4 +1,5 @@
-upstream_baseline: 9b06ae7 2026-12-28（第三批 3a 开工点）
+upstream_baseline: 39f7256 2026-12-29（导航批 nav-refine 融入点，发版 1.0.21）
+previous_baseline: 5e9759f 2026-12-29（1.0.20 发版基线）；9b06ae7 2026-12-28（第三批 3a 开工点）
 
 # 与上游 Koreplay 的差异台账（Divergence Ledger）
 
@@ -141,3 +142,34 @@ UI -> host: 18 missing; ...
 **纪律（写进 SOP 第 9 节）**：任何「整批替换 UI 代码」的批次，发版前必须本地
 `assembleUniversalRelease` + 用 `verify-protection.py` 比对**已发布**的 ui 包导入表，
 确认 `missing_symbols` 为空再 dispatch；缺图标按门禁列出的清单往 `ReleasedUiIconBridge.kt` 补一行。
+
+## 10. 导航批 nav-refine 落地记录（2026-12-29，发版 1.0.21）
+
+上游 `5e9759f → 39f7256` 只有 2 个提交、10 个文件（+768/−232）：`a0ede2e` 只动上游 `release.yml`
+（验证包加密取回，属上游自有发布链，**不跟**），`39f7256` 是本次主体——「修高通透液态玻璃导航栏白底
++ 统一整改导航设置项」，9 个 Kotlin 文件。
+
+| 范围 | 处理 | 依据 |
+| --- | --- | --- |
+| `ui/navigation/CustomNavigation.kt`、`NavGlassSurface.kt` | **整份取上游 head** | 两者本地与上游基线 blob 逐字节相同（`e2060627` / `633109ce`），可直接覆盖，不产生手改 |
+| `ui/settings/NavigationSettingScreen.kt`、`NavigationSettingsControls/Items/Panels.kt`、`ui/theme/NavigationConfig.kt` | **整份取上游 head** | 同上（`b73daf39` / `cc2a16d6` / `7f6f7a41` / `9a95f74e` / `eb9048d1`），四文件 + 新单测 `NavigationConfigTest.kt`（`b2f678d5`） |
+| `ui/MobileRoot.kt` | **手工 splice 三处**（本文件本地已偏离，不能整份覆盖）：`NavPosition.SIDE -> true`；`railEdgeGap`(非 DOCKED 8dp) 计入 `railSize`；`systemBarsIgnoringVisibility.only(WindowInsetsSides.Vertical)` + start/end padding 加 `railEdgeGap` | 与台账第一节「引擎层整份覆盖、本地差异集中托管」一致 |
+| `.github/workflows/release.yml`（上游 `a0ede2e`） | 不跟 | 上游验证包加密取回属其自有基础设施，与本仓 `mobile-release.py` 链无交集 |
+
+技术要点（排障参考）：`NavGlassSurface` 签名由 `RoundedCornerShape` 放宽为 `Shape` 并新增
+`dockedEdge: NavDockedEdge`（贴边只画朝内容一侧的描边/亮线，取消 shadow）；新增 `lightGradient`
+（与 hazeGlass 的 `BiasAlignment(cos,sin)` 同向，即「白底」修复）；`navMarkerSpace` 改为
+`indicatorInsetDp.coerceAtMost(10) + thickness + 2`、栏高常数 20dp→14dp；磨砂模式不再读隐藏的边缘折射参数。
+
+**验证**：`:app-mobile:compileUniversalReleaseKotlin` 通过；`NavigationConfigTest` 通过（
+`testUniversalDebugUnitTest --tests "*NavigationConfigTest*"`）；`check-consistency.py` 通过；
+真机 OPPO R11 见 `docs/audit/acceptance-1.0.21.json`。
+
+**验收暴露的三个问题（均建 issue，不阻塞发版）**：
+
+| issue | 现象 | 归属 |
+| --- | --- | --- |
+| #24 | 「始终侧栏」竖屏下内容区右侧被裁切（横屏正常） | 上游 `SIDE -> true` 让竖屏进入 `shellLandscape` 分支，内容宽度未扣 `railSize` |
+| #23 | 切换导航预设/离开导航设置页后，小说·漫画扩展 Tab 从底栏消失，重启恢复 | 既有重组时序缺陷：`MobileRoot.kt:223` 直接读 `registry.navTabs`，非快照状态 |
+| #25 | 插件管理页显示 ui v1.0.22 / python v1.0.2，与包内 `pluginVersion`（1.0.21 / 1.0.3）不一致 | 展示层取值来源待查 |
+

@@ -1,0 +1,22 @@
+{
+  "version": "1.0.21",
+  "acceptedAt": "2026-12-29T10:00:00+08:00",
+  "device": "OPPO_R11 / lineage_R11 / Android 13",
+  "checks": [
+    "APK 覆盖安装 1.0.20 → 1.0.21（adb install -r -d，versionName=1.0.21）",
+    "按声明的 ui 1.0.21 / python 1.0.3 覆盖两个插件包后冷启动：CapabilityBootstrap: Validated 13 plugins、cache hits 0, rebuilt 14",
+    "Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, nodeprojects, comic, novel]，无 Rejected installed extension",
+    "包内 plugin.json：ui pluginVersion 1.0.21 / python 1.0.3，builtWithHostVersion 均为 1000021",
+    "液态玻璃底栏在彩色海报与浅色内容上不再出现白底整块（上游 39f7256 主修复），选中胶囊与流动镜片正常",
+    "底部导航栏设置页：快速套用 6 个预设全部渲染（经典磨砂/液态玻璃/简洁通栏/紧凑悬浮/标签展开/分离按钮/分体导航），切换即时生效不崩溃",
+    "面板逐项打开无异常：导航项目（8 项 + 启动页面）、外形与尺寸（5 种外形 + 3 种位置）、图标与选中（文字/风格/22dp 滑块）、材质与玻璃（纯色/半透明/磨砂/液态玻璃/渐变 + 浅深双玻璃）、配色（跟随主题）",
+    "始终侧栏：竖屏与横屏均渲染贴边胶囊 rail，贴边一侧描边/亮线正常、无阴影残留，未崩溃",
+    "Release 资产 sha256 与 SHA256SUMS 五项全对（APK 82f27fb4…、ui arm64 7948d2ef…、python arm64 43f3c215…）"
+  ],
+  "knownIssues": [
+    "始终侧栏竖屏下内容区右侧被裁切（列表卡片贴到屏幕右缘，长文案省略），横屏正常；只在手动选「始终侧栏」时出现",
+    "在底部导航栏设置页切换预设或返回后，小说/漫画两个扩展 Tab 会从底栏消失，冷启动后恢复",
+    "插件管理页显示的界面插件 v1.0.22 / Python v1.0.2 与包内 pluginVersion（1.0.21 / 1.0.3）不一致，待下版核对来源"
+  ],
+  "acceptedBy": "@fandouniuniune-prog"
+}
