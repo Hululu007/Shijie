@@ -50,6 +50,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.tvbox.osc.mobile.ui.player.PipController
+import com.github.tvbox.osc.mobile.data.health.SourceHealthPrefs
+import com.github.tvbox.osc.mobile.data.health.SourceHealthStore
 import com.github.tvbox.osc.mobile.ui.player.FullscreenOrientation
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.util.DanmuHelper
@@ -456,6 +458,31 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 iconColor = SettingsTint.Indigo,
                 onClick = onOpenEpisodeRules,
             )
+        }
+
+        SettingsGroup(
+            "站源健康",
+            footer = "没数据按中性分处理；空结果不算失败，只有异常、超时和播放报错才记失败，源修好后分数自然回升。",
+        ) {
+            SettingsSwitchRow(
+                title = "站源健康排序",
+                icon = Icons.Rounded.CheckCircle,
+                iconColor = SettingsTint.Green,
+                subtitle = "按搜索、详情、播放的成功率与延迟给站源打分，搜索与自动换源优先用更健康的源",
+                checked = SourceHealthPrefs.enabled,
+                onCheckedChange = { SourceHealthPrefs.enabled = it },
+                divider = false,
+            )
+            SettingsBlock(divider = false) {
+                Text(
+                    "清除站源健康数据",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.clickable {
+                        SourceHealthStore.clear()
+                        Toast.makeText(context, "站源健康数据已清除", Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
         }
 
         SettingsGroup("手势与操作") {
