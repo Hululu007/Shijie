@@ -1,0 +1,25 @@
+{
+  "version": "1.0.23",
+  "batch": "B1 音乐页外挂字幕在布局内显示",
+  "commit": "1e24c1f9",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "ingriddaleusag-dotcom/Koreplay 427220c,13cce8b,ea0cbb4",
+  "checks": [
+    {"id": "compile", "item": ":app-mobile:compileUniversalReleaseKotlin", "expected": "BUILD SUCCESSFUL", "actual": "BUILD SUCCESSFUL (2m39s)", "pass": true},
+    {"id": "unit", "item": "SubtitleTextTest（5 组断言：<br>/\\n/ASS {\\an8}/HTML 标签剥离与纯文本保留）", "expected": "全部通过", "actual": "全部通过", "pass": true},
+    {"id": "local-boot", "item": "1.0.23 本机构建装机冷启动", "expected": "14 插件 Loaded、无 Rejected、无 FATAL", "actual": "Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, nodeprojects, comic, novel]，Rejected 0", "pass": true},
+    {"id": "video-regress", "item": "视频播放链路不受影响（PlayerSession 字幕可见性改动）", "expected": "进详情、点选集不崩溃，字幕可见性逻辑对视频分支不变", "actual": "首页→详情→选集全程无 EXCEPTION；subtitleView 可见性仅 musicUiActive 时被抑制", "pass": true},
+    {"id": "release-install", "item": "Release v1.0.23 APK 装机", "expected": "versionName=1.0.23、14 插件 Loaded", "actual": "versionName=1.0.23，Loaded 14 项，Rejected 0", "pass": true},
+    {"id": "assets", "item": "SHA256SUMS 逐项核对（APK + ui 双 ABI）", "expected": "全部一致", "actual": "APK 17 160 451 B、ui-arm64 5 711 857 B、ui-v7a 5 711 534 B 全部 OK", "pass": true},
+    {"id": "music-ui", "item": "音乐页歌词字幕真机可见性", "expected": "音频单曲播放时歌词在布局内显示", "actual": "当前配置无音频类站源（听书 ext 未接入），音乐模式不可达，本项留待 1.0.27（B5 听书）回归", "pass": null}
+  ],
+  "pending": [
+    "音乐页歌词显示的真机验收依赖 B5（ext/audio 听书插件），届时在同一设备回归 MusicPlayer 内联字幕"
+  ],
+  "false_alarms": [],
+  "notes": [
+    "本次为“一批一变”的最小批次：仅 B1 六个文件 + 版本抬升，无其他功能混入",
+    "构建副作用 ChangelogData.kt 已 git checkout 还原，未进提交"
+  ]
+}
