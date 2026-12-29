@@ -251,6 +251,8 @@ data class DetailUiState(
     val summaryExpanded: Boolean = false,
     val detailLoading: Boolean = false,
     val resolving: Boolean = false,
+    /** 这一集其实是本书/本漫画的一章（novel:// / pics://），交给对应阅读器 */
+    val reading: EpisodeReading? = null,
     /** 内嵌播放框里正在播的地址 */
     val inlinePlay: PlayRequest? = null,
     val recommend: List<VodItem> = emptyList(),

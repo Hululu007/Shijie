@@ -1487,6 +1487,15 @@ fun MobileRoot() {
                 if (openingItem != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
                 }
+                // 这一集其实是本书/一话漫画（novel:// / pics://）：把对应阅读器铺在详情页之上，
+                // 退出时回到详情页，并把读到的章节留在详情里。
+                val book = detailState.reading
+                if (book != null) {
+                    val session = globalPlayer.session
+                    LaunchedEffect(book) { session?.pause() }
+                    com.github.tvbox.osc.mobile.extension.MobileExtensions.registry
+                        .episodeReaders[book.kind]?.invoke(book, detailVm::closeReading)
+                }
             }
 
             Page.ApiList -> WallpaperBackground(Modifier.fillMaxSize()) {
