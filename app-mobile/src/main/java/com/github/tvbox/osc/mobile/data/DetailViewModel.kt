@@ -579,9 +579,20 @@ class DetailViewModel : ViewModel() {
                     com.github.tvbox.osc.mobile.ui.tmdb.HistoryResume(historyApi, it).target(playSources)
                 }
                 val fallback = playSources.indexOfFirst { it.flag == resumeFlag }
-                val resumeSource = replacement?.line ?: target?.first ?: fallback.coerceAtLeast(0)
+                // 本源没有播放记录时，看看这本「书」的其他章节是不是从播放页打开的：
+                // 有阅读进度就直接回到那一章，不用用户自己翻。
+                val readingResume = if (replacement == null && record == null && fallback < 0 && playSources.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        val providers = com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.readingPositions
+                        readingTarget(historyApi, resolvedSourceKey, vId, playSources, providers.flatMap { provider ->
+                            runCatching { provider() }.getOrDefault(emptyList())
+                        })
+                    }
+                } else null
+                if (requestId != detailRequestId) return@launch
+                val resumeSource = replacement?.line ?: target?.first ?: readingResume?.first ?: fallback.coerceAtLeast(0)
                 val episodes = playSources.getOrNull(resumeSource)?.episodes.orEmpty()
-                var startEpisode = replacement?.episode ?: target?.second
+                var startEpisode = replacement?.episode ?: target?.second ?: readingResume?.second
                     ?: resumeIndex.takeIf { record == null && fallback >= 0 && it in episodes.indices }
                     ?: if (episodes.isEmpty()) -1 else 0
                 pendingResumePosition = if (target != null && record != null) record.playPosition.coerceAtLeast(0L) else 0L
@@ -593,7 +604,7 @@ class DetailViewModel : ViewModel() {
                 var sharedHintEpisode = -1
                 var sharedHintPosition = 0L
                 pendingSharedIdentity = null
-                if (replacement == null && record == null && episodes.isNotEmpty()) {
+                if (replacement == null && record == null && readingResume == null && episodes.isNotEmpty()) {
                     val tmdbInfo = tmdbInfoFor(
                         resolvedSourceKey, vId,
                         vodId.takeIf { resolvedSourceKey == sourceKey },
@@ -1005,7 +1016,7 @@ class DetailViewModel : ViewModel() {
                 allowInteractiveChallenge = false,
             )) {
                 is ResolveOutcome.Success -> outcome.payload
-                is ResolveOutcome.PushRedirect, is ResolveOutcome.Failure -> null
+                is ResolveOutcome.Read, is ResolveOutcome.PushRedirect, is ResolveOutcome.Failure -> null
             }
         }
     }
@@ -1086,6 +1097,7 @@ class DetailViewModel : ViewModel() {
     }
 
     private sealed interface ResolveOutcome {
+        data class Read(val book: EpisodeReading) : ResolveOutcome
         data class PushRedirect(val targetUrl: String) : ResolveOutcome
         data class Success(val payload: ResolvedEpisodePayload) : ResolveOutcome
         data class Failure(val message: String) : ResolveOutcome
@@ -1119,6 +1131,24 @@ class DetailViewModel : ViewModel() {
             qualities.map { it.name }, preferredQualityName, preferredQualityIndex,
         )
         playUrl = qualities.getOrNull(qualityIndex)?.url ?: playUrl
+        // novel:// / pics:// 不是视频地址，是「这一集其实是一本书/一话漫画」。
+        // 先按阅读处理，别让播放器去解一个文本/图集地址。
+        val kind = readingKind(playUrl)
+        if (kind != null) {
+            return ResolveOutcome.Read(EpisodeReading(
+                kind, sourceInfo, playSource, episodeIndex, playUrl, playHeaders(result),
+            ) { chapter ->
+                withContext(Dispatchers.Main.immediate) {
+                    val next = SourceViewModel().apply { setResolvePushDetails(false) }
+                    val response = next.playResult.request {
+                        withContext(Dispatchers.IO) {
+                            next.getPlay(sourceInfo.sourceKey, playSource.flag, "", chapter, "")
+                        }
+                    } ?: error("章节加载失败")
+                    ReadingResponse(parsePlayUrlAndQualities(response.optString("url")).first, playHeaders(response))
+                }
+            })
+        }
         if (playUrl.startsWith("push://")) {
             return ResolveOutcome.PushRedirect(playUrl)
         }
@@ -1229,6 +1259,11 @@ class DetailViewModel : ViewModel() {
         return true
     }
 
+    /** 阅读器退出：回到详情页，并把章节指针留在这里读到的位置，方便下次从播放页继续 */
+    fun closeReading(index: Int) {
+        _state.update { it.copy(reading = null, episodeIndex = index) }
+    }
+
     private fun resolveEpisode(
         episodeIndex: Int,
         autoplay: Boolean,
@@ -1315,6 +1350,16 @@ class DetailViewModel : ViewModel() {
                         if (!autoplay || !recover(_state.value, resumeAt)) {
                             _state.update { it.copy(message = outcome.message) }
                         }
+                    }
+                    is ResolveOutcome.Read -> {
+                        if (requestId != playRequestId || !autoplay) return@launch
+                        if (outcome.book.kind !in com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.episodeReaders) {
+                            _state.update { it.copy(message = "对应阅读器未启用") }
+                            return@launch
+                        }
+                        preloader.cancelPending(appCtx, evictReady = true)
+                        _state.update { it.copy(reading = outcome.book, inlinePlay = null,
+                            playingSourceIndex = -1, playingEpisodeIndex = -1, qualities = emptyList()) }
                     }
                     is ResolveOutcome.PushRedirect -> {
                         if (requestId != playRequestId) return@launch
