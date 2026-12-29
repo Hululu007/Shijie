@@ -227,6 +227,19 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         private set
     var subtitleOn by mutableStateOf(false)
         private set
+
+    /** 外挂字幕当前行的纯文本；音乐页接管绘制后用于自绘歌词，避免被封面遮挡 */
+    internal var externalSubtitleText by mutableStateOf("")
+        private set
+
+    /** MusicPlayer 显示期间隐藏原生外挂字幕视图，改由音乐页在自身布局里绘制 */
+    internal var musicUiActive: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateSubtitleVisibility()
+        }
+
     var subtitleDelay by mutableLongStateOf(0L)
         private set
     var videoDecode by mutableIntStateOf(PlaybackPrefs.videoDecode)
@@ -477,6 +490,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
             subtitleView,
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL),
         )
+        subtitleView.setSubtitleChangeObserver { subtitle ->
+            externalSubtitleText = plainSubtitleText(subtitle?.content)
+        }
         exoSubtitleView.visibility = View.GONE
         host.addView(exoSubtitleView, FrameLayout.LayoutParams(-1, -1))
         // 外挂字幕的留白按画面高度算：转屏、进出全屏后重新算一次
@@ -1121,6 +1137,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         }
         if (kind == TrackKind.Subtitle) {
             externalSubtitleUrl = ""
+            externalSubtitleText = ""
             subtitleView.reset()
             aiSubtitleJob?.cancel()
             aiSubtitleJob = null
@@ -1139,6 +1156,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     /** 字幕开关：内挂只切显示，外挂字幕走 SimpleSubtitleView */
     fun showSubtitle(show: Boolean) {
+        // 暂停时重新开启字幕不会收到新的时间回调，保留当前行直到换轨或清屏。
         if (!show) stopSpeechSubtitles(clearCues = true)
         subtitleOn = show
         updateSubtitleVisibility()
@@ -1861,6 +1879,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     internal fun selectExternalSubtitle(url: String) {
         stopSpeechSubtitles(clearCues = true)
         externalSubtitleUrl = url
+        externalSubtitleText = ""
         subtitleView.text = ""
         subtitleView.setSubtitlePath(url)
         aiSubtitleJob?.cancel()
@@ -2111,7 +2130,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         val useExo = media3Available && videoView.mediaPlayer is ExoPlayer &&
             (externalSubtitleUrl.isBlank() || isPgsSubtitle(externalSubtitleUrl))
         exoSubtitleView.visibility = if (subtitleOn && useExo) View.VISIBLE else View.GONE
-        subtitleView.visibility = if (subtitleOn && !useExo) View.VISIBLE else View.GONE
+        subtitleView.visibility = if (subtitleOn && !useExo && !musicUiActive) View.VISIBLE else View.GONE
     }
 
     private fun clearSubtitleOutput() {
@@ -2123,6 +2142,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         aiSubtitleStatus = ""
         boundSubtitlePlayer = null
         externalSubtitleUrl = ""
+        externalSubtitleText = ""
         subtitleOn = false
         subtitleView.reset()
         exoSubtitleView.clear()
