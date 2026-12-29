@@ -293,3 +293,43 @@ E CapabilityBootstrap: java.lang.IllegalArgumentException: 插件需要的本体
    - 本次构建的每个包必须能被**新本体**加载（`check_plugin_compatibility`，扩展不再豁免）；
    - 已发布组件若内容变了而版本号没抬，直接 fail（提示去抬 `versions.json`）；
    - 已发布的旧包若在新本体上加载不了，就不允许复用，强制重建。
+
+## 12. gh CLI 是发版主通道（2026-12-29 起，替代手点弹窗）
+
+浏览器点 popup 的坐标在移动视口下全是负值，元素索引每次刷新都变，一轮调试能耗掉半小时。
+现在 `gh` 已装并登录（`C:\Users\Administrator\Tools\gh\bin\gh.exe`，2.108.0，scope `repo workflow read:org`），
+发版/市场一律走 CLI。
+
+**本机三条硬前提**
+
+1. 本机直连 `github.com:443` 会被 reset/timeout，`gh` 与 `curl` 都必须显式走本地代理：
+   `$env:HTTPS_PROXY="http://127.0.0.1:7890"`（WinHTTP 是 no proxy，系统代理只对浏览器生效）。
+2. `curl` 下载 Release 资产要 `--ssl-no-revoke`；`release-assets.githubusercontent.com` 断连时用
+   `https://gh-proxy.com/` 前缀 + `-C -` 断点续传，最后必须与 `SHA256SUMS` 逐项比对。
+3. 登录用设备码流（client_id `178c6fc778ccc68e1d6a`），`sudo` 那一步必须本人点
+   （passkey 在这台机器上报 partial support，用验证器 App 或邮件码）。token 落 `keyring`，
+   不要再把 token 写进脚本或仓库。
+
+**发版四条命令**
+
+```powershell
+$env:HTTPS_PROXY="http://127.0.0.1:7890"
+$gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
+& $gh workflow run release.yml --repo fandouniuniune-prog/Shijie -f expected_host_version=1.0.X
+& $gh run list --repo fandouniuniune-prog/Shijie --workflow release.yml --limit 3
+& $gh run watch <run-id> --repo fandouniuniune-prog/Shijie --exit-status
+& $gh workflow run 466761238 --repo fandouniuniune-prog/Shijie-market   # 市场同步，不必等 cron
+```
+
+**验收门禁的两个坑（1.0.20 踩过）**
+
+1. 市场只认文件名**恰好** `acceptance.json`。`gh release upload <file>#acceptance.json` 这种改名写法
+   不生效，资产会叫 `acceptance-1.0.20.json` 而被门禁忽略；正确做法是把模板文件复制成字面量
+   `acceptance.json` 再上传，上传后 `gh release view --json assets` 核对名字。
+2. 验收判据要覆盖**升级路径**：只装 APK、不手工推插件，看
+   `CapabilityBootstrap: cache hits 0, rebuilt N` 与 `Loaded [...]` 是否含扩展、有无
+   `Rejected installed extension`。手工推包通过不算通过——1.0.19 正是这么漏掉的。
+
+**dependabot 分档（长期）**：`pyramid/` 的 patch 级（requirements-lock 单行）核对 CI 绿即可合并；
+改 `gradle/actions`、`upload-artifact`、`setup-android`、`setup-python` 这类**发布链自身**的，
+必须攒到下一次真发版跑绿才算验过，不单独合。

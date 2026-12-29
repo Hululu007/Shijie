@@ -1,0 +1,15 @@
+{
+  "version": "1.0.20",
+  "acceptedAt": "2026-12-29T08:35:00+08:00",
+  "device": "OPPO_R11 / lineage_R11 / Android 13",
+  "checks": [
+    "APK 覆盖安装 1.0.19 → 1.0.20（adb install -r -d，versionName=1.0.20 / versionCode=1000020）",
+    "未手工推包：安装器自行重建 14 个插件（CapabilityBootstrap: cache hits 0, rebuilt 14）",
+    "Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, nodeprojects, comic, novel]，无 Rejected installed extension",
+    "novel/comic 包内 pluginVersion 1.0.2（缺陷 A 修复生效），ui 包 1.0.20，builtWithHostVersion 1000020",
+    "底栏 7 项：首页/推荐/频道/小说/漫画/计算器/更多",
+    "小说 Tab 正常渲染（空态提示「当前接口配置里没有小说站点」）",
+    "Release 资产 sha256 与 SHA256SUMS 四项全对"
+  ],
+  "acceptedBy": "@fandouniuniune-prog"
+}
