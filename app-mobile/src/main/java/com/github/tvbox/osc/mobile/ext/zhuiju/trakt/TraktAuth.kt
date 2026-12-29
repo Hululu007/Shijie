@@ -117,6 +117,10 @@ object TraktAuth {
         } else {
             TraktAuthState.Disconnected
         }
+        // 「追剧」Tab 的可见性跟连接状态走：连接/断开后通知导航重算，别等重启才出/消失
+        scope.launch {
+            state.collect { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.notifyNavTabsChanged() }
+        }
     }
 
     // ------------------------------------------------------------ 浏览器授权

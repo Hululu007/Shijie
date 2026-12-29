@@ -231,7 +231,17 @@ class ExtensionRegistry {
 
     fun settingsEntry(entry: SettingsEntry) { settings += entry }
     fun page(page: ExtensionPage) { pages += page }
-    fun navTab(tab: NavTab) { tabs += tab }
+    /** 导航项注册版本号。插件可能在首帧之后才注册（热加载/晚加载），界面读它来触发重组。 */
+    private val navTabsVersionState = androidx.compose.runtime.mutableStateOf(0)
+    val navTabsVersion: Int get() = navTabsVersionState.value
+
+    fun navTab(tab: NavTab) {
+        tabs += tab
+        notifyNavTabsChanged()
+    }
+
+    /** 导航项的显示条件变了（开关、授权状态等）时调用，让底部导航立刻重新算一遍 */
+    fun notifyNavTabsChanged() { navTabsVersionState.value++ }
     fun detailTab(tab: DetailTab) { detail += tab }
     fun tmdbAction(action: TmdbAction) { tmdb += action }
     fun playbackListener(listener: PlaybackListener) { playback += listener }

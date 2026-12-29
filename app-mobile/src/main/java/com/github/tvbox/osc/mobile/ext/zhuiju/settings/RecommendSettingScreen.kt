@@ -52,7 +52,11 @@ object RecommendStore {
     /** 启用剧集推荐（底部导航显示推荐页），默认关闭 */
     var enabled: Boolean
         get() = com.orhanobut.hawk.Hawk.get(KEY_ENABLED, false)
-        set(value) { com.orhanobut.hawk.Hawk.put(KEY_ENABLED, value) }
+        set(value) {
+            com.orhanobut.hawk.Hawk.put(KEY_ENABLED, value)
+            // 「推荐」Tab 的显示条件来自这里：改完要让底部导航立刻重算，别等重启。
+            com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.notifyNavTabsChanged()
+        }
 
     /** immersive=沉浸式（液态玻璃背景），simple=简约（跟随主题） */
     var portraitStyle: String
