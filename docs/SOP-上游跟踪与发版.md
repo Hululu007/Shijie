@@ -357,7 +357,7 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 3. **导航设置页**：设置 → 个性化 → 底部导航栏，六个「快速套用」预设的预览卡全部渲染。
 4. **逐预设切换**：液态玻璃 / 经典磨砂 / 简洁通栏 / 紧凑悬浮 各切一次，每次都回主界面看一眼实际栏，不能只看预览卡。
 5. **五个面板全开一遍**：导航项目、外形与尺寸、图标与选中、材质与玻璃、配色。重点看「材质与玻璃」的浅/深两套玻璃能否分别进编辑。
-6. **位置切换**：`导航位置` 三项都试，**竖屏 + 横屏各一遍**（本轮 `NavPosition.SIDE -> true` 让竖屏也进侧栏分支，横屏正常、竖屏内容右侧被裁 —— issue #24 就是这一步抓到的）。
+6. **位置切换**：`导航位置` 三项都试，**竖屏 + 横屏各一遍**（本轮 `NavPosition.SIDE -> true` 让竖屏也进侧栏分支；issue #24 曾按截图判成「竖屏内容右侧裁切」，1.0.22 逐像素测量推翻：右留白 48 px≈18 dp，属误判，见 §15）。
 7. **贴边与非贴边**：`贴底通栏`（DOCKED，取消阴影、只画朝内容一侧描边）与 `悬浮胶囊`（非贴边，8dp `railEdgeGap` + 阴影）各看一眼。
 8. **浅底与深底**：浅色页面（设置页白底）与彩色海报页各看一次液态玻璃，确认无白底整块、无颗粒脏边。
 
@@ -374,3 +374,36 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 属其发布基础设施 → 不跟；`39f7256` 的 9 个 Kotlin 文件里 8 个与本仓基线 blob 逐字节相同
 → 整份覆盖，只有 `MobileRoot.kt` 手工 splice。判定成本很低：先 `git hash-object` 比 blob，
 再决定「整份取」还是「splice」。
+
+
+## 15. 导航项注册的响应性（1.0.22 批）
+
+**症状口径**：扩展 Tab（推荐/小说/漫画/计算器/网页）会在某些时机从底栏整体消失，冷启动才恢复。
+
+**根因（两条，都属「状态不是快照」）**
+
+1. `Tab.all`（`ui/MobileRoot.kt` 伴生对象）用 `by lazy` 缓存了 `builtins + registry.navTabs`。
+   插件是运行期注册的，首帧组合很可能早于注册完成；一旦先被读，缓存里就没有扩展项，
+   且 `ExtensionRegistry.tabs` 是普通 `ArrayList`，没有任何可观察信号，永远不会重组。
+2. 扩展 Tab 的可见性来自 `NavTab.visible` 这类普通 lambda（如 `{ RecommendStore.enabled }`、
+   `{ TraktAuth.isConnected || ... }`）。开关/授权变了不触发重组，底栏要等下一次其它原因的重组才更新，
+   表现为「改了设置得重启」。
+
+**修法（最小面，不引入新状态层）**
+
+- `ExtensionRegistry` 加 `navTabsVersion`（`mutableStateOf(Int)`），`navTab()` 与
+  `notifyNavTabsChanged()` 都自增。
+- `Tab.all` 从 `by lazy` 改成每次现算的 getter，并在 getter 里读一次 `navTabsVersion` 订阅注册变化。
+- 可见性会变的两个入口调 `notifyNavTabsChanged()`：`RecommendStore.enabled` 的 setter、
+  `TraktAuth.init()` 里订阅自身 `state` 后转发。
+
+**验收判据（可复现，不靠感觉）**
+
+1. 冷启动 → 底栏扩展项在位（`Loaded [...]` 14 项、`cache hits 0, rebuilt 14`）。
+2. 设置 → 个性化 → 追剧推荐：关掉 → 返回，**当帧**「推荐」消失、「网页」从「更多」升到主栏；
+   再开 → 当帧回到第二位。全程不重启。
+3. 关掉后等 3 s 再 `am force-stop` 硬重启：仍保持关闭（区分「状态没通知」与「写入没落盘」）。
+4. 顺手记：Hawk 写 `apply()` 有落盘延迟，**关掉后 1 s 内杀进程有权丢写**，验收一律等 3 s。
+
+**同类隐患（本版未动，记在案）**：`ZhuijuFollowStore.all()` 仍是普通集合，
+追更数量从 0 变 1 不会即时把「周历」Tab 顶出来 —— 要修就照上面第三条同样挂 `notifyNavTabsChanged()`。

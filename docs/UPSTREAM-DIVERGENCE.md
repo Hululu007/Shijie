@@ -173,3 +173,31 @@ UI -> host: 18 missing; ...
 | #23 | 切换导航预设/离开导航设置页后，小说·漫画扩展 Tab 从底栏消失，重启恢复 | 既有重组时序缺陷：`MobileRoot.kt:223` 直接读 `registry.navTabs`，非快照状态 |
 | #25 | 插件管理页显示 ui v1.0.22 / python v1.0.2，与包内 `pluginVersion`（1.0.21 / 1.0.3）不一致 | 展示层取值来源待查 |
 
+
+
+## 11. 导航项注册响应性批（2026-12-29，发版 1.0.22）
+
+**问题归属更正**：1.0.21 验收时新建的三个 issue 里，只有 #23 是真缺陷。
+
+| issue | 当时的判断 | 本版结论 |
+| --- | --- | --- |
+| #23 扩展 Tab 消失、重启恢复 | 真实 | **真实**：`Tab.all` 的 `by lazy` 静态快照 + 注册表是普通 `ArrayList`；已修 |
+| #24 始终侧栏竖屏内容右侧裁切 | 真实 | **误判**：`v1021_ac.png` 逐行测最右非背景像素 x=1031（宽 1080）→ 右留白 48 px≈18 dp；左留白 8 dp（`railEdgeGap`）+16 dp，左右只差 8 dp 的浮动 rail 预留间隙；「第三张海报被切」在无 rail 截图里同样存在（横向 peek） |
+| #25 插件管理页版本号不一致 | 真实 | **误判**：复测 `m1/m2.png` 显示 1.0.21 / 1.0.3，与 `plugin.json` 一致（原读数来自缩略图认字） |
+
+**改动（4 个文件，+39/−12）**
+
+- `extension/MobileExtension.kt`：`navTabsVersion`（`mutableStateOf`）+ `notifyNavTabsChanged()`；`navTab()` 自增。
+- `ui/MobileRoot.kt`：`Tab.all` 由 `by lazy` 改现算 getter，并读 `navTabsVersion` 订阅变化。
+- `ext/zhuiju/settings/RecommendSettingScreen.kt`：`RecommendStore.enabled` setter 通知导航重算。
+- `ext/zhuiju/trakt/TraktAuth.kt`：`init()` 订阅自身 `state`，连接状态变化转发通知。
+
+**版本**：`hostVersion`/`plugins.ui` → 1.0.22，`extensions.zhuiju` → 1.0.2（`app-mobile/build.gradle` versionName 同步）。
+
+**真机验收（OPPO R11 / Android 13）**：冷启动 `Loaded [...]` 14 项、`cache hits 0, rebuilt 14`；
+底栏扩展项在位；追剧推荐关→「推荐」当帧消失、开→当帧回归（双向、全程不重启）；
+关掉后等 3 s 硬重启仍为关；经典磨砂/液态玻璃/分离按钮切换即时生效；更新日志与「关于 视界」显示 1.0.22。
+详见 `docs/audit/acceptance-1.0.22.json`。
+
+**遗留**：`ZhuijuFollowStore.all()` 非快照（周历 Tab 不随追更数量即时出现）；
+Hawk `apply()` 落盘延迟（1 s 内杀进程可能丢写，验收等 3 s）；设备 plugins 目录仍有旧包残留。

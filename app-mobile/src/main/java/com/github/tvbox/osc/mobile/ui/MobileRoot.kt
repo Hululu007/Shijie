@@ -218,10 +218,19 @@ private class Tab private constructor(
         fun of(tab: com.github.tvbox.osc.mobile.extension.NavTab) =
             Tab("ext:" + tab.id, tab.label, tab.icon, tab.activeIcon, tab.order, tab)
 
-        /** 本体自带 + 已装扩展的全部 tab，按 order 排 */
-        val all: List<Tab> by lazy {
-            (builtins + com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.navTabs.map(::of)).sortedBy { it.order }
-        }
+        /**
+         * 本体自带 + 已装扩展的全部 tab，按 order 排。
+         *
+         * 不能用 `by lazy` 缓存：插件是运行期注册的，首帧组合很可能早于插件注册完成，
+         * 缓存下来会让扩展 tab 整个进程都缺失（只能重启才恢复）。这里每次现算，
+         * 并读一次 [ExtensionRegistry.navTabsVersion] 订阅注册变化，插件晚到也能补上。
+         */
+        val all: List<Tab>
+            get() {
+                val registry = com.github.tvbox.osc.mobile.extension.MobileExtensions.registry
+                registry.navTabsVersion
+                return (builtins + registry.navTabs.map(::of)).sortedBy { it.order }
+            }
     }
 }
 
