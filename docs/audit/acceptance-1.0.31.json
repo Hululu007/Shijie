@@ -1,0 +1,81 @@
+{
+  "version": "1.0.31",
+  "batch": "B8-B 包边界：阅读协议层判给 host（对齐上游 9245fc1）+ ui 版本独立计数",
+  "commit": "e8d7e00d (feat/batch-host-reading)",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "9245fc1（classCapability 六条规则中的阅读部分；R$ 两条未跟，见 pending）",
+  "build": "CI release run 52486219699 success",
+  "checks": [
+    {
+      "id": "b8b-1",
+      "item": "阅读协议层归属与上游一致",
+      "expected": "reading.data.ReadingSource 与 data.EpisodeReading/ReadingPosition/ReadingResponse 判给 host",
+      "actual": "classCapability 新增同款规则（注释标明来源 9245fc1），4 条断言写入 testIndependentPluginBoundary；:app-mobile:testIndependentPluginBoundary BUILD SUCCESSFUL",
+      "pass": true
+    },
+    {
+      "id": "b8b-2",
+      "item": "ui 版本改为独立计数",
+      "expected": "不再要求 ui 与本体同号，也不禁止 ui 高于本体",
+      "actual": "check-consistency 删掉「ui 不得高于本体」，只保留「api 不得落后 hostApi」+ 版本号非空；本地一致性检查通过（附：上游实证 APK 1.0.22 配 ui 1.0.25）",
+      "pass": true
+    },
+    {
+      "id": "b8b-3",
+      "item": "只有内容真变了的组件才重发",
+      "expected": "按内容指纹决定 changed/reused",
+      "actual": "release.json：changed = audio×2(1.0.3)、comic×2(1.0.29)、novel×2(1.0.28)、ui×2(1.0.31)，reused = 20（zhuiju/demo/media3/ijk/node/python/quickjs/java/nodeprojects/webpages 全部复用）",
+      "pass": true
+    },
+    {
+      "id": "b8b-4",
+      "item": "新宿主 + 新插件冷启全绿",
+      "expected": "15 组件装载、零 Rejected、零「接口不兼容」",
+      "actual": "logcat：Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel] in 6211 ms（rebuilt 15），无 Rejected / 不兼容",
+      "pass": true
+    },
+    {
+      "id": "b8b-5",
+      "item": "版本面一致",
+      "expected": "本体与界面同批生效",
+      "actual": "插件管理：本体 v1.0.31 · arm64-v8a、界面插件 v1.0.31、14 项运行中",
+      "pass": true
+    },
+    {
+      "id": "b8b-6",
+      "item": "听书链路回归（audio 1.0.3 走 host 的 ReadingSource）",
+      "expected": "能取章节并起播",
+      "actual": "《凤临天下女商》01 黑胶页 00:16 / 09:52、1/2311、ExoPlayerImpl 1.11.1 初始化正常",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "audio 仍 import reading.ui.ReadingFullscreen",
+      "reason": "悬浮条要拉起阅读器界面，是真 UI 依赖；上游 audio 不 import reading.ui，所以它没有这条。要彻底断开需改成走扩展注册表/宿主导航，单独立项"
+    },
+    {
+      "item": "DrpyReadingSite / ReadingDownload 仍在 ui",
+      "reason": "上游同样留在 ui（它的规则只拨了 ReadingSource 与三个 data.*），所以这里保持与上游一致，不擅自扩大搬动范围"
+    },
+    {
+      "item": "上游 R$font→ui / 其他 R$→host 两条规则未跟",
+      "reason": "本仓扩展没有任何 R 类 import，跟了只会把已发布包的符号面挪位置，风险大于收益"
+    },
+    {
+      "item": "ChangelogData 仍在 ui",
+      "reason": "上游同样把它编译进 ui，ui 版本独立递增即可，不搬"
+    },
+    {
+      "item": "comic 1.0.29 / novel 1.0.28 版本号与 audio 1.0.3 不同源",
+      "reason": "历史批次遗留（曾把扩展号抬到近似本体号），不是本批造成；等它们下次真有内容变化时归一化"
+    },
+    {
+      "item": "上游 2ccb93e EpisodeReading 接入（B8-C）、658be0f Rfw 首页",
+      "reason": "仍未落地，排队中"
+    }
+  ],
+  "false_alarms": [],
+  "notes": "本批只动打包归属与一致性断言，零业务代码改动。扩展对 ui 的依赖面从此只剩「界面组件」一类，阅读协议不再随 ui 走。"
+}

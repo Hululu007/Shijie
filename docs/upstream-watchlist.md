@@ -4,14 +4,14 @@
 
 ## 当前基线
 
-- `upstream_baseline: 9245fc1`（2026-12-29 15:16，B7 收尾点；上一基线 2102ad2）
+- `upstream_baseline: 9245fc1`（2026-12-29 15:16；B7 收尾点，B8-B 复核时确认它仍是 `origin/main`，其代码侧与打包侧均已跟）
 - 注：上游本次对 `main` 做了强制推送（`+ 2102ad2...9245fc1 (forced update)`），但 `9245fc1` 仍以 `2102ad2` 为祖先，本仓历史未被牵连
 
 ## 基线之后、尚未跟的提交
 
 | sha | 主题 | 处置 | 理由 / 复查条件 |
 | --- | --- | --- | --- |
-| `9245fc1` | 修复听书插件独立升级时与旧版界面的章节解析兼容问题 | 已跟（B7 → 1.0.29） | audio 不再依赖宿主 `DrpyReadingSite.chapterFlag`，改本地 `substringBefore` 解析；补 `AudioChapterFlagTest`；`extensions.audio` 抬至 1.0.2 |
+| `9245fc1` | 修复听书插件独立升级时与旧版界面的章节解析兼容问题 | 两半都已跟（B7 → 1.0.29 代码侧；B8-B → 1.0.31 打包侧） | 代码侧：audio 不再依赖宿主 `DrpyReadingSite.chapterFlag`，改本地 `substringBefore` 解析。打包侧：同一条提交还改了 `classCapability`，把 `reading.data.ReadingSource` 与 `data.EpisodeReading/ReadingPosition/ReadingResponse` 判给 host（B8-B 照抄，含 4 条断言）；它的 `R$font→ui / 其他 R$→host` 两条未跟（本仓扩展无 R 类 import，跟了只会挪已发布包的符号面） |
 | `658be0f` | 百变 Emby 通透轮播玻璃视差与分区卡片，修滑动卡顿与海报居中黑块 | 待跟（B8 候选） | 只动 `ui/home/rfw/**` 与 `.rfwtxt` 模板，本仓已有该目录（自研首页共用），属纯视觉/性能批次，排在 B7 之后单独验 |
 | `6471e70` | 重构官网页面、院线海报墙、TMDB 详情页 | 不跟 | 只动 `website/**`，与客户端无关 |
 | `2ccb93e` | 移动端按播放返回链接自动打开小说或漫画阅读器 | 待跟（EpisodeReading 接入） | 已确认在 `origin/main` 历史内；落地需 `EpisodeReading.kt` + `DetailViewModel/DetailUiState` + comic/novel `PluginEntry` 与两个阅读器改动（15 文件 / +270−50），单独立批 |
@@ -39,3 +39,11 @@
 | 上游缺 `ci.yml` 的发布口径 | 不跟 | 本仓已有发布链与门禁 |
 | 上游 README 品牌口径 | 不跟 | 品牌是「视界」 |
 | 猫源 `https://9280.kstore.vip/cat/index.js.md5` | 不跟 | 未进白名单，来源不可控 |
+
+
+## 复核备忘（2026-12-29，B8-B 期）
+
+- 复核方式：`git show origin/main:<path>`，不要看本地 `main` 分支——本仓 `H:\up-fresh` 的本地 `main` 停在 `9b06ae7`，比 `origin/main` 落后 5 个提交，误读会得出「上游有新提交」的错误结论。
+- 上游版本语义实证：`v2.0.0-build.3` = APK 1.0.22 + ui 1.0.25（ui 高于本体 3 个号），同批只附 audio/comic/novel 1.0.1；`build.2` = 1.0.21 + ui 1.0.23 + media3 1.0.10 + quickjs 1.0.3 + zhuiju 1.0.13；`build.23` = 1.0.20 + ui 1.0.22 + media3 1.0.9。结论：ui 与本体各算一套号，每次只发内容真变了的组件。
+- 上游插件身份定义（`docs/player-plugin-release.md` 原文）：「无引用关系的 UI/扩展实现、应用版本、更新日志、发布脚本和整包 R8 输出不属于播放器输入」。即插件身份来自源码 import 闭包、复用判定来自运行时合同，不看包字节。
+- 未跟且已确认不跟：`mobile-protection.gradle` 里的 `acceptsSignedGuardChanges: true`（放开签名轮换）。

@@ -497,3 +497,27 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 ### 仍然存在的耦合（B8-B 待做）
 
 - `changedPlugins=2` 说明 ui 每次仍被重发，原因是**更新日志 `ChangelogData.kt` 由 `tools/gen-changelog.ps1` 临时生成、编译进 ui 包**，任何带提交的发布都会改它。把 `ChangelogData` 与 `reading/data/**` 协议层一并拨到 `host`（`classCapability()` 白名单）后，ui 才会真正不随本体动，扩展也不再 import ui。
+
+---
+
+## 附四：B8-B（1.0.31）包边界治理记录
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | host 1.0.31 / ui 1.0.31 / audio 1.0.3 / comic 1.0.29 / novel 1.0.28 |
+| 分支 | `feat/batch-host-reading`（e8d7e00d） |
+| 发布 | run 52486219699 success；市场 run 52490391827 success |
+| 复用 | changed 8 包（audio/comic/novel/ui 各 2 ABI），reused 20 包（zhuiju 等全部不动） |
+| 真机 | 冷启 Loaded 15 / rebuilt 15，零 Rejected；插件管理「本体 v1.0.31 · 界面 v1.0.31 · 14 项运行中」；听书 01 集 00:16/09:52 正常 |
+
+### 本批改了什么
+
+1. `classCapability()` 增加上游 `9245fc1` 的阅读归属规则：`reading.data.ReadingSource`、`data.EpisodeReading`、`data.ReadingPosition`、`data.ReadingResponse` → `host`，并写 4 条断言进 `testIndependentPluginBoundary`。
+2. `check-consistency.py` 删掉「ui 不得高于本体」。依据是上游实证（APK 1.0.22 配 ui 1.0.25）：ui 与本体各算一套号，ui 只受 `api` 不得落后 `hostApi` 约束。
+3. 未跟 `R$font→ui / 其他 R$→host`（本仓扩展无 R 类 import），未跟 `acceptsSignedGuardChanges`（签名轮换，既定不跟）。
+
+### 判据（往后照此办）
+
+- 组件重发只看内容指纹，不看版本号人情：`release.json` 的 `changedPlugins` 就是清单。
+- 想「只发 ui」时直接抬 `plugins.ui`，不用动 `hostVersion`；想「只发本体」时抬 `hostVersion`，ui 原样复用。
+- 搬类跨 ui/host 边界属于破坏性变更：必须同批重发所有 import 它的组件，否则老包会在启动时报「接口不兼容」。本批就是这样做的（audio/comic/novel 三个一起发）。
