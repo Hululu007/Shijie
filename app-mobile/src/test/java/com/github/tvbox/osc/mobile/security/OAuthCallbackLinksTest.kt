@@ -10,18 +10,18 @@ class OAuthCallbackLinksTest {
     @Test fun routesProductionCallbackWithoutChangingEncodedOAuthParameters() {
         assertEquals(
             "freeplay://trakt/callback?code=a%2Bb%3D&state=kr.abc-123",
-            OAuthCallbackLinks.route("$callback?code=a%2Bb%3D&state=kr.abc-123", "koreplay"),
+            OAuthCallbackLinks.route("$callback?code=a%2Bb%3D&state=kr.abc-123", "freeplay"),
         )
     }
 
     @Test fun routesCancellationAndKeepsDevelopmentSchemeWorking() {
         assertEquals(
             "freeplay-debug://trakt/callback?error=access_denied&state=kd.test",
-            OAuthCallbackLinks.route("$callback?error=access_denied&state=kd.test", "koreplay-debug"),
+            OAuthCallbackLinks.route("$callback?error=access_denied&state=kd.test", "freeplay-debug"),
         )
         val custom = "freeplay://trakt/callback?code=test&state=kr.test"
-        assertEquals(custom, OAuthCallbackLinks.route(custom, "koreplay"))
-        assertNull(OAuthCallbackLinks.route(custom, "koreplay-debug"))
+        assertEquals(custom, OAuthCallbackLinks.route(custom, "freeplay"))
+        assertNull(OAuthCallbackLinks.route(custom, "freeplay-debug"))
     }
 
     @Test fun rejectsOtherOriginsPathsAndMalformedUrls() {
