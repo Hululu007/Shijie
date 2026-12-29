@@ -466,3 +466,9 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 - 本机 SSH key 对主仓**只有读权限**：`git ls-remote` 能过，`git push` 报 `Please make sure you have the correct access rights and the repository exists`。不要再把这条误判成网络或代理问题。
 - 固化做法：`gh auth setup-git` 后把远端改成 HTTPS（`https://github.com/fandouniuniune-prog/Shijie.git`），凭据走 gh 的 helper；仓库本地 `git config http.proxy http://127.0.0.1:7890`。**不要在远端 URL 里塞 token**。
 - 首次推送偶发 `schannel: failed to receive handshake`，同命令重试即过，属于代理抖动，不是权限问题。
+
+### 发版与市场
+
+- Release `v1.0.29`：run `52474113672` 成功（prepare + Build incremental universal release 全绿）；7 项资产（APK + ui 2 ABI + audio 2 ABI + 三份清单）SHA256 逐项比对 ALL_OK。
+- 市场：`sync-from-main.yml` run `52477170520`（22 s）成功，标签 `market-1.0.29` 已生成；catalog 15 个组件，`host 1.0.29 / ui 1.0.29 / audio 1.0.2`。
+- 真机：安装 1.0.29 → `Validated 14 plugins` / `Loaded [... audio ...]` / `rebuilt 15`；插件管理显示「本体 v1.0.29、界面 v1.0.29、听书 v1.0.2」；听书起播 `00:12 / 07:34、2/1181` 播放态正常。

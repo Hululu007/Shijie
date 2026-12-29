@@ -1,0 +1,95 @@
+{
+  "version": "1.0.29",
+  "batch": "B7 听书插件章节 flag 兼容修复（上游 9245fc1）",
+  "commit": "c8bb027f (feat/batch-audio-compat)",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "ingriddaleusag-dotcom/Koreplay 9245fc1（2 文件 / +18-1）",
+  "build": "CI release run 52474113672 BUILD SUCCESSFUL（prepare + Build incremental universal release 均 success）",
+  "checks": [
+    {
+      "id": "b7-1",
+      "item": "audio 不再依赖宿主 chapterFlag",
+      "expected": "track() 用插件内解析，不再调 DrpyReadingSite.chapterFlag",
+      "actual": "AudioRepository.kt 新增 internal fun chapterFlag(id)=substringBefore(\"|||\")，track() 改用本地实现（代码走查）",
+      "pass": true
+    },
+    {
+      "id": "b7-2",
+      "item": "兼容单测",
+      "expected": "AudioChapterFlagTest 四形态与宿主逐字一致",
+      "actual": "testUniversalDebugUnitTest --tests *AudioChapterFlagTest* BUILD SUCCESSFUL in 3m50s",
+      "pass": true
+    },
+    {
+      "id": "b7-3",
+      "item": "发布链出包与资产完整",
+      "expected": "APK + ui 两 ABI + audio 两 ABI + 三份清单，SHA256 全对",
+      "actual": "7 项资产逐项 SHA256 比对 ALL_OK；APK 17 160 451 B、ui-arm64 5 737 975 B、audio-arm64 194 784 B（v1.0.2）",
+      "pass": true
+    },
+    {
+      "id": "b7-4",
+      "item": "装机版本",
+      "expected": "versionName=1.0.29",
+      "actual": "adb install -r 成功；dumpsys package 显示 versionName=1.0.29",
+      "pass": true
+    },
+    {
+      "id": "b7-5",
+      "item": "三件同批装载",
+      "expected": "本体 + ui 1.0.29 + audio 1.0.2 同批装，冷启无 Rejected",
+      "actual": "logcat: Validated 14 plugins（pair checks 198 ms）、Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel]、rebuilt 15、mounted 4/4 asset pack",
+      "pass": true
+    },
+    {
+      "id": "b7-6",
+      "item": "插件管理版本呈现",
+      "expected": "本体 v1.0.29 / 界面 v1.0.29 / 听书 v1.0.2",
+      "actual": "设置→插件管理：本体 v1.0.29 · arm64-v8a、界面插件 v1.0.29、听书 v1.0.2（书架与播放页，支持后台播放、章节切换与阅读进度）",
+      "pass": true
+    },
+    {
+      "id": "b7-7",
+      "item": "听书起播回归（章节 flag 解析）",
+      "expected": "点集后进度前进、标题与序号正确",
+      "actual": "《重生八零：傻妻要逆袭》黑胶播放页 00:12 / 07:34、2/1181、播放态（截图 c29_c）",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "旧版界面（ui 1.0.28）+ audio 1.0.2 的人造混合场景",
+      "reason": "需回退 ui 插件构造，属回归护栏场景；本轮以 AudioChapterFlagTest 单测覆盖同一逻辑，未在人造组合上复现"
+    },
+    {
+      "item": "聚合搜索摘要「N 个源 · 画质 · 集数」真机目视",
+      "reason": "只有 1 个短剧源 + 听书源，多源聚合行不呈现；单测 HealthSearchTest 已覆盖合并规则"
+    },
+    {
+      "item": "小说/漫画真实取章节与翻页、headers 透传",
+      "reason": "当前配置小说 0 源、漫画 0 源"
+    },
+    {
+      "item": "MusicSubtitleDeviceTest 真机执行",
+      "reason": "需 connectedAndroidTest 环境"
+    },
+    {
+      "item": "B1 音乐页歌词字幕回归",
+      "reason": "无音频类音乐源，音乐模式不可达"
+    },
+    {
+      "item": "上游 2ccb93e EpisodeReading 接入",
+      "reason": "15 文件 / +270-50，需 DetailViewModel/阅读器联动，单独立批（下一批候选）"
+    },
+    {
+      "item": "上游 658be0f Rfw 首页皮肤批次",
+      "reason": "只动 ui/home/rfw 与 rfwtxt 模板，属纯视觉/性能批，排在 EpisodeReading 之后"
+    }
+  ],
+  "false_alarms": [
+    "APK 体积与 1.0.28 完全相同（17 160 451 B）是巧合，SHA256 不同（7bd1877a…）",
+    "首次 git push 报 access rights 是 SSH key 只读，改用 HTTPS + gh 凭据后正常（已写进 SOP）"
+  ],
+  "notes": "B7 仅 1 个函数 + 1 个测试 + 版本表，无权限变更、无新增域名。extensions.audio 1.0.1→1.0.2，host/ui 1.0.28→1.0.29。"
+}
