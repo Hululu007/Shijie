@@ -44,6 +44,12 @@ updates:
         versions: [">=1.6"]
       - dependency-name: "pyquery"
         versions: [">=2.2"]
+      # ujson 6.1.0（2026-12-29 #16）：Chaquopy 的包源里根本没有对应发行版，
+      # pip 直接报 "no matching distributions available for your environment: ujson"，
+      # assembleUniversalRelease 在 :pyramid:installUniversalReleasePythonRequirements 失败。
+      # 已合过又回退（Revert "chore: bump ujson ... (#16)"），等上游 Chaquopy 收录再说。
+      - dependency-name: "ujson"
+        versions: [">=6"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
