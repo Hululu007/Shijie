@@ -407,3 +407,37 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 
 **同类隐患（本版未动，记在案）**：`ZhuijuFollowStore.all()` 仍是普通集合，
 追更数量从 0 变 1 不会即时把「周历」Tab 顶出来 —— 要修就照上面第三条同样挂 `notifyNavTabsChanged()`。
+
+---
+
+## 附：B1–B6 全批执行记录（2026-12-29，39f7256 → 2102ad2）
+
+上游 14 提交 / 78 文件 / +5880−1507，拆成六批独立分支、逐批编译+真机验收+发版+市场收录：
+
+| 批次 | 版本 | 分支 | 内容 | 市场标签 |
+| --- | --- | --- | --- | --- |
+| B1 | 1.0.23 | — | 音乐页外挂字幕 | market-1.0.23（缺，见下） |
+| B2 | 1.0.25 | feat/batch-shortdrama | 短剧归类正则 + category 中文键 | market-1.0.25 |
+| B3 | 1.0.26 | feat/batch-source-health | 站源健康 + 聚合搜索 | market-1.0.26 |
+| B4 | 1.0.27 | feat/batch-reading | 阅读/漫画/听书全类型站源 + headers 透传 | market-1.0.27 |
+| B5 | 1.0.28 | feat/batch-audio | ext/audio 听书扩展（14 文件） | market-1.0.28 |
+| B6 | 1.0.28 | feat/batch-audio | 短剧协议文档 + reading README + androidTest | market-1.0.28 |
+
+### 三次踩坑与固化
+
+1. **版本号含数字 4**：`bump()` 规定版本号任何位置不得含 4，1.0.23 之后是 1.0.25。当时误发 1.0.24，CI 在发布前拦住（`Host version must remain 1.0.24, but the release plan produced 1.0.25`）。
+   → 固化：发版前先跑一次 `bump()` 心算，或直接读脚本；分支内 host/ui 版本号必须与 dispatch 的 `expected_host_version` 一致。
+2. **合并 B3/B4/B5 到 main 时 `app-mobile/build.gradle` 与 `versions.json` 必然冲突**：两边都改了版本号。
+   → 固化：冲突一律 `git checkout --theirs`（取分支侧，即更高版本），合并后必须用 python 校验 `hostVersion / plugins.ui / extensions.*` 四张表都对，尤其不能把 java/node/quickjs/media3/ijk 与 extensions 的版本一起改掉（曾因全局替换把 7 个组件写成 1.0.27）。
+3. **新引入扩展在发布链上 KeyError**：`mobile-release.py` 的 `declared_versions()` 只 catch 了「声明版本取不到」，没 catch「已发布版本取不到」，首次引入 `audio` 时 `component_versions(current,'audio')` 抛 `KeyError: 'audio'`，整个 release 在 verify 之后失败。
+   → 已修：已发布版本缺失时按 `0.0.0` 处理（新扩展声明即生效）。以后再新增扩展不必改脚本。
+
+### 真机验收口径（本批新增）
+
+- 扩展插件升级必须 **本体 APK + ui 插件 + 扩展插件三件同批装**。只换 APK 而 ui 仍是上一批产物时，会报「audio 与 ui 插件接口不兼容，请更新受影响的插件」——这不是 bug，是配对校验在起作用，看「设置 → 插件管理」的错误行即可定位。
+- 冷启判定：`logcat -s CapabilityBootstrap:*` 看 `Validated N plugins` 与 `Loaded [...]` 两项，N 应等于「内置插件数 + 扩展插件数」，缺一即为不兼容或被拒。
+- 手推插件到 `no_backup/plugins/` 后必须 `chown` 到应用 uid（`u0_a148`）且 `chmod 600`，否则校验读不到包。
+
+### 市场收录缺口
+
+- `market-1.0.23` 未生成：当时 v1.0.23 的 Release 还没挂 `acceptance.json`，门禁按设计跳过；后续 1.0.25 起的 catalog 已覆盖该版本内容，因此不回填（回填会把 catalog 写回旧版本）。
