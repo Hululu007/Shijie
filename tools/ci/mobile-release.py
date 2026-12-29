@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from datetime import datetime
@@ -168,6 +169,33 @@ def declared_versions(seed, current, plugins):
     return overrides
 
 
+def check_version_only_republish(overrides, plugins, baseline):
+    """抬版本号但内容指纹没变 = 只为了让设备重装一次插件，这是流程噪音，不是发布。
+
+    「同版本不同内容」的事故确实只能靠抬版本号修，所以这里不是禁止，而是要求显式
+    放行：设置 ALLOW_VERSION_ONLY_REPUBLISH=1 并在提交信息里写明原因。
+    """
+    if not overrides or baseline is None:
+        return
+    unchanged = []
+    for key in overrides:
+        old = baseline["plugins"].get(key)
+        candidate = plugins.get(key)
+        if old is None or candidate is None:
+            continue
+        if old["fingerprint"] == candidate["fingerprint"]:
+            unchanged.append(key)
+    if not unchanged:
+        return
+    message = ("这些组件只改了版本号、内容指纹没变："
+               + ", ".join(sorted(unchanged))
+               + "。若确属「同版本不同内容」修复，请设 ALLOW_VERSION_ONLY_REPUBLISH=1 并说明原因；"
+               "否则把 versions.json 里的声明版本退回已发布版本，让它们走复用（插件不必随本体重装）。")
+    if os.environ.get("ALLOW_VERSION_ONLY_REPUBLISH") != "1":
+        raise ValueError(message)
+    print("WARNING " + message)
+
+
 def calculate_plan(current, baseline, host_fp, plugins, apk_name, reused_plugins=(), required_plugins=()):
     current = with_new_extensions(current, plugins)
     versions = json.loads(json.dumps(current))
@@ -306,6 +334,7 @@ def plan(args):
     apk_name, protection, host_fp, plugins = fingerprints(stage)
     context = reuse_context(root, stage, args.published.resolve(), baseline, current, protection, plugins, dist) if args.published else {}
     overrides = declared_versions(seed, current, plugins)
+    check_version_only_republish(overrides, plugins, baseline)
     reused = [key for key in context.get("reusedPlugins", ()) if key not in overrides]
     required = sorted(set(context.get("requiredPluginUpdates", ())) | set(overrides))
     plan_data = calculate_plan(current, baseline, host_fp, plugins, apk_name, reused, required)

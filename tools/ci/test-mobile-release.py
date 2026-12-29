@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,6 +64,24 @@ class MobileReleaseVersionTests(unittest.TestCase):
         self.assertEqual(result["versions"], self.current)
         self.assertFalse(result["requiresRebuild"])
         self.assertEqual(result["changedPlugins"], [])
+
+    def test_version_only_republish_is_refused_without_explicit_override(self):
+        overrides = {key: "9.9.9" for key in self.plugins}
+        with self.assertRaisesRegex(ValueError, "内容指纹没变"):
+            mobile_release.check_version_only_republish(overrides, self.plugins, self.baseline)
+
+    def test_version_only_republish_allowed_with_flag(self):
+        overrides = {"python/arm64-v8a": "9.9.9"}
+        os.environ["ALLOW_VERSION_ONLY_REPUBLISH"] = "1"
+        try:
+            mobile_release.check_version_only_republish(overrides, self.plugins, self.baseline)
+        finally:
+            del os.environ["ALLOW_VERSION_ONLY_REPUBLISH"]
+
+    def test_version_bump_with_real_content_change_is_fine(self):
+        candidate = copy.deepcopy(self.plugins)
+        candidate["python/arm64-v8a"]["fingerprint"] = "changed"
+        mobile_release.check_version_only_republish({"python/arm64-v8a": "9.9.9"}, candidate, self.baseline)
 
     def test_host_fingerprint_ignores_plugin_owned_files(self):
         base = {
