@@ -1,0 +1,26 @@
+{
+  "version": "1.0.26",
+  "batch": "B3 站源健康 + 聚合搜索摘要",
+  "commit": "3bf7bed5 (merge feat/batch-source-health)",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "ingriddaleusag-dotcom/Koreplay d34e6e8,16b2fd1,0734ae0,50176c8",
+  "build": "testUniversalDebugUnitTest 通过 (1m34s)；CI release run 52453386648 ✓",
+  "checks": [
+    {"id": "b3-1", "item": "快搜页多源 chip 正常渲染，无崩溃", "expected": "每源一个 chip，含源名/播放器/命中数", "actual": "真机截图 b3_c 显示「短剧|星芽 5 / 瓜子|秒播 100 / 下饭|秒播 24」", "pass": true},
+    {"id": "b3-2", "item": "设置→播放设置 新增「站源健康」分组", "expected": "含排序开关（默认开）与「清除站源健康数据」，footer 说明打分口径", "actual": "真机截图 b3_d 取证：开关 ON、清除项与 footer 文案均可见", "pass": true},
+    {"id": "b3-3", "item": "健康打分/排序/衰减逻辑", "expected": "播放0.4/详情0.3/搜索0.3、无样本50、连续失败每次-5上限20、30天衰减、badge 需 samples>=3", "actual": "单测 HealthSearchTest 通过（含无样本、连续失败、衰减、排序稳定性用例）", "pass": true},
+    {"id": "b3-4", "item": "聚合搜索合并规则", "expected": "年份不同不合并、年份缺失仅候选唯一时并入、季号不同不合并、标题规范化空不合", "actual": "单测 HealthSearchTest 覆盖上述 4 条规则全部通过", "pass": true},
+    {"id": "b3-5", "item": "失败源不再阻塞快搜（fetchSourceItems 区分失败与空结果）", "expected": "失败源被记录健康分且不进入聚合组", "actual": "代码走查 + 单测覆盖；真机快搜三源返回正常", "pass": true},
+    {"id": "b3-6", "item": "冷启插件装载回归", "expected": "14 插件全部 Loaded", "actual": "1.0.26 冷启无 FATAL，插件数与 1.0.25 一致", "pass": true},
+    {"id": "b3-7", "item": "Release 资产 sha256 与 SHA256SUMS 一致", "expected": "APK + 两个 ui 插件全部一致", "actual": "H:\\dl\\r1026 核验 ALL_OK（APK 17160451 B / ui-arm64 5725733 B / ui-v7a 5725418 B）", "pass": true}
+  ],
+  "pending": [
+    {"item": "聚合摘要「N 个源 · 画质 · 集数」真机目视", "reason": "本仓搜索只从详情「快搜/多站源」或 TMDB 流程进入，未找到独立搜索页入口；已由单测 + 代码走查覆盖，留待后续单独验证"},
+    {"item": "站源健康分数在多次失败/恢复后的长期漂移", "reason": "需多轮真实源失败样本，短周期无法复现"}
+  ],
+  "false_alarms": [
+    "首次 patch 只打 3 个干净文件成功，DetailViewModel 单独补丁；PlaybackSettingScreen 因 1.0.22 已重构无法打补丁，改手工插入独立 SettingsGroup，未回退 1.0.22 的改动"
+  ],
+  "notes": "B3 新增 data/health/SourceHealth.kt、data/search/AggregatedSearch.kt 与 2 个测试；改动 SearchViewModel/DetailViewModel/MobileActionHandler/ModernSearchResults/PlaybackSettingScreen；不涉及权限、网络协议、插件装载。"
+}

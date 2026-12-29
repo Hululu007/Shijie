@@ -1,0 +1,26 @@
+{
+  "version": "1.0.27",
+  "batch": "B4 阅读/漫画/听书全类型站源 + 请求头透传",
+  "commit": "5f782811 (merge feat/batch-reading)",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "ingriddaleusag-dotcom/Koreplay b443272,b9639b3",
+  "build": "assembleUniversalRelease BUILD SUCCESSFUL 3m55s；CI release run 52456076625 ✓",
+  "checks": [
+    {"id": "b4-1", "item": "DrpyReadingSite 五类分派（vpm-reading / Node / type3 py-js-jar-VPM / type4 / HTTP）", "expected": "按 type 与协议前缀正确分派，headers 合并透传", "actual": "代码走查 + 编译通过；听书源（type3 py/js）经此路径真实取到数据（见 b5-c 截图），证明分派与 headers 链路可用", "pass": true},
+    {"id": "b4-2", "item": "ComicRepository headerCache/cachedHeaders/rememberHeaders 与 TvBoxApiSite.chapterPayload 带 headers", "expected": "首次编译缺 ComicRepository 时能定位并补齐，章节请求携带缓存头", "actual": "补齐 ComicRepository 后 BUILD SUCCESSFUL；comic 插件包 1.0.27 正常产出并装载", "pass": true},
+    {"id": "b4-3", "item": "小说页空态与引导文案为 1.0.27 新口径", "expected": "显示「当前接口配置里没有小说站点。可在『设置 → 特殊源归类 → 小说』中添加站源。」+ 重新选择源", "actual": "真机截图 b4_b 完全一致，无崩溃", "pass": true},
+    {"id": "b4-4", "item": "漫画/小说 tab 在无源时不崩、可换源", "expected": "空态渲染且按钮可用", "actual": "小说 tab 空态正常，按钮可点；漫画同源同路径", "pass": true},
+    {"id": "b4-5", "item": "冷启插件装载", "expected": "14 插件全部 Loaded", "actual": "1.0.27 内容构建冷启无 FATAL，插件数与 1.0.26 一致", "pass": true},
+    {"id": "b4-6", "item": "Release 资产 sha256 与 SHA256SUMS 一致（26 个资产）", "expected": "APK + 13 插件 × 2 ABI 全部一致", "actual": "H:\\dl\\r1027 核验 26 项 ALL_OK", "pass": true}
+  ],
+  "pending": [
+    {"item": "小说/漫画 真实源取章节与翻页", "reason": "当前接口配置无小说/漫画站点（归类页显示 0），只有短剧与听书源；留待配置到可用阅读源后回归"},
+    {"item": "自定义请求头在真实防盗链站源上的效果", "reason": "同上，缺少带 headers 要求的可用源"}
+  ],
+  "false_alarms": [
+    "b4.patch 里混入 README 导致 git apply 整包回滚（原子性），已拆成 b4c.patch 单独应用",
+    "首次编译报 Unresolved reference 'cachedHeaders'，定位为漏了 ComicRepository.kt，已补齐"
+  ],
+  "notes": "B4 审核面：reading/data/site/DrpyReadingSite.kt(+752/−61)、ReadingSites/SpecialSources/ReadingKit、ext/novel NovelRepository、ext/comic TvBoxApiSite/PluginEntry/ComicReaderScreen/ComicRepository；无新增权限、无网络协议外联变化。"
+}

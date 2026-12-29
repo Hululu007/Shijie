@@ -1,0 +1,23 @@
+{
+  "version": "1.0.25",
+  "batch": "B2 短剧归类口径 + category 中文键兼容",
+  "commit": "004d430c",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "ingriddaleusag-dotcom/Koreplay (4184cfe 系) 39f7256..2102ad2",
+  "build": "assembleUniversalRelease BUILD SUCCESSFUL 5m17s；CI release run 52446534431 ✓",
+  "checks": [
+    {"id": "b2-1", "item": "设置→特殊源归类 显示「自动归类 · 9 / 手动归类 · 88」", "expected": "数字正确，不吞掉原有手动项", "actual": "真机截图 b2_a 显示 自动归类 · 9 / 手动归类 · 88", "pass": true},
+    {"id": "b2-2", "item": "展开自动归类项，短剧类源按新正则命中", "expected": "漫剧|小龙/小猫/小红/小喜、短漫|小马、短剧|好看/小猫/小薇 被归类", "actual": "真机展开后逐项可见，与上游口径一致", "pass": true},
+    {"id": "b2-3", "item": "归类引导与空态文案更新为「名称含“短剧”“短劇”“漫短”或独立的“短”标记」", "expected": "文案与实现一致", "actual": "归类页 guide/emptyText 已为新口径", "pass": true},
+    {"id": "b2-4", "item": "ApiConfig.parseSiteCategory 兼容 category 中文键「类型」", "expected": "category 为空或空白时回退读中文键；都空时为空串", "actual": "单测 ApiConfigSiteCategoryTest 通过（空串、单空格、中文键回退）", "pass": true},
+    {"id": "b2-5", "item": "短剧名称正则不误判短视频/短篇小说", "expected": "短剧/短劇/漫短/[短] 命中；短视频、短篇小说不命中", "actual": "单测 ShortDramaClassificationTest 通过", "pass": true},
+    {"id": "b2-6", "item": "冷启插件装载回归", "expected": "14 插件全部 Loaded，无 Rejected", "actual": "logcat CapabilityBootstrap: Loaded [14 插件]，无 FATAL", "pass": true},
+    {"id": "b2-7", "item": "Release 资产 sha256 与 SHA256SUMS 一致", "expected": "APK + 两个 ui 插件全部一致", "actual": "H:\\dl\\r1025 核验 ALL_OK（APK 17160451 B / ui-arm64 5712238 B / ui-v7a 5711914 B）", "pass": true}
+  ],
+  "pending": [
+    {"item": "短剧源实际搜索/播放链路", "reason": "当前配置下短剧源多已失效，本轮只验归类与解析，不验播放"}
+  ],
+  "false_alarms": ["构建后 ChangelogData.kt 被自动改写，已 checkout 还原，未进提交"],
+  "notes": "B2 仅动归类判定与 category 解析，不涉及网络、权限、插件装载路径；审核面 = app-mobile 内 ShortDramaRepository/ApiConfig/AbsXml/SourceViewModel/SpecialSourceAssignments + 2 单测。"
+}
