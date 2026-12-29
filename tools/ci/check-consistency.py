@@ -87,6 +87,23 @@ def check_versions() -> None:
             "两者必须同时改，否则发布规划与市场校验会互相打架。"
         )
 
+    # 版本号里不许出现数字 4：mobile-release.py 的 bump() 会跳过含 4 的号
+    # （1.0.33 的下一号算出来是 1.0.35，不是 1.0.34）。手写一个含 4 的号，
+    # CI 的「Host version must remain X, but the release plan produced Y」就会拦发布。
+    for label, value in [("hostVersion", host)] + [
+        (f"ui/{abi}", v) for abi, v in sorted((versions.get("plugins", {}).get("ui", {}).get("versions") or {}).items())
+    ] + [
+        (f"{ident}/{abi}", v)
+        for ident, spec in sorted((versions.get("extensions") or {}).items())
+        for abi, v in sorted((spec.get("versions") or {}).items())
+    ]:
+        if "4" in str(value):
+            fail(
+                f"{label} 的版本号是 {value}，含数字 4。"
+                "发布规划会自动跳过含 4 的号，手写的含 4 版本会让 CI 在版本校验处直接失败。"
+                "改成 bump() 会算出的号（例如 1.0.33 之后是 1.0.35）。"
+            )
+
     ui = (versions.get("plugins") or {}).get("ui") or {}
     host_api = int(versions.get("hostApi") or 1)
     for abi, value in sorted((ui.get("versions") or {}).items()):
