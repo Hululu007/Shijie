@@ -1,54 +1,54 @@
 {
   "hostApi": 1,
-  "hostVersion": "1.0.25",
+  "hostVersion": "1.0.27",
   "plugins": {
     "ui": {
       "api": 1,
       "versions": {
-        "arm64-v8a": "1.0.25",
-        "armeabi-v7a": "1.0.25"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "java": {
       "api": 1,
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "python": {
       "api": 1,
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "node": {
       "api": 1,
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "quickjs": {
       "api": 1,
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "media3": {
       "api": 1,
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "ijk": {
       "api": 1,
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     }
   },
@@ -56,38 +56,38 @@
   "extensions": {
     "webpages": {
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "zhuiju": {
       "versions": {
-        "arm64-v8a": "1.0.2",
-        "armeabi-v7a": "1.0.2"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "demo": {
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "nodeprojects": {
       "versions": {
-        "arm64-v8a": "1.0.1",
-        "armeabi-v7a": "1.0.1"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "novel": {
       "versions": {
-        "arm64-v8a": "1.0.2",
-        "armeabi-v7a": "1.0.2"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     },
     "comic": {
       "versions": {
-        "arm64-v8a": "1.0.2",
-        "armeabi-v7a": "1.0.2"
+        "arm64-v8a": "1.0.27",
+        "armeabi-v7a": "1.0.27"
       }
     }
   }
