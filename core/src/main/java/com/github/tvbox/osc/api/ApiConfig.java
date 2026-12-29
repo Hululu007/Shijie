@@ -766,6 +766,12 @@ public class ApiConfig {
         HistoryHelper.clearApiLineList();
     }
 
+    static String parseSiteCategory(JsonObject obj) {
+        String category = DefaultConfig.safeJsonString(obj, "category", "");
+        // 部分接口用中文键「类型」声明内容归属（如 短剧），category 为空时兼容读取。
+        return category.isEmpty() ? DefaultConfig.safeJsonString(obj, "类型", "") : category;
+    }
+
     private static  String jarCache ="true";
     private void parseJson(String apiUrl, String jsonStr) {
         resetConfigData();
@@ -815,7 +821,7 @@ public class ApiConfig {
             sb.setTimeout(DefaultConfig.safeJsonInt(obj, "timeout", 0));
             sb.setClickSelector(DefaultConfig.safeJsonString(obj, "click", ""));
             sb.setStyle(DefaultConfig.safeJsonString(obj, "style", ""));
-            sb.setCategory(DefaultConfig.safeJsonString(obj, "category", ""));
+            sb.setCategory(parseSiteCategory(obj));
             sb.setGenre(DefaultConfig.safeJsonString(obj, "genre", ""));
             sb.setHide(DefaultConfig.safeJsonInt(obj, "hide", 0));
             sb.setHeader(DefaultConfig.safeJsonString(obj, "header", ""));

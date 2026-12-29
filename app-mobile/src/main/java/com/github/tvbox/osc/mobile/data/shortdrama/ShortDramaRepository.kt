@@ -55,9 +55,11 @@ object ShortDramaRepository {
 
     fun allSources(): List<SourceBean> = ApiConfig.get().sourceBeanList.filter { it.hide != 1 }
     private val dramaTags = setOf("短剧", "shortdrama", "short_drama")
+    // 自动归类在设置里无法取消，避免把短视频、短篇小说等误判成短剧。
+    private val dramaName = Regex("""短[剧劇]|漫短|(?<![\p{L}\p{N}])短(?![\p{L}\p{N}])""")
     fun isAutomatic(source: SourceBean): Boolean =
         source.category.trim().lowercase() in dramaTags || source.genre.trim().lowercase() in dramaTags ||
-            source.name.contains("[短]")
+            dramaName.containsMatchIn(source.name)
     fun manualKeys(): Set<String> = Hawk.get(scoped("assignments"), arrayListOf<String>()).toSet()
     fun isManual(source: SourceBean): Boolean = source.key in manualKeys()
     fun isShortDramaSource(source: SourceBean): Boolean = isAutomatic(source) || isManual(source)
