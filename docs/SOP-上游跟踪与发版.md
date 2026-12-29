@@ -546,3 +546,38 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 - **提交信息是发布输入**：`syncChangelog` 把 git 提交标题拼进 Kotlin 字符串，`$`、`"`、`\` 都必须转义。任何新提交信息里出现 `$`（如 `R$font`）都会在编译期炸成 `Unresolved reference`，且报错位置指向生成文件、看上去像业务代码问题。发布前若失败在 `ChangelogData.kt`，先怀疑生成器转义，不要怀疑业务代码。
 - 提交信息里写类名时优先用 `R.font` 形式，或确认生成器已转义，再把 `R$xxx` 写进标题。
 - 包边界批次只发受影响包：本轮只动 `classCapability()`，实测只有 ui 需要重发，26 项扩展全部"输入未变 + 契约兼容"复用 —— 说明扩展确实不消费 `R$*`（除 zhuiju 的 `R$font`，而它留在 ui）。
+
+## 附六：B9（1.0.33）播放返回 novel/pics 自动进阅读器
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | host 1.0.33 / ui 1.0.33 / audio 1.0.3 / comic 1.0.30 / novel 1.0.29 / zhuiju 1.0.27 |
+| 上游 | `2ccb93e`（EpisodeReading 接入） |
+| 分支 | `feat/batch-episode-reading`（2e105be9）→ main b3a0cd0e |
+| 发布 | run 52510230721 success；changed 6 包（ui/comic/novel 各两 ABI），reused 20 包 |
+| 真机 | 冷启 `Validated 14 plugins in 1605 ms`、`Loaded [15 组件] in 4357 ms`，零 Rejected；插件管理 本体 1.0.33 / 界面 1.0.33 / 小说 1.0.29 / 漫画 1.0.30 |
+| 单测 | `EpisodeReadingTest` 4/4 |
+
+### 本批改了什么
+
+上游 15 个文件里，扩展侧（`EpisodeReading.kt`、`ReadingPosition`、两个 Reader 的 `onChapterChanged`、`Comic/NovelRepository.episodeBook`、模型、`PluginEntry.episodeReaders`）此前已在 `7576b0c1` 落过。本批只补宿主侧三件：
+
+1. `DetailUiState.reading: EpisodeReading?`；
+2. `DetailViewModel`：`ResolveOutcome.Read`、`readingResume`（无播放记录时用 `registry.readingPositions` 反查章节）、`readingKind(playUrl)` 判据（`novel://`/`pics://`）、`closeReading(index)`、以及拒绝把混入的视频地址当地址读；
+3. `MobileRoot`：`Page.Detail` 分支末尾把阅读器铺在详情页之上（`LaunchedEffect` 先 `session?.pause()`），而不是上游那种整段替换 —— 本仓 MobileRoot 比上游多 1 300+ 行播放栈，覆盖层语义等价、回退安全。
+
+### 两个机制实证（写进认知）
+
+- **不需要抬 `extensionApi`**：`tools/mobile-protection.gradle::binaryContracts` 导出的是成员级符号（`C|类|flags|父类|接口`、`M|方法`、`F|字段`），`checkSymbols(imports.host, system.exports)` 按成员比。所以新增插件要用宿主成员时，新包自动只兼容新 host（`market-compatibility.json`：comic 1.0.30 对 host 1.0.32=incompatible、对 1.0.33=passed），老包继续兼容老 host。抬 API 号只在**删改已有符号**时才必要。
+- **「只装 APK 看 rebuilt」作升级判据**：插件目录里的包按指纹命中缓存，本体换新后插件若需要重编会在冷启日志里显示 `rebuilt N`（而不是 `cache hits N`）。本批 `rebuilt 15` 属正常（插件目录被覆盖安装后缓存失效）。
+
+### 未完成 / 下批
+
+- 阅读器端到端（播放页真的把 `novel://` 交给小说阅读器）**未真机验证**：现网没有返回 `novel://` 的站源，本地 mock（`tools/mock-reading-source.py`）的 JS 源形态没被 echo 运行时接受（报「源没有导出爬虫对象」），下次改用 type=1 + `/cms` 站源形态再验。功能正确性目前由单测 4/4 + 零 Rejected 支撑。
+- ②③④（首页玻璃视差、27 项依赖升级、旧包清理 + 版本号归一化）未动。
+
+### 判据（往后照此办）
+
+- 判「要不要抬 `extensionApi`」看符号：只加成员 → 不抬；删改既有成员 → 抬，并同批重发所有消费方。
+- 判「插件要不要重发」看 `release.json.changedPlugins` + `market-compatibility.json` 的 hostChecks，不看版本号人情。
+- 想验阅读类链路，先确认有没有真源会返回 `novel://` / `pics://`；不要再临时造 mock JS 源，优先 type=1 JSON-CMS。

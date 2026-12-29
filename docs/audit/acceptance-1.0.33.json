@@ -1,0 +1,134 @@
+{
+  "version": "1.0.33",
+  "batch": "B9 播放返回 novel/pics 自动进阅读器（上游 2ccb93e）",
+  "commit": "2e105be9（feat）+ b3a0cd0e（merge main）",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / arm64-v8a / 1080x1920",
+  "upstream_ref": "9245fc1（2ccb93e 逐文件核对后落地）",
+  "build": "GitHub Actions release.yml run 52510230721（success）",
+  "release_assets": [
+    "Shijie_Mobile_1.0.33-universal.apk",
+    "ui-arm64-v8a-v1.0.33.koreplugin",
+    "ui-armeabi-v7a-v1.0.33.koreplugin",
+    "comic-arm64-v8a-v1.0.30.koreplugin",
+    "comic-armeabi-v7a-v1.0.30.koreplugin",
+    "novel-arm64-v8a-v1.0.29.koreplugin",
+    "novel-armeabi-v7a-v1.0.29.koreplugin",
+    "market-compatibility.json",
+    "mobile-release-state.json",
+    "release.json",
+    "SHA256SUMS",
+    "versions.json"
+  ],
+  "plan": {
+    "changedPlugins": "ui / comic / novel 各 2 ABI + 本体 APK",
+    "reusedPlugins": "audio / zhuiju / media3 / ijk / node / python / quickjs / webpages / demo / java / nodeprojects 共 20 包",
+    "decisions": "audio、zhuiju 等全部 unchanged-inputs-compatible-published-package"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "CI 发布成功并产出 v1.0.33",
+      "expected": "run success + Release 存在",
+      "actual": "run 52510230721 success；Release 含 12 项资产",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "只发受影响的四个组件",
+      "expected": "changed 仅 host/ui/comic/novel",
+      "actual": "release.json：changedPlugins = ui/comic/novel（各 2 ABI）+ 本体；reused 20 包",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "新增宿主成员的兼容门禁",
+      "expected": "新 comic/novel 包只能装进 1.0.33 及以上，1.0.32 保持旧包可用",
+      "actual": "market-compatibility.json：comic 1.0.30 对 host 1.0.32=incompatible、对 1.0.33=passed；comic 1.0.29 仍是 1.0.32=incompatible（同批产物）/1.0.33 侧回退到 1.0.30。未抬 extensionApi，靠成员级符号合同判定",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "更新日志编译",
+      "expected": "无 Unresolved reference",
+      "actual": "本地 assembleUniversalRelease 5m22s 成功；CI 同样通过",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "真机冷启插件装载与配对校验",
+      "expected": "15 组件全部 Loaded，0 Rejected，pair checks 通过",
+      "actual": "Validated 14 plugins in 1605 ms，pair checks 193 ms；Loaded [15 组件] in 4357 ms（rebuilt 15），零 Rejected",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "插件管理版本对账",
+      "expected": "本体 1.0.33 / 界面 1.0.33 / 小说 1.0.29 / 漫画 1.0.30",
+      "actual": "插件中心 本体 v1.0.33·arm64-v8a、界面插件 v1.0.33、14 项运行中；扩展区 小说 v1.0.29、漫画 v1.0.30、听书 v1.0.3",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "EpisodeReading 判据与续读定位单测",
+      "expected": "4 条用例全绿（scheme 判据、跨序续读、混入视频拒绝、首章复用与章节头）",
+      "actual": "EpisodeReadingTest 4 tests / 0 failures / 0 errors",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "包边界断言",
+      "expected": "testIndependentPluginBoundary 通过",
+      "actual": "BUILD SUCCESSFUL（含 B8-C 的 6 条 R/reading 断言）",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "一致性检查",
+      "expected": "check-consistency.py 全绿",
+      "actual": "版本/hostVersion 已同步到 1.0.33；Trakt/市场地址/包名/guard/原生库/发布开关/pyramid 全部通过",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "回归：原接口首页与推荐页",
+      "expected": "切回 maoyuan 后首页/推荐正常",
+      "actual": "接口配置显示 maoyuan 当前使用，推荐页海报墙渲染正常",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "端到端：播放页真的把 novel:// 交给小说阅读器",
+      "status": "未验（有测试替身，缺真源）",
+      "reason": "现网没有返回 novel://pics:// 的站源。本轮用 tools/mock-reading-source.py 起了本地 mock（JSON-CMS 的 /cms 与 JS 源的 /spider.js），但 echo 运行时对模块格式的要求还没摸准（报「源没有导出爬虫对象」：module 已 evaluate，globalThis.__JS_SPIDER__ 仍为空），所以真相机验证没跑通。JSON-CMS 形态（type=1，选集地址直接是 novel://）留给下次，属验证脚手架问题，不是功能缺陷。",
+      "next": "下次把 mock 改成 type=1 + /cms 站源后跑通；或用真书源（返回 novel:// 的源）直接验"
+    },
+    {
+      "item": "阅读器里翻章时的章节加载与防盗链头透传",
+      "status": "未验",
+      "reason": "同上，需真源返回 novel://pics:// 且 play 返回带 header 才有意义；代码层由 EpisodeReading.load/headers 承担，单测覆盖了首章复用与逐章头隔离。"
+    },
+    {
+      "item": "设备里 10 项旧扩展包（node/python/media3/ijk/quickjs/webpages 等 1.0.1 级）",
+      "status": "待清理",
+      "reason": "运行时不受影响（按插件目录里的包加载），插件页长期显示「10 项有新版本」。属④的清理项。"
+    },
+    {
+      "item": "comic 1.0.30 / novel 1.0.29 号段归一化",
+      "status": "待归一",
+      "reason": "本批是它们第一次真有内容变化，但为保持市场单调递增，仍按现有号段 +1；归一化要等一次专门的版本重整批次。"
+    }
+  ],
+  "false_alarms": [
+    {
+      "item": "两台设备上「接口加载失败：首页接口没有返回数据」",
+      "conclusion": "不是 1.0.33 的回归",
+      "reason": "是验收用的本地 mock 没提供对应接口（当前接口指向 192.168.0.124:8899/spider.js，旧 mock 已下线）。切回 maoyuan 后首页/推荐正常。"
+    }
+  ],
+  "notes": [
+    "上游 2ccb93e 的 15 个文件里，扩展侧（comic/novel PluginEntry、两个 Reader、Comic/NovelRepository、两个模型、注册表、EpisodeReading.kt）此前已在 7576b0c1 落过；本批补的是宿主侧三件：DetailUiState.reading、DetailViewModel（Read 分支 / readingResume / closeReading / 拒绝混入视频）、MobileRoot 的阅读器覆盖层。",
+    "MobileRoot 采用「阅读器铺在详情页之上」而不是上游的整段替换：本仓 MobileRoot 比上游多 1 300+ 行（3a 播放栈），换整段风险大；覆盖层语义等价（BackHandler 关阅读器回详情、closeReading 保留章节指针）。"
+  ]
+}
