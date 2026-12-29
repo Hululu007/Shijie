@@ -6,8 +6,9 @@
 把「哪几处必须相等」写成断言。
 
 检查项：
-1. 版本：app-mobile/build.gradle 的 versionName、versions.json 的 hostVersion、
-   ui 插件两个 ABI 的版本，必须完全相同（宿主升版而 ui 不动，已装旧 ui 的设备会装不进新界面）。
+1. 版本：app-mobile/build.gradle 的 versionName 必须与 versions.json 的 hostVersion 相同；
+   ui 插件版本是插件自身语义版本，允许落在本体版本之下（本体升版而 ui 代码没变时不必重发），
+   但不得高于本体，且接口契约版本不得落后于 hostApi。
 2. Trakt 回调：TraktConfig.REDIRECT_URI、AndroidManifest 的 autoVerify intent-filter、
    OAuthCallbackLinks.PATH，三处的 host+path 必须一致且是 https。
 3. 市场地址：publish-market.py 的默认 --base-url、sync-market.py 的默认市场仓，
@@ -60,6 +61,11 @@ def first(pattern: str, text: str, what: str) -> str:
     return match.group(1)
 
 
+def version_key(value: str) -> tuple:
+    parts = value.split("-")[0].split(".")
+    return tuple(int(part) if part.isdigit() else 0 for part in parts)
+
+
 def check_versions() -> None:
     gradle = read(BUILD_GRADLE)
     version_name = first(r"versionName\s+'([^']+)'", gradle, "build.gradle 的 versionName")
@@ -82,11 +88,20 @@ def check_versions() -> None:
         )
 
     ui = (versions.get("plugins") or {}).get("ui") or {}
+    host_api = int(versions.get("hostApi") or 1)
     for abi, value in sorted((ui.get("versions") or {}).items()):
-        if str(value) != version_name:
+        # ui 版本是插件自己的语义版本，不是本体的影子：本体升版而 ui 代码没变时允许不抬，
+        # 「旧 ui 能否装进新本体」由 mobile-release.py 的 check_installed_ui 在出包前实测把关
+        # （hostApi 范围 + 符号面 + guard 摘要），不靠版本号硬对齐。
+        if version_key(str(value)) > version_key(version_name):
             fail(
-                f"ui 插件 {abi} 是 {value}，本体是 {version_name}。"
-                "宿主升版必须同步升 ui（新界面要能装上），publish-market 里也会因此告警。"
+                f"ui 插件 {abi} 是 {value}，高于本体 {version_name}。"
+                "ui 版本不得高于本体，否则市场会把新界面推给装不上的旧本体。"
+            )
+        if int(ui.get("api") or host_api) < host_api:
+            fail(
+                f"ui 插件的接口版本是 {ui.get('api')}，本体接口是 {host_api}。"
+                "接口契约升版必须同时迁移 ui 并抬其版本，否则旧界面装不进新本体。"
             )
 
 

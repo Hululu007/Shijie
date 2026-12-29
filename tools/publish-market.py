@@ -299,14 +299,16 @@ def main() -> int:
                 emit(src, name)
                 copied.append(name)
 
-    # 宿主升级时 ui 必须同步升版：ui 包内嵌宿主版本，旧界面配新宿主会缺入口
+    # 宿主升版而 ui 未升：这是允许的（ui 是插件自身版本）。能否沿用已装旧界面由发布链的
+    # check_installed_ui 实测把关；这里只在「本次存在 ui 新包」时校验它确实升了版本。
     if host_bump:
         ui_ver = plugin_version(versions, "ui", "arm64-v8a")
         if ui_ver and ui_old_ver and vtuple(ui_ver) <= vtuple(ui_old_ver):
-            notes.append(
-                f"宿主升到 {version}，但 ui 插件仍是 {ui_ver}：新版界面（如新增设置行）会装不进已装旧 ui 的设备，"
-                "建议同步 bump tools/plugin-api/versions.json 里的 ui 版本"
-            )
+            if any(name.startswith("ui-") for name in copied):
+                notes.append(
+                    f"宿主升到 {version}，ui 插件仍是 {ui_ver} 但本次又发布了 ui 包："
+                    "同版本不同内容会让设备无法判断要不要更新，请抬 versions.json 里的 ui 版本"
+                )
 
     # ---- 兜底：所有仍指向本仓其它路径（main 或旧标签）的地址一律改到当前 tag ----
     # Release 资产模式下不做这件事：旧标签的资产仍指向旧标签才有效。
