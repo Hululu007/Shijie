@@ -52,30 +52,36 @@
   ],
   "pending": [
     {
-      "item": "audio 仍 import reading.ui.ReadingFullscreen",
-      "reason": "悬浮条要拉起阅读器界面，是真 UI 依赖；上游 audio 不 import reading.ui，所以它没有这条。要彻底断开需改成走扩展注册表/宿主导航，单独立项"
+      "item": "audio 依赖 reading.ui（含 ReadingFullscreen）",
+      "status": "更正：不是我们独有",
+      "reason": "复核上游全量源码：ext/audio/AudioFullscreen.kt 与 ui/AudioMiniBar.kt 同样 import reading.ui.ReadingFullscreen，audio 共引用 40+ 个 reading.ui 符号。上游与我方一致——听书界面就是复用阅读组件皮肤。结论：不追求「audio 完全断开 reading.ui」，那是上游也没有的状态。可保的只有「协议/数据类不随 ui 走」，本批已做到"
     },
     {
       "item": "DrpyReadingSite / ReadingDownload 仍在 ui",
-      "reason": "上游同样留在 ui（它的规则只拨了 ReadingSource 与三个 data.*），所以这里保持与上游一致，不擅自扩大搬动范围"
+      "status": "与上游一致",
+      "reason": "上游 9245fc1 的规则只拨了 ReadingSource 与 data.*，DrpyReadingSite/ReadingDownload 上游同样留在 ui，且上游 audio 也 import 它们"
     },
     {
-      "item": "上游 R$font→ui / 其他 R$→host 两条规则未跟",
-      "reason": "本仓扩展没有任何 R 类 import，跟了只会把已发布包的符号面挪位置，风险大于收益"
+      "item": "上游 R$font→ui / 其他 R$→host 两条规则",
+      "status": "待跟（1.0.32）",
+      "reason": "复核结果：本仓 ext/zhuiju/recommend/ui/RecommendDesign.kt 只引用 R.font.style2_inter_400~800，与上游注释「Released zhuiju imports the generated Inter font fields from UI」逐字对应。此前「我们不 import R 类」的说法有误，这两条应当跟"
     },
     {
-      "item": "ChangelogData 仍在 ui",
-      "reason": "上游同样把它编译进 ui，ui 版本独立递增即可，不搬"
+      "item": "acceptsSignedGuardChanges",
+      "status": "既定不跟（已核实含义）",
+      "reason": "消费点在 plugins/market/MarketModels.kt：为 true 时市场允许推荐 guardSha256 与已装 guard 不一致的插件版本。我们固定 guard，保持 false 才是不放宽"
     },
     {
       "item": "comic 1.0.29 / novel 1.0.28 版本号与 audio 1.0.3 不同源",
-      "reason": "历史批次遗留（曾把扩展号抬到近似本体号），不是本批造成；等它们下次真有内容变化时归一化"
+      "status": "历史遗留",
+      "reason": "上游的扩展号是各组件独立小步（audio 1.0.1 / comic 1.0.1 / novel 1.0.1 / zhuiju 1.0.13），本仓这俩高号来自早期批次，待其下次真有内容变化时归一化"
     },
     {
       "item": "上游 2ccb93e EpisodeReading 接入（B8-C）、658be0f Rfw 首页",
-      "reason": "仍未落地，排队中"
+      "status": "排队中",
+      "reason": "仍未落地"
     }
   ],
   "false_alarms": [],
-  "notes": "本批只动打包归属与一致性断言，零业务代码改动。扩展对 ui 的依赖面从此只剩「界面组件」一类，阅读协议不再随 ui 走。"
+  "notes": "本批只动打包归属与一致性断言，零业务代码改动。扩展对 ui 的依赖面从此只剩「界面组件」一类，阅读协议不再随 ui 走。 附注：本单 pending 已于 2026-12-29 依据上游全量源码复核修正（audio 对 reading.ui 的依赖系上游常态；zhuiju 确实引用 R.font，R 归属两条待 1.0.32 跟进）。"
 }
