@@ -157,7 +157,11 @@ def declared_versions(seed, current, plugins):
             declared = component_versions(seed, identity)[abi]
         except KeyError:
             continue
-        published = component_versions(current, identity)[abi]
+        try:
+            published = component_versions(current, identity)[abi]
+        except KeyError:
+            # 新引入的扩展在上一版资产里还不存在，按 0.0.0 处理，声明版本直接生效
+            published = "0.0.0"
         if version_key(declared) <= version_key(published):
             continue
         overrides[key] = declared
