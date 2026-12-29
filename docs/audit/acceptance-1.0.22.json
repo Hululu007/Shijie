@@ -1,0 +1,29 @@
+{
+  "version": "1.0.22",
+  "acceptedAt": "2026-12-29T11:00:00+08:00",
+  "device": "OPPO_R11 / lineage_R11 / Android 13",
+  "checks": [
+    "APK 覆盖安装（adb install -r -d，versionName=1.0.22，17 160 451 B）",
+    "按声明覆盖 ui 1.0.22 / zhuiju 1.0.2 两个插件包后冷启动：CapabilityBootstrap: Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, nodeprojects, comic, novel]（cache hits 0, rebuilt 14），无 Rejected installed extension",
+    "冷启动底栏：首页 / 推荐 / 频道 / 小说 / 漫画 / 计算器 / 更多，扩展 Tab（推荐=zhuiju、小说、漫画、计算器）全部在位",
+    "设置→个性化→追剧推荐 关闭后返回：底栏「推荐」当帧消失、网页从「更多」升到主栏，无需重启",
+    "同一进程内重新开启：底栏「推荐」立即回到第二位，无需重启（双向验证通过）",
+    "关闭后等 3 s 再 am force-stop 硬重启：推荐仍保持关闭，说明开关写入持久化正常",
+    "快速套用切换：经典磨砂 → 液态玻璃 → 分离按钮 均即时生效，摘要行同步显示「磨砂 · 浅色 · 7 项 / 悬浮胶囊 · 液态玻璃」",
+    "设置底部：更新日志 v1.0.22、关于 视界 v1.0.22（版本号正确、品牌已不再出现 Koreplay）",
+    "check-consistency.py 通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）"
+  ],
+  "falseAlarms": [
+    "issue #24（始终侧栏竖屏内容右侧被裁切）为验收误判：对 1.0.21 侧栏截图 v1021_ac.png 逐行测最右非背景像素 x=1031（总宽 1080），右留白 48 px≈18 dp；内容卡左边界 x=300，左侧留白 = railEdgeGap(8 dp)+16 dp 内容内缩，左右不对称只差 8 dp，属浮动 rail 的预留间隙，不存在裁切；「第三张海报被切」在无 rail 的默认截图里同样存在，是横向 peek 设计",
+    "issue #25（插件管理页显示 ui v1.0.22 / python v1.0.2）为验收误判：复测截图 m1.png / m2.png 显示「已安装 v1.0.21」「界面插件 v1.0.21」「Python v1.0.3」，与包内 plugin.json 一致，原读数来自缩略图认字错误"
+  ],
+  "fixedIssues": [
+    "issue #23（扩展 Tab 消失、重启才恢复）真实存在：Tab.all 是 by lazy 静态快照 + ExtensionRegistry.tabs 为普通 ArrayList，插件晚注册后既不重组也不重算；本版改为每次现算并订阅 navTabsVersion，插件晚到即补上"
+  ],
+  "knownIssues": [
+    "追剧推荐开关（Hawk 写入）在「关掉后 1 s 内直接杀进程」时可能丢写，等 3 s 正常；属 SharedPreferences apply 的时序，非本版引入",
+    "周历 Tab 的 visible 仍依赖 TraktAuth.isConnected（StateFlow 已按连接状态触发重算）与 ZhuijuFollowStore.all()（非快照），追更数量变化不会即时增删该 Tab",
+    "设备 /data/.../no_backup/plugins/ 残留 1.0.19 时代手工推送的旧包（运行时以 plugin-v2 重建结果为准，不影响功能）"
+  ],
+  "acceptedBy": "@fandouniuniune-prog"
+}
