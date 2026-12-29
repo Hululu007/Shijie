@@ -434,7 +434,9 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 
 ### 真机验收口径（本批新增）
 
-- 扩展插件升级必须 **本体 APK + ui 插件 + 扩展插件三件同批装**。只换 APK 而 ui 仍是上一批产物时，会报「audio 与 ui 插件接口不兼容，请更新受影响的插件」——这不是 bug，是配对校验在起作用，看「设置 → 插件管理」的错误行即可定位。
+- **插件只在自身代码变化时才换**：本体升版不要求重发 ui 或扩展包。发布规划按内容指纹判断，指纹没变就复用已发布资产；「旧 ui 能否装进新本体」由 `mobile-release.py::check_installed_ui` 出包前实测（hostApi 范围 + 符号面 + guard 摘要），不靠版本号硬对齐。只有这两条同时成立才必须换插件：①该组件自己的代码/导出面变了；②`hostApi` 或 `extensionApi` 抬了。
+- 历史上「本体 APK + ui + 扩展三件同批装」是一条治症状的做法：当时每版都手工把 `plugins.ui` 抬到与本体同号，`declared_versions()` 一旦看到「声明版本 > 已发布版本」就强制重发，包内清单又写着 `builtWithHostVersion`，于是所有插件都成了本体的影子。1.0.30 起改回来了：`plugins.ui` / `extensions.*` 是插件自己的语义版本，`check-consistency.py` 只断言「ui 不得高于本体」「接口契约版本不得落后于 hostApi」，`publish-market.py` 只在「同版本却又发了 ui 包」时告警。
+- 仍然成立的一条：报「X 与 Y 插件接口不兼容，请更新受影响的插件」时，是 `PluginCompatibility.checkPair()` 拿 consumer 声明的符号去比 provider 的 exports 形状，说明确实有一方导出的接口被别人用着。真因要么是 consumer 不该依赖那个 provider（应走 host 稳定契约），要么是 provider 该保接口；**别再用"整批重装"盖过去**，先看「设置 → 插件管理」的错误行定位到具体一对包。
 - 冷启判定：`logcat -s CapabilityBootstrap:*` 看 `Validated N plugins` 与 `Loaded [...]` 两项，N 应等于「内置插件数 + 扩展插件数」，缺一即为不兼容或被拒。
 - 手推插件到 `no_backup/plugins/` 后必须 `chown` 到应用 uid（`u0_a148`）且 `chmod 600`，否则校验读不到包。
 
@@ -472,3 +474,26 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 - Release `v1.0.29`：run `52474113672` 成功（prepare + Build incremental universal release 全绿）；7 项资产（APK + ui 2 ABI + audio 2 ABI + 三份清单）SHA256 逐项比对 ALL_OK。
 - 市场：`sync-from-main.yml` run `52477170520`（22 s）成功，标签 `market-1.0.29` 已生成；catalog 15 个组件，`host 1.0.29 / ui 1.0.29 / audio 1.0.2`。
 - 真机：安装 1.0.29 → `Validated 14 plugins` / `Loaded [... audio ...]` / `rebuilt 15`；插件管理显示「本体 v1.0.29、界面 v1.0.29、听书 v1.0.2」；听书起播 `00:12 / 07:34、2/1181` 播放态正常。
+
+---
+
+## 附三：B8-A（1.0.30）发布链治理记录
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | 1.0.30（只抬 hostVersion；ui 仍 1.0.29、audio 仍 1.0.2） |
+| 分支 | `feat/host-only-release`（d03a9533 + f156508a） |
+| 发布 | run 52479260333 success（首个 52478861182 被一致性检查拦下后取消） |
+| 市场 | run 52483535924 success，tag market-1.0.30，catalog host 1.0.30 / ui 1.0.30 / audio 1.0.2 |
+| 复用 | release.json：`changedPlugins=2`（仅 ui 两 ABI）、`reusedPlugins=26` |
+| 真机 | 只装 APK：Validated 14 / Loaded 15 / rebuilt 15；本体 v1.0.30 配界面 v1.0.29、听书 v1.0.2 全绿 |
+
+### 三条治理改动
+
+1. `check-consistency.py`：删掉「ui 必须与本体同号」，改为「ui 不得高于本体」+「ui 接口契约不得落后 hostApi」。原规则是「三件同批装」的来源。
+2. `mobile-release.py`：新增 `check_version_only_republish()`——抬了版本号但内容指纹没变的组件会让 plan 直接失败，确需重发（修「同版本不同内容」事故）时设 `ALLOW_VERSION_ONLY_REPUBLISH=1` 并在提交信息写明原因。配套 3 个单测。
+3. `publish-market.py`：只在「同版本却又发了包」时告警，不再逼 ui 随本体每版抬号。
+
+### 仍然存在的耦合（B8-B 待做）
+
+- `changedPlugins=2` 说明 ui 每次仍被重发，原因是**更新日志 `ChangelogData.kt` 由 `tools/gen-changelog.ps1` 临时生成、编译进 ui 包**，任何带提交的发布都会改它。把 `ChangelogData` 与 `reading/data/**` 协议层一并拨到 `host`（`classCapability()` 白名单）后，ui 才会真正不随本体动，扩展也不再 import ui。

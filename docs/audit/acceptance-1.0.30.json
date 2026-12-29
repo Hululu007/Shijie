@@ -1,0 +1,79 @@
+{
+  "version": "1.0.30",
+  "batch": "B8-A host-only 发布：插件不再随本体强制重发",
+  "commit": "f156508a (feat/host-only-release)",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / 1080x1920",
+  "upstream_ref": "无（本仓发布链治理）",
+  "build": "CI release run 52479260333 BUILD SUCCESSFUL（首次 dispatch 52478861182 被 check-consistency 拦下后取消）",
+  "checks": [
+    {
+      "id": "b8a-1",
+      "item": "插件版本语义与本体解耦",
+      "expected": "versions.json 只抬 hostVersion，ui/扩展版本原样保留",
+      "actual": "hostVersion 1.0.29→1.0.30；plugins.ui 仍 1.0.29、extensions.audio 仍 1.0.2，其余一字节未动",
+      "pass": true
+    },
+    {
+      "id": "b8a-2",
+      "item": "一致性断言不再要求 ui 与本体同号",
+      "expected": "check-consistency 只拦「ui 高于本体」与「ui 接口契约落后 hostApi」",
+      "actual": "原规则「宿主升版必须同步升 ui」改为版本上限 + hostApi 断言；本地脚本通过；Verify run 52479206843 success",
+      "pass": true
+    },
+    {
+      "id": "b8a-3",
+      "item": "版本号空转被拦",
+      "expected": "抬版本但内容指纹不变时发布规划报错，需 ALLOW_VERSION_ONLY_REPUBLISH=1 显式放行",
+      "actual": "mobile-release.py 新增 check_version_only_republish + 3 个单测（22 passed），CI 全量 8 个测试文件全绿",
+      "pass": true
+    },
+    {
+      "id": "b8a-4",
+      "item": "扩展插件按复用发布",
+      "expected": "release.json 里扩展全部 reused，不重新打包",
+      "actual": "release.json: changedPlugins=2（仅 ui 两 ABI）、reusedPlugins=26（audio/comic/novel/zhuiju/demo/ijk/java/node/…全部复用）",
+      "pass": true
+    },
+    {
+      "id": "b8a-5",
+      "item": "只换 APK 即可升级",
+      "expected": "设备不推送任何插件包，冷启仍装载全部插件",
+      "actual": "仅 adb install -r 1.0.30 APK；logcat: Validated 14 plugins（pair checks 194 ms）、Loaded [... audio ...] 15 项、rebuilt 15，无 Rejected/FATAL",
+      "pass": true
+    },
+    {
+      "id": "b8a-6",
+      "item": "旧界面 + 新本体共存",
+      "expected": "ui 1.0.29 在 1.0.30 本体上照常运行",
+      "actual": "插件管理：本体 v1.0.30 · arm64-v8a、界面插件 v1.0.29、听书 v1.0.2（14 项运行中），未报任何不兼容",
+      "pass": true
+    },
+    {
+      "id": "b8a-7",
+      "item": "旧界面+扩展下听书链路回归",
+      "expected": "起播正常、章节与进度正确",
+      "actual": "《凤临天下女商》01 黑胶页 00:12 / 09:52、1/2311、播放态（截图 d30_play3）",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "ui 仍随每版重发",
+      "reason": "实测 changedPlugins 只有 ui：更新日志数据 ChangelogData.kt 被临时生成进 ui 包，任何带提交的发布都会改它。B8-B 把 ChangelogData 与阅读协议层一并拨到 host，ui 才会真正不随本体动"
+    },
+    {
+      "item": "上游 2ccb93e EpisodeReading 接入（B8-C）",
+      "reason": "15 文件 / +270-50，依赖阅读栈归属调整后再做，避免又踩 audio→ui 耦合"
+    },
+    {
+      "item": "聚合摘要/小说漫画/headers/音乐字幕/ MusicSubtitleDeviceTest",
+      "reason": "仍受「缺源」与 connectedAndroidTest 环境限制，见 1.0.28/1.0.29 验收单 pending"
+    }
+  ],
+  "false_alarms": [
+    "首个 1.0.30 dispatch（52478861182）被 check-consistency 判失败：那是旧规则在起作用，不是代码错；同 run 已取消，修规则后重发",
+    "ui 仍然发了 1.0.30 包：不是版本号空转，是更新日志内容进了 ui 的类"
+  ],
+  "notes": "本批只改发布治理与版本语义：host-only 批次现在只产 APK + ui，扩展全部复用；设备侧不再需要三件同批装。真机证据：本体 1.0.30 配 ui 1.0.29、audio 1.0.2 冷启 15 插件全绿。"
+}
