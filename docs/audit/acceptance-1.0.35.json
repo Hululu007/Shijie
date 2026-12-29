@@ -1,0 +1,117 @@
+{
+  "version": "1.0.35",
+  "batch": "B10 首页液态玻璃视差与分区卡片（上游 49e437a + 658be0f）",
+  "commit": "7ca5a199（feat）+ 28c0689a（merge）+ f46db1bb（版本号修复与门禁）",
+  "date": "2026-12-29",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / arm64-v8a / 1080x1920",
+  "upstream_ref": "9245fc1（49e437a 与 658be0f 合并落地）",
+  "build": "GitHub Actions release.yml run 52526311863（success）",
+  "failed_attempt": {
+    "run": "52522510194",
+    "reason": "版本规划把 1.0.33 的下一号算成 1.0.35（bump() 跳过含数字 4 的号），而本仓手写声明的是 1.0.34，CI 在「Host version must remain 1.0.34, but the release plan produced 1.0.35」处直接拦停，未发布任何资产。",
+    "fix": "版本改到 1.0.35；同时在 tools/ci/check-consistency.py 加「版本号不得含数字 4」门禁（反例 1.0.34 实测被拦，正例 1.0.35 通过）。"
+  },
+  "release_assets": [
+    "Shijie_Mobile_1.0.35-universal.apk",
+    "ui-arm64-v8a-v1.0.35.koreplugin",
+    "ui-armeabi-v7a-v1.0.35.koreplugin",
+    "market-compatibility.json",
+    "mobile-release-state.json",
+    "release.json",
+    "SHA256SUMS",
+    "versions.json"
+  ],
+  "plan": {
+    "changedPlugins": "仅 ui（两 ABI）",
+    "reusedPlugins": "26 包（audio / zhuiju / comic / novel / media3 / ijk / node / python / quickjs / webpages / demo / java / nodeprojects 等）",
+    "decisions": "玻璃视差全部落在 ui 侧的 ui/home/rfw/**，宿主代码未变；宿主因此只抬版本号、不改内容"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "上游改动面核对",
+      "expected": "49e437a（竖屏玻璃 + 液态玻璃）与 658be0f（视差 + 分区卡片 + 滑动卡顿 + 海报居中黑块）两提交合计 10 个文件",
+      "actual": "本仓 rfw 目录 32 个文件里，28 个与上游 49e437a 之前完全字节一致，仅 RfwHomeContent/RfwHomeData/RfwThemeStore 有自有改动（品牌名 2 处、主题存储扩展 22 行）。49e437a 是 658be0f 的祖先，单独跟 658be0f 会缺 RfwGlass.kt，所以两提交同批",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "文件搬运完整性",
+      "expected": "12 个 rfw 文件 + 1 个 .rfwtxt 模板 + 1 个测试文件，写后 blob 必须等于上游 658be0f",
+      "actual": "用 tools/dev/pull_rfw_658be0f.py 按 blob 写入并回校，mismatch: none；品牌串只保留上游注释里的 KoreplayTheme 一处，已改回 ShijieTheme",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "编译与单测",
+      "expected": "边界断言 + 主题套件单测 + release 编译全绿",
+      "actual": "testIndependentPluginBoundary 成功；RfwThemeKitTest 19 tests / 0 failures / 0 errors；assembleUniversalRelease 5m5s BUILD SUCCESSFUL",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "增量发布只发受影响包",
+      "expected": "changedPlugins = ui 两 ABI，其余复用",
+      "actual": "release.json：ui/arm64-v8a 1.0.35、ui/armeabi-v7a 1.0.35，reused 26",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "真机冷启",
+      "expected": "15 组件 Loaded，0 Rejected，配对校验通过",
+      "actual": "Validated 14 plugins in 1636 ms，pair checks 192 ms；Loaded [15 组件] in 4345 ms（cache hits 0, rebuilt 15）",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "版本对账",
+      "expected": "本体 1.0.35 / 界面 1.0.35 / 14 项运行中",
+      "actual": "插件中心 本体 v1.0.35·arm64-v8a；界面插件 v1.0.35；14 项运行中；设置页 更新日志 v1.0.35 / 关于 v1.0.35",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "分区卡片与玻璃质感（首页 DIY 主题）",
+      "expected": "顶部分区胶囊（剧场/新剧/排行榜/热播剧）常驻、卡片圆角玻璃描边、海报无黑块",
+      "actual": "截图 d35_home1：分区胶囊高亮态正常；下滑后 d35_home2：分区胶囊吸顶、卡片发光描边、三列网格无黑边",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "轮播玻璃视差与海报居中（推荐页 hero）",
+      "expected": "横滑切换时海报铺满、无居中黑块，切卡动画有缩放视差",
+      "actual": "d35_hero1 → d35_hero2 → d35_hero3：连续两次横滑，末帧（d35_hero2）为视差缩放中的中间帧（画面被放大、轻微糊），静置后 d35_hero3 恢复清晰；三张都铺满卡片、无黑块，圆点指示器同步",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "回归：接口与推荐页数据",
+      "expected": "maoyuan 源正常出数据",
+      "actual": "首页 24 部内容、推荐页热门电影行与海报墙正常",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "「滑动卡顿」的量化对比",
+      "status": "未量化",
+      "reason": "只做了主观滚动与横滑（无掉帧、无白屏），没有抓 SurfaceFlinger / gfxinfo 帧数据。上游这条属于性能修复，若后续再遇到卡顿，用 `adb shell dumpsys gfxinfo com.freeplay.mobile` 取 p90 帧时再比对。",
+      "next": "下次涉及性能批次时补 gfxinfo 基线"
+    },
+    {
+      "item": "阅读器端到端（B9 遗留）",
+      "status": "仍未验",
+      "reason": "同 1.0.33 验收单：无返回 novel:// 的现网源，mock 的 JS 源形态不被 echo 接受。",
+      "next": "改用 type=1 + /cms 形态再验（见 tools/mock-reading-source.py 头部说明）"
+    },
+    {
+      "item": "设备里 10 项旧扩展包",
+      "status": "待清理",
+      "reason": "插件页仍显示「10 项有新版本」（node/python/media3/ijk 等 1.0.1 级）。与 B10 无关，属 B12。"
+    }
+  ],
+  "notes": [
+    "工具沉淀：tools/dev/pull_rfw_658be0f.py —— 按 blob（git cat-file）从上游取文件并回校 hash，绕开上游工作区不完整（H:\\up-fresh 里 rfw 只剩 10 个文件）与 PowerShell 重定向的编码问题。以后跟上游文件都用这个模式。",
+    "版本号规则踩坑：bump() 会跳过含数字 4 的号，1.0.33 的下一号是 1.0.35。手写版本号必须按这条走，否则 CI 在发布前的版本校验处停住（这次就是这样失败的）。"
+  ]
+}

@@ -581,3 +581,40 @@ $gh="C:\Users\Administrator\Tools\gh\bin\gh.exe"
 - 判「要不要抬 `extensionApi`」看符号：只加成员 → 不抬；删改既有成员 → 抬，并同批重发所有消费方。
 - 判「插件要不要重发」看 `release.json.changedPlugins` + `market-compatibility.json` 的 hostChecks，不看版本号人情。
 - 想验阅读类链路，先确认有没有真源会返回 `novel://` / `pics://`；不要再临时造 mock JS 源，优先 type=1 JSON-CMS。
+
+## 附七：B10（1.0.35）首页液态玻璃视差与分区卡片
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | host 1.0.35 / ui 1.0.35 / audio 1.0.3 / comic 1.0.30 / novel 1.0.29 / zhuiju 1.0.27 |
+| 上游 | `49e437a`（竖屏 + 液态玻璃，新增 `RfwGlass.kt`）+ `658be0f`（轮播视差 + 分区卡片 + 滑动卡顿 + 海报居中黑块） |
+| 分支 | `feat/batch-rfw-glass`（7ca5a199）→ main 28c0689a；版本修复 f46db1bb |
+| 发布 | 首轮 run 52522510194 **失败**（版本号预检），修正后 run 52526311863 success；changed 2 包（仅 ui 两 ABI），reused 26 |
+| 真机 | 冷启 `Validated 14 plugins in 1636 ms`、`Loaded [15 组件] in 4345 ms`，零 Rejected；插件管理 本体 1.0.35 / 界面 1.0.35 / 14 项运行中 |
+| 单测 | `RfwThemeKitTest` 19/19；包边界断言通过 |
+
+### 跟法（这次摸出来的通用套路）
+
+1. **先确认上游链上有没有中间提交**：`49e437a` 是 `658be0f` 的祖先，单独跟后者会缺 `RfwGlass.kt`（`git ls-tree` 会告诉你它新增了文件）。`merge-base --is-ancestor` 一次就能定先后。
+2. **判定本仓落后在哪一点**：拿本地文件 hash 去比候选提交的父提交 `git rev-parse <rev>:<path>`。本批 32 个 rfw 文件里 28 个与 `f39b168`（`49e437a^`）字节一致 → 说明是「快进两提交」，不是「挑着搬」。
+3. **按 blob 取，不靠工作区**：`H:\up-fresh` 的 rfw 工作区只剩 10 个文件（稀疏/不完整），`git checkout <rev> -- path` 也补不出来。可复现的做法是 `git cat-file blob <rev>:<path>` 逐文件写盘，写完用 `git hash-object` 回校（脚本：`tools/dev/pull_rfw_658be0f.py`，输出 `mismatch: none`）。
+4. **自有改动单独重放**：本仓在这批文件里只有两处品牌差异（`KoreplayTheme`→`ShijieTheme` 注释、`T4`→`视界` 占位）。上游文件覆盖后 grep 一遍 `Koreplay|TVBox|T4` 再补，比手工 merge 稳。
+
+### 版本号规则（这次踩到的坑）
+
+`tools/ci/mobile-release.py::bump()` **跳过含数字 4 的号**：1.0.33 的下一号是 1.0.35，不是 1.0.34。本批手写声明 1.0.34，CI 在发布前 `Host version must remain 1.0.34, but the release plan produced 1.0.35` 直接停住，**未产出任何资产**——这是好的失败方式（拦在发布前），但它浪费了一轮 20 分钟的构建。
+
+已补门禁：`tools/ci/check-consistency.py` 现在会检查 hostVersion、ui 各 ABI、所有扩展版本里**不得出现数字 4**，报错直接给出「bump() 会算出什么号」。反例 1.0.34 实测被拦、正例 1.0.35 通过。
+
+### 判据（往后照此办）
+
+- 跟视觉批次前先跑 `merge-base --is-ancestor A B`：目标提交若有未跟的祖先也改了同目录，就把两个一起当一批，不要单跟。
+- 本地文件与上游「字节一致 / 自有改动」先分清楚：一致的直接覆盖，有差异的覆盖后按 grep 重放自有改动；不要对不齐的树做手工 merge。
+- 版本号手写取值一律按 `bump()` 的规则推（跳过含 4），改完先跑 `check-consistency.py` 再 push。
+- 性能类提交（滑动卡顿）只做主观验证时，验收单里要写清「未量化」，不要写成已验证。
+
+### 未完成
+
+- 「滑动卡顿」未做 gfxinfo 帧数据对比（主观顺滑、无白屏掉帧）。
+- B9 阅读器端到端仍未验（见附六）。
+- 设备 10 项旧扩展包清理与 comic/novel 版本号归一化属 B12。
