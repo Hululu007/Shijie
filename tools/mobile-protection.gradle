@@ -319,6 +319,10 @@ abstract class SealMobileApk extends DefaultTask {
         // Extension plugins: com.github.tvbox.osc.mobile.ext.<id>.* becomes plugin <id>, nothing else to configure.
         def extension = (name =~ /^com\.github\.tvbox\.osc\.mobile\.ext\.([a-z][a-z0-9]{0,39})\./)
         if (extension.find()) return extension.group(1)
+        // 资源类归属（上游 9245fc1）：已发布的 zhuiju 只引用 R$font 里的 Inter 字体字段，
+        // 所以 R$font 必须留在 ui 保住老包，其余 R / R$* 属于本体资源，不该在 ui 里随界面动。
+        if (name == 'com.github.tvbox.osc.mobile.R$font') return 'ui'
+        if (name == 'com.github.tvbox.osc.mobile.R' || name.startsWith('com.github.tvbox.osc.mobile.R$')) return 'host'
         // VPM 阅读协议层由 audio/comic/novel/zhuiju 共同引用，判给 host（上游 9245fc1 同款规则）。
         // 留在 ui 里就会让扩展被迫 import ui：ui 一变，扩展立刻报「接口不兼容」。
         if (name == 'com.github.tvbox.osc.mobile.reading.data.ReadingSource' ||
@@ -1180,6 +1184,10 @@ tasks.register('testIndependentPluginBoundary') {
         assert installerContracts.imports.ui.containsKey('host') : 'The UI plugin must reuse the host helpers'
         assert SealMobileApk.classCapability('La/b;', ['a.b': 'com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository']) == 'host' :
             'Ownership must also follow the original class name after R8 renaming'
+        assert SealMobileApk.classCapability('Lcom/github/tvbox/osc/mobile/R$style;', [:]) == 'host' :
+            'Host resources belong to the host'
+        assert SealMobileApk.classCapability('Lcom/github/tvbox/osc/mobile/R$font;', [:]) == 'ui' :
+            'Existing zhuiju packages import UI fonts'
         assert SealMobileApk.classCapability('Lcom/github/tvbox/osc/mobile/reading/data/ReadingSource;', [:]) == 'host' :
             'VPM reading models belong to the host'
         assert SealMobileApk.classCapability('Lcom/github/tvbox/osc/mobile/data/EpisodeReading;', [:]) == 'host' :
