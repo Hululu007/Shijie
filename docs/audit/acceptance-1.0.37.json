@@ -1,0 +1,133 @@
+{
+  "version": "1.0.37",
+  "batch": "R14 修复（Gson 2.15.0 回退到上游 2.10.1）",
+  "commit": "1822b377（feat/batch-r14）+ f01dbfe5（merge）",
+  "date": "2026-12-30",
+  "device": "OPPO R11 / lineage_R11 / Android 13 / arm64-v8a / 1080x1920",
+  "build": "GitHub Actions release.yml run 52648365317（success）",
+  "scope": {
+    "root_cause": "B11-A 把 core/build.gradle 的 gson 从 2.10.1（上游同值）抬到 2.15.0。Gson 自 2.11 起对匿名 TypeToken 加严校验，实测抛 IllegalArgumentException: TypeToken type argument must not contain a type variable；Hawk 2.0.1 的 HawkConverter.toList/toSet/toMap 全是「方法泛型未绑定」写法，于是所有集合类型 Hawk 读在「解密成功」之后卡在 Converter failed，被 DefaultHawkFacade 吞掉后回落默认值。表现为写得进、读不出、不报错。",
+    "fix": "core/build.gradle: gson 2.15.0 -> 2.10.1（与上游 core/build.gradle 同值）。存储格式不变，旧数据不需要迁移。",
+    "deliberately_not_done": [
+      "没有改成「列表 JSON 化存字符串」：会牵动 ApiConfig.java / HistoryHelper.java / HomeViewModel / NodeJsApiStore / LiveConfigStore / RfwThemeStore / BackupPreferences 7+ 文件并需写迁移，属自创方案。",
+      "没有换掉 Hawk：Hawk 2.0.1 与上游一致，换库属架构级改动。",
+      "没有降级其他依赖：本批只动 gson 一行。"
+    ],
+    "evidence_chain": [
+      "探针日志：wl put=true n=1 rb=0 rawLen=125 head=java.lang.String##1V@AQL...（写得进、立刻回读 0）",
+      "Hawk 内部日志：Fetched from storage -> Deserialized -> Decrypted to : [\"A\\tB\"] -> Converter failed",
+      "JVM 单测复刻 HawkConverter.toList：未绑定泛型 FAIL（IllegalArgumentException: TypeToken type argument must not contain a type variable）、绑定具体类型 OK、raw ArrayList::class.java OK、GsonBuildConfig.VERSION=2.15.0",
+      "上游对照：up-fresh HEAD 9b06ae7 的 core/build.gradle 为 gson:2.10.1 + hawk:2.0.1"
+    ]
+  },
+  "release": {
+    "changedHostContent": true,
+    "changedPlugins": "ui 两 ABI（1.0.36 -> 1.0.37）",
+    "reusedPlugins": "26 包（audio / comic / demo / ijk / java / media3 / node / nodeprojects / novel / python / quickjs / webpages / zhuiju）",
+    "why": "改动在 core（宿主符号面），宿主内容变；ui 因随宿主重建而重出；novel / quickjs 等扩展未动，本批复用已发布包，符合「无功能变化不升版本号」口径。"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "根因定性",
+      "expected": "不能停在「列表为空」的现象层，要指到具体失败环节",
+      "actual": "定位到 Gson 2.15.0 的 TypeToken 校验 + Hawk 2.0.1 的未绑定泛型 converter；失败点在「解密之后、反序列化回 List」这一步，异常被 facade 吞掉",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "本地构建 + 单测",
+      "expected": "assembleUniversalRelease 成功；333 项单测 0 失败",
+      "actual": "BUILD SUCCESSFUL in 7m 54s；testUniversalDebugUnitTest 333 tests / 0 failures",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "本地真机：新增接口落库",
+      "expected": "点「添加」后条目立刻出现在列表",
+      "actual": "1.0.37 本地包 + 同批 ui 插件：新增 R14fixed 后列表立刻出现该条目（1.0.36 上同样的操作恒为空）",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "本地真机：旧数据无需迁移",
+      "expected": "回退 Gson 后 1.0.36 时代写入却读不出的数据应原生可读",
+      "actual": "B9probe（1.0.36 时代写入、当时读不出）在回退后自动现身并标「当前使用」，Hawk2.xml 未做任何改动",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "正式包：只装 APK 的后果",
+      "expected": "宿主内容变，ui 属本次 changedPlugins",
+      "actual": "只 install 1.0.37 APK 后冷启：Loaded 15 组件（rebuilt 15），无 Rejected；随后补装 release 的 ui-arm64-v8a-v1.0.37 后：Validated 14 plugins in 1594 ms, pair checks 193 ms, Loaded 15（cache hits 14, rebuilt 1）",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "正式包：历史接口全部可见",
+      "expected": "接口配置列表显示 1.0.36 时代存下的条目",
+      "actual": "列表显示 4 条：CatV3cms（当前使用）、CatV3、R14fixed、B9probe —— 其中 CatV3cms / CatV3 是 1.0.36 上一直看不见的历史条目",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "正式包：新增 + 冷启持久化",
+      "expected": "新增条目立刻入列表，且冷启后仍在",
+      "actual": "新增 v1037ok 后列表变 5 条且标「当前使用」；am force-stop 后冷启再进接口配置，5 条全在、v1037ok 仍为当前使用",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "回归：切换接口",
+      "expected": "点列表条目能切换当前源，不再出现 R14 时代的静默失败",
+      "actual": "点 CatV3cms 后其标记变为「当前使用」，无「切换失败」弹窗，首页按 CatV3cms 正常出内容",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "回归：解析链路（Gson 降版不能伤首页/搜索/详情）",
+      "expected": "首页数据、海报、评分、分类解析正常",
+      "actual": "首页推荐 hero 轮播正常（美顺与长生 / 第二个信号），热门电影三张海报与豆瓣评分正常",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "增量发布范围",
+      "expected": "changedPlugins 与预期一致，不多发",
+      "actual": "release.json：changedHostContent=true，changedPlugins 仅 ui 两 ABI，reused 26，ignoredBuildDrift 为空",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "R16 新增接口会自动激活并可能弹「切换失败」",
+      "status": "待评估",
+      "reason": "既有设计（save() 里 original == null || wasActive 就 activate）。新增一条备用线路时会被强制切换、打断当前播放/阅读；是否改为「新增后不自动切换」需产品口径，走独立小批次。"
+    },
+    {
+      "item": "Hawk 集合读写自洽自检（防止再被依赖升级悄悄打坏）",
+      "status": "待补",
+      "reason": "建议给 Hawk 加一条 JVM 侧或启动自检：写一个 ArrayList 再读回条数，不满足就落日志。已写进 docs/雷区清单.md 发版前自检第 9 条。"
+    },
+    {
+      "item": "设备测试残留清理",
+      "status": "待清",
+      "reason": "设备 Hawk 里留了 B9probe / R14fixed / v1037ok / b9_probe_list（排查与验收期间写入），不影响功能；下次清设备时一并清。"
+    },
+    {
+      "item": "B10 首页液态玻璃视差帧率量化",
+      "status": "待做",
+      "reason": "无 gfxinfo 基线，尚未开始。"
+    },
+    {
+      "item": "#4 新插件脚手架",
+      "status": "pending",
+      "reason": "历史 pending，未动。"
+    }
+  ],
+  "notes": [
+    "本轮方法论沉淀：判断「代码是否进包」不能 grep dex —— host 类被 seal 加密进 assets/koreplay/core.kpg，ui 层代码根本不在 APK 里（雷区 R15）。验 ui 改动必须同批推 ui-<abi>.koreplugin。",
+    "设备 adbd 本来就是 root（adb shell id = uid=0），不需要 su -c；但写 /data/data 会触发一次工具授权，需人在电脑前点「允许」，否则报「等待用户授权超时」。",
+    "R14 的完整定性记录见 docs/audit/r14-hawk-gson.md；雷区清单 R14 已按根因重写，并新增 R15（ui 层不在 APK 里）与 R16（新增即激活）。"
+  ]
+}
