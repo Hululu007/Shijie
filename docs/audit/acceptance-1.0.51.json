@@ -122,13 +122,20 @@
       "expected": "用 CI 产出的 APK + 官方 ui / zhuiju / nodeprojects 包回装，冷启无配对错误，设置搜索在官方包上同样生效",
       "actual": "adb install -r 官方 Shijie_Mobile_1.0.51-universal.apk → Success；push 官方 ui 1.0.51 / nodeprojects 1.0.28 / zhuiju 1.0.29（chown u0_a148、chmod 600）→ 冷启 logcat「Validated 14 plugins in 1614 ms, pair checks 198 ms」「Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel] in 4203 ms（rebuilt 15）」，无 Rejected、无不兼容行；竖屏设置页右上搜索钮仍在，输入 tmdb →「找到 22 项相关设置」，「特殊源归类」副标题「短剧、小说、漫画、听书」正常",
       "pass": true
+    },
+    {
+      "id": "c12",
+      "item": "推送弹窗「自定义名称」真机验收",
+      "expected": "首页动作行推送图标 → 弹「播放视频」，填链接 + 自定义名称后，播放页标题用自定义名而不是默认「推送播放」；不填名称时退化为 URL",
+      "actual": "首页动作行第 3 个图标（x≈667,y≈325）弹出「播放视频」（链接框 / 自定义名称框 / 本地视频 / 播放）；链接填 http://127.0.0.1:18081/push_test.mp4（PC http.server 18081 + adb reverse，设备 curl 200）、名称填 PushNameTest → 播放页标题栏「PushNameTest · push_test.mp4」、详情卡大标题「PushNameTest」、标签「推送」、线路 Direct、选集 push_test.mp4、进度 00:06/00:52 音画正常；logcat「danmu push: ...name=PushNameTest」「echo-danmu load title: PushNameTest, episode: push_test.mp4」；返回首页迷你播放器保留「PushNa...」。对照组名称留空 → 标题退化为 URL 原文，未出现 PromptPushSearch（直链视频不走占位标题分支）",
+      "pass": true
     }
   ],
   "pending": [
     {
       "item": "推送视频占位标题 → PromptPushSearch（先弹手动搜索）",
       "status": "待用户表态",
-      "reason": "本仓此前没有这条产品行为（推送视频未匹配且标题是默认占位时，改为引导手动搜索而不是直接进 VOD 详情）。已按上游移植，但本机没有推送来源可做端到端取证；若不接受可退化为直接进详情。"
+      "reason": "本仓此前没有这条产品行为（推送视频未匹配且标题是默认占位时，改为引导手动搜索而不是直接进 VOD 详情）。已按上游移植；c12 已把推送通路与自定义名称验通（PC 本地 HTTP + adb reverse），但对照组（直链视频、名称留空）走的是「URL 当标题」，不触发 PromptPushSearch，占位标题分支仍未经真机复现。若不接受可退化为直接进详情。"
     },
     {
       "item": "「匹配 TMDB」入口真机复验",
@@ -152,8 +159,8 @@
     },
     {
       "item": "comic / novel 版本号归一",
-      "status": "待内容变化",
-      "reason": "本批未碰 ext/comic、ext/novel 任何文件，按既定口径等下次真实改动。"
+      "status": "已落地（按可执行形态）",
+      "reason": "降号归一在这个框架下没有可执行形态：发布侧单调性禁止降号，纯抬号又被 check_version_only_republish 拦。已把 tools/plugin-api/versions.json 种子整体对齐到 v1.0.51 已发布基线（ui 1.0.51 / java·python·node·media3·ijk·webpages·demo 1.0.27 / quickjs 1.0.28 / zhuiju 1.0.29 / nodeprojects 1.0.28 / audio 1.0.3 / comic 1.0.30 / novel 1.0.30），声明==已发布时被忽略、不影响发版，同时消掉本地构建产出「版本更低」的假象（此前要靠 -PmobileReleaseVersionFile 绕）。"
     }
   ],
   "notes": [
