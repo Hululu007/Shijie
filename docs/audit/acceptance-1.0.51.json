@@ -129,6 +129,13 @@
       "expected": "首页动作行推送图标 → 弹「播放视频」，填链接 + 自定义名称后，播放页标题用自定义名而不是默认「推送播放」；不填名称时退化为 URL",
       "actual": "首页动作行第 3 个图标（x≈667,y≈325）弹出「播放视频」（链接框 / 自定义名称框 / 本地视频 / 播放）；链接填 http://127.0.0.1:18081/push_test.mp4（PC http.server 18081 + adb reverse，设备 curl 200）、名称填 PushNameTest → 播放页标题栏「PushNameTest · push_test.mp4」、详情卡大标题「PushNameTest」、标签「推送」、线路 Direct、选集 push_test.mp4、进度 00:06/00:52 音画正常；logcat「danmu push: ...name=PushNameTest」「echo-danmu load title: PushNameTest, episode: push_test.mp4」；返回首页迷你播放器保留「PushNa...」。对照组名称留空 → 标题退化为 URL 原文，未出现 PromptPushSearch（直链视频不走占位标题分支）",
       "pass": true
+    },
+    {
+      "id": "c13",
+      "item": "TMDB 匹配链路真机验收",
+      "expected": "配置 Access Token + API 代理后，收藏管理模式出现「匹配 TMDB」，搜索→选条目→进 TMDB 详情，回写封面；自定义名保留、泛化标题被 TMDB 名覆盖",
+      "actual": "设置搜索 tmdb → TMDB 配置：Access Token=<用户提供 eyJ…>、API 代理 http://127.0.0.1:18080（TmdbApi.apiUrl 补 /3；PC 转发器 18080 → api.themoviedb.org 经 7890 出网，adb reverse 打通）→「配置已保存」。收藏→管理→全选→「匹配 TMDB」药丸出现（isConfigured=true）→ 搜索 Sintel → 「寻龙记 电影 2010 ★7.3」→ TMDB 详情页（2010-09-30 / 动画·奇幻 / 14 min / 中文简介 / 剧照）。用例 A：收藏名自定义为 Sintel → 匹配后封面换成 TMDB 海报、标题保留 Sintel；用例 B：推送不填名称（标题退化为 URL，泛化）→ 匹配寻龙记后标题被回写成「寻龙记」、封面同步换成海报。转发器日志同批 200：/3/search/multi?query=Sintel、/3/movie/45745（+images/credits/external_ids/recommendations/keywords/similar）；另有自动刮削批次 /3/search/tv?query=凡人修仙传… 等 200（明星大侦探 无季号一次 502，带季号重试 200）",
+      "pass": true
     }
   ],
   "pending": [
@@ -136,11 +143,6 @@
       "item": "推送视频占位标题 → PromptPushSearch（先弹手动搜索）",
       "status": "待用户表态",
       "reason": "本仓此前没有这条产品行为（推送视频未匹配且标题是默认占位时，改为引导手动搜索而不是直接进 VOD 详情）。已按上游移植；c12 已把推送通路与自定义名称验通（PC 本地 HTTP + adb reverse），但对照组（直链视频、名称留空）走的是「URL 当标题」，不触发 PromptPushSearch，占位标题分支仍未经真机复现。若不接受可退化为直接进详情。"
-    },
-    {
-      "item": "「匹配 TMDB」入口真机复验",
-      "status": "待配置 TMDB",
-      "reason": "本机 TMDB 未配置（设置页显示「未配置」），所以 ⋯ 菜单与单选 dock 都不显示「匹配 TMDB」，无法真机验证匹配-回写收藏名/封面的完整链路；配置 key 后补一次。"
     },
     {
       "item": "b04609c7 新增的 espresso-core 测试依赖",
