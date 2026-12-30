@@ -121,12 +121,12 @@ internal fun Modifier.rfwGlassSurface(
     val backdropSource = hazeState?.takeIf { !static && material != RfwGlassMaterial.Surface }
     val useRefraction = backdropSource != null && optical && Build.VERSION.SDK_INT >= 33
     val effectiveBlurDp = when (material) {
-        RfwGlassMaterial.Clear -> (if (blurSigma > 0f) blurRadiusDpForSigma(blurSigma, density) else 14f).coerceIn(6f, 22f)
+        RfwGlassMaterial.Clear -> (if (blurSigma > 0f) blurRadiusDpForSigma(blurSigma, density) else 9f).coerceIn(5f, 16f)
         RfwGlassMaterial.Liquid -> (if (blurSigma > 0f) blurRadiusDpForSigma(blurSigma, density) else 24f).coerceIn(14f, 36f)
         RfwGlassMaterial.Blur -> blurRadiusDpForSigma(blurSigma, density).coerceIn(0f, 44f)
         RfwGlassMaterial.Surface -> 0f
     }
-    val refraction = (refractionOverride ?: if (material == RfwGlassMaterial.Clear) 0.68f else 0.62f).coerceIn(0f, 1f)
+    val refraction = (refractionOverride ?: if (material == RfwGlassMaterial.Clear) 0.84f else 0.62f).coerceIn(0f, 1f)
     val shadowDp = (elevationDp ?: when (material) {
         RfwGlassMaterial.Clear -> 6f
         RfwGlassMaterial.Liquid -> 18f
@@ -146,7 +146,7 @@ internal fun Modifier.rfwGlassSurface(
                 optics(
                     refractionStrength = refraction,
                     refractionHeightFraction = if (material == RfwGlassMaterial.Clear) 0.30f else 0.28f,
-                    refractionDisplacement = if (material == RfwGlassMaterial.Clear) 14.dp else 20.dp,
+                    refractionDisplacement = if (material == RfwGlassMaterial.Clear) 20.dp else 20.dp,
                     refractionProfile = RefractionProfile.Edge(if (material == RfwGlassMaterial.Clear) 9.dp else 16.dp),
                     depth = if (material == RfwGlassMaterial.Clear) 0.78f else 1f,
                     blurRadius = effectiveBlurDp.dp,
