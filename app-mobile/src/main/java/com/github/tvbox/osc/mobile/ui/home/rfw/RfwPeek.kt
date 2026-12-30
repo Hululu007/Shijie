@@ -734,12 +734,16 @@ internal fun PeekCarousel(e: RfwElement, modifier: Modifier) {
                             if (static) Modifier else Modifier.pointerInput(count) {
                                 // 不消费按下和移动：超过触摸阈值后 Pager 接管拖动，这里自动取消点击
                                 detectTapGestures { pos ->
+                                    // 翻页动画（自动轮播/吸附）进行中 currentPage 已经是目标页，而屏幕上看到的是
+                                    // 正在移动的上一页，此时取 currentPage 会打开「下一张」而不是眼前这张。停稳前不响应点击。
+                                    if (pager.isScrollInProgress) return@detectTapGestures
+                                    // 与 StackVisuals 取居中卡的算法保持一致，保证「点开的就是看见的那张」。
+                                    val settledPage = pager.settledPage
                                     val x = pos.x
-                                    val current = pager.currentPage
                                     when {
-                                        x < size.width * 0.18f -> scope.launch { pager.animateScrollToPage(current - 1, animationSpec = tween(420, easing = EaseOutCubic)) }
-                                        x > size.width * 0.82f -> scope.launch { pager.animateScrollToPage(current + 1, animationSpec = tween(420, easing = EaseOutCubic)) }
-                                        else -> onOpen.value(actual(current))
+                                        x < size.width * 0.18f -> scope.launch { pager.animateScrollToPage(settledPage - 1, animationSpec = tween(420, easing = EaseOutCubic)) }
+                                        x > size.width * 0.82f -> scope.launch { pager.animateScrollToPage(settledPage + 1, animationSpec = tween(420, easing = EaseOutCubic)) }
+                                        else -> onOpen.value(actual(settledPage))
                                     }
                                 }
                             },
