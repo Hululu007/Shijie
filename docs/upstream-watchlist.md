@@ -4,8 +4,8 @@
 
 ## 当前基线
 
-- `upstream_baseline: e131b6ec`（2026-12-30 复核；`09187695` 站源备份、`e131b6ec` 字幕搜索/导入、`fae61c2b` 追剧播出表三条已于 1.0.39 全部移植并真机验收）
-- **基线之后又冒出两条（未跟，待立项）**：`b04609c7` 收藏页自定义改名 + 推送视频 TMDB 匹配 + 推送弹窗自定义名称（19 文件，含 `MobileRoot.kt` 230 行）、`9825154b` 设置页自适应搜索入口（16 文件，含 `MobileRoot.kt` 115 行、`ApiConfigScreen.kt` 5 行）。两条都重写 `MobileRoot`，必须**各自单批**、按 blob 逐个取，不能与依赖批混。
+- `upstream_baseline: 9825154b`（2026-12-30 复核；`09187695`、`e131b6ec`、`fae61c2b` 三条 1.0.39 跟完，`b04609c7`、`9825154b` 两条 1.0.51 跟完，**上游 `main` 当前头即 `9825154b`，已无欠跟提交**）
+- 复核方式：先 `git fetch upstream` 再 `git rev-parse upstream/main`；`H:\up-fresh` 镜像头落后（`9b06ae7`），不能用来判断上游最新状态
 - 注：上游上一次对 `main` 做过强制推送（`+ 2102ad2...9245fc1`），但 `9245fc1` 仍以 `2102ad2` 为祖先，本仓历史未被牵连
 
 ## 基线之后、尚未跟的提交
@@ -39,7 +39,13 @@
 | B11-B | — | androidx/coil 补丁档（activity-compose 1.13.1 / lifecycle-compose 2.11.1 / coil3 3.7.0）+ compileSdkMinor 1 | **不跟**：改动宿主导出符号面，supported-ui 1.0.8 缺 10 个符号（jsoup Element / compose LazyDsl），计划阶段门禁拦截；需 UI 协议迁移，与「不强制更新插件」口径冲突（SOP 附九） |
 | B11-D | — | pyramid ujson 5.11.0→6.1.0 | **不跟**：Chaquopy 17 强制 `--only-binary=:all:`，Android 包只来自 chaquo.com/pypi-13.1，该索引 ujson 最高 5.11.0；锁 6.1.0 直接 ResolutionImpossible（雷区清单 R13） |
 
-## 缓跟 / 不跟（长期）
+## 1.0.51 周期（`e131b6ec` → `9825154b`，两条）
+
+| 批次 | 版本 | 内容 | 处置 |
+| --- | --- | --- | --- |
+| B13 | 1.0.51 | 设置页自适应搜索入口（上游 `9825154b`，29 文件 / +1308−324）：`SettingsSearch.kt` + `SettingsSearchCatalog.kt` + `SettingsScreen.kt` 重写，各设置页加 `settingsSearchAnchor` 锚点，`MobileExtension.SettingsEntry.searchLinks`，`MobileRoot` 搜索导航与返回栈 | 已跟（提交 `b5315ea5`）。裁剪口径：本仓**无**「AI 字幕」「开源贡献者」两个页面，删除对应 `page(...)` 与索引项；`PlaybackSettingScreen.kt` 里上游给「清除共享记录」「播放失败自动换源」加的锚点因本仓无该功能整 hunk 丢弃；补「局域网遥控」索引（文案按本仓 `LanRemoteScreen.kt` 实际标题核对）。另修 `TmdbInlineUiTest` 早前的 `GlobalPlayerSession` 签名失配 |
+| B14 | 1.0.51 | 收藏页自定义改名 + 推送视频 TMDB 匹配 + 推送弹窗自定义名称（上游 `b04609c7`，19 文件 / +1557−106）：`FavoriteRenameDialog`、`PushTitlePolicy`、`MovieCollect` 改名落库、`MobileRoot` 收藏三路路由（`FavoriteTmdbRoute`）、`PushDialog` 自定义名称 | 已跟（提交 `5836d776`）。裁剪口径：本仓**无**「换海报」功能，整段删 `onChangeCover` 链路（`SelectionDock` / `FavoriteHeroMoreButton` 菜单只留改名 / 匹配 TMDB / 取消收藏）；`libraryDisplayTitle` 取自上游 `LibraryPosterStyle.kt` 同名实现，单独落 `LibraryDisplayTitle.kt`（本仓没有该文件其余成员，不整包搬入）。**待定**：推送视频「占位标题 → 先弹手动搜索」这条新行为本仓此前没有，等真机验收后由用户表态 |
+
 
 | 主题类型 | 处置 | 理由 |
 | --- | --- | --- |
