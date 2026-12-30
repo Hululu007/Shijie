@@ -232,10 +232,15 @@ fun DiyLibraryPage(
                     }
                 }
                 items(shown, key = { it.id }) { theme ->
+                    val cardRule = ruleOf[theme.id]
+                    val cardIndex = if (cardRule?.enabled == true) rules.indexOfFirst { it.themeId == theme.id } else -1
+                    val shadow = if (cardIndex >= 0) RfwThemeStore.shadowedBy(rules, cardIndex) else null
                     ThemeCard(
                         theme = theme,
-                        rule = ruleOf[theme.id],
+                        rule = cardRule,
                         live = enabled && active?.second?.id == theme.id,
+                        masterOff = !enabled,
+                        shadowName = shadow?.themeId?.let { id -> themes.firstOrNull { it.id == id }?.name },
                         onClick = { onOpen(theme.id) },
                         onToggle = { on ->
                             val existing = ruleOf[theme.id]
@@ -513,6 +518,10 @@ private fun ThemeCard(
     theme: RfwTheme,
     rule: RfwThemeRule?,
     live: Boolean,
+    /** 总开关（首页DIY 顶部那个）关着的时候，规则本身是启用的也不会生效 */
+    masterOff: Boolean = false,
+    /** 这条规则被排在前面的哪一套“全局规则”整条挡住；没有就是 null */
+    shadowName: String? = null,
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
@@ -562,6 +571,8 @@ private fun ThemeCard(
                 }
                 when {
                     live -> { Spacer(Modifier.width(6.dp)); StatusTag("使用中", SettingsTint.Green) }
+                    on && masterOff -> { Spacer(Modifier.width(6.dp)); StatusTag("总开关已关", scheme.onSurfaceVariant) }
+                    on && shadowName != null -> { Spacer(Modifier.width(6.dp)); StatusTag("被覆盖", SettingsTint.Orange) }
                     on -> { Spacer(Modifier.width(6.dp)); StatusTag("已启用", accent) }
                 }
                 if (lint?.ok == false) { Spacer(Modifier.width(6.dp)); StatusTag("有错误", scheme.error) }
@@ -576,11 +587,15 @@ private fun ThemeCard(
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                if (on) RfwRuleText.summary(rule!!, RfwThemeStore::apiName, RfwThemeStore::siteName)
-                else theme.tags.joinToString(" · ").ifBlank { "未启用" },
+                when {
+                    on && masterOff -> "顶部总开关已关闭，首页暂时不会用这套主题"
+                    on && shadowName != null -> "被「$shadowName」的全局规则覆盖，到规则页上移本主题即可生效"
+                    on -> RfwRuleText.summary(rule!!, RfwThemeStore::apiName, RfwThemeStore::siteName)
+                    else -> theme.tags.joinToString(" · ").ifBlank { "未启用" }
+                },
                 fontSize = 11.sp,
                 fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                color = if (on) accent else scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                color = if (on && shadowName == null && !masterOff) accent else scheme.onSurfaceVariant.copy(alpha = 0.85f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
