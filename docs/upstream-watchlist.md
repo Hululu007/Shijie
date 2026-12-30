@@ -36,7 +36,7 @@
 | B10 | 1.0.35 | 首页液态玻璃视差与分区卡片（上游 `49e437a` + `658be0f`，SOP 附七） | 已跟，已发版 |
 | B11-A | 1.0.36 | 依赖安全升级：gson 2.10.1→2.15.0、jsoup 1.14.1→1.24.1、commons-io 2.11.0→2.22.0、zxing core 3.3.0→3.6.0；`upstream-audit.yml` 的 setup-python/upload-artifact 归一到 v7（SOP 附八） | 已发版；changed ui + novel + quickjs（依赖改动使两扩展符号面失效，必须同批装）。**修正**：其中 **gson 2.15.0 已在 1.0.37 回退到 2.10.1**（`1822b377`，根因 R14：Gson≥2.11 对匿名 `TypeToken` 加严 → Hawk 列表解码全线 `Converter failed`）；现解析值仍是 2.10.1，此项**永不再试**，除非先重写 Hawk 那层调用 |
 | B12 | 1.0.36 | 设备 `no_backup/plugins/` 旧包清理：9 个 1.0.1/1.0.2/1.0.3 级运行时插件走市场更新升到 1.0.27，插件管理「版本状态：全部为最新」 | 已完成；comic 1.0.30 号段归一化按既定口径等其下次真实内容变化 |
-| B11-B | — | androidx/coil 补丁档（activity-compose 1.13.1 / lifecycle-compose 2.11.1 / coil3 3.7.0）+ compileSdkMinor 1 | **不跟**：改动宿主导出符号面，supported-ui 1.0.8 缺 10 个符号（jsoup Element / compose LazyDsl），计划阶段门禁拦截；需 UI 协议迁移，与「不强制更新插件」口径冲突（SOP 附九） |
+| B11-B | — | androidx/coil 补丁档（activity-compose 1.13.1 / lifecycle-compose 2.11.1 / coil3 3.7.0）+ compileSdkMinor 1 | **不跟**：改动宿主导出符号面，supported-ui 1.0.8 缺 10 个符号（jsoup Element / compose LazyDsl），计划阶段门禁拦截；需 UI 协议迁移，与「不强制更新插件」口径冲突（SOP 附九）。**2026-12-30 本地复现结案**（SOP 附十二）：`tools/dev/check-supported-ui.py` 在 coil3 3.7.0 + `compileSdkMinor 1` 的本地包上原样复现「10 missing」并点全名字，根因是 coil-compose 3.7.0 把 compose 抬到 1.13.x、重载签名变（多 `OverscrollEffect` / `FontFamily$Resolver` 形参），**不是 coil 自身缺符号**；单升宿主无解，故维持不跟 |
 | B11-D | — | pyramid ujson 5.11.0→6.1.0 | **不跟**：Chaquopy 17 强制 `--only-binary=:all:`，Android 包只来自 chaquo.com/pypi-13.1，该索引 ujson 最高 5.11.0；锁 6.1.0 直接 ResolutionImpossible（雷区清单 R13） |
 
 ## 1.0.51 周期（`e131b6ec` → `9825154b`，两条）

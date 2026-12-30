@@ -745,3 +745,46 @@ ujson 6.1 被 Chaquopy 索引锁死（R13）；androidx/coil 档被 `supported-u
 
 - **本地包与 CI 包不是逐字节相同**（都是 17279168B，SHA256 不同），差异来自打包时间戳。验收单必须写清哪条用本地包、哪条用官方包；别再拿「大小一样」当同一份产物。
 - **扩展换版本号要能说清是内容变**：本批 zhuiju / nodeprojects 都换包，不是空转，是 `PluginEntry` 真加了 `SettingsEntry.searchLinks`（扩展自有设置项要能被设置搜索索引到）。反例是本仓 `ChangelogData.kt`：由 `gen-changelog.ps1` 每次构建重写，提交前必须 `git checkout --` 掉，否则「版本号空转」的假象就是这么来的。
+
+## 附十二：依赖批次的前置门禁预检（本地复现 `check_installed_ui`，不用先跑 CI）
+
+### 为什么补这一件
+
+附九留了个作业：B11-B 的阻断只在 CI 的发布计划阶段才看得见，本地只能靠「跑一次 CI → 红 → 撤回」，一轮半小时起步，而且拿不到完整缺口清单（当时只知道「10 missing」，姓名没落地）。`tools/dev/check-supported-ui.py` 把这段判定搬到本机：**先用一份已封装的 APK 比符号面，再决定要不要真的抬依赖**。
+
+### 怎么用
+
+```powershell
+$env:HTTPS_PROXY="http://127.0.0.1:7890"
+python tools\dev\check-supported-ui.py <某个 universalRelease APK> [--self-test] [--certificate-sha256 <发布证书>] [--ui <指定 UI 包>]
+```
+
+- 输入：APK 里的 `assets/koreplay/protection.json`（宿主导出面 / 导入面 / 资源面 / 原生 guard 摘要）+ `tools/plugin-api/supported-ui.json` 钉住的 UI 1.0.8 两个 ABI（首次会下到 `dist/supported-ui/`，之后按 sha256 复用）。
+- 输出：逐 ABI 打 `UI -> host` / `host -> UI` / `UI resources` / `native guard` 四行，缺口全列（不再只报个数）；结尾 `verdict: PASS/FAIL`，FAIL 时退出码 1，可直接当门禁判定用。
+- `--self-test`：从宿主导出面里挖掉一个「钉住 UI 真的需要」的符号，验证工具能把缺口报出来（防工具自身假绿）。
+- 判定口径与 `tools/ci/mobile-release.py:230 check_installed_ui(pinned=True)` 一致：恒按 pinned 比，不看 `apis["ui"]` 是否抬过；抬过会多打一行 note，提示「只有显式 UI 协议迁移才允许」。
+
+### 已验证据
+
+- `H:\dl\r1051\Shijie_Mobile_1.0.51-universal.apk`：四行全 ok，两 ABI `verdict: PASS` —— 与 CI 对该版本的结论一致（不假红）。
+- `H:\dl\r1037\Shijie_Mobile_1.0.37-universal.apk`：`verdict: PASS`，说明工具对「已发布但号段更早」的宿主也成立。
+- `--self-test`：挖掉 `C|Landroid/support/v4/media/MediaMetadataCompat$Builder;|…` 后 `UI -> host: 1 missing` 被如实报出，退出码 1。
+- **coil3 3.7.0 试用包（决定性一条）**：`feat/batch-gate-coil-trial` 上只改两处（4 条 coil 依赖 3.6.3→3.7.0、`compileSdkMinor 1`），`assembleUniversalRelease` 10m59s 过（APK 17430825B，存 `H:\tmp-acc\coil37_trial.apk`），预检立刻复现 CI 的结论：两 ABI 均 `UI -> host: 10 missing`，且把附九那「10 个」全部点了名：
+
+  | # | 缺口 | 归属 |
+  | --- | --- | --- |
+  | 1 | `C\|Lorg/jsoup/nodes/Element;\|1\|Lorg/jsoup/nodes/Node;\|` | jsoup 类形状（父类/接口/标志位） |
+  | 2–6 | `LazyDslKt.LazyColumn` / `LazyRow`、`LazyGridDslKt.LazyVerticalGrid`、`PagerKt.HorizontalPager--8jOkeI` / `VerticalPager--8jOkeI` | compose foundation 重载签名（多出 `OverscrollEffect` 形参） |
+  | 7 | `SnapshotStateKt.collectAsState(StateFlow,…)` | compose runtime |
+  | 8–9 | `TextMeasurer.measure-wNUYSr0$default` / `measure-xDpz5zY$default` | compose ui-text（多了 `FontFamily$Resolver`） |
+  | 10 | `DialogProperties.<init>(…DefaultConstructorMarker)` | compose ui（构造签名） |
+
+  即：**不是 coil 自己少了符号，而是 coil-compose 3.7.0 把 compose 抬到 1.13.x，重载签名变了**——钉住的 ui 1.0.8 是按旧 compose 编译的，它调用的旧重载在新宿主上不存在。这也解释了为什么 `activity-compose` / `lifecycle` 补丁档会连带红（同一组 compose 符号）。
+- 结论与附九一致：**只升宿主无解**，要升 coil 3.7.0 必须连同 ui 包走显式协议迁移（同批重发 ui + 强制全体更新）；不迁移就继续钉 3.6.3。
+
+### 判据（往后照此办）
+
+1. 任何「会动到宿主导出/导入符号面」的依赖升级（androidx、coil、ktor、compose 系），**先本地预检，再谈 CI**：本地 FAIL 就不要开分支去撞 CI。
+2. 预检 FAIL 且缺口落在钉住 UI 需要的符号上 → 结论只有两条：放弃升级，或者走显式 UI 协议迁移（抬 `apis["ui"]` + 同时重发 ui 包，强制全体更新）。没有第三条「只升宿主」的路。
+3. 预检通过但 CI 仍红 → 差异只可能在「计划阶段的其他判定」（指纹、payload、复用），此时再跑 CI，别反复试依赖。
+
