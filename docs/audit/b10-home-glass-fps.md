@@ -128,3 +128,13 @@ Modifier.fillMaxSize().padding(start = rail, end = endRail).clipToBounds()
 - 复测前必须用截图确认 Tab（R19）。
 - 设备上同时存在上游包 `com.koreplay.mobile` 时，两个包的主 Activity 同名（`com.github.tvbox.osc.mobile.MainActivity`），`monkey -p`、屏幕坐标、`dumpsys gfxinfo <pkg>` 都可能落到错的那个包上；量测前必须显式 `am start -n com.freeplay.mobile/...` 并 `dumpsys activity activities | grep ResumedActivity` 核对包名（R20）。
 - 该机 `accelerometer_rotation` 会被应用写回 1，方向锁用 `wm user-rotation lock 1` 才稳；一旦变成竖屏，侧栏会变成底部导航，`RailExtension` 不参与合成，侧栏相关实验必须在横屏下做。
+
+## 12. 发版与归档（1.0.38）
+
+- 合并：`git merge --no-ff feat/batch-b10a` → `69d23c89`；`hostVersion` 声明抬到 1.0.38 → `79565e0f`；分支已删。
+- CI：`release.yml` run 52665453178 success，8 件资产（APK 17275072B、ui 双 ABI 5708123/5707799）下载核对于 `H:\dl\r1038`。
+- 真机：`install -r` 覆盖升级成功（versionName=1.0.38）；ui 插件推入后冷启 `Validated 14 plugins in 1611 ms, pair checks 194 ms`、`Loaded [...] in 4648 ms`，无「不兼容」行；推荐页与首页渲染正常，无升级横幅。
+- 验收：`acceptance.json` + `acceptance-1.0.38.json` 已上传 Release `v1.0.38`（9 条 checks 全 pass，含设备残留清理与市场门禁两项）。
+- 市场：首次 dispatch（52668237533）因缺 `acceptance.json` 按门禁跳过、catalog 仍为 1.0.37；上传后重跑（52669600925）success，`catalog.json` `updatedAt=2026-12-30T03:16:52Z`，host 与 ui 均为 1.0.38，其余 13 项版本不变。
+- 顺带收尾：#4 脚手架实测写入 `docs/插件开发思路与架构.md` 第 10 节（`3a35a6cb`）；Hawk 集合读写门禁单测（`51c26eb8`，gson 2.11.0 反向验证 4/5 变红）——两个提交均已推 main。
+- 设备清理：接口配置删 `v1037ok`/`CatV3`/`R14fixed`（`B9probe` 一并消失），仅保留在用 `CatV3cms`；`Hawk2.xml` 删 `b9_probe_list`，属主/权限/SELinux 上下文已还原，冷启后插件全量加载（cache hits 15, rebuilt 0）。
