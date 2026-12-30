@@ -48,7 +48,7 @@
 
 **发版状态**：Release `v1.0.51` 已出（CI run `52724059657` success，资产 APK + ui 1.0.51 + zhuiju 1.0.29 + nodeprojects 1.0.28），市场仓 `market-1.0.51` 已同步（run `52727815765` success，7 个资产 + catalog.json 指向 1.0.51）；验收单 `docs/audit/acceptance-1.0.51.json` c1–c12 全 pass、6 项 pending，同日已随 Release 上传（2026-12-30 补 c12 后重新 clobber 上传）。
 
-**版本号种子**：`tools/plugin-api/versions.json` 已整体对齐到 v1.0.51 已发布基线（此前 ui 还是 1.0.36 等老种子，导致本地构建产出「版本更低」的假象）。语义上「声明==已发布」会被忽略、不影响发版；comic 1.0.30 / novel 1.0.30 也因此不再需要「归一到低号」——降号被发布侧单调性禁止、纯抬号被 `check_version_only_republish` 拦，本框架下没有降号的执行形态。
+**版本号种子**：`tools/plugin-api/versions.json` 已整体对齐到 v1.0.51 已发布基线（此前 ui 还是 1.0.36 等老种子，导致本地构建产出「版本更低」的假象）。语义上「声明==已发布」会被忽略、不影响发版；comic 1.0.30 / novel 1.0.30 也因此不再需要「归一到低号」——降号被发布侧单调性禁止、纯抬号被 `check_version_only_republish` 拦，本框架下没有降号的执行形态。对齐后本地 `assembleUniversalRelease` 复验通过（5m28s / BUILD SUCCESSFUL），产出的 14 个插件 `pluginVersion` 与基线逐一致（ui 1.0.51、zhuiju 1.0.29、nodeprojects 1.0.28、quickjs 1.0.28、comic/novel 1.0.30、audio 1.0.3，其余 1.0.27），不再需要 `-PmobileReleaseVersionFile` 绕。
 
 
 | 主题类型 | 处置 | 理由 |
