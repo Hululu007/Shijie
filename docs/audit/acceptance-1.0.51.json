@@ -136,14 +136,32 @@
       "expected": "配置 Access Token + API 代理后，收藏管理模式出现「匹配 TMDB」，搜索→选条目→进 TMDB 详情，回写封面；自定义名保留、泛化标题被 TMDB 名覆盖",
       "actual": "设置搜索 tmdb → TMDB 配置：Access Token=<用户提供 eyJ…>、API 代理 http://127.0.0.1:18080（TmdbApi.apiUrl 补 /3；PC 转发器 18080 → api.themoviedb.org 经 7890 出网，adb reverse 打通）→「配置已保存」。收藏→管理→全选→「匹配 TMDB」药丸出现（isConfigured=true）→ 搜索 Sintel → 「寻龙记 电影 2010 ★7.3」→ TMDB 详情页（2010-09-30 / 动画·奇幻 / 14 min / 中文简介 / 剧照）。用例 A：收藏名自定义为 Sintel → 匹配后封面换成 TMDB 海报、标题保留 Sintel；用例 B：推送不填名称（标题退化为 URL，泛化）→ 匹配寻龙记后标题被回写成「寻龙记」、封面同步换成海报。转发器日志同批 200：/3/search/multi?query=Sintel、/3/movie/45745（+images/credits/external_ids/recommendations/keywords/similar）；另有自动刮削批次 /3/search/tv?query=凡人修仙传… 等 200（明星大侦探 无季号一次 502，带季号重试 200）",
       "pass": true
+    },
+    {
+      "id": "c14",
+      "title": "推送占位标题 → 先弹「关联 TMDB 影视信息」（PromptPushSearch）",
+      "area": "收藏 / 推送 / TMDB 路由",
+      "code": [
+        "ui/MobileRoot.kt: favoriteTmdbRoute() + FavoriteTmdbRoute.PromptPushSearch 分支、tmdbMatchFailedIsPushPrompt",
+        "data/PushTitlePolicy.kt: DEFAULT_PUSH_TITLE / isGenericPushTitle",
+        "ui/tmdb/TmdbSheets.kt: TmdbMatchFailedSheet(pushManualPrompt)",
+        "tmdb/TmdbStore.kt: isSourceMatchEnabled / isSourceMatchPromptEnabled / silentSkipEnabled",
+        "对应上游 9825154b（PushTitlePolicy.kt、TmdbSheets.kt 与上游逐字节相同；MobileRoot 判定段行行对应）"
+      ],
+      "steps": [
+        "推送 folk_flight.mp4（新文件名=新条目），名称留空",
+        "播放页点爱心收藏，返回首页 → 收藏 → 点第一张海报",
+        "预期弹「关联 TMDB 影视信息」+「直接播放 / 搜索 TMDB」",
+        "点「搜索 TMDB」→ 搜索框应为空，不拿 URL 当关键词",
+        "点「直接播放」→ 直接进该条目详情/播放，不关联 TMDB"
+      ],
+      "actual": "标题=URL（folk_flight.mp4）→ 点爱心变实心 → 收藏页「2 部影片 · 来自 1 个站源」→ 点第一张海报弹出「关联 TMDB 影视信息 / 推送视频尚未关联 TMDB，可手动搜索绑定，或直接进入播放」，按钮为「直接播放」「搜索 TMDB」（pushManualPrompt 变体，与普通匹配失败的「未找到匹配 / 跳过 / 手动搜索」不同）；点「搜索 TMDB」进面板后搜索框为空、占位「输入影视名称搜索…」、下方「输入片名并点击搜索开始匹配」，未用 URL 自动搜；点「直接播放」直接进入该条目详情页继续播放（00:04/00:52），未触发 TMDB 关联。历史/迷你播放器捷径不弹（inlineResumeRoute 对推送源无已保存匹配直接 return null）。",
+      "pass": true,
+      "evidence": "docs/audit/push-placeholder-prompt-verify.md（截图 r3/r4/r5/r8/r9/r10/r11/r14/r16/r17）",
+      "correction": "c12 曾把这条写成「直链视频不触发、只对分享文案生效」——错在只验了播放页。直链标题 URL 同样命中 isGenericPushTitle(\"http://…\")，判定点在「从收藏点开条目」时；push-custom-name-verify.md 已同步修正。"
     }
   ],
   "pending": [
-    {
-      "item": "推送视频占位标题 → PromptPushSearch（先弹手动搜索）",
-      "status": "待用户表态",
-      "reason": "本仓此前没有这条产品行为（推送视频未匹配且标题是默认占位时，改为引导手动搜索而不是直接进 VOD 详情）。已按上游移植；c12 已把推送通路与自定义名称验通（PC 本地 HTTP + adb reverse），但对照组（直链视频、名称留空）走的是「URL 当标题」，不触发 PromptPushSearch，占位标题分支仍未经真机复现。若不接受可退化为直接进详情。"
-    },
     {
       "item": "b04609c7 新增的 espresso-core 测试依赖",
       "status": "待核对",
@@ -171,6 +189,7 @@
     "R20 又踩一次：管理模式 dock 前两次盲点 y=1010 / 940 都没命中药丸（实际药丸在 890–990），改成先 screencap 再点才对上。纪律：先截图再决定下一个坐标。",
     "ChangelogData.kt 仍会被构建重写（ui 包更新日志由此生成）；提交前 git checkout -- <该路径>。",
     "本地构建 APK 与 CI 产物不是逐字节相同（两者都是 17279168B，SHA256 不同），差异来自打包时间戳；真机验收用哪一份都要在 acceptance 里标明，本轮 c1–c10 用本地包、c11 用官方包各跑一遍。",
-    "zhuiju / nodeprojects 本批也换了包：不是版本号空转，是 PluginEntry 真加了 SettingsEntry.searchLinks（扩展设置项要能被设置搜索索引到），属于内容变更。"
+    "zhuiju / nodeprojects 本批也换了包：不是版本号空转，是 PluginEntry 真加了 SettingsEntry.searchLinks（扩展设置项要能被设置搜索索引到），属于内容变更。",
+    "PromptPushSearch 结案（c14）：不是不可复现，是入口走错——判定在「从收藏点开推送条目」时，不在播放页。口径按上游保留（TMDB 已配置 + 该源开启匹配 + 未保存匹配 + 泛化标题才弹），三把开关（silentSkipEnabled / 源级 match / 源级 prompt）均可关。"
   ]
 }
