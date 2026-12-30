@@ -4,8 +4,9 @@
 
 ## 当前基线
 
-- `upstream_baseline: 9245fc1`（2026-12-29 15:16；B7 收尾点，B8-B 复核时确认它仍是 `origin/main`，其代码侧与打包侧均已跟）
-- 注：上游本次对 `main` 做了强制推送（`+ 2102ad2...9245fc1 (forced update)`），但 `9245fc1` 仍以 `2102ad2` 为祖先，本仓历史未被牵连
+- `upstream_baseline: e131b6ec`（2026-12-30 复核；`09187695` 站源备份、`e131b6ec` 字幕搜索/导入、`fae61c2b` 追剧播出表三条已于 1.0.39 全部移植并真机验收）
+- **基线之后又冒出两条（未跟，待立项）**：`b04609c7` 收藏页自定义改名 + 推送视频 TMDB 匹配 + 推送弹窗自定义名称（19 文件，含 `MobileRoot.kt` 230 行）、`9825154b` 设置页自适应搜索入口（16 文件，含 `MobileRoot.kt` 115 行、`ApiConfigScreen.kt` 5 行）。两条都重写 `MobileRoot`，必须**各自单批**、按 blob 逐个取，不能与依赖批混。
+- 注：上游上一次对 `main` 做过强制推送（`+ 2102ad2...9245fc1`），但 `9245fc1` 仍以 `2102ad2` 为祖先，本仓历史未被牵连
 
 ## 基线之后、尚未跟的提交
 
@@ -42,6 +43,8 @@
 
 | 主题类型 | 处置 | 理由 |
 | --- | --- | --- |
+| `audio/comic/novel` 读宿主 `reading.ui.*` 小件（`ReadingFullscreen` / `AudioWaveBars` / `ReadingCoverPlaceholder` / `ReadingDomain` / `readableName` / `rememberCoverColors`） | 缓跟（与上游同构，不改） | 2026-12-30 复核：上游 `ext/audio/AudioFullscreen.kt` 与本仓逐字相同，`AudioMiniBar.kt` 亦同时 import 上述 6 个 `reading.ui` 符号。这些类已由 `classCapability()` 判给 **host**，插件包内无 ui 代码（R15），运行时由宿主 dex 解析。要拆需自造状态桥 + 宿主导航协议（产品级重构，且与「不强制更新插件」冲突）。复查条件：上游把这份状态桥抽成协议层 |
+| 上游「新增接口即激活」（R16 原行为） | 不跟（本仓已改「新增只进列表」） | 见 `docs/audit/api-line-persist-verify.md` 第二节：实测新增即激活会打断当前页面并弹「切换失败」。本仓只保留两种情况自动激活：无当前接口、编辑当前接口 |
 | 3D 书架、黑胶播放页、仿真翻页等阅读 UI 重构 | 缓跟 | 依赖完整 reading 栈，先有功能再谈视觉 |
 | 上游把 29 个 `.so` 放回 git 索引 | 不跟 | 与本仓原生库归档策略冲突 |
 | 上游自有站点/域名、Trakt 账号配置 | 不跟 | 品牌与凭据必须是自己的 |

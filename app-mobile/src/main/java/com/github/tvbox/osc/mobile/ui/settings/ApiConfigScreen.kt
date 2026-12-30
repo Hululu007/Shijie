@@ -363,7 +363,7 @@ fun ApiConfigScreen(
                     onApplied()
                     Toast.makeText(
                         context,
-                        if (target == null) "已添加接口" else "已更新接口",
+                        if (target == null) "已添加接口，点一下切换" else "已更新接口",
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
