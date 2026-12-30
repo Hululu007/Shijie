@@ -680,6 +680,7 @@ M|Landroidx/compose/foundation/lazy/LazyDslKt;->LazyColumn(...)V|9, ...LazyRow(.
 ### 判据（对「依赖升级」这一类的通用修正）
 
 - 依赖升级的**唯一否决权**在 `supported-ui.json` 的钉住包，而不是本地构建是否通过。本地全绿 + CI 出包成功，仍可能在计划阶段被它拦下；所以依赖批次必须预留「一次 CI 试跑」的成本，不能按「本地过了就发」。
+- 这条判据只覆盖**会改变宿主导出面的依赖**（androidx / compose / coil / 带 R8 `consumer-rules` 的 AAR）。**测试专用坐标**（`androidTestImplementation` 的 espresso / runner / compose-ui-test）不在此列：它们不进 release dex，动不了导出集，核对方式是 `dependencies --configuration universalReleaseRuntimeClasspath` 命中 0 + 发布包 dex 无类描述符即可，不必为它们预留 CI 试跑（1.0.51 的 espresso-core 3.7.0 即此例，见 `docs/audit/pending-closeout-1.0.51.md`）。
 - 看 `Missing required binary interface` 的明细（`UI -> host: N missing`）就够了：那里列出的就是「你动了宿主导出面」的证据。若明细里出现 compose 的 `LazyDsl` 这类 UI 宿主符号，说明这批依赖实质上是一次 UI 协议变更，要么按协议迁移办，要么整档放弃。
 - 想验证「到底是谁动的」，别只看直接依赖版本：用 `dependencyInsight` 查 `ui-android` / `foundation-android` 的**解析结果**，解析一致还要考虑 R8 保留规则（`consumer-rules`）带来的间接影响——本批就是后者。
 
