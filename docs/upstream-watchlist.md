@@ -46,6 +46,8 @@
 | B13 | 1.0.51 | 设置页自适应搜索入口（上游 `9825154b`，29 文件 / +1308−324）：`SettingsSearch.kt` + `SettingsSearchCatalog.kt` + `SettingsScreen.kt` 重写，各设置页加 `settingsSearchAnchor` 锚点，`MobileExtension.SettingsEntry.searchLinks`，`MobileRoot` 搜索导航与返回栈 | 已跟（提交 `b5315ea5`）。裁剪口径：本仓**无**「AI 字幕」「开源贡献者」两个页面，删除对应 `page(...)` 与索引项；`PlaybackSettingScreen.kt` 里上游给「清除共享记录」「播放失败自动换源」加的锚点因本仓无该功能整 hunk 丢弃；补「局域网遥控」索引（文案按本仓 `LanRemoteScreen.kt` 实际标题核对）。另修 `TmdbInlineUiTest` 早前的 `GlobalPlayerSession` 签名失配 |
 | B14 | 1.0.51 | 收藏页自定义改名 + 推送视频 TMDB 匹配 + 推送弹窗自定义名称（上游 `b04609c7`，19 文件 / +1557−106）：`FavoriteRenameDialog`、`PushTitlePolicy`、`MovieCollect` 改名落库、`MobileRoot` 收藏三路路由（`FavoriteTmdbRoute`）、`PushDialog` 自定义名称 | 已跟（提交 `5836d776`）。裁剪口径：本仓**无**「换海报」功能，整段删 `onChangeCover` 链路（`SelectionDock` / `FavoriteHeroMoreButton` 菜单只留改名 / 匹配 TMDB / 取消收藏）；`libraryDisplayTitle` 取自上游 `LibraryPosterStyle.kt` 同名实现，单独落 `LibraryDisplayTitle.kt`（本仓没有该文件其余成员，不整包搬入）。**待定**：推送视频「占位标题 → 先弹手动搜索」这条新行为本仓此前没有，等真机验收后由用户表态 |
 
+**发版状态**：Release `v1.0.51` 已出（CI run `52724059657` success，资产 APK + ui 1.0.51 + zhuiju 1.0.29 + nodeprojects 1.0.28），市场仓 `market-1.0.51` 已同步（run `52727815765` success，7 个资产 + catalog.json 指向 1.0.51）；验收单 `docs/audit/acceptance-1.0.51.json` c1–c11 全 pass、6 项 pending，同日已随 Release 上传。
+
 
 | 主题类型 | 处置 | 理由 |
 | --- | --- | --- |
