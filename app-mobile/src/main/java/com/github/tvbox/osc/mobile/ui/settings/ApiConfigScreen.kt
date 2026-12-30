@@ -125,6 +125,15 @@ fun ApiConfigScreen(
     val activeUrl by vm.activeUrl.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
 
+    var backupTimes by remember { mutableStateOf(emptyList<Long>()) }
+    var showBackups by remember { mutableStateOf(false) }
+    var backupRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(backupRevision, lines) {
+        backupTimes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            LocalScriptSourceStore.backupTimes()
+        }
+    }
+
     var editing by remember { mutableStateOf<ApiLine?>(null) }
     var showEdit by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ApiLine?>(null) }
@@ -234,6 +243,12 @@ fun ApiConfigScreen(
             }
         }
 
+        if (backupTimes.isNotEmpty()) {
+            TextButton(onClick = { showBackups = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                Text("恢复已删除的自定义站源")
+            }
+        }
+
         if (lines.isEmpty()) {
             SettingsEmpty(
                 icon = Icons.Outlined.Api,
@@ -286,16 +301,7 @@ fun ApiConfigScreen(
                             clipboard.setText(AnnotatedString(line.url))
                             Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
                         },
-                        onDelete = {
-                            if (LocalScriptSourceStore.isAggregate(line.url)) {
-                                vm.removeCustomSources(activity) {
-                                    onApplied()
-                                    Toast.makeText(context, "已清除自定义站源", Toast.LENGTH_SHORT).show()
-                                }
-                            } else {
-                                deleting = line
-                            }
-                        },
+                        onDelete = { deleting = line },
                         onNodeCacheSettings = { cacheSettings = line },
                         modifier = Modifier
                             .zIndex(if (index == draggingIndex) 1f else 0f)
@@ -402,7 +408,12 @@ fun ApiConfigScreen(
             },
             onDelete = { record, done ->
                 vm.deleteCustomSource(activity, record.id) { ok ->
-                    if (ok) onApplied()
+                    if (ok) {
+                        backupRevision++
+                        onApplied()
+                    } else {
+                        Toast.makeText(context, "备份或删除失败，请检查存储权限和剩余空间", Toast.LENGTH_LONG).show()
+                    }
                     done(ok)
                 }
             },
@@ -465,31 +476,74 @@ fun ApiConfigScreen(
         }
     }
 
+    if (showBackups && backupTimes.isNotEmpty()) {
+        BaseThemeOverlay {
+            var selected by remember(backupTimes) { mutableStateOf(backupTimes.first()) }
+            val formatter = remember { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()) }
+            AlertDialog(
+                onDismissRequest = { showBackups = false },
+                title = { Text("恢复自定义站源") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("保留最近 5 次删除前的备份。恢复不会覆盖已有配置或文件，请仅恢复可信备份。")
+                        backupTimes.forEach { time ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { selected = time }.padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                androidx.compose.material3.RadioButton(selected == time, onClick = null)
+                                Text(formatter.format(java.util.Date(time)), Modifier.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showBackups = false
+                        vm.restoreCustomSources(activity, selected) {
+                            onApplied()
+                            Toast.makeText(context, "已恢复自定义站源备份", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("恢复") }
+                },
+                dismissButton = { TextButton(onClick = { showBackups = false }) { Text("取消") } },
+            )
+        }
+    }
+
     deleting?.let { line ->
         BaseThemeOverlay {
-        val scheme = MaterialTheme.colorScheme
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            containerColor = scheme.surface,
-            title = { Text("删除接口", color = scheme.onSurface) },
-            text = { Text("确定要删除接口\"${line.name}\"吗？", color = scheme.onSurfaceVariant) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
+            val scheme = MaterialTheme.colorScheme
+            val aggregate = LocalScriptSourceStore.isAggregate(line.url)
+            val message = if (aggregate) {
+                "将先自动备份，再移除接口并删除全部自定义站源和托管文件。“备份”文件夹会保留，可在接口配置中恢复。"
+            } else {
+                "确定要删除接口“${line.name}”吗？"
+            }
+            AlertDialog(
+                onDismissRequest = { deleting = null },
+                containerColor = scheme.surface,
+                title = { Text(if (aggregate) "删除全部自定义站源？" else "删除接口", color = scheme.onSurface) },
+                text = { Text(message, color = scheme.onSurfaceVariant) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (deleting != line) return@TextButton
                         deleting = null
-                        vm.remove(line, activity) {
+                        val onRemoved = {
+                            if (aggregate) backupRevision++
                             onApplied()
-                            Toast.makeText(context, "已删除接口", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, if (aggregate) "已清除自定义站源" else "已删除接口", Toast.LENGTH_SHORT).show()
                         }
-                    },
-                ) {
-                    Text("删除", color = scheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("取消") }
-            },
-        )
+                        if (aggregate) vm.removeCustomSources(activity, onRemoved)
+                        else vm.remove(line, activity, onRemoved)
+                    }) {
+                        Text(if (aggregate) "全部删除" else "删除", color = scheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleting = null }) { Text("取消") }
+                },
+            )
         }
     }
 
@@ -979,7 +1033,7 @@ private fun CustomSourcesManagerDialog(
                 onDismissRequest = { deleting = null },
                 containerColor = scheme.surface,
                 title = { Text("删除自定义站源", color = scheme.onSurface) },
-                text = { Text("确定删除“${record.name}”吗？", color = scheme.onSurfaceVariant) },
+                text = { Text("确定删除“${record.name}”吗？删除前会自动备份，可在接口配置中恢复。", color = scheme.onSurfaceVariant) },
                 confirmButton = {
                     TextButton(onClick = {
                         onDelete(record) { ok ->

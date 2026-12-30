@@ -269,15 +269,17 @@ object LocalScriptSourceStore {
         val current = records()
         val target = current.firstOrNull { it.id == id } ?: return false
         val merged = current.filterNot { it.id == id }
-        deleteManagedScriptFile(target, merged, directory)
-        if (merged.isEmpty()) {
-            Hawk.put(STORAGE_KEY, "[]")
-            File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME).delete()
-        } else {
-            saveRecords(merged)
-            rebuildAggregate(merged, directory)
-        }
-        return true
+        return runCatching {
+            backups(directory).save(listOf(target), current.indexOf(target))
+            deleteManagedScriptFile(target, merged, directory)
+            if (merged.isEmpty()) {
+                val catalog = File(directory, LocalConfigSources.SCRIPT_CATALOG_NAME)
+                check(!catalog.exists() || catalog.delete())
+            } else {
+                rebuildAggregate(merged, directory)
+            }
+            check(Hawk.put(STORAGE_KEY, gson.toJson(merged)))
+        }.isSuccess
     }
 
     @Synchronized
@@ -355,13 +357,29 @@ object LocalScriptSourceStore {
         return result
     }
 
+    private fun backups(directory: File = managedDirectory()) =
+        SourceBackups(directory, LocalConfigSources.SCRIPT_CATALOG_NAME)
+
+    fun backupTimes() = backups().times()
+
     @Synchronized
-    fun deleteAll(): Boolean {
-        val changed = records().isNotEmpty() || managedDirectory().exists()
-        Hawk.put(STORAGE_KEY, "[]")
-        managedDirectory().deleteRecursively()
-        return changed
-    }
+    fun restoreBackup(time: Long): Boolean = runCatching {
+        val current = records()
+        backups().restore(time, current) { merged ->
+            if (merged.isNotEmpty()) {
+                rebuildAggregate(merged)
+                check(Hawk.put(STORAGE_KEY, gson.toJson(merged)))
+            }
+        }
+    }.isSuccess
+
+    @Synchronized
+    fun deleteAll(): Boolean = runCatching {
+        val directory = managedDirectory()
+        val current = records()
+        backups(directory).backupAndClear(current)
+        check(Hawk.put(STORAGE_KEY, "[]"))
+    }.isSuccess
 
     fun isAggregate(url: String): Boolean = url.trim() == aggregateApi()
 
@@ -458,7 +476,7 @@ object LocalScriptSourceStore {
         val canonical = canonicalPathOf(file)
         if (!isInside(canonical, canonicalPathOf(directory))) return
         if (remaining.any { it.path.isNotBlank() && canonicalPathOf(File(it.path)) == canonical }) return
-        runCatching { file.delete() }
+        check(!file.exists() || file.delete())
     }
 
     private fun canonicalPathOf(file: File): String = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
