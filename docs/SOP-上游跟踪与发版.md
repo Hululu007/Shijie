@@ -682,3 +682,32 @@ M|Landroidx/compose/foundation/lazy/LazyDslKt;->LazyColumn(...)V|9, ...LazyRow(.
 - 依赖升级的**唯一否决权**在 `supported-ui.json` 的钉住包，而不是本地构建是否通过。本地全绿 + CI 出包成功，仍可能在计划阶段被它拦下；所以依赖批次必须预留「一次 CI 试跑」的成本，不能按「本地过了就发」。
 - 看 `Missing required binary interface` 的明细（`UI -> host: N missing`）就够了：那里列出的就是「你动了宿主导出面」的证据。若明细里出现 compose 的 `LazyDsl` 这类 UI 宿主符号，说明这批依赖实质上是一次 UI 协议变更，要么按协议迁移办，要么整档放弃。
 - 想验证「到底是谁动的」，别只看直接依赖版本：用 `dependencyInsight` 查 `ui-android` / `foundation-android` 的**解析结果**，解析一致还要考虑 R8 保留规则（`consumer-rules`）带来的间接影响——本批就是后者。
+
+## 附十：B13（1.0.50）接口列表口径与三条欠项收口
+
+### 版本号：1.0.40 这个号是发不出去的
+
+`check-consistency.py` 直接拦：`hostVersion 的版本号是 1.0.40，含数字 4`。`mobile-release.py` 的 `bump()` 会跳过任何含 4 的号，`bump("1.0.39")` 的实际结果是 **1.0.50**（40–49 全部被跳）。所以「1.0.39 的下一版」在口头上叫 1.0.40，落到号上必须是 **1.0.50**；写版本号前先算一遍 bump，别直接 +1。
+
+### R16 口径定稿：新增接口只进列表，点一下才切换
+
+实测（`docs/audit/api-line-persist-verify.md`）：改动前新增一条地址不可达的接口，会立刻 activate → 打断当前页面并弹「切换失败」。处置：
+
+- 自动激活只剩两种情形：①当前没有任何接口；②编辑的正是当前在用那条（地址变了必须跟着切）。
+- 判定抽成 `ApiConfigViewModel.shouldActivateOnSave(original, activeUrl, targetUrl)`，单测 `ApiSaveActivationTest` 4 条。
+- 文案同步：Toast「已添加接口，点一下切换」、新增弹窗副标题说明「添加后先存进列表」。
+- 判据：凡是「改动用户当前上下文」的默认行为，先问「用户下一步想不想被切走」；上游怎么做只是参考，不是免责。
+
+### 接口配置条目冷启后消失：结案
+
+- 纯 http / node 行**不复现**（`probe1040` 新增 → force-stop → 冷启 → 仍在，`y10` 取证）；R14 修掉后持久化本来就通。
+- 唯一仍会消失的是**本地脚本聚合行**：`Koreplay/peekpro_sources` 可读但为空（`total == 0`）时被剪，属既定设计。
+- 判据：「条目消失」类问题先分「哪一类行」——聚合行、node 行、http 行的写入路径不同，别用一个结论覆盖。
+
+### `audio → reading.ui.*`：跟上游，不拆
+
+上游 `ext/audio/AudioFullscreen.kt` 与本仓逐字相同，`AudioMiniBar` 也 import 同一批 `reading.ui` 小件。这些类已判给 host，插件包内无 ui 代码（R15）。拆它等于自造状态桥 + 宿主导航协议，属产品级重构，登记为长期项。
+
+### #8 依赖批：结论不变，不做全量扫
+
+ujson 6.1 被 Chaquopy 索引锁死（R13）；androidx/coil 档被 `supported-ui.json` 钉住包拦（附九）；`org.json:json:20261213` 已最新、`javax.servlet-api:4.0.1` 仅 compileOnly。依赖批次按「一批一项 + 一次 CI 试跑」推进，不和发版批混。

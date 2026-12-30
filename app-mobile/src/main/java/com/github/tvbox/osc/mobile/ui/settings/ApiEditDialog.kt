@@ -55,7 +55,11 @@ fun ApiEditDialog(
         icon = Icons.Rounded.Hub,
         iconColor = SettingsTint.Blue,
         title = if (original == null) "新增接口" else "编辑接口",
-        subtitle = "支持 TVBox 配置链接、Node.js 接口和本地配置包",
+        subtitle = if (original == null) {
+            "支持 TVBox 配置链接、Node.js 接口和本地配置包；添加后先存进列表，点一下卡片才会切为当前接口"
+        } else {
+            "支持 TVBox 配置链接、Node.js 接口和本地配置包"
+        },
         confirmText = if (original == null) "添加" else "保存",
         confirmEnabled = !localConfig.busy,
         onConfirm = ::submit,

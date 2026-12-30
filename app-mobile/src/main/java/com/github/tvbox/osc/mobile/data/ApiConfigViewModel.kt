@@ -36,6 +36,18 @@ data class ApiLine(val name: String, val url: String, val raw: String) {
     val isNode: Boolean get() = NodeJsApiStore.isNodeUrl(url)
 }
 
+/**
+ * 保存一条接口后是否要立即切换过去（R16 口径）。
+ * - 编辑当前正在用的接口（地址变了）：必须切换，否则当前地址与列表对不上。
+ * - 新增接口：只有在还没有当前接口时才自动接上；已有当前接口时只存列表，
+ *   避免「加一条备用接口」把正在看的列表/正在播的视频打断，甚至弹出切换失败。
+ */
+internal fun shouldActivateOnSave(original: ApiLine?, activeUrl: String, targetUrl: String): Boolean {
+    val wasActive = original != null && original.url == activeUrl
+    if (wasActive) return true
+    return original == null && activeUrl.isBlank()
+}
+
 /** 接口配置列表；node 接口与普通接口共用一份列表 */
 class ApiConfigViewModel : ViewModel() {
     // Shared across page/view-model recreation. A late stop/rollback must never
@@ -282,13 +294,13 @@ class ApiConfigViewModel : ViewModel() {
         activity: Activity,
         onDone: () -> Unit,
     ) {
-        val wasActive = original != null && original.url == _activeUrl.value
         if (original != null && original.url != url && original.isNode && NodeJsApiStore.isNodeUrl(url)) {
             NodeJsApiStore.setCacheDurationMinutes(url, NodeJsApiStore.cacheDurationMinutes(original.url))
         }
         writeLines { list ->
             val line = HistoryHelper.buildApiLine(name, url)
             if (original == null) {
+                // 新增：只进列表，置顶方便找到；是否切换由 shouldActivateOnSave 决定
                 list.removeAll { HistoryHelper.getApiLineUrl(it) == url }
                 list.add(0, line)
             } else {
@@ -296,7 +308,11 @@ class ApiConfigViewModel : ViewModel() {
                 if (index >= 0) list[index] = line else list.add(0, line)
             }
         }
-        if (original == null || wasActive) activate(activity, url, onDone) else onDone()
+        if (shouldActivateOnSave(original, _activeUrl.value, url)) {
+            activate(activity, url, onDone)
+        } else {
+            onDone()
+        }
     }
 
     /** 切换到某条已保存的接口；force 用于失败后原地重试 */
