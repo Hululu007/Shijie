@@ -20,6 +20,7 @@ import com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot
 import com.github.tvbox.osc.mobile.data.ResolvedEpisodePayload
 import com.github.tvbox.osc.mobile.data.SeamlessQueueDriver
 import com.github.tvbox.osc.mobile.data.awaitNext
+import com.github.tvbox.osc.mobile.data.isGenericPushTitle
 import com.github.tvbox.osc.mobile.data.playbackHistoryInfo
 import com.github.tvbox.osc.mobile.data.recordEpisode
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
@@ -112,6 +113,7 @@ data class InlineVodState(
     val loading: Boolean = false,
     val loadFailed: Boolean = false,
     val info: Movie.Video? = null,
+    val resolvedSourceKey: String? = null,
     val sources: List<PlaySource> = emptyList(),
     val sourceIndex: Int = 0,
     val episodeIndex: Int = 0,
@@ -607,6 +609,9 @@ class TmdbDetailViewModel : ViewModel() {
                     _inline.update { it.copy(loading = false, loadFailed = true) }
                     return@launch
                 }
+                val resolvedKey = video.sourceKey?.takeIf { it.isNotBlank() }
+                    ?: xml.sourceKey?.takeIf { it.isNotBlank() }
+                    ?: ref.sourceKey
                 val visualMeta = parseEpisodeVisualMetadata(video.episodeMetaJson)
                 val playSources = video.urlBean?.infoList.orEmpty()
                     .mapIndexed { sourceIndex, urlInfo ->
@@ -631,6 +636,7 @@ class TmdbDetailViewModel : ViewModel() {
                     InlineVodState(
                         loading = false,
                         info = video,
+                        resolvedSourceKey = resolvedKey,
                         loadFailed = playSources.isEmpty(),
                         sources = playSources,
                         sourceIndex = 0,
@@ -687,9 +693,12 @@ class TmdbDetailViewModel : ViewModel() {
 
     fun preloadStatusText(): String = preloader.liveStatus
 
+    private fun inlinePlaySourceKey(): String? =
+        _inline.value.resolvedSourceKey?.takeIf { it.isNotBlank() }
+            ?: vodRef?.sourceKey?.takeIf { it.isNotBlank() }
+
     fun onPreloadProgress(context: Context, snapshot: PreloadProgressSnapshot) {
-        val ref = vodRef ?: return
-        val sourceKey = ref.sourceKey?.takeIf { it.isNotBlank() } ?: return
+        val sourceKey = inlinePlaySourceKey() ?: return
         val current = _inline.value
         val playingSourceIdx = current.playingSourceIndex
         val playingEpIdx = current.playingEpisodeIndex
@@ -735,7 +744,7 @@ class TmdbDetailViewModel : ViewModel() {
         episodeIndex: Int,
         bypassPreload: Boolean = false,
     ): ResolvedEpisodePayload? {
-        val sourceKey = vodRef?.sourceKey?.takeIf { it.isNotBlank() } ?: return null
+        val sourceKey = inlinePlaySourceKey() ?: return null
         val current = _inline.value
         val source = current.sources.getOrNull(sourceIndex) ?: return null
         val episode = source.episodes.getOrNull(episodeIndex) ?: return null
@@ -792,7 +801,7 @@ class TmdbDetailViewModel : ViewModel() {
     }
 
     fun recordInlinePreloadFailure(context: Context, failed: PlayRequest) {
-        val sourceKey = vodRef?.sourceKey?.takeIf { it.isNotBlank() } ?: return
+        val sourceKey = inlinePlaySourceKey() ?: return
         val current = _inline.value
         val srcIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
         val flag = current.sources.getOrNull(srcIdx)?.flag ?: return
@@ -800,7 +809,7 @@ class TmdbDetailViewModel : ViewModel() {
     }
 
     fun onEpisodePlaybackReady() {
-        val sourceKey = vodRef?.sourceKey?.takeIf { it.isNotBlank() } ?: return
+        val sourceKey = inlinePlaySourceKey() ?: return
         val current = _inline.value
         val srcIdx = current.playingSourceIndex.takeIf { it >= 0 } ?: current.sourceIndex
         val flag = current.sources.getOrNull(srcIdx)?.flag ?: return
@@ -833,14 +842,22 @@ class TmdbDetailViewModel : ViewModel() {
 
     private fun historyEntry(sourceIndex: Int, episodeIndex: Int): VodInfo? {
         val ref = vodRef ?: return null
-        val key = ref.sourceKey?.takeIf { it.isNotBlank() } ?: return null
+        val key = inlinePlaySourceKey() ?: return null
         val current = _inline.value
         val video = current.info ?: return null
         val source = current.sources.getOrNull(sourceIndex) ?: return null
         if (episodeIndex !in source.episodes.indices) return null
+        val isPushSource = key == "push_fallback" ||
+            ref.sourceKey == "push_fallback" ||
+            ApiConfig.get().getSource(key)?.isPush == true ||
+            ApiConfig.get().getSource(ref.sourceKey)?.isPush == true
+        val preferredName = ref.vodName?.takeUnless(::isGenericPushTitle)
+            ?: _state.value.title.takeUnless { it == "未知" }
+            ?: ref.vodName.orEmpty()
         return playbackHistoryInfo(
             video, key, ref.vodId,
-            ref.vodName.orEmpty().ifBlank { _state.value.title }, ref.pic.orEmpty(),
+            preferredName, ref.pic.orEmpty(),
+            isPushSource = isPushSource,
         ).apply { recordEpisode(source, episodeIndex) }
     }
 
@@ -1012,8 +1029,8 @@ class TmdbDetailViewModel : ViewModel() {
         val cover: String = "",
     )
 
-    private fun parseEpisodeVisualMetadata(raw: String): List<List<EpisodeVisualMeta>> {
-        if (raw.isBlank()) return emptyList()
+    private fun parseEpisodeVisualMetadata(raw: String?): List<List<EpisodeVisualMeta>> {
+        if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             val root = if (raw.trimStart().startsWith("[")) JSONArray(raw) else JSONObject(raw)
             val sources = when (root) {

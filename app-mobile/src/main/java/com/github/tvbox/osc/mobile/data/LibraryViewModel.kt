@@ -9,6 +9,8 @@ import com.github.tvbox.osc.bean.VodInfo
 import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.cache.VodCollect
 import com.github.tvbox.osc.data.AppDataManager
+import com.github.tvbox.osc.mobile.tmdb.TmdbApi
+import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 收藏条目，对应 VodCollect 表 */
 data class FavoriteItem(
@@ -31,6 +34,8 @@ data class FavoriteItem(
     val pic: String,
     val updateTime: Long,
     val sourceName: String?,
+    /** 是否已关联本地 TMDB 匹配记录 */
+    val hasTmdbMatch: Boolean = false,
 ) {
     val vodItem: VodItem
         get() = VodItem(
@@ -146,6 +151,49 @@ class LibraryViewModel : ViewModel() {
         }
     }
 
+    fun renameFavorite(item: FavoriteItem, newName: String, onResult: (Boolean) -> Unit = {}) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                RoomDataManger.updateVodCollectName(item.rowId, trimmed)
+            }
+            onResult(ok)
+        }
+    }
+
+    /** 收藏条目成功匹配/改绑 TMDB 后，按需把「推送播放」占位名与空海报同步为 TMDB 信息。 */
+    fun syncFavoriteFromTmdbMatch(
+        sourceKey: String?,
+        vodId: String,
+        match: TmdbStore.SavedMatch,
+        previousMatch: TmdbStore.SavedMatch? = null,
+    ) {
+        val key = sourceKey.orEmpty()
+        if (vodId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val record = RoomDataManger.getVodCollect(key, vodId) ?: return@launch
+            val newPoster = TmdbApi.getImageUrl(match.posterPath, "w500")
+            val prevPoster = previousMatch?.let { TmdbApi.getImageUrl(it.posterPath, "w500") }
+            val (mergedName, mergedPic) = mergeFavoriteTmdbMetadata(
+                currentName = record.name,
+                currentPic = record.pic,
+                tmdbTitle = match.title,
+                tmdbPosterUrl = newPoster,
+                previousTmdbTitle = previousMatch?.title,
+                previousTmdbPosterUrl = prevPoster,
+            )
+            if (mergedName != record.name.orEmpty().trim() || mergedPic != record.pic.orEmpty().trim()) {
+                RoomDataManger.updateVodCollectMetadata(record.id, mergedName, mergedPic)
+            }
+            // 即使名/图未变（例如已有自定义名称），也刷新一次以同步 hasTmdbMatch 状态
+            withContext(Dispatchers.Main) { loadFavorites() }
+        }
+    }
+
     fun clearFavorites() {
         viewModelScope.launch(Dispatchers.IO) {
             RoomDataManger.deleteVodCollectAll()
@@ -175,5 +223,6 @@ class LibraryViewModel : ViewModel() {
         pic = pic.orEmpty(),
         updateTime = updateTime,
         sourceName = ApiConfig.get().getSource(sourceKey)?.name,
+        hasTmdbMatch = TmdbStore.getSavedMatch(sourceKey.orEmpty(), vodId.orEmpty()) != null,
     )
 }

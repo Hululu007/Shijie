@@ -52,13 +52,17 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -97,6 +101,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -368,7 +373,13 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
 }
 
 @Composable
-internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenItem: (VodItem) -> Unit) {
+internal fun CinemaFavoriteScreen(
+    vm: LibraryViewModel,
+    onBack: () -> Unit,
+    onOpenItem: (VodItem) -> Unit,
+    tmdbMatchAvailable: Boolean = false,
+    onMatchTmdb: ((FavoriteItem) -> Unit)? = null,
+) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.loadFavorites() }
     val haptic = LocalHapticFeedback.current
@@ -379,10 +390,16 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
     var editing by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var heroIndex by rememberSaveable { mutableIntStateOf(0) }
+    var heroMenuOpen by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<List<FavoriteItem>>(emptyList()) }
+    var renameTarget by remember { mutableStateOf<FavoriteItem?>(null) }
 
     val all = remember(state.favorites) { state.favorites.sortedByDescending { it.updateTime } }
+    val singleSelected = remember(all, selected) {
+        selected.singleOrNull()?.let { key -> all.firstOrNull { it.key == key } }
+    }
+    val canMatchTmdb = tmdbMatchAvailable && onMatchTmdb != null
     val sources = remember(all) {
         all.groupBy { it.sourceLabel }.map { (name, items) -> SourceGroup(name, items) }.sortedByDescending { it.items.size }
     }
@@ -429,7 +446,7 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
     CinemaScaffold(
         title = "我的收藏",
         subtitle = when {
-            editing -> if (selected.isEmpty()) "点选要移除的影片" else "已选 ${selected.size} 部"
+            editing -> if (selected.isEmpty()) "点选影片，可改名、匹配 TMDB 或移除" else "已选 ${selected.size} 部"
             all.isEmpty() -> "在详情页点按爱心，喜欢的影片会出现在这里"
             else -> "${all.size} 部影片 · 来自 ${sources.size} 个站源"
         },
@@ -448,6 +465,17 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
         totalCount = visible.size,
         onSelectAll = { selected = if (selected.size >= visible.size) emptySet() else visible.mapTo(HashSet()) { it.key } },
         onDeleteSelected = { pendingDelete = all.filter { it.key in selected } },
+        onRename = { singleSelected?.let { renameTarget = it } },
+        onMatchTmdb = if (canMatchTmdb) {
+            {
+                singleSelected?.let { target ->
+                    editing = false
+                    selected = emptySet()
+                    onMatchTmdb.invoke(target)
+                }
+            }
+        } else null,
+        matchTmdbLabel = if (singleSelected?.hasTmdbMatch == true) "改匹配" else "匹配 TMDB",
         empty = { CinemaEmpty(Icons.Rounded.FavoriteBorder, "还没有收藏", "在详情页点按爱心，\n喜欢的影片会收进这面海报墙") },
     ) { m ->
         LazyVerticalGrid(
@@ -465,7 +493,7 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
                         gridState = gridState,
                         pool = pool,
                         index = heroAt,
-                        autoPlay = !editing,
+                        autoPlay = !editing && !heroMenuOpen && renameTarget == null && pendingDelete.isEmpty() && !confirmClear,
                         onIndex = { heroIndex = it },
                         keyOf = { it.key },
                         picOf = { it.pic },
@@ -473,7 +501,16 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
                         onOpenFront = { if (!editing) open(it) },
                         modifier = Modifier.bleed(m.gutter),
                     ) { item ->
-                        FavoriteHeroInfo(item, all.size, m, onOpen = { open(item) }, onDelete = { pendingDelete = listOf(item) })
+                        FavoriteHeroInfo(
+                            item = item,
+                            total = all.size,
+                            m = m,
+                            onOpen = { open(item) },
+                            onDelete = { pendingDelete = listOf(item) },
+                            onRename = { renameTarget = item },
+                            onMatchTmdb = if (canMatchTmdb) { { onMatchTmdb.invoke(item) } } else null,
+                            onMenuOpenChange = { heroMenuOpen = it },
+                        )
                     }
                 }
             }
@@ -538,7 +575,7 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
                         selected = item.key in selected,
                         onClick = { if (editing) toggle(item) else open(item) },
                         onLongClick = { if (editing) toggle(item) else startEdit(item) },
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier.animateItem().testTag("favorite-card-${item.vodId}"),
                     ) {
                         if (fresh && !editing) AccentBadge("新", Modifier.align(Alignment.TopStart).padding(8.dp))
                     }
@@ -573,6 +610,14 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
                 selected = selected - targets.mapTo(HashSet()) { it.key }
                 pendingDelete = emptyList()
             },
+        )
+    }
+
+    renameTarget?.let { target ->
+        FavoriteRenameDialog(
+            currentName = target.name,
+            onDismiss = { renameTarget = null },
+            onSave = { newName, done -> vm.renameFavorite(target, newName, done) },
         )
     }
 }
@@ -624,6 +669,9 @@ private fun CinemaScaffold(
     totalCount: Int,
     onSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit,
+    onRename: (() -> Unit)? = null,
+    onMatchTmdb: (() -> Unit)? = null,
+    matchTmdbLabel: String = "匹配 TMDB",
     empty: @Composable () -> Unit,
     content: @Composable (CinemaMetrics) -> Unit,
 ) {
@@ -713,6 +761,9 @@ private fun CinemaScaffold(
                 total = totalCount,
                 onSelectAll = onSelectAll,
                 onDelete = onDeleteSelected,
+                onRename = onRename,
+                onMatchTmdb = onMatchTmdb,
+                matchTmdbLabel = matchTmdbLabel,
             )
         }
     }
@@ -899,33 +950,93 @@ private fun BoxScope.CinemaTopBar(
 
 /** 多选时底部浮出的操作条 */
 @Composable
-private fun BoxScope.SelectionDock(visible: Boolean, count: Int, total: Int, onSelectAll: () -> Unit, onDelete: () -> Unit) {
+private fun BoxScope.SelectionDock(
+    visible: Boolean,
+    count: Int,
+    total: Int,
+    onSelectAll: () -> Unit,
+    onDelete: () -> Unit,
+    onRename: (() -> Unit)? = null,
+    onMatchTmdb: (() -> Unit)? = null,
+    matchTmdbLabel: String = "匹配 TMDB",
+) {
     val scheme = MaterialTheme.colorScheme
+    // 只选了一项时，把「改名 / 匹配 TMDB」这类逐条操作放到上面一行，避免把主按钮挤没
+    val singleActions = if (count == 1) {
+        buildList {
+            onRename?.let { add(Triple("改名", "selection-dock-rename", it)) }
+            onMatchTmdb?.let { add(Triple(matchTmdbLabel, "selection-dock-tmdb", it)) }
+        }
+    } else {
+        emptyList()
+    }
     AnimatedVisibility(
         visible = visible,
-        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 22.dp),
+        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 22.dp),
         enter = slideInVertically(tween(320, easing = FastOutSlowInEasing)) { it * 2 } + fadeIn(tween(220)),
         exit = slideOutVertically(tween(240)) { it * 2 } + fadeOut(tween(160)),
     ) {
-        Row(
-            Modifier
-                .shadow(28.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHigh)
-                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CircleShape)
-                .padding(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AnimatedContent(targetState = count, label = "dockCount") { c ->
-                Text(
-                    if (c == 0) "点选海报" else "已选 $c 项",
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                )
+        if (singleActions.isNotEmpty()) {
+            val dockShape = RoundedCornerShape(26.dp)
+            Column(
+                Modifier
+                    .shadow(28.dp, dockShape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
+                    .clip(dockShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), dockShape)
+                    .padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    singleActions.forEach { (label, tag, action) ->
+                        TextPill(
+                            text = label,
+                            onClick = action,
+                            style = PillStyle.Glass,
+                            height = 40.dp,
+                            horizontalPadding = 14.dp,
+                            modifier = Modifier.testTag(tag),
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedContent(targetState = count, label = "dockCount") { c ->
+                        Text(
+                            if (c == 0) "点选海报" else "已选 $c 项",
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                    TextPill(if (total > 0 && count >= total) "取消全选" else "全选", onSelectAll, PillStyle.Glass, height = 40.dp, horizontalPadding = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    TextPill("删除", onDelete, PillStyle.Danger, enabled = count > 0, height = 40.dp, horizontalPadding = 16.dp)
+                }
             }
-            TextPill(if (total > 0 && count >= total) "取消全选" else "全选", onSelectAll, PillStyle.Glass)
-            Spacer(Modifier.width(6.dp))
-            TextPill("删除", onDelete, PillStyle.Danger, enabled = count > 0)
+        } else {
+            Row(
+                Modifier
+                    .shadow(28.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CircleShape)
+                    .padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AnimatedContent(targetState = count, label = "dockCount") { c ->
+                    Text(
+                        if (c == 0) "点选海报" else "已选 $c 项",
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                    )
+                }
+                TextPill(if (total > 0 && count >= total) "取消全选" else "全选", onSelectAll, PillStyle.Glass)
+                Spacer(Modifier.width(6.dp))
+                TextPill("删除", onDelete, PillStyle.Danger, enabled = count > 0)
+            }
         }
     }
 }
@@ -1222,9 +1333,27 @@ private fun HistoryHeroInfo(item: HistoryItem, m: CinemaMetrics, onPlay: () -> U
 }
 
 @Composable
-private fun FavoriteHeroInfo(item: FavoriteItem, total: Int, m: CinemaMetrics, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun FavoriteHeroInfo(
+    item: FavoriteItem,
+    total: Int,
+    m: CinemaMetrics,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onRename: () -> Unit,
+    onMatchTmdb: (() -> Unit)?,
+    onMenuOpenChange: (Boolean) -> Unit,
+) {
     if (m.portrait) {
-        FavoriteHeroInfoPortrait(item, total, m, onOpen, onDelete)
+        FavoriteHeroInfoPortrait(
+            item = item,
+            total = total,
+            m = m,
+            onOpen = onOpen,
+            onDelete = onDelete,
+            onRename = onRename,
+            onMatchTmdb = onMatchTmdb,
+            onMenuOpenChange = onMenuOpenChange,
+        )
         return
     }
     val scheme = MaterialTheme.colorScheme
@@ -1253,6 +1382,15 @@ private fun FavoriteHeroInfo(item: FavoriteItem, total: Int, m: CinemaMetrics, o
             HeroPrimaryButton(Icons.Rounded.PlayArrow, "查看详情", onOpen, m.compact)
             Spacer(Modifier.width(12.dp))
             GlassIconButton(Icons.Rounded.Favorite, "取消收藏", onDelete, size = if (m.compact) 44.dp else 54.dp, tint = HeartRed)
+            Spacer(Modifier.width(10.dp))
+            FavoriteHeroMoreButton(
+                item = item,
+                size = if (m.compact) 44.dp else 54.dp,
+                onRename = onRename,
+                onMatchTmdb = onMatchTmdb,
+                onDelete = onDelete,
+                onMenuOpenChange = onMenuOpenChange,
+            )
         }
     }
 }
@@ -1313,7 +1451,16 @@ private fun HistoryHeroInfoPortrait(item: HistoryItem, m: CinemaMetrics, onPlay:
 }
 
 @Composable
-private fun FavoriteHeroInfoPortrait(item: FavoriteItem, total: Int, m: CinemaMetrics, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun FavoriteHeroInfoPortrait(
+    item: FavoriteItem,
+    total: Int,
+    m: CinemaMetrics,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onRename: () -> Unit,
+    onMatchTmdb: (() -> Unit)?,
+    onMenuOpenChange: (Boolean) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Eyebrow("最近收藏", "${formatRelativeTime(item.updateTime)}加入", scheme.primary, pulse = false)
@@ -1330,8 +1477,77 @@ private fun FavoriteHeroInfoPortrait(item: FavoriteItem, total: Int, m: CinemaMe
         Spacer(Modifier.height(16.dp))
         Row(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             HeroPrimaryButton(Icons.Rounded.PlayArrow, "查看详情", onOpen, compact = false, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             GlassIconButton(Icons.Rounded.Favorite, "取消收藏", onDelete, size = 54.dp, tint = HeartRed)
+            Spacer(Modifier.width(10.dp))
+            FavoriteHeroMoreButton(
+                item = item,
+                size = 54.dp,
+                onRename = onRename,
+                onMatchTmdb = onMatchTmdb,
+                onDelete = onDelete,
+                onMenuOpenChange = onMenuOpenChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoriteHeroMoreButton(
+    item: FavoriteItem,
+    size: Dp,
+    onRename: () -> Unit,
+    onMatchTmdb: (() -> Unit)?,
+    onDelete: () -> Unit,
+    onMenuOpenChange: (Boolean) -> Unit,
+) {
+    var expanded by remember(item.key) { mutableStateOf(false) }
+    DisposableEffect(item.key) {
+        onDispose { onMenuOpenChange(false) }
+    }
+    LaunchedEffect(expanded) { onMenuOpenChange(expanded) }
+    Box {
+        GlassIconButton(
+            icon = Icons.Rounded.MoreHoriz,
+            description = "更多操作",
+            onClick = { expanded = true },
+            size = size,
+            modifier = Modifier.testTag("favorite-hero-more"),
+        )
+        BaseThemeOverlay {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("重命名") },
+                    leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)) },
+                    onClick = {
+                        expanded = false
+                        onRename()
+                    },
+                )
+                if (onMatchTmdb != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (item.hasTmdbMatch) "修改 TMDB 匹配" else "匹配 TMDB") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
+                        onClick = {
+                            expanded = false
+                            onMatchTmdb()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("取消收藏", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    },
+                    onClick = {
+                        expanded = false
+                        onDelete()
+                    },
+                )
+            }
         }
     }
 }
@@ -2085,10 +2301,17 @@ private fun HeroPrimaryButton(icon: ImageVector, text: String, onClick: () -> Un
 }
 
 @Composable
-private fun GlassIconButton(icon: ImageVector, description: String, onClick: () -> Unit, size: Dp = 44.dp, tint: Color = Color.Unspecified) {
+private fun GlassIconButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    size: Dp = 44.dp,
+    tint: Color = Color.Unspecified,
+    modifier: Modifier = Modifier,
+) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier
+        modifier
             .size(size)
             .clip(CircleShape)
             .background(scheme.surfaceContainer.copy(alpha = 0.66f))
@@ -2103,7 +2326,15 @@ private fun GlassIconButton(icon: ImageVector, description: String, onClick: () 
 private enum class PillStyle { Glass, Filled, Danger, DangerGhost }
 
 @Composable
-private fun TextPill(text: String, onClick: () -> Unit, style: PillStyle, enabled: Boolean = true) {
+private fun TextPill(
+    text: String,
+    onClick: () -> Unit,
+    style: PillStyle,
+    enabled: Boolean = true,
+    height: Dp = 44.dp,
+    horizontalPadding: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
     val scheme = MaterialTheme.colorScheme
     val (bg, fg) = when (style) {
         PillStyle.Glass -> scheme.surfaceContainer.copy(alpha = 0.66f) to scheme.onSurface
@@ -2112,14 +2343,14 @@ private fun TextPill(text: String, onClick: () -> Unit, style: PillStyle, enable
         PillStyle.DangerGhost -> SettingsTint.Red.copy(alpha = 0.12f) to SettingsTint.Red
     }
     Box(
-        Modifier
-            .height(44.dp)
+        modifier
+            .height(height)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(CircleShape)
             .background(bg)
             .then(if (style == PillStyle.Glass) Modifier.border(1.dp, glassEdge(), CircleShape) else Modifier)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)

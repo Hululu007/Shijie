@@ -257,11 +257,55 @@ internal sealed interface TmdbRoute {
     data class Season(val tvId: Int, val seasonNumber: Int, val tvName: String?) : TmdbRoute
 }
 
+internal enum class FavoriteTmdbRoute {
+    /** 直接进入普通 VOD 详情页 */
+    OpenVod,
+    /** 走 TmdbNavigator.resolve（已保存匹配秒开，未保存则按片名自动匹配） */
+    Resolve,
+    /** 推送视频尚未匹配且仍是默认占位标题：直接弹手动搜索 TMDB / 直接播放 */
+    PromptPushSearch,
+}
+
+internal fun favoriteTmdbRoute(
+    item: VodItem,
+    tmdbConfigured: Boolean,
+    integrationEnabled: Boolean,
+    sourceMatchEnabled: Boolean,
+    isPushSource: Boolean,
+    hasSavedMatch: Boolean = false,
+    allowMatchPrompt: Boolean = true,
+): FavoriteTmdbRoute {
+    if (!tmdbConfigured || !integrationEnabled || !sourceMatchEnabled) return FavoriteTmdbRoute.OpenVod
+    if (item.id.isBlank() || item.id.contains("msearch:")) return FavoriteTmdbRoute.OpenVod
+    if (!isPushSource) return FavoriteTmdbRoute.Resolve
+    if (hasSavedMatch) return FavoriteTmdbRoute.Resolve
+    if (!com.github.tvbox.osc.mobile.data.isGenericPushTitle(item.name)) return FavoriteTmdbRoute.Resolve
+    return if (allowMatchPrompt) FavoriteTmdbRoute.PromptPushSearch else FavoriteTmdbRoute.OpenVod
+}
+
+internal fun shouldResolveFavoriteTmdb(
+    item: VodItem,
+    tmdbConfigured: Boolean,
+    integrationEnabled: Boolean,
+    sourceMatchEnabled: Boolean,
+    isPushSource: Boolean,
+): Boolean = favoriteTmdbRoute(
+    item = item,
+    tmdbConfigured = tmdbConfigured,
+    integrationEnabled = integrationEnabled,
+    sourceMatchEnabled = sourceMatchEnabled,
+    isPushSource = isPushSource,
+    hasSavedMatch = false,
+    allowMatchPrompt = false,
+) == FavoriteTmdbRoute.Resolve
+
 internal suspend fun HistoryItem.inlineResumeRoute(item: VodItem): TmdbRoute.Detail? {
     if (!TmdbStore.inlinePlaybackActive || item.id.isBlank() || item.id.contains("msearch:")) return null
     if (historyApi != RoomDataManger.currentHistoryApi()) return null
     val source = com.github.tvbox.osc.api.ApiConfig.get().getSource(item.sourceKey) ?: return null
-    if (source.isPush || source.key == "push_fallback") return null
+    // 推送视频原始标题通常是分享文案，只有用户已经手动匹配过才值得进 TMDB
+    val isPushSource = source.isPush || source.key == "push_fallback"
+    if (isPushSource && TmdbStore.getSavedMatch(item.sourceKey, item.id) == null) return null
     val match = TmdbNavigator.resolve(item.name, item.sourceKey, item.id) as? TmdbNavAction.OpenTmdb ?: return null
     return TmdbRoute.Detail(
         match.tmdbId, match.isMovie, TmdbVodRef(item.sourceKey, item.id, item.name, item.pic),
@@ -344,9 +388,11 @@ fun MobileRoot() {
     var tmdbPlotVisible by remember { mutableStateOf(false) }
     var tmdbMatchLoading by remember { mutableStateOf<String?>(null) }
     var tmdbMatchFailed by remember { mutableStateOf<TmdbNavAction.MatchFailed?>(null) }
+    var tmdbMatchFailedIsPushPrompt by remember { mutableStateOf(false) }
     var tmdbPendingItem by remember { mutableStateOf<VodItem?>(null) }
     var tmdbNetworkError by remember { mutableStateOf<TmdbNavAction.NetworkError?>(null) }
     var tmdbEditMatchFor by remember { mutableStateOf<TmdbRoute.Detail?>(null) }
+    var favoriteTmdbTarget by remember { mutableStateOf<com.github.tvbox.osc.mobile.data.FavoriteItem?>(null) }
     var personSheet by remember { mutableStateOf<Pair<Int, String?>?>(null) }
     // 简介超链接的分类页：站源 + 链接
     var vodLinkCategory by remember { mutableStateOf<Pair<String, com.github.tvbox.osc.mobile.ui.detail.VodLinkSpan>?>(null) }
@@ -607,7 +653,7 @@ fun MobileRoot() {
     }
 
     // 输入链接后自动交给当前接口的推送解析器，没有解析器时使用内置播放。
-    fun playPush(content: String) {
+    fun playPush(content: String, customName: String = "") {
         val value = content.trim()
         if (value.isEmpty()) {
             Toast.makeText(context, "请输入播放链接或分享内容", Toast.LENGTH_SHORT).show()
@@ -619,7 +665,9 @@ fun MobileRoot() {
             return
         }
         openPlaybackItem(VodItem(
-            id = value, name = "推送播放", pic = "", note = "", year = 0,
+            id = value,
+            name = customName.trim().ifBlank { com.github.tvbox.osc.mobile.data.DEFAULT_PUSH_TITLE },
+            pic = "", note = "", year = 0,
             type = "", area = "", sourceKey = com.github.tvbox.osc.api.ApiConfig.get().pushSourceBean.key, tag = "",
         ))
     }
@@ -700,14 +748,78 @@ fun MobileRoot() {
                 }
                 if (id.isNullOrBlank()) item else item.copy(id = id)
             } else item
-            val route = if (history != null && stillOnEntry()) history.inlineResumeRoute(fixed) else null
-            ensureActive()
-            if (stillOnEntry()) {
-                if (route == null) {
-                    openLibraryDetail(fixed, history?.let { HistoryResume(it.historyApi, it.vodInfo) })
-                } else {
-                    navForward = true
-                    tmdbStack = tmdbStack + route
+            if (history != null) {
+                val route = if (stillOnEntry()) history.inlineResumeRoute(fixed) else null
+                ensureActive()
+                if (stillOnEntry()) {
+                    if (route == null) {
+                        openLibraryDetail(fixed, HistoryResume(history.historyApi, history.vodInfo))
+                    } else {
+                        navForward = true
+                        tmdbStack = tmdbStack + route
+                    }
+                }
+            } else if (stillOnEntry()) {
+                val source = com.github.tvbox.osc.api.ApiConfig.get().getSource(fixed.sourceKey)
+                val isPushSource = source == null || source.isPush || source.key == "push_fallback"
+                val hasSavedMatch = TmdbStore.getSavedMatch(fixed.sourceKey, fixed.id) != null
+                val allowMatchPrompt = !TmdbStore.silentSkipEnabled && TmdbStore.isSourceMatchPromptEnabled(fixed.sourceKey)
+                when (
+                    favoriteTmdbRoute(
+                        item = fixed,
+                        tmdbConfigured = TmdbApi.isConfigured,
+                        integrationEnabled = TmdbStore.integrationEnabled,
+                        sourceMatchEnabled = TmdbStore.isSourceMatchEnabled(fixed.sourceKey),
+                        isPushSource = isPushSource,
+                        hasSavedMatch = hasSavedMatch,
+                        allowMatchPrompt = allowMatchPrompt,
+                    )
+                ) {
+                    FavoriteTmdbRoute.OpenVod -> openLibraryDetail(fixed, null)
+                    FavoriteTmdbRoute.PromptPushSearch -> {
+                        tmdbPendingItem = fixed
+                        tmdbMatchFailedIsPushPrompt = true
+                        tmdbMatchFailed = TmdbNavAction.MatchFailed(fixed.name, fixed.sourceKey)
+                    }
+                    FavoriteTmdbRoute.Resolve -> {
+                        tmdbPendingItem = fixed
+                        val action = try {
+                            tmdbMatchLoading = fixed.name
+                            TmdbNavigator.resolve(fixed.name, fixed.sourceKey, fixed.id)
+                        } finally {
+                            tmdbMatchLoading = null
+                        }
+                        ensureActive()
+                        if (stillOnEntry()) {
+                            when (action) {
+                                is TmdbNavAction.OpenVod -> openLibraryDetail(fixed, null)
+                                is TmdbNavAction.OpenTmdb -> {
+                                    val saved = TmdbStore.getSavedMatch(fixed.sourceKey, fixed.id)
+                                    if (saved != null) {
+                                        libraryVm.syncFavoriteFromTmdbMatch(fixed.sourceKey, fixed.id, saved)
+                                    }
+                                    val (mergedName, mergedPic) = if (saved != null) {
+                                        com.github.tvbox.osc.mobile.data.mergeFavoriteTmdbMetadata(
+                                            currentName = fixed.name,
+                                            currentPic = fixed.pic,
+                                            tmdbTitle = saved.title,
+                                            tmdbPosterUrl = TmdbApi.getImageUrl(saved.posterPath, "w500"),
+                                        )
+                                    } else {
+                                        fixed.name to fixed.pic
+                                    }
+                                    val vodRef = TmdbVodRef(fixed.sourceKey, fixed.id, mergedName, mergedPic)
+                                    navForward = true
+                                    tmdbStack = tmdbStack + TmdbRoute.Detail(action.tmdbId, action.isMovie, vodRef)
+                                }
+                                is TmdbNavAction.MatchFailed -> {
+                                    tmdbMatchFailedIsPushPrompt = false
+                                    tmdbMatchFailed = action
+                                }
+                                is TmdbNavAction.NetworkError -> tmdbNetworkError = action
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -901,7 +1013,10 @@ fun MobileRoot() {
                         when (val action = TmdbNavigator.resolve(item.name, item.sourceKey, item.id)) {
                             is TmdbNavAction.OpenVod -> openVodDetail(item)
                             is TmdbNavAction.OpenTmdb -> openTmdbDetail(action.tmdbId, action.isMovie, vodRef)
-                            is TmdbNavAction.MatchFailed -> tmdbMatchFailed = action
+                            is TmdbNavAction.MatchFailed -> {
+                                tmdbMatchFailedIsPushPrompt = false
+                                tmdbMatchFailed = action
+                            }
                             is TmdbNavAction.NetworkError -> tmdbNetworkError = action
                         }
                         tmdbMatchLoading = null
@@ -1707,6 +1822,8 @@ fun MobileRoot() {
                         page = Page.Tabs
                     },
                     onOpenItem = { openLibraryItem(it) },
+                    tmdbMatchAvailable = TmdbApi.isConfigured && TmdbStore.integrationEnabled,
+                    onMatchTmdb = { favoriteTmdbTarget = it },
                 )
             }
 
@@ -2006,28 +2123,48 @@ fun MobileRoot() {
                     Toast.makeText(context, "未找到系统文件选择器", Toast.LENGTH_SHORT).show()
                 }
             },
-            onConfirm = { content ->
+            onConfirm = { content, customName ->
                 pendingLocalVideo = null
                 showPush = false
-                playPush(content)
+                playPush(content, customName)
             },
         )
     }
 
-    // 匹配失败弹窗（手动搜索/跳过）
+    // 匹配失败弹窗（手动搜索/跳过）及推送视频首次打开的关联提示
     tmdbMatchFailed?.let { failed ->
         TmdbMatchFailedSheet(
             title = failed.title,
             sourceKey = failed.sourceKey,
             vodId = tmdbPendingItem?.id.orEmpty(),
-            onDismiss = { tmdbMatchFailed = null },
+            pushManualPrompt = tmdbMatchFailedIsPushPrompt,
+            onDismiss = {
+                tmdbMatchFailed = null
+                tmdbMatchFailedIsPushPrompt = false
+            },
             onSkip = {
                 // 跳过：直接进 VOD 详情页
                 tmdbPendingItem?.let { openVodDetail(it) }
             },
             onMatched = { tmdbId, isMovie ->
                 val item = tmdbPendingItem
-                val vodRef = item?.let { TmdbVodRef(it.sourceKey, it.id, it.name, it.pic) }
+                val saved = item?.let { TmdbStore.getSavedMatch(it.sourceKey, it.id) }
+                if (item != null && saved != null) {
+                    libraryVm.syncFavoriteFromTmdbMatch(item.sourceKey, item.id, saved)
+                }
+                val vodRef = item?.let {
+                    val (mergedName, mergedPic) = if (saved != null) {
+                        com.github.tvbox.osc.mobile.data.mergeFavoriteTmdbMetadata(
+                            currentName = it.name,
+                            currentPic = it.pic,
+                            tmdbTitle = saved.title,
+                            tmdbPosterUrl = TmdbApi.getImageUrl(saved.posterPath, "w500"),
+                        )
+                    } else {
+                        it.name to it.pic
+                    }
+                    TmdbVodRef(it.sourceKey, it.id, mergedName, mergedPic)
+                }
                 openTmdbDetail(tmdbId, isMovie, vodRef)
             },
         )
@@ -2045,7 +2182,9 @@ fun MobileRoot() {
                     tmdbNetworkError = null
                     // 重试：重新走一次匹配链
                     val item = tmdbPendingItem
-                    if (item != null) openItem(item)
+                    if (item != null) {
+                        if (page == Page.Favorite) openLibraryItem(item) else openItem(item)
+                    }
                 }) { Text("重试") }
             },
             dismissButton = {
@@ -2059,15 +2198,70 @@ fun MobileRoot() {
 
     // 编辑匹配弹窗（TMDB 详情页）
     tmdbEditMatchFor?.let { route ->
+        val previousMatch = remember(route.vodRef?.sourceKey, route.vodRef?.vodId) {
+            route.vodRef?.let { TmdbStore.getSavedMatch(it.sourceKey, it.vodId) }
+        }
         TmdbEditMatchSheet(
             defaultQuery = route.vodRef?.vodName ?: "",
             sourceKey = route.vodRef?.sourceKey,
             vodId = route.vodRef?.vodId ?: "",
             onDismiss = { tmdbEditMatchFor = null },
             onMatched = { tmdbId, isMovie ->
+                val ref = route.vodRef
+                val saved = ref?.let { TmdbStore.getSavedMatch(it.sourceKey, it.vodId) }
+                if (ref != null && saved != null) {
+                    libraryVm.syncFavoriteFromTmdbMatch(ref.sourceKey, ref.vodId, saved, previousMatch)
+                }
+                val updatedRef = if (ref != null && saved != null) {
+                    val (mergedName, mergedPic) = com.github.tvbox.osc.mobile.data.mergeFavoriteTmdbMetadata(
+                        currentName = ref.vodName,
+                        currentPic = ref.pic,
+                        tmdbTitle = saved.title,
+                        tmdbPosterUrl = TmdbApi.getImageUrl(saved.posterPath, "w500"),
+                        previousTmdbTitle = previousMatch?.title,
+                        previousTmdbPosterUrl = previousMatch?.let { TmdbApi.getImageUrl(it.posterPath, "w500") },
+                    )
+                    ref.copy(vodName = mergedName, pic = mergedPic)
+                } else {
+                    ref
+                }
                 tmdbEditMatchFor = null
                 // 编辑匹配后替换当前详情页
-                tmdbStack = tmdbStack.dropLast(1) + TmdbRoute.Detail(tmdbId, isMovie, route.vodRef)
+                tmdbStack = tmdbStack.dropLast(1) + TmdbRoute.Detail(tmdbId, isMovie, updatedRef)
+            },
+        )
+    }
+
+    // 收藏页直接发起的手动 TMDB 匹配
+    favoriteTmdbTarget?.let { target ->
+        val previousMatch = remember(target.sourceKey, target.vodId) {
+            TmdbStore.getSavedMatch(target.sourceKey, target.vodId)
+        }
+        TmdbEditMatchSheet(
+            defaultQuery = target.name,
+            sourceKey = target.sourceKey,
+            vodId = target.vodId,
+            sheetTitle = if (target.hasTmdbMatch) "修改 TMDB 匹配" else "匹配 TMDB",
+            onDismiss = { favoriteTmdbTarget = null },
+            onMatched = { tmdbId, isMovie ->
+                favoriteTmdbTarget = null
+                val saved = TmdbStore.getSavedMatch(target.sourceKey, target.vodId)
+                if (saved != null) {
+                    libraryVm.syncFavoriteFromTmdbMatch(target.sourceKey, target.vodId, saved, previousMatch)
+                }
+                val (mergedName, mergedPic) = if (saved != null) {
+                    com.github.tvbox.osc.mobile.data.mergeFavoriteTmdbMetadata(
+                        currentName = target.name,
+                        currentPic = target.pic,
+                        tmdbTitle = saved.title,
+                        tmdbPosterUrl = TmdbApi.getImageUrl(saved.posterPath, "w500"),
+                        previousTmdbTitle = previousMatch?.title,
+                        previousTmdbPosterUrl = previousMatch?.let { TmdbApi.getImageUrl(it.posterPath, "w500") },
+                    )
+                } else {
+                    target.name to target.pic
+                }
+                openTmdbDetail(tmdbId, isMovie, TmdbVodRef(target.sourceKey, target.vodId, mergedName, mergedPic))
             },
         )
     }
