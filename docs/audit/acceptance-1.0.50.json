@@ -1,0 +1,139 @@
+{
+  "version": "1.0.50",
+  "batch": "接口列表口径收口：R16「新增接口不再抢当前接口」+ 冷启消失对照结案 + audio/reading.ui 与上游同构判定 + #8 依赖维持不跟",
+  "commit": "d1800d3f（feat/batch-1050）+ merge dba90d26；前置 3aea2c03（首页DIY 主题卡标注）",
+  "date": "2026-12-30",
+  "device": "OPPO R11 / Android 13（ROM 报 sdk 36）/ arm64-v8a / 1920x1080 横屏",
+  "build": "GitHub Actions release.yml run 52706410668（success）；本地 assembleUniversalRelease 6m37s",
+  "scope": {
+    "version_note": "原计划号 1.0.40 被 check-consistency.py 拦下：版本号不能含数字 4，mobile-release.py 的 bump() 会跳过 40–49，bump('1.0.39') = 1.0.50。本版实际号 1.0.50。",
+    "changed": [
+      "data/ApiConfigViewModel.kt：新增 internal fun shouldActivateOnSave(original, activeUrl, targetUrl)；save() 改调它。自动激活只剩两种情形——当前没有任何接口、编辑的正是当前在用那条",
+      "ui/settings/ApiConfigScreen.kt：新增成功提示改「已添加接口，点一下切换」",
+      "ui/settings/ApiEditDialog.kt：新增态副标题追加「添加后先存进列表，点一下卡片才会切为当前接口」",
+      "test/data/ApiSaveActivationTest.kt：4 条断言（有当前接口不切 / 无当前接口切 / 编辑当前接口切 / 编辑备用行不切）",
+      "docs/audit/api-line-persist-verify.md（新增）、docs/upstream-watchlist.md（基线抬到 e131b6ec + 登记两条新上游提交 + 长期项）、docs/SOP-上游跟踪与发版.md（新增附十）"
+    ],
+    "closed_debts": [
+      "接口配置条目冷启后消失：真机对照不复现（probe1040 新增 → force-stop → 冷启 → 仍在）。唯一仍会消失的是本地脚本聚合行（Koreplay/peekpro_sources 可读但 total==0 时被剪），与上游同代码、属既定设计",
+      "audio → reading.ui.ReadingFullscreen：上游 ext/audio/AudioFullscreen.kt 与本仓逐字相同，AudioMiniBar 亦 import 同一批 reading.ui 小件；这些类已判给 host，插件包内无 ui 代码（R15）。判定与上游同构、非缺陷，登记长期项不拆",
+      "#8 依赖批：ujson 6.1 被 Chaquopy 索引锁死（R13 ResolutionImpossible）；androidx/coil 档被 supported-ui.json 钉住包拦（SOP 附九）；org.json:json:20261213 已最新、javax.servlet-api:4.0.1 仅 compileOnly。维持不跟，按「一批一项 + 一次 CI 试跑」推进",
+      "comic 1.0.30 / novel 1.0.29 归一：本批未碰 ext/comic、ext/novel 任何文件，产物字节不变，按口径等其下次真实内容变化"
+    ],
+    "deliberately_not_done": [
+      "不跟上游 b04609c7（收藏页自定义改名 + 推送视频 TMDB 匹配 + 推送弹窗自定义名称，19 文件含 MobileRoot 230 行）与 9825154b（设置页自适应搜索，16 文件含 MobileRoot 115 行、ApiConfigScreen 5 行）：两条都重写 MobileRoot，必须各自单批，不与发版批混",
+      "不做上游 merge/rebase：两树无共同祖先，只能逐提交套补丁"
+    ]
+  },
+  "release": {
+    "changedHostContent": true,
+    "changedPlugins": "ui 两 ABI（1.0.39 -> 1.0.50）",
+    "reusedPlugins": "audio / comic / demo / ijk / java / media3 / node / nodeprojects / novel / python / quickjs / webpages / zhuiju（无内容变化，复用已发布包）",
+    "why": "宿主动了接口激活判定与文档；ui 动了新增弹窗与 Toast 文案。其余扩展本批零改动，按「无功能变化不升版本号」口径复用。"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "本地构建 + 全量单测",
+      "expected": "assembleUniversalRelease 成功，单测全绿且条数不减少",
+      "actual": "BUILD SUCCESSFUL in 6m 37s；60 suites / 350 tests / 0 failures（1.0.39 为 59/346，本批 +1 suite +4 tests）",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "发布一致性门禁",
+      "expected": "versionName 与 versions.json hostVersion 对齐且不含数字 4",
+      "actual": "1.0.40 先被拦（含数字 4）；改 1.0.50 后 check-consistency.py 通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "CI 发布产物范围",
+      "expected": "只发本体 + 本批真变的插件",
+      "actual": "v1.0.50 资产：APK 17279168B + ui-arm64-v8a v1.0.50 5743142B + ui-armeabi-v7a 5742824B + versions.json / release.json / mobile-release-state.json / market-compatibility.json / SHA256SUMS；其余 13 个插件未重发",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "真机冷启：插件配对校验",
+      "expected": "同批装本体 1.0.50 + ui 1.0.50 后无「接口不兼容」",
+      "actual": "logcat：Validated 14 plugins in 1649 ms, pair checks 194 ms；Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel] in 4580 ms（rebuilt 15，无 Rejected、无不兼容行）",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "真机：版本落位与插件状态",
+      "expected": "设置页显示 1.0.50，插件全部为最新",
+      "actual": "「关于 视界 v1.0.50」「更新日志 v1.0.50」「插件管理 14 个已安装」；插件管理页「本体 v1.0.50 · arm64-v8a / 14 项运行中 / 版本状态：全部为最新」，界面插件 v1.0.50；首页无「发现 1 项更新」横幅",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "R16 口径真机：新增接口不再抢当前接口",
+      "expected": "已有当前接口时新增只进列表，不切换、不弹「切换失败」，提示「已添加接口，点一下切换」",
+      "actual": "新增 probe（http://192.168.0.124:3011/tvbox/probeX.json，故意不可达）后：列表置顶出现 probe、Toast「已添加接口，点一下切换」、无切换失败弹窗、猫源V3 仍标「当前使用」（v50_9 / v50_10 / v50_11 取证）；1.0.39 旧行为对照为 y4（立即切换 + 弹「切换失败」）",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "R16 口径真机：点一下仍能切换",
+      "expected": "主动点新增条目时照旧切换；地址不可达则按既有失败流程提示",
+      "actual": "点 probe1050 卡片 → 「切换失败 加载失败，检查地址或网络」+ 关闭/重试（z9 取证），失败后仍回落在猫源V3；随后删除探针，列表恢复 CatV3 / cat9280 / 猫源V3",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "接口配置条目冷启后消失：对照实验",
+      "expected": "新增 http 行 → force-stop → 冷启后仍在",
+      "actual": "probe1040 新增 → force-stop → 冷启 → 接口配置里仍在首位（y4 / y10），与 1.0.37 验收单 c7 结论一致；本地脚本聚合行在目录 total==0 时被剪属既定设计",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "既有内容链路未被打破",
+      "expected": "冷启首页 hero、热门电影、推荐页正常渲染，接口仍为猫源V3",
+      "actual": "冷启首页 stack hero 双卡（哈利·波特与魔法… 豆瓣 8.9 / 美顺与长生 2026）与页码点、「热门电影」海报正常；接口列表 3 条且猫源V3 为当前使用",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "猫源（用户指定）可用性",
+      "expected": "https://9280.kstore.vip/cat/index.js.md5 仍在列表可切",
+      "actual": "cat9280 条目在列（Node.js 接口 · 97 站源），本批未切走；验收期间当前接口保持猫源V3 以免打断既有环境",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "上游 b04609c7 收藏页改名 + 推送 TMDB 匹配",
+      "status": "待立项",
+      "reason": "19 文件、含 MobileRoot 230 行重写与 3 个新测试文件；需单批套补丁并跑一次符号面门禁。"
+    },
+    {
+      "item": "上游 9825154b 设置页自适应搜索",
+      "status": "待立项",
+      "reason": "16 文件、含 MobileRoot 115 行与 ApiConfigScreen 5 行；与 b04609c7 同改 MobileRoot，两条必须分开做，否则冲突面不可控。"
+    },
+    {
+      "item": "#8 依赖批剩余项",
+      "status": "维持不跟",
+      "reason": "ujson 6.1 被 Chaquopy 索引锁死（R13）；androidx/coil 档被 supported-ui 钉住包拦（附九）；其余已最新。按「一批一项 + 一次 CI 试跑」推进。"
+    },
+    {
+      "item": "audio → reading.ui.* 解耦",
+      "status": "长期缓跟",
+      "reason": "与上游逐字同构（上游 AudioFullscreen 相同、AudioMiniBar import 同一批 reading.ui 小件），这些类已判给 host。要拆需自造状态桥 + 宿主导航协议，属产品级重构。"
+    },
+    {
+      "item": "comic 1.0.30 / novel 1.0.29 版本号归一",
+      "status": "待内容变化",
+      "reason": "本批无内容变化，按口径等下次真实改动。"
+    }
+  ],
+  "notes": [
+    "版本号纪律：写版本前先按 bump() 算一遍，1.0.39 之后是 1.0.50，不是 1.0.40；check-consistency.py 会直接拦含 4 的号。",
+    "ChangelogData.kt 又一次被构建重写（+102 行）：提交前 git checkout main -- <该路径>，不要 git rm --cached。",
+    "R20 又踩一次：设置页里凭坐标盲点 700,495 时页面已滚到个性化区，点进了「追剧推荐」。纪律不变——先 screencap 再决定下一个坐标。",
+    "本地构建的 ui 包 pluginVersion 仍是 1.0.36（版本由发布流水线按内容抬号），推设备只为验证文案/行为；最终验收用 Release 里的 ui 1.0.50。"
+  ]
+}
