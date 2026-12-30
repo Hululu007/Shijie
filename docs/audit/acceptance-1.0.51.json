@@ -1,0 +1,167 @@
+{
+  "version": "1.0.51",
+  "batch": "上游两条同步：9825154b 设置页自适应搜索（B13）+ b04609c7 收藏自定义改名与推送视频 TMDB 匹配（B14）",
+  "commit": "b5315ea5（feat/batch-settings-search）+ 5836d776（feat/batch-favorite-rename）+ 6635fd16（版本号与 watchlist）",
+  "date": "2026-12-30",
+  "device": "OPPO R11 / Android 13（ROM 报 sdk 36）/ arm64-v8a / 1920x1080 横屏",
+  "build": "本地 assembleUniversalRelease 7m15s + testUniversalDebugUnitTest；GitHub Actions release.yml run 52724059657 结论 success（2026-12-30T10:00:02Z），产出 Release v1.0.51",
+  "upstream": {
+    "baseline": "9825154b（本次 fetch 后 upstream/main 头；b04609c7 为其父）",
+    "followed": [
+      "9825154b 设置页新增自适应搜索入口，支持搜索设置项并跳转定位",
+      "b04609c7 收藏页支持自定义改名与推送视频 TMDB 匹配，推送弹窗支持自定义名称"
+    ],
+    "not_followed": [
+      "6471e700 官网改版（只动 website/**）",
+      "acceptsSignedGuardChanges（签名轮换，既定不跟）",
+      "上游 .so 回 git 索引 / 市场仓历史重写 / 可写 PAT 进主仓 secret（既定不跟）"
+    ]
+  },
+  "scope": {
+    "changed": [
+      "ui/settings/SettingsSearch.kt（新增 510 行）：搜索头（收起态 48dp 圆钮 / 展开态胶囊输入）、结果列表、settingsSearchAnchor 锚点高亮、findSearchHighlightRanges",
+      "ui/settings/SettingsSearchCatalog.kt（新增 171 行）：各设置页可搜项索引；本仓删掉 AI 字幕 / 开源贡献者两页，补「局域网遥控」索引（允许局域网访问 / 配对码 / 访问地址 / 本机地址 / 局域网地址）",
+      "ui/settings/SettingsScreen.kt（重写裁剪）：菜单数据同时驱动分组渲染与搜索索引，宽屏双列，BackHandler 收搜索，headerDividerAlpha 动画；本仓保留 LanRemote，去掉 AiSubtitle/Contributors",
+      "ui/MobileRoot.kt：Page 改 internal、SettingsSearchNavigation / settingsParent() / LaunchedEffect(page, extensionPage) / LocalSettingsSearchLocation 注入；SettingsScreen 回调合并为 onOpenPage(destination, location)",
+      "ui/MobileRoot.kt：FavoriteTmdbRoute + favoriteTmdbRoute() / shouldResolveFavoriteTmdb()、收藏三路分支（OpenVod / Resolve / PromptPushSearch）、tmdbMatchFailedIsPushPrompt",
+      "ui/library/LibraryWide.kt：管理模式单选 dock 两行布局（改名 / 匹配 TMDB 药丸 + 计数 / 全选 / 删除），管理模式副标题改「点选影片，可改名、匹配 TMDB 或移除」；整段裁掉本仓不存在的「换海报」onChangeCover 链路",
+      "ui/library/FavoriteRenameDialog.kt（新增 113 行）、ui/library/LibraryDisplayTitle.kt（新增 46 行，取自上游 LibraryPosterStyle.kt 的 libraryDisplayTitle 实现）",
+      "data/PushTitlePolicy.kt（新增 78 行：mergeFavoriteTmdbMetadata / isGenericPushTitle）、data/LibraryViewModel.kt（hasTmdbMatch / renameFavorite / syncFavoriteFromTmdbMatch）、ui/push/PushDialog.kt、ui/tmdb/TmdbSheets.kt、ui/tmdb/TmdbDetailViewModel.kt、data/DetailViewModel.kt、data/PlaybackHistory.kt",
+      "core cache：RoomDataManger.updateVodCollectName / updateVodCollectMetadata / getVodCollect + VodCollectDao",
+      "测试：SettingsSearchTest(60 行) / FavoriteTmdbRoutingTest(176 行) / FavoritePushIntegrationTest(233 行) / FavoritePushTmdbTest(170 行) / SettingsSearchJumpTest(146 行)",
+      "docs/upstream-watchlist.md：基线抬到 9825154b，新增 1.0.51 周期表（B13 / B14 与裁剪口径）"
+    ],
+    "deliberately_not_done": [
+      "本仓无「AI 字幕」「开源贡献者」页：对应 page(...) 与索引项删除，不伪造页面",
+      "本仓无「清除共享记录」「播放失败自动换源」：PlaybackSettingScreen 的两个锚点 hunk 整段丢弃",
+      "本仓无「换海报」：LibraryWide 的 onChangeCover 形参、菜单项与调用全部删除，只留 改名 / 匹配 TMDB / 取消收藏",
+      "不做上游 merge/rebase：两树无共同祖先，只能逐提交按 blob 套补丁"
+    ]
+  },
+  "release": {
+    "changedHostContent": true,
+    "changedPlugins": "ui 两 ABI（1.0.50 -> 1.0.51，设置搜索 + 收藏改名/匹配 UI 均在 ui 包内）；zhuiju 两 ABI（1.0.28 -> 1.0.29）；nodeprojects 两 ABI（1.0.27 -> 1.0.28）",
+    "reusedPlugins": "audio / comic / demo / ijk / java / media3 / node / novel / python / quickjs / webpages（本批零改动，复用已发布包）",
+    "why": "本批 UI 全部落在 ui 能力包（R15：宿主 dex 不含 ui 代码），宿主只动了导航与数据层；zhuiju 与 nodeprojects 的 PluginEntry 同批补了 SettingsEntry.searchLinks（上游 9825154b 的扩展侧约定），扩展自有设置项才会被设置搜索索引到，故两者内容真变、版本随内容抬一号；其余扩展无内容变化，按「没加功能不升版本号」复用。",
+    "artifacts": "Release v1.0.51：Shijie_Mobile_1.0.51-universal.apk 17279168B、ui 两 ABI 1.0.51、zhuiju 两 ABI 1.0.29、nodeprojects 两 ABI 1.0.28、versions.json（hostVersion 1.0.51）、market-compatibility.json、SHA256SUMS"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "本地构建 + 全量单测 + androidTest 编译",
+      "expected": "assembleUniversalRelease / testUniversalDebugUnitTest / compileUniversalDebugAndroidTestKotlin 全通过，条数不减少",
+      "actual": "BUILD SUCCESSFUL（release 7m15s）；62 suites / 360 tests / 0 failures（1.0.50 为 60/350，+2 suites +10 tests）；compileUniversalDebugAndroidTestKotlin 通过",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "发布一致性门禁",
+      "expected": "versionName 与 versions.json hostVersion 对齐且不含数字 4",
+      "actual": "1.0.51（bump('1.0.50')=1.0.51，不含 4）；check-consistency.py 通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "不强制三件同批：旧 ui + 新本体可共存",
+      "expected": "本体 1.0.51 配 ui 1.0.50 时，插件配对校验通过、不报「接口不兼容」",
+      "actual": "先只装本体 1.0.51（ui 仍为 1.0.50）：logcat「Validated 14 plugins in 1628 ms, pair checks 192 ms」「Loaded [...ui...] in 4326 ms」，无 Rejected、无不兼容行；设置页仍是旧版（无搜索钮）——即插件内容没更新时不弹配对错误",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "推 ui 1.0.51 后冷启：新 UI 生效且仍无配对错误",
+      "expected": "ui 唯内容真变才更新；更新后设置页出现搜索入口",
+      "actual": "推送本地构建 ui 1.0.51 后冷启：同样 14 插件全绿（pair checks 195 ms）；设置页右上出现圆形搜索钮，特殊源归类新增副标题「短剧、小说、漫画、听书」",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "B13 设置搜索：入口与结果",
+      "expected": "点搜索钮展开胶囊输入，输入关键词出结果列表（带所属分组路径）",
+      "actual": "点右上圆钮 → 展开胶囊（返回箭头 / 输入框 / 清除 ×）；输入 tmdb → 「找到 22 项相关设置」，首项「TMDB 配置 · 内容源」，其后「TMDB 资料保鲜期 · 服务与存储 › 存储与缓存」「TMDB 资料缓存 …」；输入 jiekou（拼音）→「没有找到相关设置 / 试试其他关键词」（按文案子串匹配，不支持拼音，与上游一致）",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "B13 搜索：跳转 + 锚点高亮 + 返回",
+      "expected": "点结果跳到对应设置页并高亮该锚点；返回回到设置（不是首页）",
+      "actual": "点「TMDB 资料保鲜期」→ 进「存储与缓存」页，该卡片带淡青底色高亮，选中值「7 天」；按返回 → 回到设置且搜索词 tmdb 与结果列表保留（settingsParent 生效）",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "B14 收藏改名：⋯ 菜单路径",
+      "expected": "收藏条目 ⋯ 菜单出现「重命名」；改名成功后标题与 Toast 同步",
+      "actual": "⋯ 菜单两项：重命名 / 取消收藏（匹配 TMDB 未出现，因 TMDB 未配置，符合 canMatchTmdb 条件）；重命名弹窗显示「当前名称：剑来」、字段预填、提示「最多 80 字，会随本地备份一起保存」；改成 JianLai-renamed 保存 → Toast「已重命名为「JianLai-renamed」」且主视觉标题同步",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "B14 改名持久化",
+      "expected": "force-stop 后冷启，收藏里仍是新名字（Room 落库）",
+      "actual": "force-stop → 冷启 → 首页 → 收藏：主视觉标题仍为 JianLai-renamed，来源「动漫共和国 · 共 1 部收藏」",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "B14 管理模式：单选 dock 与副标题",
+      "expected": "管理模式下副标题提示可改名/匹配/移除；选中 1 项时 dock 出现「改名」（配置了 TMDB 才多一个「匹配 TMDB」）",
+      "actual": "点「管理」→ 副标题「点选影片，可改名、匹配 TMDB 或移除」，dock 为「点选海报 / 全选 / 删除」；点选海报后副标题「已选 1 部」，dock 变两行：上行「改名」药丸、下行「已选 1 项 / 取消全选 / 删除」；点「改名」弹出同名弹窗（当前名称 JianLai-renamed）",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "既有链路未被打断",
+      "expected": "首页 stack hero、推荐页、迷你播放器、收藏空态、清理流程照旧",
+      "actual": "冷启首页 stack hero 双卡（哈利·波特与魔法… / 美顺与长生）+ 页码点、热门电影海报正常；详情页内联播放 + 迷你播放器可开可关；收藏清空/取消收藏确认弹窗与空态「还没有收藏」正常；接口仍为猫源V3",
+      "pass": true
+    },
+    {
+      "id": "c11",
+      "item": "官方 Release 产物回装验收",
+      "expected": "用 CI 产出的 APK + 官方 ui / zhuiju / nodeprojects 包回装，冷启无配对错误，设置搜索在官方包上同样生效",
+      "actual": "adb install -r 官方 Shijie_Mobile_1.0.51-universal.apk → Success；push 官方 ui 1.0.51 / nodeprojects 1.0.28 / zhuiju 1.0.29（chown u0_a148、chmod 600）→ 冷启 logcat「Validated 14 plugins in 1614 ms, pair checks 198 ms」「Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel] in 4203 ms（rebuilt 15）」，无 Rejected、无不兼容行；竖屏设置页右上搜索钮仍在，输入 tmdb →「找到 22 项相关设置」，「特殊源归类」副标题「短剧、小说、漫画、听书」正常",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "推送视频占位标题 → PromptPushSearch（先弹手动搜索）",
+      "status": "待用户表态",
+      "reason": "本仓此前没有这条产品行为（推送视频未匹配且标题是默认占位时，改为引导手动搜索而不是直接进 VOD 详情）。已按上游移植，但本机没有推送来源可做端到端取证；若不接受可退化为直接进详情。"
+    },
+    {
+      "item": "「匹配 TMDB」入口真机复验",
+      "status": "待配置 TMDB",
+      "reason": "本机 TMDB 未配置（设置页显示「未配置」），所以 ⋯ 菜单与单选 dock 都不显示「匹配 TMDB」，无法真机验证匹配-回写收藏名/封面的完整链路；配置 key 后补一次。"
+    },
+    {
+      "item": "b04609c7 新增的 espresso-core 测试依赖",
+      "status": "待核对",
+      "reason": "上游给 app-mobile 加了 androidTestImplementation espresso-core:3.7.0，本地 androidTest 编译通过、CI 未拦；与 #8 依赖批 / supported-ui 门禁的关系尚未逐条核对。"
+    },
+    {
+      "item": "#8 依赖批剩余项",
+      "status": "维持不跟",
+      "reason": "ujson 6.1 被 Chaquopy 索引锁死（R13）；androidx/coil 档被 supported-ui 钉住包拦（SOP 附九）；其余已最新。"
+    },
+    {
+      "item": "audio → reading.ui.ReadingFullscreen 解耦",
+      "status": "长期缓跟",
+      "reason": "与上游同构（上游 audio 亦 import 协议层，ui 小件已判给 host）。要彻底断开需走扩展注册表 / 宿主导航，属产品级重构。"
+    },
+    {
+      "item": "comic / novel 版本号归一",
+      "status": "待内容变化",
+      "reason": "本批未碰 ext/comic、ext/novel 任何文件，按既定口径等下次真实改动。"
+    }
+  ],
+  "notes": [
+    "ui 是否要更新由「内容是否真变」决定，不是每版强制：本次先用 ui 1.0.50 配本体 1.0.51 跑通（c3），再推 ui 1.0.51（c4），两次都没有配对错误，佐证「不强制三件同批」。",
+    "本地构建的 ui 包 pluginVersion 默认取 versions.json 里的 1.0.36 种子值；真机验收时用 -PmobileReleaseVersionFile 指向 ui=1.0.51 的临时版本表重建，避免设备上出现「版本更低」的假象。",
+    "R20 又踩一次：管理模式 dock 前两次盲点 y=1010 / 940 都没命中药丸（实际药丸在 890–990），改成先 screencap 再点才对上。纪律：先截图再决定下一个坐标。",
+    "ChangelogData.kt 仍会被构建重写（ui 包更新日志由此生成）；提交前 git checkout -- <该路径>。",
+    "本地构建 APK 与 CI 产物不是逐字节相同（两者都是 17279168B，SHA256 不同），差异来自打包时间戳；真机验收用哪一份都要在 acceptance 里标明，本轮 c1–c10 用本地包、c11 用官方包各跑一遍。",
+    "zhuiju / nodeprojects 本批也换了包：不是版本号空转，是 PluginEntry 真加了 SettingsEntry.searchLinks（扩展设置项要能被设置搜索索引到），属于内容变更。"
+  ]
+}

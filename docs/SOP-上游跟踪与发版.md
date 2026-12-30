@@ -711,3 +711,29 @@ M|Landroidx/compose/foundation/lazy/LazyDslKt;->LazyColumn(...)V|9, ...LazyRow(.
 ### #8 依赖批：结论不变，不做全量扫
 
 ujson 6.1 被 Chaquopy 索引锁死（R13）；androidx/coil 档被 `supported-ui.json` 钉住包拦（附九）；`org.json:json:20261213` 已最新、`javax.servlet-api:4.0.1` 仅 compileOnly。依赖批次按「一批一项 + 一次 CI 试跑」推进，不和发版批混。
+
+## 附十一：1.0.51（上游 9825154b / b04609c7 两条同步 + 合并发版）
+
+### 两条提交的跟法
+
+- 基线：本轮 `git fetch upstream` 后 `upstream/main = 9825154b`，`b04609c7` 是其父提交，两条跟完后上游无欠跟。判断「是否已在树里」一律比 blob（`git rev-parse main:<path>` vs `upstream/main:<path>`），镜像 `H:\up-fresh` HEAD 停 `9b06ae7`，不能用来看最新状态。
+- 两树无共同祖先，只能 `git show <hash> -- <path>` 出补丁后 `git apply --reject`。逐文件先用 blob 判三类：SAME / NEW → `git checkout <hash> -- <path>`（保 LF，别用管道写文件，会变 CRLF）；DIFF → 单独出 patch 再手并 `.rej`。
+- 坑：对已部分应用的文件重复跑 `git apply --reject`，会把几乎所有文件写成 `.rej`（假冲突）。正确顺序是 `git checkout -- .` + 删掉 `.rej` + 删掉新增未跟踪文件，然后只跑一次。
+
+### 裁剪口径（本仓没有的东西一律不伪造）
+
+- 本仓无「AI 字幕」「开源贡献者」两页 → 对应 `page(...)`、`SettingsSearchCatalog` 索引项、imports 全部删；`"关于 Koreplay"` 改回 `"关于 视界"`；同时补本仓独有的「局域网遥控」索引（允许局域网访问 / 配对码 / 访问地址）。
+- 本仓无「清除共享记录」「播放失败自动换源」→ `PlaybackSettingScreen` 的两个锚点 hunk 整段丢弃。
+- 本仓无「换海报」→ `LibraryWide` 的 `onChangeCover` 形参、菜单项、调用全删，管理 dock 只留 改名 / 匹配 TMDB / 取消收藏。
+- 上游 `FavoriteRenameDialog` 依赖 `libraryDisplayTitle`，实现落在上游 `ui/library/LibraryPosterStyle.kt`，本仓**没有这个文件**；只把这一个函数 + 6 个 file-private Regex 剪出成 `LibraryDisplayTitle.kt`（46 行），其余（`libraryPosterTone` / `LibraryFallbackPoster`）不搬，避免与既有兜底海报冲突。
+
+### 验证与发版事实
+
+- 本地：`assembleUniversalRelease` 7m15s 通过；62 suites / 360 tests / 0 failures（1.0.50 为 60/350）；`compileUniversalDebugAndroidTestKotlin` 通过（顺手修了早已编译不过的 `TmdbInlineUiTest`：本仓 `TmdbDetailWithPlay` 多一个 `globalPlayer`，且 `LocalContext.current` 不能在 `remember{}` 里读）。
+- CI：release.yml run `52724059657` 结论 **success**，Release `v1.0.51` 资产 = APK 17279168B + ui 1.0.51（两 ABI）+ zhuiju 1.0.29 + nodeprojects 1.0.28 + versions.json / release.json / market-compatibility.json / SHA256SUMS。
+- 官方包回装：`adb install -r` 官方 APK + push 官方 ui / zhuiju / nodeprojects 后冷启，「Validated 14 plugins in 1614 ms, pair checks 198 ms」「Loaded [...] in 4203 ms」，无 Rejected；竖屏设置页搜索钮在、`tmdb` 22 项结果在（c11）。
+
+### 两条新经验
+
+- **本地包与 CI 包不是逐字节相同**（都是 17279168B，SHA256 不同），差异来自打包时间戳。验收单必须写清哪条用本地包、哪条用官方包；别再拿「大小一样」当同一份产物。
+- **扩展换版本号要能说清是内容变**：本批 zhuiju / nodeprojects 都换包，不是空转，是 `PluginEntry` 真加了 `SettingsEntry.searchLinks`（扩展自有设置项要能被设置搜索索引到）。反例是本仓 `ChangelogData.kt`：由 `gen-changelog.ps1` 每次构建重写，提交前必须 `git checkout --` 掉，否则「版本号空转」的假象就是这么来的。
