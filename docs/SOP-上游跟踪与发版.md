@@ -779,7 +779,7 @@ python tools\dev\check-supported-ui.py <某个 universalRelease APK> [--self-tes
   | 8–9 | `TextMeasurer.measure-wNUYSr0$default` / `measure-xDpz5zY$default` | compose ui-text（多了 `FontFamily$Resolver`） |
   | 10 | `DialogProperties.<init>(…DefaultConstructorMarker)` | compose ui（构造签名） |
 
-  即：**不是 coil 自己少了符号，而是 coil-compose 3.7.0 把 compose 抬到 1.13.x，重载签名变了**——钉住的 ui 1.0.8 是按旧 compose 编译的，它调用的旧重载在新宿主上不存在。这也解释了为什么 `activity-compose` / `lifecycle` 补丁档会连带红（同一组 compose 符号）。
+  即：**不是 coil 自己少了符号，而是 coil-compose 3.7.0 把 compose 抬到 1.13.x，重载签名变了**——钉住的 ui 1.0.8 是按旧 compose 编译的，它调用的旧重载在新宿主上不存在。这也解释了为什么 `activity-compose` / `lifecycle` 补丁档会连带红（同一组 compose 符号）。依赖侧硬证据：`coil-compose-core:3.7.0` 的 module metadata 直接要求 `org.jetbrains.compose.foundation:foundation:1.13.0`，不是我们的 BOM 顺手抬的，所以「只升 coil、不动 compose」这条捷径不存在。
 - 结论与附九一致：**只升宿主无解**，要升 coil 3.7.0 必须连同 ui 包走显式协议迁移（同批重发 ui + 强制全体更新）；不迁移就继续钉 3.6.3。
 
 ### 判据（往后照此办）

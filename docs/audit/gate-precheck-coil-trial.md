@@ -65,6 +65,8 @@ python tools\dev\check-supported-ui.py <universalRelease APK> --self-test
 
 判定：**缺的不是 coil 自己的符号，而是 compose 1.13.x 的新重载签名换掉了旧的**。钉住的 ui 1.0.8 编译在旧 compose 上，调用的是旧重载；宿主换 compose 后旧重载不存在 → 它在运行期就会 NoSuchMethodError，所以门禁拒收是正确判据。这条同时解释了为什么 `activity-compose 1.13.1` / `lifecycle 2.11.1` 补丁档会一起红：同一组 compose 符号。
 
+依赖侧的直接证据（Gradle module metadata，非推测）：`io.coil-kt.coil3:coil-compose-core:3.7.0` 声明的依赖就是 `org.jetbrains.compose.foundation:foundation:1.13.0` 与 `kotlin-stdlib:2.5.0`；`coil-compose:3.7.0` 只多带 `coil` 与 `coil-compose-core`。也就是说 compose foundation 1.13.0 是 coil 3.7.0 的**硬依赖**，不是我们的 BOM 顺手抬上去的——想只升 coil 而不动 compose，没有可行路径。
+
 处置：**维持不跟 coil 3.7.0**。要升只有一条路——显式 UI 协议迁移（抬 `apis["ui"]` + 同批重发 ui 包 + 强制全体更新），与「不强制更新插件」既有口径冲突，需要单独拍板。试用分支已删，gradle 改动已 `checkout --` 回退，工作树回到 main。
 
 ## 复跑成本
