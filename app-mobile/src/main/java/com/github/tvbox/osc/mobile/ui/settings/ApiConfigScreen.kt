@@ -244,7 +244,10 @@ fun ApiConfigScreen(
         }
 
         if (backupTimes.isNotEmpty()) {
-            TextButton(onClick = { showBackups = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
+            TextButton(
+                onClick = { showBackups = true },
+                modifier = Modifier.padding(horizontal = 12.dp).settingsSearchAnchor("恢复已删除的自定义站源"),
+            ) {
                 Text("恢复已删除的自定义站源")
             }
         }

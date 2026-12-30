@@ -349,6 +349,10 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
             )
             SettingsSwitchRow(
                 title = "下一集预加载",
+                modifier = Modifier.settingsSearchAnchor(
+                    null,
+                    if (nextPreload.value) emptySet() else playbackPrecacheOptions + "下一集预缓存",
+                ),
                 icon = Icons.Rounded.Bolt,
                 iconColor = SettingsTint.Teal,
                 subtitle = "本集快播完时提前静默解析下一集播放地址，减少切集等待",
@@ -359,6 +363,10 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 val exoPrecacheReady = engine.value != 1 && media3Installed
                 SettingsSwitchRow(
                     title = "下一集预缓存",
+                    modifier = Modifier.settingsSearchAnchor(
+                        null,
+                        if (nextPrecache.value && exoPrecacheReady) emptySet() else playbackPrecacheOptions,
+                    ),
                     subtitle = if (exoPrecacheReady) {
                         "提前缓冲下一集开头片段实现切集秒开，播完或退页后自动清理"
                     } else {
@@ -477,7 +485,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 Text(
                     "清除站源健康数据",
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.clickable {
+                    modifier = Modifier.settingsSearchAnchor("清除站源健康数据").clickable {
                         SourceHealthStore.clear()
                         Toast.makeText(context, "站源健康数据已清除", Toast.LENGTH_SHORT).show()
                     },

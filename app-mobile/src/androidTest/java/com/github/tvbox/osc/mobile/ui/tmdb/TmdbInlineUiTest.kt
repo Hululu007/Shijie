@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.ui.tmdb
 import android.net.Uri
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.semantics.SemanticsActions
@@ -44,8 +45,10 @@ import com.github.tvbox.osc.cache.RoomDataManger
 import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.HistoryItem
 import com.github.tvbox.osc.mobile.data.PlaySource
+import androidx.compose.ui.platform.LocalContext
 import com.github.tvbox.osc.mobile.ui.inlineResumeRoute
 import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
+import com.github.tvbox.osc.mobile.ui.player.GlobalPlayerSession
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.bean.SourceBean
@@ -649,8 +652,10 @@ class TmdbInlineUiTest {
                 ShijieTheme(ThemeConfig(uiStyle = appearance.value)) {
                     background()
                     val current = route.value
+                    val hostContext = LocalContext.current
                     if (current != null) {
                         TmdbDetailWithPlay(
+                            globalPlayer = remember { GlobalPlayerSession(hostContext) },
                             route = current,
                             hazeState = rememberHazeState(),
                             onBack = {},
