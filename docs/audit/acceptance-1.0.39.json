@@ -1,0 +1,160 @@
+{
+  "version": "1.0.39",
+  "batch": "上游三条真缺口移植：站源删前备份/二次确认（09187695）、播放器字幕搜索与外挂导入（e131b6ec）、追剧推荐播出表（fae61c2b）",
+  "commit": "3ba40749（feat/batch-1039）+ eb67b228（feat/batch-subtitle）+ 96851c4b（feat/batch-zhuiju）；合并 d04d6d14 / 7f58a470 / 468da09a；版本声明 e4057920",
+  "date": "2026-12-30",
+  "device": "OPPO R11 / Android 13（ROM 报 sdk 36）/ arm64-v8a / 1920x1080 与 1080x1920 双朝向",
+  "build": "GitHub Actions release.yml run 52695091244（success）",
+  "scope": {
+    "transplant_method": "上游 main 已到 e131b6ec，与我们树无共同祖先（git merge-base 为空），因此按提交逐条 git show 成补丁 → 独立 feat/batch-* 分支 git apply --reject 套用。三批全部零 .rej，hunk 仅 offset。",
+    "batches": [
+      "09187695 站源删除二次确认 + 自动备份 + 从接口配置恢复：新增 data/SourceBackups.kt（sources-<13位毫秒>.zip、records.json、逐 entry CRC32、16MB 上限、读回前 verify）+ SourceBackupsTest；三个删除入口接二次确认；ApiConfigViewModel / HomeViewModel / LocalScriptSourceStore 接线恢复。8 文件 384+/75-。",
+      "e131b6ec 播放器字幕搜索 + 外挂字幕导入 + 修下载重试卡住/空字幕解析：新增 ui/player/SubtitleImport.kt、SubtitleSearchSection.kt、androidTest/SubtitleImportDeviceTest.kt；PlayerSession/PlayerSheets 统一字幕来源；core 侧 DefaultSubtitleEngine/SubtitleLoader/FormatASS/SimpleSubtitleView 加固。9 文件 524+/11-。",
+      "fae61c2b 追剧推荐页新增国外热播、即将上映与剧集/动漫播出表：新增 recommend/BangumiWeek.kt，改 DoubanHot/RecommendCatalog/RecommendScreen/RecommendShelfScreen/RecommendViewModel/DoubanLocal，加 ShelfRowsTest。8 文件 645+/50-。"
+    ],
+    "deliberately_not_done": [
+      "不跟 6471e700 官网重构（40 文件 +3276，此前已否决官网改版）。",
+      "不跟 e1cf426e 升 2.0.0 与 50c960ea 提交计数：版本线自主，本版 1.0.39。",
+      "不跟 178f382c/5e9759fe/a0ede2ea/f39d5cbf/e51d10c9/475a6bdd 那组「独立 SDK + 46 份历史插件校验 + 验证模式加密取回」：我们已有 release.yml + plugin-api/versions.json + tools/ci/plugin-reuse.py + acceptance* 同职能实现，照搬会打乱现有链。",
+      "不做 git merge/rebase 上游：无共同祖先，只能逐提交套补丁。",
+      "不动 #8 那批依赖（ujson 5.11→6.1、javax.servlet 4.0、org.json、27 项 gradle）：等导航/界面稳定后单独立项。"
+    ],
+    "evidence_chain": [
+      "本地上游镜像与补丁：H:\\tmp-acc\\up_09187695.patch / up_e131b6ec.patch / up_fae61c2b.patch，三次 git apply --reject 均零 .rej。",
+      "提交体积与上游对齐：站源 8 文件 384+/75-、字幕 9 文件 524+/11-、追剧 8 文件 645+/50-，与本仓对应批次一致。",
+      "每次提交前把构建生成的 ui/settings/ChangelogData.kt 还原为 main 版本再 commit（该文件被 gen-changelog.ps1 构建时重写且被 git 跟踪，若不还原会混入 +91/+92 行噪声）。"
+    ]
+  },
+  "release": {
+    "changedHostContent": true,
+    "changedPlugins": "ui 两 ABI（1.0.38 -> 1.0.39）、zhuiju 两 ABI（1.0.27 -> 1.0.28）",
+    "reusedPlugins": "audio / comic / demo / ijk / java / media3 / node / nodeprojects / novel / python / quickjs / webpages（未动，复用已发布包）",
+    "why": "宿主因 core 字幕引擎与 SourceBackups 改动而内容变；ui 因字幕搜索/导入 UI 与站源删除确认 UI 变、zhuiju 因推荐播出表变，二者都必须与本体同批；其余扩展无内容变化，按「无功能变化不升版本号」口径复用。"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "站源备份批次：本地构建 + 单测",
+      "expected": "assembleUniversalRelease 成功，单测全绿",
+      "actual": "BUILD SUCCESSFUL in 6m 08s；58 suites / 344 tests / 0 failures",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "字幕批次：本地构建 + 单测",
+      "expected": "assembleUniversalRelease 成功，单测不减少",
+      "actual": "BUILD SUCCESSFUL in 4m 21s；58 suites / 344 tests / 0 failures（本批只加 androidTest，不增单测数）",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "追剧批次：本地构建 + 单测",
+      "expected": "assembleUniversalRelease 成功，新增货架测试通过",
+      "actual": "BUILD SUCCESSFUL in 7m 22s；59 suites / 346 tests / 0 failures（+2 即 ShelfRowsTest）",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "发布一致性门禁",
+      "expected": "versionName 与 versions.json hostVersion 对齐，且不含数字 4",
+      "actual": "check-consistency.py：一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "CI 发布产物范围",
+      "expected": "只发本体 + 本批真变的插件，其余复用",
+      "actual": "v1.0.39 资产：APK 17279168B + ui-arm64/armeabi-v7a v1.0.39 + zhuiju v1.0.28 + versions.json / release.json / mobile-release-state.json / market-compatibility.json / SHA256SUMS；其余 12 个插件未重发",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "真机冷启：插件配对校验",
+      "expected": "同批装本体 + ui 1.0.39 + zhuiju 1.0.28 后无「接口不兼容」",
+      "actual": "logcat：Validated 14 plugins in 1655 ms, pair checks 194 ms；Loaded [python, webpages, quickjs, ijk, demo, node, media3, zhuiju, java, ui, host, audio, nodeprojects, comic, novel] in 4558 ms（rebuild 15，无 Rejected、无不兼容行）",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "真机：版本落位",
+      "expected": "设置页显示 1.0.39",
+      "actual": "「关于 视界 v1.0.39」「更新日志 v1.0.39」「插件管理 14 个已安装」",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "真机：更新日志含三批内容",
+      "expected": "1.0.39 条目能看到三条上游移植与版本声明",
+      "actual": "更新日志 2026-12-30 共 27 条，首屏可见 e405792 chore(1.0.39)、468da09 merge 追剧、7f58a47 merge 字幕、d04d6d1 merge 站源备份、96851c4 feat(zhuiju)、eb67b22 feat(player)",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "真机：追剧新货架真实渲染",
+      "expected": "推荐页出现「动漫播出表」等新分区并带真实数据",
+      "actual": "推荐页下滑可见「动漫播出表」（航海王 1999★8.3、世界最强的魔女、转生剑）与「国漫热番」分区，非空态占位",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "真机：既有内容链路未被打破",
+      "expected": "首页 hero、精选分区、豆瓣评分、更新至N集角标正常",
+      "actual": "首页 stack hero 双卡 + 页码点、热门电影海报与评分、「精选/电影/剧集/综艺/动漫/短剧」分区、更新至 09 集 / 30 集全 角标均正常",
+      "pass": true
+    },
+    {
+      "id": "c11",
+      "item": "猫源（用户指定）可用性",
+      "expected": "https://9280.kstore.vip/cat/index.js.md5 可被识别并出站源",
+      "actual": "该地址识别为 Node.js 接口并成功启动，列出 97 个站源（首屏「短剧|星芽」、剧场/新剧/排行榜/热播剧/星选好剧）；本批验收期间为不打断既有环境已切回 CatV3cms，cat9280 保留在列表",
+      "pass": true
+    }
+  ],
+  "pending": [
+    {
+      "item": "stack 轮播点击取项修复（b948277f）的真机对照",
+      "status": "仍缺",
+      "reason": "卡点不在轮播代码而在首页 DIY 规则层：「已启用」与「正在使用」是两件事，长按蓝天白云卡提示已启用（计数变「已启用 2」）但首页仍按另一套渲染；关掉置顶「壳子默认首页」（规则 2）后首页落成无 hero 的网格。需单独查规则优先级/正在使用判定。"
+    },
+    {
+      "item": "接口配置条目冷启后消失",
+      "status": "待复现",
+      "reason": "09187695 的删前留底/恢复提供了新抓手（上游加备份说明他们也撞过配置丢失），尚未做真机对照实验。"
+    },
+    {
+      "item": "R16 新增接口是否自动激活",
+      "status": "待口径",
+      "reason": "save() 里 original == null || wasActive 就 activate，新增备用线路会被强制切换并可能打断当前播放/阅读；产品口径未定。"
+    },
+    {
+      "item": "audio 仍 import reading.ui.ReadingFullscreen",
+      "status": "待立项",
+      "reason": "悬浮条要点开阅读器界面，是真 UI 依赖（上游 audio 只 import 协议层）。要彻底断开需改走扩展注册表/宿主导航，独立一批，不混进边界批次。"
+    },
+    {
+      "item": "#8 依赖批次",
+      "status": "待立项",
+      "reason": "ujson 5.11→6.1（跨大版本）、javax.servlet 4.0、org.json、27 项 gradle 均未动；B11-A/B 已吃掉 coil3 3.7.0 / compileSdk 37.1 一截。"
+    },
+    {
+      "item": "comic / novel 版本号归一",
+      "status": "待内容变化",
+      "reason": "两包现为 1.0.30 / 1.0.29 的历史高号，按既定口径等其下次真有内容变化时一并归一。"
+    },
+    {
+      "item": "设备 no_backup/plugins 旧包清理",
+      "status": "待清",
+      "reason": "1.0.19 时代手工推的旧包仍留在目录里（运行时实际用 plugin-v2 重建结果，不影响功能）；本次检查目录内为 14 个 arm64 包，未阻碍启动，下次清一次避免翻日志误判。"
+    },
+    {
+      "item": "「更多」菜单里的「周历」",
+      "status": "产品提示",
+      "reason": "面板显示「请先启用对应插件功能」，属未安装扩展的预期态，非本批回归。"
+    }
+  ],
+  "notes": [
+    "本轮方法论：判断「上游某提交是否已在树里」不能用中文关键词 grep（曾误判 9329a49f / a05a581b），要用 git rev-parse main:<path> 与 upstream/main:<path> 比 blob 哈希。",
+    "每次提交前必须还原构建生成的 ui/settings/ChangelogData.kt；正确写法是 git checkout main -- <路径> 再 git commit --amend --no-edit，不要用 git rm --cached（会变成删除 main 里存在的文件）。",
+    "R20 复现两次：竖屏下 input swipe 起点过高/终点过低会串到「更多」菜单或返回首页；本批截图 p4/p9 两次落进设置页。操作口径仍是先 screencap 再决定下一个坐标，y 控制在底部栏之上。"
+  ]
+}
