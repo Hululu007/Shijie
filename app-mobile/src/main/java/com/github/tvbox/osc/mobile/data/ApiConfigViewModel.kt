@@ -86,25 +86,49 @@ class ApiConfigViewModel : ViewModel() {
     /** 清除聚合自定义站源及其接口记录。 */
     fun removeCustomSources(activity: Activity, onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            val wasActive = _activeUrl.value == LocalScriptSourceStore.aggregateApi()
-            withContext(Dispatchers.IO) { LocalScriptSourceStore.deleteAll() }
-            val remaining = readLines().filter {
-                HistoryHelper.getApiLineUrl(it) != LocalScriptSourceStore.aggregateApi()
+            if (!withContext(Dispatchers.IO) { LocalScriptSourceStore.deleteAll() }) {
+                android.widget.Toast.makeText(activity, "备份或删除失败，请检查存储权限和剩余空间", android.widget.Toast.LENGTH_LONG).show()
+                return@launch
             }
-            Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(remaining))
-            refresh()
-            if (wasActive) {
-                val next = remaining.firstOrNull()?.let { HistoryHelper.getApiLineUrl(it) }
-                if (next.isNullOrBlank()) {
-                    Hawk.put(HawkConfig.API_URL, "")
-                    ApiConfig.get().clearNodeSites()
-                    onDone()
-                } else {
-                    activate(activity, next, onDone)
+            removeCustomLine(activity, onDone)
+        }
+    }
+
+    fun restoreCustomSources(activity: Activity, time: Long, onDone: () -> Unit) {
+        viewModelScope.launch {
+            if (!withContext(Dispatchers.IO) { LocalScriptSourceStore.restoreBackup(time) }) {
+                android.widget.Toast.makeText(activity, "恢复失败，请检查备份、文件权限及是否存在同名冲突", android.widget.Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (LocalScriptSourceStore.records().isNotEmpty()) {
+                ensureCustomSourceLine(preservePosition = true)
+                if (_activeUrl.value == LocalScriptSourceStore.aggregateApi()) {
+                    activate(activity, LocalScriptSourceStore.aggregateApi(), onDone)
+                    return@launch
                 }
-            } else {
-                onDone()
             }
+            onDone()
+        }
+    }
+
+    private fun removeCustomLine(activity: Activity, onDone: () -> Unit) {
+        val wasActive = _activeUrl.value == LocalScriptSourceStore.aggregateApi()
+        val remaining = readLines().filter {
+            HistoryHelper.getApiLineUrl(it) != LocalScriptSourceStore.aggregateApi()
+        }
+        Hawk.put(HawkConfig.API_LINE_LIST, ArrayList(remaining))
+        refresh()
+        if (wasActive) {
+            val next = remaining.firstOrNull()?.let { HistoryHelper.getApiLineUrl(it) }
+            if (next.isNullOrBlank()) {
+                Hawk.put(HawkConfig.API_URL, "")
+                ApiConfig.get().clearNodeSites()
+                onDone()
+            } else {
+                activate(activity, next, onDone)
+            }
+        } else {
+            onDone()
         }
     }
 
@@ -165,7 +189,7 @@ class ApiConfigViewModel : ViewModel() {
                 return@launch
             }
             if (LocalScriptSourceStore.records().isEmpty()) {
-                removeCustomSources(activity) { onDone(true) }
+                removeCustomLine(activity) { onDone(true) }
             } else {
                 ensureCustomSourceLine()
                 activate(activity, LocalScriptSourceStore.aggregateApi()) { onDone(true) }

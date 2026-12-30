@@ -395,11 +395,8 @@ fun SitePickerDialog(
             val isActive = target.key == activeKey
             val detail = buildString {
                 append("确定删除「${target.name}」吗？")
-                if (isLocalScript) {
-                    append("\n本地托管的脚本文件也会一并移除，此操作不可恢复。")
-                } else {
-                    append("\n此操作不可恢复。")
-                }
+                if (isLocalScript) append("\n本地托管的脚本文件也会一并移除。")
+                append("\n删除前会自动备份，可在接口配置中恢复。")
                 if (isActive && sites.size > 1) {
                     append("\n删除当前站源后，将自动切换到相邻站源。")
                 }
