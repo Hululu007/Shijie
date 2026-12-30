@@ -713,6 +713,13 @@ M|Landroidx/compose/foundation/lazy/LazyDslKt;->LazyColumn(...)V|9, ...LazyRow(.
 
 ujson 6.1 被 Chaquopy 索引锁死（R13）；androidx/coil 档被 `supported-ui.json` 钉住包拦（附九）；`org.json:json:20261213` 已最新、`javax.servlet-api:4.0.1` 仅 compileOnly。依赖批次按「一批一项 + 一次 CI 试跑」推进，不和发版批混。
 
+2026-12-30 复核补充（`docs/audit/pending-closeout-1.0.51.md` 二）：把「声明版本 / 实际解析版本 / 依赖耦合」三条一起看，**没有任何一项能单独升**。
+
+- `gson 2.10.1 → 2.15.0` 是 **R14 的原始触发点**（`1822b377` 已回退），Dependabot 提示不能照抄；要升必须先重写 Hawk 的 `toList/toSet/toMap` 或换存储层。
+- `ktor-client-android 3.1.0 → 3.6.3` 看着是纯 Kotlin，但 `coil-network-ktor3:3.6.3` 自己声明 `ktor-client-core:3.1.0`——单升 ktor 就是让按 3.1 编译的 coil 网络层跑在 3.6 上。要动必须 coil 同批，而 coil 档被门禁钉死，于是 ktor 一起冻。
+- `okio` 申报 2.8.0、实际解析已是 **3.18.1**（ktor/coil 传递抬版），改申报值不改变产物，纯数字游戏。
+- 因此 #8 的正确定档是「**无单独可执行项**」，不是「拖延」；真要动，最小可行组合是「coil + ktor 同批」，那本质是一次 UI 协议迁移。
+
 ## 附十一：1.0.51（上游 9825154b / b04609c7 两条同步 + 合并发版）
 
 ### 两条提交的跟法

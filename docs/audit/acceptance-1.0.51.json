@@ -164,8 +164,8 @@
   "pending": [
     {
       "item": "#8 依赖批剩余项",
-      "status": "本批不改（库面仅 ktor 3.6.3 可试；gson 2.15.0 是 R14 已知雷）",
-      "reason": "2026-12-30 用 tools/dev/audit_dep_metadata.py 重跑权威清单并逐条对照实际解析版本：唯一可试候选是 ktor-client-android 3.1.0→3.6.3；gson 2.10.1→2.15.0 属已知雷（R14：Gson≥2.11 匿名 TypeToken 加严 → Hawk toList/toSet/toMap 全部 Converter failed，接口配置/搜索历史/直播线路集体读不出，1822b377 已回退），要升必须先改 Hawk 那层；okio 申报 2.8.0 但实际解析已是 3.18.1（被 ktor/coil 传递抬版），改申报值不改变产物；appcompat/media/room/lifecycle-runtime-compose 属 androidx 门禁档不跟；activity-compose 1.13.1 与 coil3 3.7.0 是 1.0.37 实测撞 supported-ui 门禁后回退，勿再试；org.json 20261213、zxing 3.6.0、commons-io 2.22.0、navigation 2.10.2 已最新；ujson 6.1 被 Chaquopy 索引锁死（R13）；javax.servlet-api 4.0.1 仅 compileOnly。本批不改版本，ktor 试跑需单独立项。"
+      "status": "无单独可执行项（逐项约束见 reason）",
+      "reason": "2026-12-30 复核（tools/dev/audit_dep_metadata.py + universalReleaseRuntimeClasspath 实际解析树 + 依赖耦合）：gson 2.10.1→2.15.0 是 R14 原始触发点（Gson≥2.11 匿名 TypeToken 加严 → Hawk toList/toSet/toMap 全部 Converter failed，接口配置/搜索历史/直播线路集体读不出，1822b377 已回退），要升必须先重写 Hawk 那层；ktor-client-android 3.1.0→3.6.3 理论可试但 coil-network-ktor3:3.6.3 自身声明 ktor-client-core:3.1.0，单升即让按 3.1 编译的 coil 网络层跑在 3.6 上，要动必须 coil 同批，而 coil 档被 supported-ui 门禁钉死 → ktor 一起冻；okio 申报 2.8.0 但实际解析已是 3.18.1（ktor/coil 传递抬版），改申报值不改变产物；appcompat/media/room/lifecycle-runtime-compose 属 androidx 门禁档；activity-compose 1.13.1 与 coil3 3.7.0 是 1.0.37 实测撞门禁后回退；org.json 20261213、zxing 3.6.0、commons-io 2.22.0、navigation 2.10.2 已最新；ujson 6.1 被 Chaquopy 索引锁死（R13）；javax.servlet-api 4.0.1 仅 compileOnly。结论：无任何一项可单独升；真要动最小组合是 coil+ktor 同批，本质是 UI 协议迁移。"
     },
     {
       "item": "audio → reading.ui.ReadingFullscreen 解耦",
@@ -187,6 +187,6 @@
     "zhuiju / nodeprojects 本批也换了包：不是版本号空转，是 PluginEntry 真加了 SettingsEntry.searchLinks（扩展设置项要能被设置搜索索引到），属于内容变更。",
     "PromptPushSearch 结案（c14）：不是不可复现，是入口走错——判定在「从收藏点开推送条目」时，不在播放页。口径按上游保留（TMDB 已配置 + 该源开启匹配 + 未保存匹配 + 泛化标题才弹），三把开关（silentSkipEnabled / 源级 match / 源级 prompt）均可关。",
     "espresso-core 3.7.0 结案（详见 docs/audit/pending-closeout-1.0.51.md 一）：release 依赖树 1452 行 0 命中、已发布 APK 的 classes.dex 只有 media3 探测字面量 \"androidx/test/espresso/Espresso.class\" 而无类描述符、compileUniversalDebugAndroidTestKotlin 1m22s 通过；supported-ui 钉的是 ui 插件产物的 sha256 与宿主导出集，与测试框架坐标无关。",
-    "#8 依赖批本轮刷新：可试候选只有 ktor 3.6.3；gson 2.15.0 是 R14 已回退的雷，不得照 Dependabot 建议直接升；okio 实际解析 3.18.1（申报 2.8.0 只是下限）；其余按 androidx 门禁档 / R13 / 已最新 / compileOnly 分档。任何一项真升都必须过 check_installed_ui(pinned=True)，故不塞进收尾批。"
+    "#8 定档「无单独可执行项」：gson 是 R14 已回退雷、ktor 被 coil 的 3.1.0 声明绑住、okio 实际解析 3.18.1、androidx/coil 撞 supported-ui 门禁、ujson 撞 Chaquopy 索引、其余已最新或仅 compileOnly。要动只能「coil + ktor 同批」并预留 check_installed_ui(pinned=True) 试跑成本。"
   ]
 }

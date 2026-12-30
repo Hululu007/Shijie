@@ -44,7 +44,7 @@ androidTestImplementation 'androidx.test:runner:1.7.0'
 | jsoup | 1.24.1 | 1.24.1 | 查询失败（`repo1` SSL EOF） | 纯 Java，且是 **ui 导入面**（`Lorg/jsoup/nodes/Element;`） | 不动：已新于常见版本，动它就是动协议面 |
 | commons-io | 2.22.0 | 2.22.0 | 2.22.0 | 纯 Java | 已最新 |
 | gson | 2.10.1 | 2.10.1 | 2.15.0 | 纯 Java（`core` 的 `api`） | **禁止再试**：B11-A 抬到 2.15.0 直接踩 R14（Gson≥2.11 对匿名 `TypeToken` 加严 → Hawk `toList/toSet/toMap` 全部 `Converter failed`，接口配置/搜索历史/直播线路集体读不出），`1822b377` 已回退；要升必须先重写 Hawk 那层调用或换存储层 |
-| ktor-client-android | 3.1.0 | 3.1.0 | **3.6.3** | 纯 Kotlin | **唯一可试候选**（跨 5 个 minor，需一次构建 + 一次 CI 试跑） |
+| ktor-client-android | 3.1.0 | 3.1.0 | **3.6.3** | 纯 Kotlin | 理论可试，但**实际也冻住**：`coil-network-ktor3:3.6.3` 自己就声明 `ktor-client-core:3.1.0`，单升 ktor 等于让按 3.1 编译的 coil 网络层跑在 3.6 上；要动必须 coil 同批，而 coil 档被门禁钉死 |
 | okio | 2.8.0 | **3.18.1**（被 ktor/coil 传递抬到 3.x） | 3.19.0 | 纯 Java/Kotlin | 不动：实际解析已在 3.x，申报的 2.8.0 只是下限，改它不改变产物 |
 | org.json | 20261213 | 20261213 | 20261213 | 纯 Java（test） | 已最新（上游 20160810） |
 | zxing core | 3.6.0 | 3.6.0 | 3.6.0 | 纯 Java | 已最新 |
@@ -59,9 +59,9 @@ androidTestImplementation 'androidx.test:runner:1.7.0'
 | ujson（Python） | 5.11.0 | 5.11.0 | 6.1.0（PyPI） | Chaquopy 索引 | 不跟：R13，chaquo 索引最高 5.11.0 |
 | javax.servlet-api | 4.0.1 | — | — | `compileOnly` | 不动：无运行时 |
 
-「27 项」的真相：那是**本仓自身待升级面**的粗口径（含 gradle 插件 / 平台 / SDK 等非库项），不是照抄上游清单。本次逐条对照后，可执行的库面只剩 **ktor 3.6.3 一个**「可试」候选；gson 是已知雷（R14）、okio 实际解析已 3.x、其余要么已最新、要么属门禁档、要么被索引锁死。
+「27 项」的真相：那是**本仓自身待升级面**的粗口径（含 gradle 插件 / 平台 / SDK 等非库项），不是照抄上游清单。本次逐条对照「声明版本 + 实际解析版本 + 依赖耦合」三条后，**没有任何一项可单独升**：gson 是 R14 已知雷（升了要重写 Hawk 那层）、ktor 被 coil 的 3.1.0 声明绑住、okio 实际解析已在 3.x、androidx/coil 撞 `supported-ui` 门禁、ujson 被 Chaquopy 索引锁死、其余已最新或仅 compileOnly。**#8 由此从「维持不跟」升级为「无单独可执行项」**——不是拖延，是每条都有硬约束。
 
-处置：本批**不改版本**。ktor 要动必须按 SOP 走「一次本地构建 + 一次 CI 试跑 + `check_installed_ui(pinned=True)` 通过」才算数，属独立批次，不塞进收尾。
+处置：本批**不改版本**。哪天要动，最小可行组合是「coil + ktor 同批」，那一批必然要过 `check_installed_ui(pinned=True)`，也就是说它本质上是一次 UI 协议迁移，需单独立项、预留 CI 试跑与真机复验成本。
 
 ## 三、`audio → reading.ui.*`：拆的成本比"抄上游"贵得多
 
@@ -88,6 +88,6 @@ androidTestImplementation 'androidx.test:runner:1.7.0'
 | 项 | 结论 | 依据 |
 |---|---|---|
 | espresso-core 3.7.0 vs supported-ui | **无关联，结案** | release 依赖树 0 命中、发布包 dex 无类、androidTest 可编译、门禁只看宿主导出面 |
-| #8 依赖批 | **本批不改**，库面只剩 ktor 一个可试候选；gson 是 R14 已知雷 | 刷新后的 17 项权威清单 + SOP 附九门禁口径 |
+| #8 依赖批 | **无单独可执行项**（gson R14 / ktor 绑 coil / androidx 撞门禁 / ujson R13 / okio 已解析 3.x / 其余已最新） | 刷新后的 17 项清单 + 实际解析树 + SOP 附九门禁口径 |
 | audio 解耦 | **长期缓跟**，附三条路线与成本 | 40+ 符号面 + 抬协议即强制插件同批更新 |
 | comic·novel 归一 | **已完成可执行形态**，等真实内容变化 | versions.json 种子已对齐 1.0.51 基线 |
