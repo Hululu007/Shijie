@@ -59,3 +59,48 @@ for ($i=0; $i -lt 12; $i++) { & $adb -s $d shell input swipe 960 600 960 1600 22
 Start-Sleep -Seconds 2
 & $adb -s $d shell "dumpsys gfxinfo com.freeplay.mobile" | Select-String -Pattern "Total frames|Janky frames:|50th percentile|90th percentile|95th percentile|99th percentile|Number Missed Vsync"
 ```
+
+## 9. 归因探针：玻璃不是首页 61 ms 的成本（2026-12-30）
+
+第 6 节三条候选按「改一处、构一次、同一手势复测」做成三组探针，全部同一台机器、同一手势脚本、同一分辨率（1920×1080 横屏），每组两轮。
+
+| 探针 | 改动 | 轮次 | 帧数 | 卡顿率 | p50 | p90 | p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 基线 1.0.37 | 无 | R1/R2 | 355/317 | 44.2%/39.4% | 61/61 | 89/69 | 117/133 |
+| B10-A 参数批 | Clear 折射 0.84、位移 20dp、模糊上限 16dp | R1/R2 | 374/373 | 41.7%/42.9% | 61/61 | 73/77 | 133/150 |
+| 关 RFW 玻璃 | `asHazeSource=false` + `backdropSource=null` | R1/R2 | 343/360 | 43.4%/43.3% | 61/61 | 81/81 | 150/150 |
+| 玻璃全关 | 上一条 + 导航 `LiquidGlass` 回落纯色 | R1/R2 | 375/393 | 44.0%/42.5% | 61/61 | 85/77 | 150/129 |
+
+结论（证据闭合）：
+
+1. **p50 在四组里恒为 61 ms**，卡顿率也都在 39–44% 之间。玻璃的参数强度、离屏采样、乃至「有没有玻璃」都不改变主分布 —— 第 6 节 1、2 两项可以正式关闭，不必再做 `HighPerformance` 或降折射的性能实验（同时这也是雷区 R17 的实测支撑）。
+2. hero 降采样那条在代码层已不成立（`RfwPeek.kt` 的 `T4ImageView` 本来就按 `rememberConstraintsSizeResolver` 解码，只有模糊氛围图用 96px、调色板用 160px），加上本轮实测，可以确认这条路没有收益空间。
+3. 61 ms ≈ 约 4 个 vsync 的固定步长，而详情页（无侧栏、无轮播）是 32 ms ≈ 2 个 vsync。差异呈整倍数关系，更像「每帧多了一到两次全屏合成」，而不是「某个 shader 慢了」。
+
+## 10. 剩余唯一高嫌疑：侧栏画面延伸（每帧整屏录制两遍）
+
+`RfwHomeContentInner`（`RfwHomeContent.kt:213-218`）在 `hasRail` 时给内容层套了
+
+```kotlin
+Modifier.fillMaxSize().padding(start = rail, end = endRail).clipToBounds()
+    .drawWithContent {
+        extensionLayer.record { this@drawWithContent.drawContent() }
+        drawLayer(extensionLayer)
+    }
+```
+
+即每帧先把整个首页（轮播 + 卡片行 + 图片）录进一个离屏 `GraphicsLayer`，再把该图层画一遍；`RailExtension`（同文件 `:265-299`）又对这个图层做一次 36dp 的 `Modifier.blur`（RenderEffect，API 31+，本机 SDK 36 走的是模糊分支）。整屏渲染两遍 + 一次实时模糊，量级上正好能解释「61 ms ≈ 2 × 30 ms」和「详情页 32 ms」。
+
+这一层本轮没测到：探针包已经改好（跳过 `record/drawLayer`、`canBlur=false` 回落纯色），但设备在这段时间落进了「双包混跑」状态（见 R20），量测对象串到了上游包，数据作废，未采信。下次按 R20 的口径重做，只需一次构建 + 两轮数据即可判定。
+
+若判定成立，可选优化（都要单独一批、单独验收）：
+
+1. 侧栏条带改成**低频刷新**：滚动中画纯色/静态 tint，停手 120–200 ms 后再录一帧做延伸（视觉几乎无感，省掉每帧一次整屏录制）；
+2. 延伸层用**低分辨率快照**（按 1/3 尺寸录制再放大 + 模糊），录制与模糊的面积都降到 1/9；
+3. 保留实时模糊但**只录可见区顶部一条**（侧栏只需要纵向一片画面），把 `record` 范围从整屏缩到条带宽度。
+
+## 11. 本轮方法教训（已并入雷区 R19/R20）
+
+- 复测前必须用截图确认 Tab（R19）。
+- 设备上同时存在上游包 `com.koreplay.mobile` 时，两个包的主 Activity 同名（`com.github.tvbox.osc.mobile.MainActivity`），`monkey -p`、屏幕坐标、`dumpsys gfxinfo <pkg>` 都可能落到错的那个包上；量测前必须显式 `am start -n com.freeplay.mobile/...` 并 `dumpsys activity activities | grep ResumedActivity` 核对包名（R20）。
+- 该机 `accelerometer_rotation` 会被应用写回 1，方向锁用 `wm user-rotation lock 1` 才稳；一旦变成竖屏，侧栏会变成底部导航，`RailExtension` 不参与合成，侧栏相关实验必须在横屏下做。
