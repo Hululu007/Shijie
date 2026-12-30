@@ -80,6 +80,22 @@ COMIC = {
     ),
 }
 
+COMIC2 = {
+    "vod_id": "c3",
+    "vod_name": "本地测试漫画三",
+    "vod_pic": "",
+    "vod_year": "2026",
+    "vod_area": "测试",
+    "vod_remarks": "1 话",
+    "vod_actor": "",
+    "vod_director": "",
+    "vod_content": "第三本：用来区分「点第 N 本开了第几本」。",
+    "vod_play_from": "漫画",
+    "vod_play_url": f"唯一话$pics://{BASE}/img/c3p1.png",
+}
+
+BOOKS = (NOVEL, COMIC, COMIC2)
+
 LIST_KEYS = ("vod_id", "vod_name", "vod_pic", "vod_year", "vod_area",
              "vod_remarks", "vod_actor", "vod_director", "vod_content")
 
@@ -88,6 +104,7 @@ PAGE_COLORS = {
     "c1p1": (0x2B, 0x6C, 0xB0),
     "c1p2": (0x5F, 0xB8, 0x6A),
     "c2p1": (0xC2, 0x5B, 0x5B),
+    "c3p1": (0x8A, 0x5C, 0xC8),
 }
 
 
@@ -137,11 +154,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ac = (q.get("ac") or [""])[0]
             if ac == "detail":
                 ids = (q.get("ids") or [""])[0]
-                books = [b for b in (NOVEL, COMIC) if not ids or b["vod_id"] in ids.split(",")]
+                books = [b for b in BOOKS if not ids or b["vod_id"] in ids.split(",")]
                 return self._send({"list": books})
             return self._send({
                 "class": [{"type_id": "1", "type_name": "图书"}],
-                "list": [{k: NOVEL[k] for k in LIST_KEYS}, {k: COMIC[k] for k in LIST_KEYS}],
+                "list": [{k: b[k] for k in LIST_KEYS} for b in BOOKS],
             })
         if url.path == "/cms2":
             ac = (q.get("ac") or [""])[0]
@@ -149,7 +166,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send({"list": [COMIC]})
             return self._send({
                 "class": [{"type_id": "1", "type_name": "漫画"}],
-                "list": [{k: COMIC[k] for k in LIST_KEYS}],
+                "list": [{k: b[k] for k in LIST_KEYS} for b in BOOKS],
             })
         return self._send({"error": "not found"}, 404)
 
@@ -161,3 +178,4 @@ if __name__ == "__main__":
     with socketserver.ThreadingTCPServer((BIND, PORT), Handler) as httpd:
         print(f"serving on {BASE}/api.json  (novel=/cms, comic=/cms2)")
         httpd.serve_forever()
+
