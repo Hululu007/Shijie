@@ -977,3 +977,73 @@ core/build.gradle:91  api 'com.squareup.picasso:picasso:2.71828'
 - 版本号**不升**：本批没有功能变化，按「没加功能不升版本号」口径只推 main，不进 Release、不动市场仓
 
 验收过程本身也验证了附十五的 `ui-tap.py`：`--text 设置` → 下滑两次 → `--text 插件管理` 全程按文本定位，没有用任何硬编码坐标。
+
+## 附十七：AI 字幕接线批（2026-12-31）
+
+上游 `2982dacd` 早就有 AI 字幕，本仓只缺配置页与接线，导致 `AiSubtitlePrefs.serverUrl` 没有任何写入点、`config.ready` 恒为 false，播放器里的「AI 字幕」单元格永远显示「未配置」。本批把它补齐。
+
+### 一、改了 6 处（3 个新文件 + 3 个旧文件）
+
+| 位置 | 改动 |
+| --- | --- |
+| `ui/settings/AiSubtitleSettingScreen.kt` | 新增，取上游原文（23059B，落盘后随仓库转 CRLF 为 23625B） |
+| `ui/MobileRoot.kt` `Page` 枚举 | `PlaybackSetting` 之后插 `AiSubtitle` |
+| `ui/MobileRoot.kt` 路由 | 新增 `Page.AiSubtitle -> WallpaperBackground { AiSubtitleSettingScreen(onBack = Page.Tabs) }` |
+| `ui/MobileRoot.kt` 返回键白名单 | 条件里加 `page == Page.AiSubtitle` |
+| `ui/settings/SettingsScreen.kt` | `import aiSubtitleSummary` + `import Icons.Rounded.Translate`，「播放」分组加一行入口 |
+| `ui/settings/SettingsSearchCatalog.kt` | 加 `Page.AiSubtitle to links(...)` 一组搜索词 |
+| `src/test/.../AiSubtitleHttpTest.kt`、`AiSubtitleServiceTest.kt` | 新增，取上游原文 |
+
+上游 `MobileRoot.kt:1475-1480` 那处 `"host.settings"` 映射**没有跟**——它属于 VPM 的 hostKey 表，本仓没有 VPM，跟了就是悬空引用。
+
+### 二、这一批真正的坑：界面在插件里，装 APK 不等于换界面
+
+现象：APK 装完、进程重启，设置页「播放」分组仍然只有「播放设置 / 弹幕外观」，`AiSubtitleSettingScreen` 像是没编进去。
+
+判定过程（可复用）：
+
+1. `adb shell dumpsys package com.freeplay.mobile | grep lastUpdateTime` → 确认 APK 确实是新的（14:10:36）
+2. `/proc/<pid>/maps` 里只有 `base.apk`，没有外挂 apk → 排除"另装一套壳"
+3. `ls /data/data/com.freeplay.mobile/no_backup/plugins/` → **`ui-arm64-v8a.koreplugin` 5.8MB，时间戳是上一批的 11:30**
+4. 决定性对照：把 `ui-arm64-v8a.koreplugin` 改名 → 冷启 → 界面直接变成「**界面插件未就绪 / 业务界面由界面插件提供**」。证明 `ui/MobileRoot`、`ui/settings/*`、`ui/detail/*` 全部跑在 ui 插件里。
+
+结论与附 D' 一致，但这次给出了一条**一句话判据**：只要改的是 `ui/` 下的代码，装完 APK 必须再做一次插件替换，否则看到的是旧界面。
+
+```powershell
+$adb='D:\Android\Sdk\platform-toolsdb.exe'
+& $adb push H:\Koreplay\app-mobile\build\outputs\mobile-plugins\universalRelease\ui\arm64-v8a\ui-arm64-v8a.koreplugin /sdcard/ui-new.koreplugin
+& $adb shell su -c "cp /sdcard/ui-new.koreplugin /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin && chown u0_a148:u0_a148 /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin && chmod 600 /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin"
+& $adb shell am force-stop com.freeplay.mobile
+```
+
+替换后同一台设备立刻出现「AI 字幕」入口。**APK 与 ui 插件必须来自同一次构建**，混用会出现「本体有跳转、插件没页面」或反过来。
+
+### 三、「测试连接」成功分支怎么在没有真 Key 的情况下验
+
+用 PC 侧 OpenAI 兼容 mock + `adb reverse`，比拿假 Key 换 401 更有信息量：
+
+1. PC 起一个 `POST /v1/chat/completions` 的 mock，返回 `choices[0].message.content` 为 JSON 数组字符串（`["你好，这是字幕测试。"]`）——AI 字幕期望的就是这个形状
+2. `adb reverse tcp:8123 tcp:8123`，设备侧填 `http://127.0.0.1:8123/v1`
+3. 点「测试连接」→ 界面出现「**连接成功：你好，这是字幕测试。**」，mock 侧同时收到 1 条请求
+
+顺带确认了本地 HTTP 明文可用（页面 hint 也写了"本地 HTTP 服务也可用"）。
+
+### 四、控件定位（`uiautomator dump` 上的三条经验）
+
+- **开关**不是文字节点：解析 `checkable="true"` 的节点拿 bounds，点它中心；开关状态直接从 `checked` 读，比看截图猜可靠
+- **页面底部主按钮**（保存配置）与正文里同名文字会打架（intro 里就有"点底部『保存配置』"），用 `text == "保存配置" and bounds.bottom > 1650` 过滤
+- **输入框**没有 text 属性（placeholder 不进语义树）：点 hint 文本 bounds 的下方约 60px 即命中输入框，再用 `input text` 写入
+
+### 五、遗留风险（下批发版前必须处理）
+
+1. **ui 插件内容变了，但 `plugin.json` 的 `pluginVersion` 还是 `1.0.53`**。同号不同内容，市场与客户端按版本号判"已最新"，用户装不到新界面。下批发版必须抬版本；版本号不得含数字 4，所以 `1.0.54` 不合规，按 `bump()` 口径实际应出 **1.0.55**。
+2. 播放器内「AI 字幕」单元格（`ModernPlayerSettings.kt:137-156`）**未做真机验证**：详情页内联播放只有「弹幕搜索 / 关闭弹幕 / 收藏」三个图标，没有播放器设置面板入口。该单元格的副标题同样依赖 `config.ready`，而设置页摘要已从「已开启 · 未配置」变为「已开启 · 简体中文」，说明 `ready == true` 成立；面板本身留给全屏播放器路径再验。
+3. 本批对齐的是 VPM 不跟、`statsEndpoint` 不启用的既定口径，不涉及新增自研能力。
+
+### 六、验证数据（本次实测）
+
+- `compileUniversalDebugKotlin`：**51s 通过**，仅 2 条上游自带的 `Condition is always 'true'` 警告（`AiSubtitleSettingScreen.kt:467/515`），原文不动
+- 单测：**66 类 / 374 例 / 0 失败 / 0 错误**（基线 64 类 369 例，新增 2 类 5 例）
+- `assembleUniversalRelease`：**4m36s 成功**，APK **17283264B**，sha256 `8a4d6b2d89c0abfec6311677ddcd0b9892c3a068277d3a203233534d0cdd561b`
+- 真机（`f8ebca71`）：入口「AI 字幕 · 已关闭」→ 进页 14 条文本渲染正常 → 填 mock 地址「连接成功」→ 开开关保存后摘要「已开启 · 简体中文」→ 清理回「已关闭」
+- 证据截图：`C:\Users\Administrator\Doubao\chats\2026-12-31\1.0.54-AI字幕-验收证据\`
