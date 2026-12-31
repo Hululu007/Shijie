@@ -55,34 +55,41 @@
     },
     {
       "id": "c3",
+      "item": "端到端自救闭环（官方包 + 真机，强证据）",
+      "expected": "被拒/缺失 → 兜底页 → 一键进市场 → 取到与本体同版本的界面插件 → 冷启恢复业务界面",
+      "actual": "删掉 ui 后冷启 → 点「前往插件市场」→「界面」分类显示「界面插件 v1.0.52 / 获取」→ 点获取，plugins 目录落盘 ui-arm64-v8a.koreplugin 5800236B（与 Release ui 1.0.52 同尺寸）→ 冷启 Loaded [...] ui ...，首页（推荐位 / 今日剧集精选 / 热门电影 / 底部导航）完整恢复，兜底页不再出现",
+      "pass": true
+    },
+    {
+      "id": "c4",
       "item": "包损坏时兜底页给中文结论并保留引擎原文",
       "expected": "提示真实失败原因，用户看得懂下一步，同时不丢证据",
       "actual": "取 ui 1.0.51 前 2MB 截断后推入 plugins：首版直接显示引擎原文「zip END header not found」（暴露问题）→ 加中文壳后复测显示「界面插件加载失败（zip END header not found）。请到插件市场重新下载安装」；单测 engineEnglishReasonGetsAChineseShellButKeepsTheEvidence 固定该映射",
       "pass": true
     },
     {
-      "id": "c4",
+      "id": "c5",
       "item": "正常装齐时不打扰业务界面",
       "expected": "提示条不出现，首页照旧",
       "actual": "ui 1.0.51 在位冷启：首页（推荐位、今日剧集精选、热门电影、底部导航）完整渲染；logcat CapabilityBootstrap: Loaded [..., ui, ...] 15 个能力全载入；官方包同结论",
       "pass": true
     },
     {
-      "id": "c5",
+      "id": "c6",
       "item": "旧 ui 兼容性口径纠正（不是「留旧必被拒」）",
       "expected": "确认兜底页的真实触发面，避免把兼容态误写成拒绝态",
       "actual": "tools/dev/check-supported-ui.py 对 1.0.52 宿主跑 ui 1.0.17 与 1.0.18：两 ABI 的 UI->host / host->UI / resources / guard 全 ok，verdict PASS；真机把 ui 换成 1.0.18 冷启仍进业务首页。故触发面=未安装/包损坏/签名与 guard 校验失败/协议迁移后装旧 ui",
       "pass": true
     },
     {
-      "id": "c6",
+      "id": "c7",
       "item": "新插件脚手架自检（原 main 上 Verify 长期红的根因）",
       "expected": "python tools/new-plugin.py --self-test 通过，负例仍被拒绝，main 上 Verify 转绿",
       "actual": "修复后自检「new-plugin 自测通过」exit 0；--id badid-1 按规则 14 拒绝 exit 1；--id demo 按「已存在」拒绝 exit 1；push 后 Verify run 52872503081 success（16s）",
       "pass": true
     },
     {
-      "id": "c7",
+      "id": "c8",
       "item": "发版链一致性",
       "expected": "versionName 与 versions.json hostVersion 相等，一致性脚本通过，Release 资产齐全",
       "actual": "check-consistency.py「一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）」；Release v1.0.52 资产 7 项齐全；官方 APK 下载后 sha256 与 Release 元数据逐位一致",
