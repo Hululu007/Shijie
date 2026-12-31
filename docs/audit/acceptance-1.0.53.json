@@ -115,6 +115,13 @@
       "expected": "Release 一次性产出 APK + ui 两 ABI + versions.json 等全部资产，ui 按既定口径重签为 1.0.53，其余 13 项复用",
       "actual": "release.yml run 52886179681 success（2026-12-31T02:25 触发，约 19 分钟，build job 冷缓存较 1.0.52 的 14m33s 略长）；Release v1.0.53 八项资产：APK 17283264B、ui-arm64-v8a-v1.0.53.koreplugin 5800501B、ui-armeabi-v7a-v1.0.53.koreplugin 5800186B、versions.json / release.json / market-compatibility.json / mobile-release-state.json / SHA256SUMS；ui 尺寸与 1.0.52（5800236B）微差来自版本号重签，内容同源",
       "pass": true
+    },
+    {
+      "id": "c11",
+      "item": "市场收录与设备侧归一闭环（market-1.0.53）",
+      "expected": "市场仓收录 1.0.53 后，真机刷新市场本体显示已安装 v1.0.53、界面插件出现 1.0.52→1.0.53 可更新，升级落盘与 Release 同尺寸，冷启首页恢复",
+      "actual": "市场仓 workflow 466761238 run 52888747871 success（约 50s），Release market-1.0.53 三项资产（APK 17283264B / ui-arm64-v8a 5800501B / ui-armeabi-v7a 5800186B）；真机刷新市场：共 15 个组件、本体「已安装 v1.0.53」、「可更新 1」= 界面插件「v1.0.52 → v1.0.53」；点更新弹「界面插件 v1.0.53 已安装完成」，落盘 ui-arm64-v8a.koreplugin 5800501B（与 Release ui 1.0.53 arm64-v8a 逐字节同尺寸），冷启后首页完整恢复（证据 11 / 12 / 13 / 14）",
+      "pass": true
     }
   ],
   "known_issues": [
