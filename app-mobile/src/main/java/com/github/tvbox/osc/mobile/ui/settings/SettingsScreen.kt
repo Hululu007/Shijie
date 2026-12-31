@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewWeek
@@ -65,6 +66,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.danmaku.danmakuStyleSubtitle
 import com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore
+import com.github.tvbox.osc.mobile.ui.player.aiSubtitleSummary
 import com.github.tvbox.osc.mobile.ui.theme.ThemeState
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperState
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
@@ -141,6 +143,7 @@ internal fun SettingsScreen(
         ),
         "播放" to listOf(
             page("播放设置", Icons.Rounded.SmartDisplay, SettingsTint.Green, Page.PlaybackSetting, value = playbackSubtitle()),
+            page("AI 字幕", Icons.Rounded.Translate, SettingsTint.Teal, Page.AiSubtitle, value = aiSubtitleSummary(), keywords = "字幕翻译"),
             page("弹幕外观", Icons.Rounded.Subtitles, SettingsTint.Pink, Page.DanmakuStyleSetting,
                 value = remember(danmakuStyleVersion) { danmakuStyleSubtitle() }),
         ),

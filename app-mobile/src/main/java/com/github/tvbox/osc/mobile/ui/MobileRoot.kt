@@ -236,7 +236,7 @@ private class Tab private constructor(
     }
 }
 
-internal enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, SpecialSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, LanRemote, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+internal enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, SpecialSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, AiSubtitle, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, LanRemote, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
 
 private data class SettingsSearchNavigation(
     val page: Page,
@@ -1097,7 +1097,7 @@ fun MobileRoot() {
             page == Page.TmdbConfig || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
-                page == Page.WallpaperSetting || page == Page.SpecialSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
+                page == Page.WallpaperSetting || page == Page.SpecialSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting || page == Page.AiSubtitle ||
                 page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings || page == Page.BackupSync ||
                 page == Page.Search || page == Page.Favorite || page == Page.History -> {
                 navForward = false
@@ -1700,6 +1700,15 @@ fun MobileRoot() {
                     onOpenEpisodeRules = {
                         navForward = true
                         page = Page.EpisodeRuleSetting
+                    },
+                )
+            }
+
+            Page.AiSubtitle -> WallpaperBackground(Modifier.fillMaxSize()) {
+                com.github.tvbox.osc.mobile.ui.settings.AiSubtitleSettingScreen(
+                    onBack = {
+                        navForward = false
+                        page = Page.Tabs
                     },
                 )
             }
