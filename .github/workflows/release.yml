@@ -109,7 +109,7 @@ jobs:
           echo "原生库：来自 Release \`$NATIVE_LIBS_TAG\`（未消耗 LFS 流量）" >> "$GITHUB_STEP_SUMMARY"
       - name: Set up Java 21
         id: java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         # api.adoptium.net 是整个 Temurin 分发链的单点：2026-12-25 它整体下线
         # （返回 "API temporarily offline" 页面 + 403），这一步就把发版卡死过一次。
         # 因此允许失败，并退到「从 Temurin 发布页直取同一份 JDK」的备用步骤。
