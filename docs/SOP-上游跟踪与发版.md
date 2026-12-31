@@ -1151,3 +1151,86 @@ audio 145 / comic 140 / novel 145 个符号（其中 ReadingFullscreen 6 / 5 / 5
 comic / novel 同样如此。本次只切了"状态"这一根（它是唯一跨插件共享可变状态的），
 其余是纯 UI 组件的编译期复用，要彻底解耦得整体把 `reading.ui` 判 host 并抬 ui 协议——
 那才是真正的 breaking 改动，与 #9（`apis.ui`→2 + coil3）应合并评估，不能拆着做。
+
+（#9 已于 `36e59f15` 回退，见附十九。）
+
+## 附十九：接口面不变原则（插件与本体解耦的硬约束）
+
+### 一、上游怎么做到的（真机实测，非推测）
+
+`com.koreplay.mobile` 2.0.0 就装在 OPPO R11（`f8ebca71`）上，直接 `su -c cp` 拉出
+`base.apk` 与 `/data/data/com.koreplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin`
+（6,038,503B）解出来：
+
+| 项 | 值 |
+|---|---|
+| `pluginSystem.apis` | `{ui:1, java:1, python:1, node:1, quickjs:1, media3:1, ijk:1}` |
+| `hostApi` / `extensionApi` | 1 / 1 |
+| exports 解压长度 | 22,300,829 字符 |
+| exports 里 `LazyDslKt` | 5 |
+| exports 里 `SnapshotStateKt` | 156 |
+| exports 里 `PullToRefreshKt` | 33 |
+| exports 里 `PagerKt` | 74 |
+| exports 里 `CornerBasedShape` | 88 |
+| exports 里 `SolidColor` | 17 |
+| exports 里 `jsoup` | 2925 |
+
+配合上游 `app-mobile/build.gradle`：`compose-bom:2026.09.00`（compose 1.12.1）、
+`coil-compose/-network-ktor3/-svg/-gif` 全 `3.6.3`、`compileSdk 37`。
+
+**本体版本号从 1.x 跳到 2.0.0，对外接口面一个符号没动。**
+
+### 二、插件版本是独立序列
+
+`v1.6.0-build.13` 的资产清单：APK `v1.0.10`、ui `v1.0.12`、media3 `v1.0.6`、
+quickjs `v1.0.2`、zhuiju `v1.0.7`。真机现在装的是：本体 2.0.0、ui **1.0.27**、
+media3 1.0.6、quickjs 1.0.2、zhuiju 1.0.7。
+
+上游 `tools/plugin-api/supported-ui.json`：
+
+```json
+{ "release": "v1.6.0-build.13", "version": "1.0.12",
+  "sha256": { "arm64-v8a": "79a8a82f…", "armeabi-v7a": "18a5b881…" } }
+```
+
+**没有 `url` 字段**，取包走 GitHub Release 资产，命名固定 `ui-<abi>-v<version>.koreplugin`。
+钉子的语义是「**在册的最老版本**」而不是「最新版本」：真机装 1.0.27，钉子仍钉 1.0.12。
+含义是任何在册版本都必须能加载 —— 这才是「插件可升可不升」。
+
+### 三、我们的偏差（待修，不在发版轮里动手）
+
+插件版本跟着本体走：1.0.53 / 1.0.55 时 8 个市场插件全跳到同一个号。等于把插件做成本体的
+一部分，直接后果是「改一处要八个同批重装」。上游是各走各的。要修，但属于结构性改动，
+得单独评估迁移方案（`versions.json` 语义、市场收录、`check-consistency.py` 都要一起改）。
+
+### 四、硬约束（三条，当作依赖升级的准入条件）
+
+1. **任何依赖升级先本地预检**，不用先烧一次 CI：
+
+   ```powershell
+   python H:\Koreplay\tools\dev\check-supported-ui.py --apk <apk> --certificate-sha256 <sha>
+   ```
+
+   它的判定与 `mobile-release.py:check_installed_ui(pinned=True)` 同构。
+2. **抬 `apis.ui` 不等于可以破坏旧插件**。`check_installed_ui` 里
+   `if not pinned and system["apis"]["ui"] > contract["pluginApi"]: return` 只在非 pinned
+   路径生效；pinned 路径（遍历 supported-ui 钉子）**永不放行**。这是设计，不是缺陷。
+3. **禁区**：compose / material3 / jsoup 的大版本，以及任何会改
+   `LazyDslKt` / `LazyGridDslKt` / `PagerKt` / `SnapshotStateKt` / `PullToRefreshKt`
+   这类顶级扩展函数 JVM 签名的升级。
+
+### 五、1.0.55 的实践（已回退，留作证据）
+
+- 实验分支 `experiment/compose-1.13-coil-3.7`：compose 1.13.0 + coil 3.7.0 + compileSdk 37.1，
+  三个门槛全部打通（compose 1.13 硬要求、coil AAR metadata 要 37.1、material3 1.5.0 的
+  `Slider` 改 `SliderState`，3 文件 15 处）。
+- 结果：`Release run 52951368455` 卡在 `check_installed_ui`：
+  `Host upgrade breaks released UI 1.0.8 (arm64-v8a) … UI -> host: 15 missing`，
+  缺口 `CornerBasedShape` / `SolidColor` / `org/jsoup/nodes/Element`。
+- 处置：`36e59f15` 回退（revert `b495997b` + `82b8b78b`），main 回 1.0.53，
+  实验完整保留在分支上。
+
+### 六、什么时候可以重开
+
+等 coil 发布不绑定 compose 1.13 的版本，或 foundation 把顶层扩展函数的 JVM 签名稳定下来。
+重开前先跑第四节第 1 条那个预检，过了再开分支。
