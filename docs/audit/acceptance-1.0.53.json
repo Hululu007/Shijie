@@ -40,17 +40,17 @@
   },
   "release": {
     "changedHostContent": true,
-    "changedPlugins": "无（本批未改插件源码；ui 沿用设备/Release 的 1.0.52，两 ABI 复用已发布包）",
-    "reusedPlugins": "audio / comic / demo / ijk / java / media3 / node / novel / nodeprojects / python / quickjs / ui / webpages / zhuiju（14 项零改动）",
-    "why": "宿主市场层新增 statsEndpoint 解析与上报调用点，属宿主 dex 变化，故抬本体版本号；插件侧无任何内容变化，不抬插件版本。",
-    "artifacts": "Release v1.0.53：Shijie_Mobile_1.0.53-universal.apk 17283264B（sha256 6701beabd2083793558d84e7cf7a423835cfdd2e98a92ecc6aec190afe5a3164）、ui 两 ABI 1.0.52、versions.json（hostVersion 1.0.53）、release.json、market-compatibility.json、mobile-release-state.json、SHA256SUMS"
+    "changedPlugins": "ui 两 ABI（1.0.52 → 1.0.53，内容与 1.0.52 同源，按「ui 与本体版本号同步」既定口径随本体归一重签；arm64-v8a 5800501B / armeabi-v7a 5800186B）",
+    "reusedPlugins": "audio / comic / demo / ijk / java / media3 / node / novel / nodeprojects / python / quickjs / webpages / zhuiju（13 项零改动，复用已发布包）",
+    "why": "宿主市场层新增 statsEndpoint 解析与上报调用点，属宿主 dex 变化，故抬本体版本号；插件侧代码零改动，仅 ui 按既定口径随本体版本号重签，不引入任何内容变化。",
+    "artifacts": "Release v1.0.53（已发布，2026-12-31T02:44:42Z）：Shijie_Mobile_1.0.53-universal.apk 17283264B、ui-arm64-v8a-v1.0.53.koreplugin 5800501B、ui-armeabi-v7a-v1.0.53.koreplugin 5800186B、versions.json 1807B（hostVersion 1.0.53）、release.json 3135B、market-compatibility.json 12377B、mobile-release-state.json 7156B、SHA256SUMS 527B（8 项齐全）"
   },
   "checks": [
     {
       "id": "c1",
       "item": "本地构建 + 全量单测 + androidTest 编译",
       "expected": "三个 gradle 任务全通过，用例数不减",
-      "actual": "assembleUniversalRelease BUILD SUCCESSFUL 5m26s；testUniversalDebugUnitTest 64 类 / 369 例 / 0 失败 / 0 错误（1.0.52 为 63/365，净增 1 类 3 例 = MarketStatsTest 3 例，另有 1 例来自基线）；compileUniversalDebugAndroidTestKotlin BUILD SUCCESSFUL",
+      "actual": "assembleUniversalRelease BUILD SUCCESSFUL 5m26s；testUniversalDebugUnitTest 64 类 / 369 例 / 0 失败 / 0 错误（1.0.52 为 63/365，净增 1 类 3 例 = MarketStatsTest 3 例，另有 1 例来自基线）；compileUniversalDebugAndroidTestKotlin BUILD SUCCESSFUL；CI Verify run 52886165895 success（push 后自动跑）",
       "pass": true
     },
     {
@@ -107,6 +107,13 @@
       "item": "发版链一致性",
       "expected": "versionName 与 versions.json hostVersion 相等，一致性脚本通过，Release 资产齐全",
       "actual": "app-mobile/build.gradle versionName '1.0.53' 与 tools/plugin-api/versions.json hostVersion 1.0.53 相等；python tools\\ci\\check-consistency.py 通过；Release v1.0.53 资产齐全",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "CI 产出与插件归一口径一致",
+      "expected": "Release 一次性产出 APK + ui 两 ABI + versions.json 等全部资产，ui 按既定口径重签为 1.0.53，其余 13 项复用",
+      "actual": "release.yml run 52886179681 success（2026-12-31T02:25 触发，约 19 分钟，build job 冷缓存较 1.0.52 的 14m33s 略长）；Release v1.0.53 八项资产：APK 17283264B、ui-arm64-v8a-v1.0.53.koreplugin 5800501B、ui-armeabi-v7a-v1.0.53.koreplugin 5800186B、versions.json / release.json / market-compatibility.json / mobile-release-state.json / SHA256SUMS；ui 尺寸与 1.0.52（5800236B）微差来自版本号重签，内容同源",
       "pass": true
     }
   ],
