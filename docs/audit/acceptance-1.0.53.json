@@ -1,0 +1,119 @@
+{
+  "version": "1.0.53",
+  "batch": "跟第三方 e5af4bed（B15）：插件市场按目录配置异步上报下载次数",
+  "commit": "feat/batch-market-stats（market 四文件照抄上游 + 两处适配）",
+  "date": "2026-12-31",
+  "device": "OPPO R11 / Android 13（ROM 报 sdk 36）/ arm64-v8a / 1080x1920 竖屏",
+  "build": "本地 assembleUniversalRelease 5m26s（414 tasks，32 executed）+ testUniversalDebugUnitTest 64 类 369 例 0 失败 0 错误 + compileUniversalDebugAndroidTestKotlin BUILD SUCCESSFUL；APK 17283264B，sha256 6701beabd2083793558d84e7cf7a423835cfdd2e98a92ecc6aec190afe5a3164（与 1.0.52 同尺寸，差异在 dex）",
+  "upstream": {
+    "baseline": "e5af4bed（在 2982dacd 基线上新增：插件市场支持按目录配置异步上报下载次数）",
+    "followed": [
+      "e5af4bed（B15）：MarketModels / MarketRepository / MarketViewModel / MarketStatsTest 四文件按上游实现，见 scope.changed"
+    ],
+    "not_followed": [
+      "coil3 3.7.0（钉住 ui 会缺 10 个 compose 符号，维持不跟）",
+      "activity-compose 1.13.1 / lifecycle 2.11.1（同组 compose 符号连带红）",
+      "ujson 6.1（Chaquopy 17 只收 --only-binary）",
+      "gson ≥2.11（R14：匿名 TypeToken 加严会打断 Hawk toList/toSet/toMap）",
+      "6471e700 官网改版 / 2982dacd 站点类改动（非宿主能力，不跟）"
+    ]
+  },
+  "scope": {
+    "changed": [
+      "plugins/market/MarketModels.kt：MarketCatalog 增 statsEndpoint: String = \"\"（默认空 = 不上报）",
+      "plugins/market/MarketRepository.kt：parseMarketCatalog 尾部解析 statsEndpoint（optionalString → trim → 长度 ≤2048 → HttpUrl.parse 成功且 isHttps 才留，否则空串；目录写错或写 http 都不会让整个 catalog 解析失败）；MarketNetwork 拆出第二条 statsCalls 通道（连接/读/写各 5s、followRedirects(false)，与业务下载 20s/45s 通道隔离）；新增 MarketNetwork.reportDownload 与 Repository 委托：enqueue 异步发、onFailure 空实现、onResponse 只 close，runCatching 兜住，payload 恰好 {id, kind, version, abi} 四字段；JSON_MEDIA_TYPE 置于 marketCancelExecutor 之前",
+      "plugins/market/MarketViewModel.kt：install() 的 host 分支（prepareApk 之后）与 plugin 分支（installPlugin 之后）各调 repository.reportDownload(current.catalog.statsEndpoint, entry, version)；129 行早退条件已让 Kotlin 推断 catalog 非空",
+      "test：plugins/market/MarketStatsTest.kt（新增 116 行，3 例）——parsesValidHttpsStatsEndpoint / ignoresMissingHttpOrMalformedStatsEndpointWithoutBreakingCatalog / reportDownloadPostsMinimalAnonymousPayloadAndSkipsNonHttps",
+      "app-mobile/build.gradle versionName 1.0.52→1.0.53；tools/plugin-api/versions.json hostVersion 同步 1.0.53（check-consistency.py 通过）",
+      "docs/SOP-上游跟踪与发版.md：新增附十四（B15 为什么跟 / 改了什么 / 两处差异 / 四条判据 / 上线前置）",
+      "docs/upstream-watchlist.md：e5af4bed 行由「待评估（B15）」改「已跟（1.0.53，B15）」，基线段补记"
+    ],
+    "deliberately_not_done": [
+      "不自造上报端点与字段：payload 四字段、通道参数、长度上限全部照上游；本仓未预置任何默认 statsEndpoint",
+      "本批未改任何插件源码 → ui / comic / novel / audio 版本号一律不动（符合「没加功能不升版本号」）",
+      "测试夹具用中性地址 https://example.com/market/catalog.json，不把上游域名写进仓库"
+    ],
+    "adaptations": [
+      "PluginMarketState.catalog 在本仓可空（上游非空）：install() 129 行 if (current.catalog?.entries?.none { … } != false) return 之后 Kotlin 已推断非空，故写法与上游一致；编译告警「Unnecessary safe call … MarketCatalog」即为推断成立的证据，不是 NPE 风险",
+      "测试夹具地址改为中性域名（见上）"
+    ]
+  },
+  "release": {
+    "changedHostContent": true,
+    "changedPlugins": "无（本批未改插件源码；ui 沿用设备/Release 的 1.0.52，两 ABI 复用已发布包）",
+    "reusedPlugins": "audio / comic / demo / ijk / java / media3 / node / novel / nodeprojects / python / quickjs / ui / webpages / zhuiju（14 项零改动）",
+    "why": "宿主市场层新增 statsEndpoint 解析与上报调用点，属宿主 dex 变化，故抬本体版本号；插件侧无任何内容变化，不抬插件版本。",
+    "artifacts": "Release v1.0.53：Shijie_Mobile_1.0.53-universal.apk 17283264B（sha256 6701beabd2083793558d84e7cf7a423835cfdd2e98a92ecc6aec190afe5a3164）、ui 两 ABI 1.0.52、versions.json（hostVersion 1.0.53）、release.json、market-compatibility.json、mobile-release-state.json、SHA256SUMS"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "本地构建 + 全量单测 + androidTest 编译",
+      "expected": "三个 gradle 任务全通过，用例数不减",
+      "actual": "assembleUniversalRelease BUILD SUCCESSFUL 5m26s；testUniversalDebugUnitTest 64 类 / 369 例 / 0 失败 / 0 错误（1.0.52 为 63/365，净增 1 类 3 例 = MarketStatsTest 3 例，另有 1 例来自基线）；compileUniversalDebugAndroidTestKotlin BUILD SUCCESSFUL",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "版本号落地可见",
+      "expected": "设置「关于 视界」与「更新日志」显示 v1.0.53，插件管理显示本体 v1.0.53",
+      "actual": "设置页「关于 视界 v1.0.53」「更新日志 v1.0.53」；插件管理「本体 v1.0.53 · arm64-v8a」「14 项运行中」「全部为最新」（证据 02 / 03）",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "目录解析未被新字段破坏",
+      "expected": "市场照常加载全部组件，本体状态正常识别",
+      "actual": "插件市场加载「共 15 个组件」，本体卡片「已安装 v1.0.53」，界面分类「界面插件 v1.0.52」正常显示「获取」；设备缓存 catalog.json 15712B（与 1.0.52 时同尺寸）（证据 04）",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "零上报路径成立（目录未下发时不发任何请求）",
+      "expected": "现有市场目录不含 statsEndpoint 时，安装路径不发统计请求，行为与 1.0.52 等价",
+      "actual": "设备缓存 /data/data/com.freeplay.mobile/no_backup/market/catalog.json 中 grep -c statsEndpoint = 0 → parseMarketCatalog 得到空串 → MarketNetwork.reportDownload 首行 HttpUrl.parse(\"\") 为 null 即 return，连 OkHttp 调用都不建；本轮真实安装（c6）全程无新增网络异常",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "1.0.52 兜底页能力在 1.0.53 上未回退",
+      "expected": "删掉 ui 插件冷启后出现「界面插件未就绪」提示条与两个自救按钮",
+      "actual": "root 删 /data/data/com.freeplay.mobile/no_backup/plugins/ui-arm64-v8a.koreplugin（先备份 /sdcard/ui1052_backup.koreplugin）→ force-stop + 冷启 → 顶部提示条「界面插件未就绪 / 尚未安装界面插件」，按钮「插件管理」「前往插件市场」均在；plugins 目录降到 13 项（证据 05）",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "被本批改动的运行时分支：市场真实安装一次（含 reportDownload 调用点）",
+      "expected": "从兜底页进市场、装回 ui 成功，安装不因新增上报调用被阻塞或失败",
+      "actual": "点「前往插件市场」→「界面」分类 → 界面插件 v1.0.52「获取」→ 弹「安装成功 / 界面插件 v1.0.52 已安装完成，重新打开应用后生效」；落盘 ui-arm64-v8a.koreplugin 5800236B（与 Release ui 1.0.52 同尺寸），plugins 回到 14 项；冷启后首页（240 海报 / 今日剧集精选 / 热门电影 / 底部导航）完整恢复（证据 06 / 07 / 08）",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "接口配置条目未受本批影响（R14 结案后回归）",
+      "expected": "经历删插件、装插件、多次冷启后，接口配置仍是三条基线且「当前使用」正确",
+      "actual": "设置 → 接口配置：CatV3 / cat9280 / 猫源V3（当前使用）三条齐全，顺序与标记均正常（证据 09）",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "三例单测锁住上报契约",
+      "expected": "合法 https 解析、非法/缺失/http 退化空串且目录照常解析、空串与 http 不发请求、https 发 POST 且 body 恰四字段",
+      "actual": "MarketStatsTest 3 例全绿（见 test-results XML：parsesValidHttpsStatsEndpoint / ignoresMissingHttpOrMalformedStatsEndpointWithoutBreakingCatalog / reportDownloadPostsMinimalAnonymousPayloadAndSkipsNonHttps）",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "发版链一致性",
+      "expected": "versionName 与 versions.json hostVersion 相等，一致性脚本通过，Release 资产齐全",
+      "actual": "app-mobile/build.gradle versionName '1.0.53' 与 tools/plugin-api/versions.json hostVersion 1.0.53 相等；python tools\\ci\\check-consistency.py 通过；Release v1.0.53 资产齐全",
+      "pass": true
+    }
+  ],
+  "known_issues": [
+    "上线前置（产品/运维口径，未拍板）：客户端跟完只是「有能力上报」，真正产生数据还差两步 —— 市场仓 catalog 下发 statsEndpoint + 一个 https 接收端；目录不下发前 1.0.53 行为与 1.0.52 逐字节等价（零上报）",
+    "底部导航项数观察项：1.0.53 上为 6 项（首页/推荐/频道/短剧/网页/设置），更早 09:33 截图曾出现 7 项（含小说/漫画、无网页）；已用 1.0.52 官方包降级对照（install -r -d）确认 1.0.52 同为 6 项，与本批无关，属设备当前扩展 tab 注册状态，未查明 7 项当次成因",
+    "versions.json 的 plugins.ui 仍写 1.0.51，而 Release/设备实装 ui 为 1.0.52；check-consistency.py 不校验此项，不属本批范围，留待归一"
+  ],
+  "notes": "本批按用户长期口径「参考上游做法、禁止凭空捏造」逐字跟 e5af4bed，两处适配均为本仓既有的可空性/测试夹具差异，不改设计。真机矩阵覆盖 9 项：版本可见、目录解析不破、零上报路径、兜底页回归、市场真实安装（唯一被改的运行时分支）、接口配置回归、单测契约、发版链。证据目录：C:\\Users\\Administrator\\Doubao\\chats\\2026-12-31\\1.0.53-验收证据\\。"
+}

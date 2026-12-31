@@ -34,8 +34,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
 import org.json.JSONObject
 
@@ -152,6 +154,11 @@ internal class MarketRepository(private val context: Context) {
         verifyMarketDownload(file, version, active)
     }
 
+    /** Fire-and-forget anonymous download counter; never blocks or fails installation. */
+    fun reportDownload(statsEndpoint: String, entry: MarketEntry, version: MarketVersion) {
+        network.reportDownload(statsEndpoint, entry, version)
+    }
+
     fun installPlugin(file: File, entry: MarketEntry, version: MarketVersion) {
         check(!BuildConfig.DEBUG) { "当前为开发版，无法安装官方发行插件；请安装正式本体后使用市场安装" }
         // A catalog may point at a different, otherwise correctly signed package: bind it to the selection first.
@@ -210,8 +217,35 @@ internal class MarketRepository(private val context: Context) {
 }
 
 /** Standalone, cancellable transport with Android's normal TLS trust and hostname verification. */
-internal class MarketNetwork(private val calls: Call.Factory = OkHttpClient.Builder()
-    .connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).followRedirects(true).build()) {
+internal class MarketNetwork(
+    private val calls: Call.Factory = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).followRedirects(true).build(),
+    private val statsCalls: Call.Factory = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).writeTimeout(5, TimeUnit.SECONDS)
+        .followRedirects(false).build(),
+) {
+    fun reportDownload(statsEndpoint: String, entry: MarketEntry, version: MarketVersion) {
+        val url = HttpUrl.parse(statsEndpoint.trim())?.takeIf { it.isHttps } ?: return
+        val payload = JSONObject()
+            .put("id", entry.id)
+            .put("kind", entry.kind)
+            .put("version", version.version)
+            .put("abi", version.abi)
+            .toString()
+        val request = Request.Builder()
+            .url(url)
+            .post(RequestBody.create(JSON_MEDIA_TYPE, payload))
+            .build()
+        runCatching {
+            statsCalls.newCall(request).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = Unit
+                override fun onResponse(call: Call, response: Response) {
+                    runCatching { response.close() }
+                }
+            })
+        }
+    }
+
     suspend fun text(address: String, limit: Long): String = transfer(address, limit) { response, active ->
         val output = java.io.ByteArrayOutputStream()
         readResponse(response, limit, active) { bytes, count, _, _ -> output.write(bytes, 0, count) }
@@ -306,6 +340,8 @@ internal class MarketNetwork(private val calls: Call.Factory = OkHttpClient.Buil
         }
     }
 }
+
+private val JSON_MEDIA_TYPE: MediaType? = MediaType.parse("application/json; charset=utf-8")
 
 private val marketCancelExecutor = Executors.newCachedThreadPool { task ->
     Thread(task, "market-cancel").apply { isDaemon = true }
@@ -412,8 +448,12 @@ internal fun parseMarketCatalog(raw: String, source: String): MarketCatalog {
             MarketMirror(mirror.optString("name", "加速线路 ${index + 1}").take(80), prefix)
         }
     }.orEmpty()
+    val statsEndpoint = root.optionalString("statsEndpoint")?.trim()
+        ?.takeIf { it.length <= 2048 }
+        ?.let { rawEndpoint -> HttpUrl.parse(rawEndpoint)?.takeIf { it.isHttps }?.toString() }
+        .orEmpty()
     return MarketCatalog(root.optString("name", "插件市场").take(100), root.optString("description").take(4000),
-        root.optString("updatedAt").take(80), mirrors, entries)
+        root.optString("updatedAt").take(80), mirrors, entries, statsEndpoint)
 }
 
 private fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }

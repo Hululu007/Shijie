@@ -831,3 +831,35 @@ ui 是出包外分发（`CapabilityBootstrap.java:183` 只从 `noBackupFilesDir/
 - CI：`release.yml` run 52872208115 success（14m33s），产出 Release `v1.0.52`（APK 17283264B，sha256 `9b1c37a0…`，ui 两 ABI 1.0.52，versions.json hostVersion 1.0.52）。
 - 验收单：`docs/audit/acceptance-1.0.52.json`（7 条检查全 pass），已随 `acceptance.json` 上传 Release。
 - 市场：workflow run 52876783404 success，产出 `market-1.0.52`（APK + ui 双 ABI）。**注意顺序**：市场 sync 有验收门禁，Release 没有 `acceptance.json` 时本次直接 skip，先传验收单再触发。
+
+## 附十四：B15（1.0.53）市场下载次数异步上报
+
+### 为什么跟
+
+上游 `e5af4bed` 把"插件被下载了多少次"做成了一个纯客户端动作：装本体前的准备阶段、插件安装成功后，各发一次匿名计数请求。对我们有用是因为市场仓现在**完全没有下载量数据**，靠 GitHub Release 的 `download_count` 只能看到整包下载，看不出哪个插件/哪个版本/哪个 ABI 有人装。这段代码全在 `plugins/market/`（host scope），不碰 ui 协议、不碰插件导出面，也不改变任何安装判定，风险面很窄。
+
+### 改了什么（对齐上游四文件）
+
+1. `MarketModels.kt`：`MarketCatalog` 加 `val statsEndpoint: String = ""`（默认空 = 不上报，老目录零影响）。
+2. `MarketRepository.kt`：
+   - `parseMarketCatalog()` 解析 `statsEndpoint`：`optionalString` → 长度 ≤ 2048 → `HttpUrl.parse` 成功且 `isHttps` 才留，否则一律空串。目录里写错/写 http/写乱七八糟都不会让整个 catalog 解析失败。
+   - `MarketNetwork` 拆出第二条 `statsCalls` 通道：连接/读/写各 5s、`followRedirects(false)`，与业务下载用的 20s/45s 通道隔离——统计首包慢或端点挂掉，不会拖住安装、也不会占住业务连接池。
+   - `reportDownload()`：`enqueue` 异步发，回调里只关响应，`runCatching` 吞掉一切；payload 只有 `{id, kind, version, abi}` 四个字段，不含设备号、账号、IP 之外的任何标识。
+3. `MarketViewModel.kt`：在 `entry.kind == "host"` 的准备完成点、`else` 插件安装成功点各调一次 `repository.reportDownload(current.catalog.statsEndpoint, entry, version)`。
+4. 新增 `MarketStatsTest.kt`（3 例）：合法 https 端点被解析；缺失 / http / 非法端点都退化成空串且目录照常解析；`reportDownload` 对空串与 http 不发请求，对 https 发 `POST` 且 body 恰好四个字段。
+
+### 与上游的两处小差异（都是适配，不是改设计）
+
+- **`current.catalog` 的可空性**：本仓 `PluginMarketState.catalog: MarketCatalog?` 可空。`install()` 里第 129 行 `if (current.catalog?.entries?.none { … } != false) return` 之后 Kotlin 已能推断非空，所以直接写 `current.catalog.statsEndpoint` 与上游完全一致（编译期若推断不成立会直接报错，不会静默走到 NPE）。
+- **测试夹具地址**：上游用自己站点的 catalog 地址，本仓改成 `https://example.com/market/catalog.json` 这类中性地址——夹具只当相对链接基准，断言不依赖主机名，同时避免把上游域名写进我们的测试。
+
+### 判据
+
+1. 上报永远是"尽力而为"：任何失败（DNS、超时、5xx、证书）都不得影响安装流程，也不得进 UI 错误面。
+2. 端点只能由**目录**下发，且必须 https；不接受 App 内写死、也不接受 http 回落。
+3. payload 只允许 `id/kind/version/abi` 四项。以后要加字段，先想清楚是不是在收集用户标识——默认不加。
+4. 没下发 `statsEndpoint` 的目录行为必须与 1.0.52 完全一致（零请求）。这条是"能不能安全跟上游"的分界线。
+
+### 上线前置（服务端，不在本次发版范围）
+
+客户端跟完只是"有能力上报"。真正产生数据还差两步，都不在本仓：市场目录 JSON 要加 `statsEndpoint` 字段（`Shijie-market` 的 catalog 生成侧），以及一个接收端（Cloudflare Worker / 任意 https 端点，按 `id+version+abi` 累加）。在目录没下发之前，1.0.53 的行为与 1.0.52 逐字节等价——这也意味着**本次改动可以独立验收"零副作用"**。

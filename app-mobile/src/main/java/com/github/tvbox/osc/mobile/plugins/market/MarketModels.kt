@@ -7,6 +7,7 @@ internal data class MarketCatalog(
     val updatedAt: String = "",
     val mirrors: List<MarketMirror> = emptyList(),
     val entries: List<MarketEntry> = emptyList(),
+    val statsEndpoint: String = "",
 )
 
 internal data class MarketMirror(val name: String, val prefix: String)

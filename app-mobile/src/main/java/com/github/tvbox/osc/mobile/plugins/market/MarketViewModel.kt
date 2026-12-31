@@ -155,11 +155,14 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
                 mutableState.update { it.copy(operation = MarketOperation.INSTALLING) }
                 if (entry.kind == "host") {
                     pendingApk = withContext(Dispatchers.IO) { repository.prepareApk(downloaded, version) }
+                    // 目录未下发 statsEndpoint 时为空串，network 侧直接返回，不发请求。
+                    repository.reportDownload(current.catalog.statsEndpoint, entry, version)
                     pendingApkTarget = Triple(entry.id, entry.name, version.version)
                     mutableState.update { it.copy(pendingApk = true) }
                     launchPendingApk()
                 } else {
                     withContext(Dispatchers.IO) { repository.installPlugin(downloaded, entry, version) }
+                    repository.reportDownload(current.catalog.statsEndpoint, entry, version)
                     refreshInstalledNow()
                     emitResult(
                         entry,
