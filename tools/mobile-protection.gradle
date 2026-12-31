@@ -1196,6 +1196,10 @@ tasks.register('testIndependentPluginBoundary') {
             'VPM reading models belong to the host'
         assert SealMobileApk.classCapability('Lcom/github/tvbox/osc/mobile/data/ReadingResponse;', [:]) == 'host' :
             'VPM reading models belong to the host'
+        assert SealMobileApk.classCapability('Lcom/github/tvbox/osc/mobile/extension/ReadingFullscreen;', [:]) == 'host' :
+            'Reading fullscreen state is shared by audio/comic/novel, so it must live in the host contract'
+        assert SealMobileApk.classCapability('Lcom/github/tvbox/osc/mobile/reading/ui/ReadingFullscreen;', [:]) == 'ui' :
+            'Published extension binaries still import the reading.ui shim'
 
         def first = 'Lplayer/Downloader$$ExternalSyntheticLambda1;'
         def second = 'Lplayer/Downloader$$ExternalSyntheticLambda2;'

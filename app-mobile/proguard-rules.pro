@@ -288,6 +288,11 @@
 -keep class com.github.tvbox.osc.mobile.ext.*.PluginEntry { public <init>(); public *; }
 -keep class com.github.tvbox.osc.mobile.extension.** { *; }
 
+# 已发布的 audio / comic / novel 二进制按 reading.ui.ReadingFullscreen 编译，
+# 真实现已下沉到 extension 包但垫片必须留在 ui 插件里：R8 会因为没有本地调用者而删掉它，
+# 那样老扩展要么被「插件接口不兼容」拒装，要么运行时 NoClassDefFoundError。
+-keep class com.github.tvbox.osc.mobile.reading.ui.ReadingFullscreen { public *; }
+
 # Released UI 1.0.12 calls these host methods even when the current UI no longer does.
 -keep class kotlin.ranges.IntRange {
     public boolean contains(int);

@@ -1,6 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.comic
 
-import com.github.tvbox.osc.mobile.reading.ui.ReadingFullscreen
+import com.github.tvbox.osc.mobile.extension.ReadingFullscreen
 
 /**
  * 漫画阅读器全屏与二级页导航栏隐藏状态，托管于宿主 [ReadingFullscreen]。

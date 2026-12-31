@@ -50,7 +50,7 @@ import com.github.tvbox.osc.mobile.ext.audio.data.AudioStore
 import com.github.tvbox.osc.mobile.reading.ui.AudioWaveBars
 import com.github.tvbox.osc.mobile.reading.ui.ReadingCoverPlaceholder
 import com.github.tvbox.osc.mobile.reading.ui.ReadingDomain
-import com.github.tvbox.osc.mobile.reading.ui.ReadingFullscreen
+import com.github.tvbox.osc.mobile.extension.ReadingFullscreen
 import com.github.tvbox.osc.mobile.reading.ui.readableName
 import com.github.tvbox.osc.mobile.reading.ui.rememberCoverColors
 import com.github.tvbox.osc.mobile.ui.player.ListeningCover
