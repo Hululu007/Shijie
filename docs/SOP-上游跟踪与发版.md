@@ -1047,3 +1047,107 @@ $adb='D:\Android\Sdk\platform-toolsdb.exe'
 - `assembleUniversalRelease`：**4m36s 成功**，APK **17283264B**，sha256 `8a4d6b2d89c0abfec6311677ddcd0b9892c3a068277d3a203233534d0cdd561b`
 - 真机（`f8ebca71`）：入口「AI 字幕 · 已关闭」→ 进页 14 条文本渲染正常 → 填 mock 地址「连接成功」→ 开开关保存后摘要「已开启 · 简体中文」→ 清理回「已关闭」
 - 证据截图：`C:\Users\Administrator\Doubao\chats\2026-12-31\1.0.54-AI字幕-验收证据\`
+
+
+---
+
+## 附十八：阅读全屏状态下沉宿主契约包（#5，2026-12-31）
+
+### 一、这根"架构尾巴"的真身
+
+账面写法是"audio 仍 import reading.ui.ReadingFullscreen"，实测比这更宽：
+
+- `com.github.tvbox.osc.mobile.reading.ui.*` 全部由 `tools/mobile-protection.gradle:333`
+  （`name.startsWith('com.github.tvbox.osc.mobile.')` → `ui`）判给 **ui 插件**；
+- 引用方共 **4 个文件**：`ext/audio/AudioFullscreen.kt`、`ext/audio/ui/AudioMiniBar.kt`、
+  `ext/comic/ComicFullscreen.kt`、`ext/novel/NovelFullscreen.kt`；宿主 ui 侧**无任何引用者**；
+- 之所以能活到今天：`seal` 的硬检查（`mobile-protection.gradle:798-802`）只拦
+  **扩展引用扩展**，`ui` 是内置插件（`plugins.ui`）不在 `extensions` 里，于是放行。
+
+后果两条，都真：ui 内容一变，三个扩展就被 `PluginCompatibility.checkPair` 判"接口不兼容"；
+ui 插件没装时，扩展直接 `NoClassDefFoundError`。而 ui 恰恰是可选项。
+
+### 二、为什么不能"直接改 scope"
+
+把 `reading.ui` 整体判 host 会一次性破掉所有已发布扩展：老扩展的
+`compatibility.imports['ui']` 里带着这些符号，新 ui 的 `exports` 里就没了，
+`checkPair` 立刻失败。那等于抬协议 + 强制同批，与"不强制三件同批装"的口径冲突。
+
+### 三、采用的解法：垫片法（零协议破坏）
+
+| 文件 | 处理 |
+| --- | --- |
+| `extension/ReadingFullscreen.kt` | **新建**，真实现落在这里。`extension.` 前缀由 `classCapability:305` 判 **host**，随本体发布 |
+| `reading/ui/ReadingFullscreen.kt` | 退化为**只转发不持状态**的垫片，类名 / 访问标记 / 方法签名一字不改 |
+| 4 个扩展文件 | `import` 改指 `extension` 包 |
+| `app-mobile/proguard-rules.pro` | `-keep class ...reading.ui.ReadingFullscreen { public *; }` |
+| `tools/mobile-protection.gradle` | 新增两条归属断言（extension→host、垫片→ui） |
+
+老扩展二进制仍链 `reading.ui.ReadingFullscreen` → 命中垫片 → 转发到 host 同一份状态；
+新扩展直接链 host。**两边是同一个 object**，不会出现两份 map。
+
+### 四、两个必须记住的坑
+
+1. **R8 会删掉垫片**。改完第一次构建，`ui` 的 `exports` 里搜不到垫片：宿主里没有本地调用者，
+   R8 就当死代码删了。删掉的后果不是"少一个类"，而是老扩展被拒装（校验失败）或运行时崩。
+   必须显式 `-keep`，口径与 `proguard-rules.pro:291`（"Released UI 1.0.12 calls these host
+   methods even when the current UI no longer does."）完全一致。
+2. **ui 插件必须与本体同批**。状态从 ui 迁到 host，旧 ui 插件（真实现、自持 map）+ 新本体
+   = 两份 map：新 audio 写 host，老 comic/novel 写 ui，宿主导航栏读 host → 全屏时不收导航栏。
+   这跟"改 ui/ 代码必须 APK+ui 同批替换"是同一条规矩。
+
+### 五、验证方法（可复用）
+
+**1) 产物契约对拍**（不用上真机，秒级）
+
+```powershell
+python H:\tmp-acc\verify2.py          # 解 plugin.json 的 imports/exports（base64+gzip）
+```
+
+判定三件事：扩展的 `imports` 里 `ReadingFullscreen` 是否已从 `ui` 迁到 `host`；
+`ui` 的 `exports` 是否仍有 `C|Lcom/github/tvbox/osc/mobile/reading/ui/ReadingFullscreen;|17|...`；
+新扩展 `imports[host]` 是否含 `extension/ReadingFullscreen`。
+
+**2) 老插件对拍**（真机现装包 vs 新 ui exports）
+
+```powershell
+python H:\tmp-acc\verify_device_compat.py
+```
+
+从 `/data/data/com.freeplay.mobile/no_backup/plugins/` 用 `adb exec-out "su -c 'cat ...'"` 拉出
+**改前编译的** audio/comic/novel/ui 四个包，解析老扩展 `imports['ui']`，照搬
+`PluginCompatibility.checkSymbols` 的判定逐一比对新的 `ui.exports`。本轮结果：
+audio 145 / comic 140 / novel 145 个符号（其中 ReadingFullscreen 6 / 5 / 5 个）**全部通过**。
+
+**3) 运行时看"已加载"**（比进阅读器更直接）
+
+插件管理 → 环境自检，"已加载"那一行是最终判据：任何一个插件被判不兼容就不会出现在列表里。
+本轮：`已加载 audio,comic,demo,host,ijk,java,media3,node,nodeprojects,novel,python,quickjs,ui,webpages,zhuiju`
+—— 三个扩展都是**改前的旧二进制**，照样通过。
+
+### 六、验证数据（本次实测）
+
+- `compileUniversalDebugKotlin`：23s 通过
+- `assembleUniversalRelease`：4m16s 成功（APK 17283264B）
+- 单测：66 类 / 374 例 / 0 失败 / 0 错误（与 AI 字幕批基线一致，无回归）
+- `:app-mobile:testIndependentPluginBoundary`：**通过**（这条门禁不在 `assemble` 链上，必须显式跑）
+- `check-consistency.py`：通过
+- 真机（`f8ebca71`，OPPO R11 / Android 16 / API 36）：装新本体 + 新 ui 插件，保留旧
+  audio 1.0.3 / comic 1.0.30 / novel 1.0.30 → 插件管理 14 项"全部为最新 / 14 项运行中"、
+  环境自检 15 个 scope 全加载、冷启无 `NoClassDefFound` 与兼容报错
+- 证据截图：`C:\Users\Administrator\Doubao\chats\2026-12-31\1.0.53-ReadingFullscreen-验收证据\`
+
+### 七、没验到的（如实记）
+
+**进阅读器/听书播放器观察导航栏是否真的收起**这一步没做：本仓听书/漫画/小说的入口依赖内容源，
+真机上没有可点击的书目，本轮只验到"扩展被接受并加载"。逻辑层面这是同一个 object 的搬移，
+转发调用逐字同名，风险很低；等有源时补一次即可（进听书或漫画详情页，看底部导航栏是否收起）。
+
+### 八、剩下的同类尾巴（未处理）
+
+扩展对 `reading.ui` 的依赖**远不止这一个类**：audio 引用了 40+ 符号，横跨
+`ReadingKit` / `ReadingDesign` / `ReaderSheet` / `ReadingSearchScreen` / `ReadingShelfScreen` /
+`ReadingTocDrawer` / `ReadingHomeKit` / `ReadingAudioAlbumShelf` 共 8 个文件；
+comic / novel 同样如此。本次只切了"状态"这一根（它是唯一跨插件共享可变状态的），
+其余是纯 UI 组件的编译期复用，要彻底解耦得整体把 `reading.ui` 判 host 并抬 ui 协议——
+那才是真正的 breaking 改动，与 #9（`apis.ui`→2 + coil3）应合并评估，不能拆着做。
