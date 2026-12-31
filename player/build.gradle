@@ -4,7 +4,7 @@ plugins {
 
 android {
     compileSdk 37
-    namespace 'com.github.tvbox.osc.player'
+    namespace = 'com.github.tvbox.osc.player'
     defaultConfig {
         minSdk 19
         targetSdk 28

@@ -913,3 +913,67 @@ python tools/dev/ui-tap.py --text 详情 --index 2     # 同名多个时取第 3
 ### 五、`acceptance*.json` 进 `.gitignore`
 
 根目录的 `acceptance.json` 只是 `gh release upload` 用的副本，源文件在 `docs/audit/`。过去它长期以「未跟踪文件」状态躺在工作区，`git add .` 很容易顺手带进提交。现在 `/acceptance.json` 与 `/acceptance-*.json` 直接被忽略，副本仍可生成但进不了索引。
+## 附十六：Gradle 10 兼容清理（12 条清单的 #7 落地）
+
+### 一、先把清单起底，再动手
+
+12 条清单里记的是「27 项 gradle 未动」，这是当时的估值。用标准入口实测一遍：
+
+```
+gradle ... --warning-mode all --console=plain help
+```
+
+`help` 只走配置阶段，不编译，16 秒出全量弃用清单：**实际 48 条**，分三类。
+
+| 类别 | 条数 | 归属 |
+| --- | --- | --- |
+| Groovy 属性空间赋值（`propName value`） | 38 | 本仓脚本 34 + `third_party/media3/module.gradle` 3 |
+| 依赖多段式坐标（multi-string notation） | 9 | Chaquopy 17 插件内部 |
+| `android.enableJetifier=true` | 1 | 传递依赖 picasso 2.71828 |
+
+### 二、已迁移的 37 处
+
+统一改成 `propName = value`：
+
+- `build.gradle`（10）：7 处 `maven { url "..." }` 单行形式、2 处块内 `url "http://4thline.org/m2"`（buildscript 与 allprojects 各一）、1 处 `maven { url "https://chaquo.com/maven" }`
+- `core/build.gradle`（5）：`namespace`、`buildConfig`、`multiDexEnabled`、`checkReleaseBuilds`、`abortOnError`
+- `app-mobile/build.gradle`（14）：`namespace`、`multiDexEnabled`、`includeInApk/includeInBundle`、`v1/v2SigningEnabled`、`compose`、`buildConfig`、`cmake version`、`useLegacyPackaging`、`shrinkResources`、`signingConfig`、`checkReleaseBuilds`、`abortOnError`
+- `player` / `pyramid` / `quickjs` 各 1–2 处：`namespace`、`python version`、`buildConfig`
+- `third_party/media3/module.gradle`（3）：`namespace`（拼接表达式）、`buildFeatures { buildConfig }`、`cmake version`
+
+**不能一起改的写法**：`compileSdk 37`、`minSdk 26`、`targetSdk 28`、`dimension "mode"`、`flavorDimensions "a", "b"` 形态相同，但它们是 AGP DSL 的**方法调用**，不是属性赋值。加了 `=` 会变成给不存在的属性赋值，直接报错。这一条是本轮最容易踩的坑，改动只针对警告里点名的那 15 个属性名。
+
+### 三、剩下 10 条，逐条给根因（都不属于本仓脚本）
+
+**1）9 条 multi-string，全部来自 Chaquopy 17 插件。** 触发点在 `pyramid/build.gradle` 的 `install "ujson"`：插件在配置期自己以四段式坐标注册依赖，例如：
+
+```
+com.chaquo.python.runtime:chaquopy_java:17.0.0@jar
+com.chaquo.python:target:3.10.19-0:stdlib-pyc@zip
+com.chaquo.python.runtime:chaquopy:17.0.0:3.10-arm64-v8a@so
+```
+
+本仓没有这些声明可改。要消除只有两条路：升 Chaquopy（17 是当前在用的版本，升级面大）或去掉 ujson（`pyramid` 里的 `--only-binary` 硬限决定索引最高只到 5.11，没有 6.x 可换）。**结论：留观，跟随 Chaquopy 上游。**
+
+**2）1 条 jetifier，根因链已查清。** `gradle.properties` 里那条注释「暂时保留：XXPermissions 13.6 仍引用 support 库，待升级后移除」**已经过期**——全仓 grep `xxpermission` 只剩这行注释本身，依赖早就不在了。真正的引用方是：
+
+```
+core/build.gradle:91  api 'com.squareup.picasso:picasso:2.71828'
+  └── com.android.support:support-annotations:27.1.0   -> androidx.annotation:annotation:1.10.0
+  └── com.android.support:exifinterface:27.1.0         -> androidx.exifinterface:exifinterface:1.4.2
+```
+
+`gradle :app-mobile:dependencies --configuration universalReleaseRuntimeClasspath` 实测全图 1432 行，命中 support 的仅此两处，都挂在 picasso 下，当前靠 jetifier 重写成 androidx 坐标。
+
+要关 jetifier 得先去掉 picasso 的 support 传递依赖，也就是升到 picasso 3.x（androidx 原生）。但 picasso 3.x 连带 okhttp 4.x，而本仓网络层钉的是 okhttp 3.12.11（`core/build.gradle:88`），会牵连 OkGo/下载器/播放器一整片。**结论：不在语法批里混做，单独立项。** 现有 3 个使用点（`core/.../picasso/MyOkhttpDownLoader.java`、`RoundTransformation.java`、`util/OkGoHelper.java`）是把成本估清楚的最小样本。
+
+### 四、验证记录（本机实测）
+
+- `--warning-mode all help`：修前 48 条 → 修后 **10 条**，其中带 `Build file '...': line N` 定位的**本仓脚本命中为 0**
+- 完整构建 `assembleUniversalRelease` + `testUniversalDebugUnitTest` + `compileUniversalDebugAndroidTestKotlin`：**5m 04s，BUILD SUCCESSFUL**
+- 单测：**64 类 / 369 例 / 0 失败 / 0 错误**，与 1.0.53 基线一致
+- 产物 APK：**17283264B**（与 1.0.53 同尺寸），sha256 `2dc6f57dc7a8ae2e4fd38a07ebc98aa22c25f67275439273747f01e653a85f14`。尺寸不变说明语法迁移没改产物构成；sha256 变化来自打包时间戳，不是内容差异。
+- 真机（`f8ebca71`，`install -r -d`）：`lastUpdateTime` 13:40:01、本体 **v1.0.53**、**14 项运行中**、市场缓存 15712B、logcat 无 FATAL/ANR
+- 版本号**不升**：本批没有功能变化，按「没加功能不升版本号」口径只推 main，不进 Release、不动市场仓
+
+验收过程本身也验证了附十五的 `ui-tap.py`：`--text 设置` → 下滑两次 → `--text 插件管理` 全程按文本定位，没有用任何硬编码坐标。

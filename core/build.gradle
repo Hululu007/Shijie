@@ -4,16 +4,16 @@ plugins {
 
 android {
     compileSdk 37
-    namespace 'com.github.tvbox.osc.core'
+    namespace = 'com.github.tvbox.osc.core'
     // Keep BuildConfig disabled for compatibility with the shared package namespace.
     buildFeatures {
-        buildConfig false
+        buildConfig = false
     }
 
     defaultConfig {
         minSdk 19
         targetSdk 28
-        multiDexEnabled true
+        multiDexEnabled = true
         //设置room的Schema的位置
         javaCompileOptions {
             annotationProcessorOptions {
@@ -60,8 +60,8 @@ android {
     }
 
     lint {
-        checkReleaseBuilds false
-        abortOnError false
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 }
 

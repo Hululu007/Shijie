@@ -21,12 +21,12 @@ tasks.configureEach { task ->
 
 android {
     compileSdk 37
-    namespace 'com.undcover.freedom.pyramid'
+    namespace = 'com.undcover.freedom.pyramid'
     defaultConfig {
         minSdk 24
         targetSdk 28
         python {
-            version '3.10'
+            version = '3.10'
             buildPython(buildPythonExe)
             // 发 .py 源码不发字节码：字节码的编码细节（引用/驻留、安装时刻）每次构建都不同，
             // 会让 python 插件每次发布都被判成「有变化」而重发

@@ -77,7 +77,7 @@ android {
     tasks.named('preBuild') { dependsOn generateWebpagesBridge }
 
     compileSdk 37
-    namespace 'com.github.tvbox.osc.mobile'
+    namespace = 'com.github.tvbox.osc.mobile'
     defaultConfig {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.freeplay.mobile'
@@ -86,7 +86,7 @@ android {
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
-        multiDexEnabled true
+        multiDexEnabled = true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         // 外部回调链接 freeplay://（OAuthCallbackActivity）；debug 包用 freeplay-debug，和正式包同时安装不冲突
         manifestPlaceholders = [deepLinkScheme: 'freeplay']
@@ -103,8 +103,8 @@ android {
     }
 
     dependenciesInfo {
-        includeInApk false
-        includeInBundle false
+        includeInApk = false
+        includeInBundle = false
     }
 
     signingConfigs {
@@ -114,8 +114,8 @@ android {
                 storePassword keystoreProps['storePassword']
                 keyAlias keystoreProps['keyAlias']
                 keyPassword keystoreProps['keyPassword']
-                v1SigningEnabled true
-                v2SigningEnabled true
+                v1SigningEnabled = true
+                v2SigningEnabled = true
             }
         }
     }
@@ -134,15 +134,15 @@ android {
     }
 
     buildFeatures {
-        compose true
-        buildConfig true
+        compose = true
+        buildConfig = true
     }
 
     // 嵌入式 Node 运行时桥（libnode.so 以预编译 jniLibs 形式进包，见 src/main/jniLibs）
     externalNativeBuild {
         cmake {
             path file('src/main/cpp/CMakeLists.txt')
-            version '3.22.1'
+            version = '3.22.1'
         }
     }
     defaultConfig {
@@ -250,7 +250,7 @@ android {
     // 移动端不使用 P2P/迅雷点播，剔除对应 so 减小体积
     packaging {
         jniLibs {
-            useLegacyPackaging true
+            useLegacyPackaging = true
             excludes += ['lib/*/libp2p.so', 'lib/*/libxl_thunder_sdk.so', 'lib/*/libxl_stat.so']
         }
     }
@@ -276,10 +276,10 @@ android {
             // The commit hash in META-INF would make every release look like a host change.
             vcsInfo.include = false
             // Previously installed UI plugins may still use these resources.
-            shrinkResources false
+            shrinkResources = false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro')
             if (hasReleaseSigning) {
-                signingConfig signingConfigs.release
+                signingConfig = signingConfigs.release
             }
         }
     }
@@ -295,8 +295,8 @@ android {
     }
 
     lint {
-        checkReleaseBuilds false
-        abortOnError false
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 }
 

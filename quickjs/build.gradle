@@ -4,9 +4,9 @@ plugins {
 
 android {
     compileSdk 37
-    namespace 'com.whl.quickjs.wrapper'
+    namespace = 'com.whl.quickjs.wrapper'
     buildFeatures {
-        buildConfig false
+        buildConfig = false
     }
 
     defaultConfig {

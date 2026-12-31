@@ -6,7 +6,7 @@ group = 'com.koreplay.media3'
 version = '1.11.1-koreplay.1'
 
 android {
-    namespace 'androidx.media3.' + module.replace('_', '.')
+    namespace = 'androidx.media3.' + module.replace('_', '.')
     compileSdk 37
     defaultConfig {
         minSdk 26
@@ -16,7 +16,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
-    buildFeatures { buildConfig false }
+    buildFeatures { buildConfig = false }
     // All Media3 resource references must remain internal to their own modules.
     androidResources { additionalParameters += ['--no-resource-removal'] }
 }
@@ -57,7 +57,7 @@ if (module == 'decoder_ffmpeg') {
     android.defaultConfig.ndk.abiFilters.addAll(['armeabi-v7a', 'arm64-v8a'])
     android.externalNativeBuild.cmake {
         path file('src/main/jni/CMakeLists.txt')
-        version '3.22.1'
+        version = '3.22.1'
     }
     android.defaultConfig.externalNativeBuild.cmake {
         // Static libc++: the prebuilt libavcodec/... binaries built with NDK r29 do not ship a
