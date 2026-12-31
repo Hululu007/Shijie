@@ -12,6 +12,28 @@ updates:
         update-types: ["minor", "patch"]
     commit-message:
       prefix: "build"
+    ignore:
+      # compose-bom 2026.11.01（= compose 1.13.0）会改写 foundation 顶层扩展函数的
+      # JVM 签名（LazyDslKt / LazyGridDslKt / PagerKt / SnapshotStateKt / PullToRefreshKt），
+      # 宿主导出面因此断裂。2026-12-31 的 1.0.55 就是这么死的：Release run
+      # 52951368455 卡在 check_installed_ui，Host upgrade breaks released UI 1.0.8，
+      # UI -> host 15 missing。抬 apis.ui 也过不去（pinned 路径永不放行），
+      # 只能整批回退（36e59f15）。详见 docs/SOP-上游跟踪与发版.md 附十九。
+      # 上游 2.0.0 真机实测仍停在 compose 1.12.1，同样是这个原因。
+      # 解禁条件：coil 发布不绑定 compose 1.13 的版本，或 foundation 签名稳定下来，
+      # 且本地 tools/dev/check-supported-ui.py 预检通过。
+      - dependency-name: "androidx.compose:compose-bom"
+        versions: [">=2026.11"]
+      # material3 跟随 compose-bom 走；1.5.0 把 Slider 的受控 value 改成只认
+      # state: SliderState（1.0.55 当轮改了 3 文件 15 处）。单独放开会在 compose 被
+      # 钉住的情况下产生版本错配，所以跟着一起挡。
+      - dependency-name: "androidx.compose.material3:material3"
+        versions: [">=1.5"]
+      # gson ≥2.11 的雷在 Hawk 2.0.1 的二进制 jar 里：HawkConverter.toList/toSet/toMap
+      # 用的匿名 TypeToken 在新版 Gson 下行为变化，HawkConverterContainerTest 会红。
+      # 根因没消除（不 fork Hawk 就消除不了），只能继续钉 2.10.1。
+      - dependency-name: "com.google.code.gson:gson"
+        versions: [">=2.11"]
 
   - package-ecosystem: "gradle"
     directory: "/pyramid"
