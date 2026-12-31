@@ -370,6 +370,34 @@ jobs:
             exit 0
           fi
           python3 tools/ci/report-batch.py "${artifacts[@]}"
+      - name: Require acceptance record
+        # 市场仓的 sync 只在 Release 里找到 acceptance.json 时才收录；缺了会 skip=true 静默跳过，
+        # 表现为「market-<版本> 没出来但两边都不报错」。以前靠人记得手动 gh release upload，
+        # 漏一次就是一次静默空跑，所以在这里硬拦：没有验收单、或验收单里有未通过项，直接不许发版。
+        run: |
+          version="${RELEASE_TAG#v}"
+          record="docs/audit/acceptance-${version}.json"
+          if [[ ! -f "$record" ]]; then
+            echo "缺少验收单 ${record}：市场收录靠它就绪，缺了会静默跳过。" >&2
+            exit 1
+          fi
+          python3 - "$record" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          try:
+              data = json.load(open(path, encoding="utf-8"))
+          except Exception as exc:
+              raise SystemExit(f"{path} 不是合法 JSON：{exc}")
+          if str(data.get("version", "")).strip() != path.rsplit("acceptance-", 1)[1][:-5]:
+              raise SystemExit(f"{path} 里的 version 与文件名不一致")
+          checks = data.get("checks") or []
+          if not checks:
+              raise SystemExit(f"{path} 没有任何检查项")
+          failed = [str(c.get("id") or "?") for c in checks if not c.get("pass")]
+          if failed:
+              raise SystemExit(f"{path} 有未通过的检查项：{', '.join(failed)}")
+          print(f"验收单 {path}：{len(checks)} 项全通过")
+          PY
       - name: Publish release assets
         env:
           RELEASE_PRERELEASE: ${{ inputs.prerelease }}
@@ -380,6 +408,8 @@ jobs:
           # 插件市场仓自己来取：它要的是「这次真正生效的版本表」，不是仓库里的版本表
           # （内容指纹变化时 mobile-release.py 会在构建中自动改版本）。
           cp "$GITHUB_WORKSPACE/dist/versions.json" "$release_dir/versions.json"
+          # 验收单随资产一起发：市场仓从 Release 取 acceptance.json 才收录，手工上传这条链路到此为止
+          cp "docs/audit/acceptance-${RELEASE_TAG#v}.json" "$release_dir/acceptance.json"
           mapfile -d '' -t release_assets < <(find "$release_dir" -type f ! -name 'release-notes.md' -print0 | sort -z)
           gh release create "$RELEASE_TAG" "${release_assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

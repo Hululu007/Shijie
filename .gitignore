@@ -150,3 +150,8 @@ app-mobile/src/main/jniLibs/*/libmobile_guard.so
 !/docs/audit/
 !/docs/audit/**
 !/docs/upstream-watchlist.md
+
+# 上传用的验收单副本：真正的源文件在 docs/audit/，根目录这份只是 gh release upload 的临时件。
+# 以前它躺在工作区里显示为未跟踪文件，容易被 git add . 顺手带进提交，所以直接从索引层面挡掉。
+/acceptance.json
+/acceptance-*.json

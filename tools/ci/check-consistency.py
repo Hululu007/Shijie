@@ -66,6 +66,23 @@ def version_key(value: str) -> tuple:
     return tuple(int(part) if part.isdigit() else 0 for part in parts)
 
 
+def check_acceptance_gate() -> None:
+    """发布必须带验收单，且验收单必须随 Release 资产发出去。
+
+    市场仓的 sync 只在 Release 里找到 acceptance.json 时才收录，缺了会 skip=true 静默跳过
+    ——「market-<版本> 没出来」两边都不报错，是这条链上最容易无声失败的一环。
+    以前靠人记得手动 gh release upload，所以把「硬拦 + 随资产发布」写进断言，
+    免得哪天被顺手删掉又回到人工记忆。
+    """
+    release = read(RELEASE_WF)
+    if "docs/audit/acceptance-${version}.json" not in release:
+        fail("release.yml 没有按版本号检查 docs/audit/acceptance-<version>.json：缺验收单会静默跳过市场收录")
+    if 'cp "docs/audit/acceptance-${RELEASE_TAG#v}.json"' not in release:
+        fail("release.yml 没有把验收单拷成 acceptance.json 随 Release 发布：市场仓取不到就 skip=true")
+    if "有未通过的检查项" not in release:
+        fail("release.yml 没有校验验收单里的 pass 字段：带失败项的验收单会被当成通过")
+
+
 def check_versions() -> None:
     gradle = read(BUILD_GRADLE)
     version_name = first(r"versionName\s+'([^']+)'", gradle, "build.gradle 的 versionName")
@@ -354,12 +371,13 @@ def main() -> int:
     check_native_libs()
     check_release_inputs()
     check_pyramid_pins()
+    check_acceptance_gate()
     if problems:
         print("一致性检查未通过：", file=sys.stderr)
         for item in problems:
             print(f"  - {item}", file=sys.stderr)
         return 1
-    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）")
+    print("一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本 / 验收单门禁）")
     return 0
 
 

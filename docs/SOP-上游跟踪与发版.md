@@ -863,3 +863,53 @@ ui 是出包外分发（`CapabilityBootstrap.java:183` 只从 `noBackupFilesDir/
 ### 上线前置（服务端，不在本次发版范围）
 
 客户端跟完只是"有能力上报"。真正产生数据还差两步，都不在本仓：市场目录 JSON 要加 `statsEndpoint` 字段（`Shijie-market` 的 catalog 生成侧），以及一个接收端（Cloudflare Worker / 任意 https 端点，按 `id+version+abi` 累加）。在目录没下发之前，1.0.53 的行为与 1.0.52 逐字节等价——这也意味着**本次改动可以独立验收"零副作用"**。
+
+**口径已定（2026-12-31，用户决定）：不启用。** 市场目录不加 `statsEndpoint`，也不搭接收端。理由是这个字段的开关在目录侧、不在客户端，将来要开只需改一行 catalog 再跑市场 workflow，不必再发客户端版本；眼下没有统计需求，就不引入一个要维护的端点。能力保留、默认关闭，`1.0.52` 与 `1.0.53` 在这条路径上行为相同。
+
+## 附十五：发版门禁与验收工具（1.0.53 之后补的四条）
+
+1.0.53 发完复盘时发现四个环节都只靠人记，一旦记漏就是"看起来跑了其实没生效"。四条都已改成由代码盯：
+
+### 一、验收单：从"记得上传"变成"不发就红"
+
+`release.yml` 在 `Publish release assets` 之前新增 `Require acceptance record` 步骤：
+
+- 按 `${RELEASE_TAG#v}` 定位 `docs/audit/acceptance-<version>.json`，文件不存在直接 `exit 1`；
+- 解析 JSON，`version` 必须与文件名一致，`checks` 不能为空，任一项 `pass != true` 就 `exit 1`；
+- 然后在发布步骤里 `cp` 成 `acceptance.json` 放进 `release_dir`，随 Release 一起发。
+
+以前这一步是人工 `gh release upload <文件> --clobber`，漏一次的表现是市场仓 `sync-from-main` 取不到验收单 → `skip=true` **静默**跳过，主仓和市场仓都不报错，只是 `market-<版本>` 不出现。现在缺验收单在构建阶段就失败。
+
+### 二、`check-consistency.py` 把这条门禁本身也钉住
+
+新增 `check_acceptance_gate()`：断言 `release.yml` 里同时存在「按版本号检查验收单」「把验收单拷成 acceptance.json 随资产发」「校验 pass 字段」三处逻辑。防止哪天改 workflow 时被顺手删掉，又退回人工记忆。
+
+### 三、`versions.json` 的 ui 版本回写为已发布基线
+
+`plugins.ui.versions` 从 `1.0.51` 改为 `1.0.53`。这不是"给插件升版本号"，而是把**种子**对齐到已发布状态（与 1.0.51 那轮的 `6eb7854c`「versions 种子对齐已发布基线」同一动作）。
+
+要理解这个字段的语义：ui 的版本是插件自己的语义版本，由 `mobile-release.py` 的内容指纹在构建期自动抬号，**不要求等于本体版本**（上游实证 APK 1.0.22 配 ui 1.0.25）。但仓库里这一份是上次的已知状态，长期不写回就会出现"文件写 1.0.51、实际发的是 1.0.53"，`check-consistency.py` 不校验这一项（它只校验 hostVersion 与 versionName 相等、ui 不低于 hostApi），于是脱节可以一直存在。发版后把种子写回实际发布值即可。
+
+### 四、真机验收改用按文本定位：`tools/dev/ui-tap.py`
+
+坐标硬编码的根因是 `adb shell uiautomator dump` 在这台机器上一直失败。实测换一条路径就能用：
+
+```
+adb exec-out uiautomator dump /dev/tty
+```
+
+XML 会直接打到 stdout（尾部带一行 `UI hierchary dumped to: /dev/tty`，原文拼写如此，必须截到 `</hierarchy>` 为止）。于是新增：
+
+```
+python tools/dev/ui-tap.py --list                  # 列出当前页所有带文字的控件与坐标
+python tools/dev/ui-tap.py --text 设置 --dry-run     # 只打印命中位置
+python tools/dev/ui-tap.py --text 设置               # 按文本点击
+python tools/dev/ui-tap.py --desc 前往插件市场       # 按 content-desc
+python tools/dev/ui-tap.py --text 详情 --index 2     # 同名多个时取第 3 个
+```
+
+实测「设置」定位到 `bounds=(914,1820,973,1862) -> (943,1841)`，与手动记录一致。以后验收不再依赖记坐标，版式一改也不会整批失效。
+
+### 五、`acceptance*.json` 进 `.gitignore`
+
+根目录的 `acceptance.json` 只是 `gh release upload` 用的副本，源文件在 `docs/audit/`。过去它长期以「未跟踪文件」状态躺在工作区，`git add .` 很容易顺手带进提交。现在 `/acceptance.json` 与 `/acceptance-*.json` 直接被忽略，副本仍可生成但进不了索引。
