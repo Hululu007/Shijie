@@ -8,7 +8,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,11 +46,8 @@ internal fun TrailerTimeline(
     val totalText = if (duration > 0) formatTime(duration) else "--:--"
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         TimeLabel(elapsedText, if (dragged != null) played else Color.White)
-        // material3 1.5 起 Slider 只接受 state 版本；播放时钟推进时同步回滑块，拖动期间两者同一值。
-        val sliderState = rememberSliderState(fraction, 0, 0f..1f)
-        SideEffect { if (sliderState.value != fraction) sliderState.value = fraction }
         Slider(
-            state = sliderState, onValueChange = { dragged = it; scrub(true) },
+            value = fraction, onValueChange = { dragged = it; scrub(true) },
             onValueChangeFinished = {
                 dragged?.let { session.seekTo((duration * it).roundToLong()) }
                 dragged = null
