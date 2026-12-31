@@ -71,3 +71,31 @@
 - `y5`：冷启后首页正常
 - `y10`：冷启后接口配置，probe1040 仍在（持久化证据）
 - `y11`–`y13`：三点菜单、删除二次确认、删除后恢复 3 条
+
+## 六、1.0.52 官方发布包复验（2026-12-31，设备 `f8ebca71`）
+
+背景：第五节那次对照实验跑在 1.0.39 线上包 + ui 本地构建版上。1.0.52（Release 里的 R8 官方包 + 市场装 ui 1.0.52）发版后，把同一实验在新包上整轮重做，确认 R14 修复在发布形态下仍然生效，同时补测「编辑」这条写入路径。
+
+| 步骤 | 操作 | 取证 |
+| --- | --- | --- |
+| 1 | 冷启 → 设置 → 接口配置 | `01` 基线三条：CatV3 / cat9280（当前使用）/ 猫源V3 |
+| 2 | 右上 `+` 新增 `probeA` = `http://127.0.0.1:1/__probe__.json` | `02`–`03` 置顶出现第 4 条，**「当前使用」仍是 cat9280**（R16 口径生效：新增不抢当前） |
+| 3 | `am force-stop` → 冷启 → 回接口配置 | `04` 四条全在，probeA 仍在首位 |
+| 4 | probeA 三点 → 编辑，改名 `probeB2` → 保存 → 冷启 | `05`–`06` 改名后冷启仍在，仍未抢当前接口 |
+| 5 | probeB2 三点 → 删除 → 二次确认「确定要删除接口"probeB2"吗?」→ 删除 | `07`–`08` 回到三条基线 |
+
+Hawk 落盘对照（`/data/data/com.freeplay.mobile/shared_prefs/Hawk2.xml`，root 直取）：
+
+| 时点 | 字节数 |
+| --- | --- |
+| 实验前 | 202481 |
+| 新增 probeA 后 | 202541（+60） |
+| 删除 probeB2 后 | 202481（与实验前同长） |
+
+写入与移除在落盘层面完全对称、无残留，说明 `API_LINE_LIST` 的读写都不是「只在内存里成功」。
+
+判定：
+1. **「接口配置条目冷启后消失」在 1.0.52 官方包上不复现**：新增与编辑两条写入路径都过冷启。主因仍是 R14（Gson 2.15.0 × Hawk 集合解码静默失败），当前 `core/build.gradle:90` 钉 `com.google.code.gson:gson:2.10.1`。
+2. **不重造坏包做对照侧**：对照侧证据已由 1.0.36→1.0.37 真机 + `HawkConverter.toList` 的 JVM 复刻（`IllegalArgumentException: TypeToken type argument must not contain a type variable`，`GsonBuildConfig.VERSION=2.15.0`）闭合，见 `r14-hawk-gson.md`。
+3. 仍成立的一条**被动剪除**路径：本地脚本聚合行在 `Koreplay/peekpro_sources` 可读但为空（`total == 0`）时被 `syncLocalScriptSources` 剪掉，与上游同代码、属既定设计。
+4. **未覆盖**：备份恢复路径（`LocalBackupManager.restoreFile` 以 `replacePreferences` = `clear()` + 写回整体替换 `Hawk2`，随后 `rebindPreferences()` 重新 `Hawk.init`）。这是「备份即快照」的设计语义；本次设备上没有 `.korebackup` 文件，未做真机恢复取证，若后续要收口需先导出一份再恢复对照。
