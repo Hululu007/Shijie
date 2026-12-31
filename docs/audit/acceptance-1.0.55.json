@@ -1,0 +1,119 @@
+{
+  "version": "1.0.55",
+  "batch": "#9 落地：compose 1.13 + material3 1.5 + coil 3.7.0 + compileSdk 37.1，ui 协议 api 1→2",
+  "commit": "82b8b78b（merge experiment/compose-1.13-coil-3.7）+ 本批版本号/契约改动",
+  "date": "2026-12-31",
+  "device": "OPPO R11 / Android 16（API 36）/ arm64-v8a / 1080x1920 竖屏",
+  "build": "assembleUniversalRelease 4m57s（首轮全量）/ 2m2s（改版本号后增量）+ testUniversalDebugUnitTest 66 类 374 例 0 失败 0 错误（1m35s）+ testIndependentPluginBoundary 通过；APK 17537436B sha256 631b32ca666aad5eddc1477000e62b845ad70f9a9f8f2683321a9a81d361bbbe",
+  "upstream": {
+    "baseline": "2982dacd（上游同样未做本批：plugins.ui.api=1、coil 3.6.3、compose-bom 2026.09.00 与本仓逐项相同）",
+    "followed": [],
+    "not_followed": [
+      "同批未抬 hostApi（1→2）：宿主对外 compose 签名已变，语义上属于宿主接口破坏，但当前由 checkSymbols 逐符号兜底，抬号只影响报错文案，记为欠账",
+      "TrailerTimeline / ShortDramaStyle 两处 Slider 未做单独真机触发（入口依赖特定片源）"
+    ]
+  },
+  "scope": {
+    "changed": [
+      "app-mobile/build.gradle：compileSdk → compileSdkVersion \"android-37.1\"（coil 3.7.0 的 AAR metadata 硬要求；Groovy 写 compileSdk 37.1 会被 AGP 9.3 判为未声明）；compose-bom 2026.09.00→2026.11.01（compose 1.13.0 / material3 1.5.0）；coil 4 个 artifact 3.6.3→3.7.0；versionName 1.0.53→1.0.55",
+      "ui/player/MediaScrubber.kt、ui/shortdrama/ShortDramaStyle.kt、ui/trailer/TrailerTimeline.kt：material3 1.5 起 Slider 只接受 state 版，三处改 rememberSliderState(fraction,0,0f..1f) + SideEffect 回写 + Slider(state=…)，track lambda 原样保留",
+      "tools/plugin-api/versions.json：hostVersion 1.0.53→1.0.55；plugins.ui.api 1→2；plugins.ui.versions 1.0.53→1.0.55；扩展版本 webpages 1.0.27→1.0.28、zhuiju 1.0.29→1.0.30、demo 1.0.27→1.0.28、nodeprojects 1.0.28→1.0.29、comic 1.0.30→1.0.31、novel 1.0.30→1.0.31、audio 1.0.3→1.0.31（audio 顺带归一到 1.0.31，解决 #6 的 1.0.3 少一位问题）",
+      "docs/SOP-上游跟踪与发版.md：附十九（三门槛 / 4 个模块改动面 / ui 同批机制 / 扩展符号断裂）"
+    ],
+    "deliberately_not_done": [
+      "不伪造或保留旧 compose 符号：宿主 exports 由实际 dex 提取，旧 LazyColumn/LazyVerticalGrid/HorizontalPager/collectAsState/PullToRefreshBox 签名在 1.13 中不存在，无法也不应该补回",
+      "未改任何扩展的源码，扩展只是重新编译并抬版本号"
+    ],
+    "adaptations": [
+      "只抬 app-mobile 的 compileSdk；core/player/pyramid/quickjs 保持 37（library 低于 consumer 合法，构建与单测均通过）",
+      "api 抬到 2 后，旧 ui 插件报错从「插件需要的本体接口不可用」变为更准确的「此插件接口版本不受本体支持」"
+    ]
+  },
+  "release": {
+    "changedHostContent": true,
+    "changedPlugins": "ui 1.0.55（api 2）+ 7 个扩展全部重编译重签：audio 1.0.31、comic 1.0.31、novel 1.0.31、webpages 1.0.28、zhuiju 1.0.30、demo 1.0.28、nodeprojects 1.0.29",
+    "reusedPlugins": "内置插件 java/python/node/quickjs/media3/ijk 随 APK 内置更新（版本号维持 1.0.27/1.0.28），不经市场分发",
+    "why": "compose 1.13 改写了 foundation 顶级扩展函数的 JVM 签名（LazyColumn / LazyVerticalGrid / LazyRow / HorizontalPager / collectAsState / PullToRefreshBox），宿主 exports 随之变化，所有插件的 imports.host 逐符号校验失败 —— 不是 ui 一个插件的问题，是全部 8 个。故本版是**全量破坏性发版**：1.0.55 必须与全部 8 个新插件同批安装，旧插件在 1.0.55 上一律被拒。",
+    "artifacts": "本地构建产物（未发布）：APK 17537436B；ui arm64 5828870B / v7a 5828622B；audio 195067B；comic 217953B；novel 254066B；webpages 112801B；zhuiju 660899B；demo 66748B；nodeprojects 228516B"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "本地构建 + 全量单测 + 插件边界门禁",
+      "expected": "三处全绿，用例数不减",
+      "actual": "assembleUniversalRelease 4m57s（首轮）/ 2m2s（增量）；testUniversalDebugUnitTest 66 类 374 例 0 失败 0 错误（与 1.0.53 基线一致，无回归）；testIndependentPluginBoundary 通过；compileUniversalDebugKotlin 4m15s 0 错误",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "版本号落地可见",
+      "expected": "插件管理显示本体 v1.0.55，界面插件 v1.0.55",
+      "actual": "插件管理「本体 v1.0.55 · arm64-v8a」、「界面插件 v1.0.55」、「14 项运行中」、「全部为最新」（证据 05）",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "api=2 隔离生效（旧 ui 被精确拒绝）",
+      "expected": "本体 1.0.55 + 旧 ui（pluginApi=1）冷启被拒，且报错文案指向接口版本",
+      "actual": "E CapabilityBootstrap: Rejected installed plugin ui；java.lang.IllegalArgumentException: 此插件接口版本不受本体支持；界面显示「界面插件未就绪 / 插件需要的本体接口不可用，请更新此插件或本体」（证据 01）",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "同批 ui 恢复界面",
+      "expected": "装 api=2 的 ui 插件后冷启无拒绝、首页完整",
+      "actual": "Rejected 消失；Loaded [node, media3, python, java, ui, host, quickjs, ijk]；首页雪梨4K 20 部内容与底部导航完整（证据 02）",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "Slider 迁移行为（进度条拖动 seek）",
+      "expected": "拖动播放器进度条能真实 seek，时间跳变且不崩",
+      "actual": "00:01/03:46 → 拖到约 1/3 → 02:51/07:46，画面切到长版片源、8.3MB/s 继续播放、字幕正常（证据 03/04）；全程无 NoSuchMethodError / NoSuchFieldError / FATAL",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "扩展符号断裂实测（本批最大的连带成本）",
+      "expected": "1.0.55 + 旧扩展（1.0.3 / 1.0.30 等）是否可用",
+      "actual": "环境自检「被拒 7 个」，audio / comic / demo / nodeprojects / novel / webpages / zhuiju 全部「插件需要的本体接口不可用，请更新此插件或本体」；逐符号对拍得缺失项全是 compose 方法：LazyDslKt.LazyColumn、LazyDslKt.LazyRow、LazyGridDslKt.LazyVerticalGrid、PagerKt.HorizontalPager--8jOkeI、SnapshotStateKt.collectAsState、PullToRefreshKt.PullToRefreshBox（每插件 1–5 个）",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "重编译扩展可通过（证明不是死路）",
+      "expected": "用新宿主符号编译的同一扩展能被 1.0.55 接受",
+      "actual": "单独装入本次构建的 comic（217953B）→ 冷启 Loaded [node, media3, python, java, ui, host, quickjs, ijk, comic]，无拒绝",
+      "pass": true
+    },
+    {
+      "id": "c8",
+      "item": "8 个新插件全量同批后系统全绿",
+      "expected": "14 项运行中 / 全部为最新 / 环境自检 15 scope 无被拒",
+      "actual": "插件管理「14 项运行中 · 全部为最新」；环境自检「已加载 audio,comic,demo,host,ijk,java,media3,node,nodeprojects,novel,python,quickjs,ui,webpages,zhuiju」且无「被拒」段；日志 Loaded [...] in 2797 ms (cache hits 7, rebuilt 8)（证据 05/06）",
+      "pass": true
+    },
+    {
+      "id": "c9",
+      "item": "发版链一致性",
+      "expected": "versionName 与 hostVersion 相等，一致性脚本通过",
+      "actual": "build.gradle versionName '1.0.55' 与 versions.json hostVersion 1.0.55 相等；tools/ci/check-consistency.py 通过（含新增的 ui api 契约项：ui api 2 未落后于 hostApi 1）",
+      "pass": true
+    },
+    {
+      "id": "c10",
+      "item": "其余页面回归",
+      "expected": "设置页、短剧页在 compose 1.13 / material3 1.5 下渲染正常",
+      "actual": "设置页：接口配置 / 直播配置 / 特殊源归类 / TMDB（已配置）/ 播放设置 SurfaceView·EXO / AI 字幕（已关闭）/ 弹幕外观 全部在位；短剧页：竖屏短剧正常播放，推荐/剧场/百度短剧/历史/首页 tab 齐全",
+      "pass": true
+    }
+  ],
+  "known_issues": [
+    "**全量破坏性**：1.0.55 与 1.0.53 及更早的插件互斥。用户升级本体后，必须同时更新 ui + 7 个扩展（8 项），否则漫画/小说/听书/网页/追剧全部不可用（会被精确拒绝并提示更新，不会静默崩）",
+    "hostApi 仍为 1：宿主对外 compose 签名已变，语义上应抬到 2，当前靠 checkSymbols 逐符号兜底；抬号会连带影响所有插件的 hostApiMin/Max，留作后续",
+    "TrailerTimeline 的三段绘制与 ShortDramaStyle 的细滑块未在真机单独触发（入口依赖特定片源）",
+    "coil 3.7.0 只验到首页海报正常显示，SVG/GIF/网络加载未逐格式压测",
+    "audio 版本从 1.0.3 跳到 1.0.31：本批 audio 内容确有变化（重编译），顺带把「1.0.3 疑似 1.0.30 少一位」的账清掉"
+  ],
+  "notes": "本批是全量破坏性升级，发布前必须让用户明确「装 1.0.55 就要连装 8 个插件」。技术上已闭环：8 个新插件在真机上 14 项运行中、15 scope 全加载、播放 seek 正常、设置与短剧页无回归。证据目录：C:\\Users\\Administrator\\Doubao\\chats\\2026-12-31\\2-1.0.55-验收证据\\。"
+}

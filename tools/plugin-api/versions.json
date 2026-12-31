@@ -1,12 +1,12 @@
 {
   "hostApi": 1,
-  "hostVersion": "1.0.53",
+  "hostVersion": "1.0.55",
   "plugins": {
     "ui": {
-      "api": 1,
+      "api": 2,
       "versions": {
-        "arm64-v8a": "1.0.53",
-        "armeabi-v7a": "1.0.53"
+        "arm64-v8a": "1.0.55",
+        "armeabi-v7a": "1.0.55"
       }
     },
     "java": {
@@ -56,44 +56,44 @@
   "extensions": {
     "webpages": {
       "versions": {
-        "arm64-v8a": "1.0.27",
-        "armeabi-v7a": "1.0.27"
+        "arm64-v8a": "1.0.28",
+        "armeabi-v7a": "1.0.28"
       }
     },
     "zhuiju": {
       "versions": {
-        "arm64-v8a": "1.0.29",
-        "armeabi-v7a": "1.0.29"
+        "arm64-v8a": "1.0.30",
+        "armeabi-v7a": "1.0.30"
       }
     },
     "demo": {
-      "versions": {
-        "arm64-v8a": "1.0.27",
-        "armeabi-v7a": "1.0.27"
-      }
-    },
-    "nodeprojects": {
       "versions": {
         "arm64-v8a": "1.0.28",
         "armeabi-v7a": "1.0.28"
       }
     },
+    "nodeprojects": {
+      "versions": {
+        "arm64-v8a": "1.0.29",
+        "armeabi-v7a": "1.0.29"
+      }
+    },
     "comic": {
       "versions": {
-        "arm64-v8a": "1.0.30",
-        "armeabi-v7a": "1.0.30"
+        "arm64-v8a": "1.0.31",
+        "armeabi-v7a": "1.0.31"
       }
     },
     "novel": {
       "versions": {
-        "arm64-v8a": "1.0.30",
-        "armeabi-v7a": "1.0.30"
+        "arm64-v8a": "1.0.31",
+        "armeabi-v7a": "1.0.31"
       }
     },
     "audio": {
       "versions": {
-        "arm64-v8a": "1.0.3",
-        "armeabi-v7a": "1.0.3"
+        "arm64-v8a": "1.0.31",
+        "armeabi-v7a": "1.0.31"
       }
     }
   }
