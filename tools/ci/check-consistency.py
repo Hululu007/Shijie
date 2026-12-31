@@ -7,8 +7,9 @@
 
 检查项：
 1. 版本：app-mobile/build.gradle 的 versionName 必须与 versions.json 的 hostVersion 相同；
-   ui 插件版本是插件自身语义版本，允许落在本体版本之下（本体升版而 ui 代码没变时不必重发），
-   但不得高于本体，且接口契约版本不得落后于 hostApi。
+   ui 插件版本是插件自身语义版本，与本体各算一套号，允许高于本体也允许低于本体
+   （本体升版而 ui 代码没变时不必重发；只改界面时可以只抬 ui，上游实证 APK 1.0.10 配 ui 1.0.12）。
+   唯一硬约束是接口契约版本（ui.api）不得落后于 hostApi，以及版本号必须是三段式。
 2. Trakt 回调：TraktConfig.REDIRECT_URI、AndroidManifest 的 autoVerify intent-filter、
    OAuthCallbackLinks.PATH，三处的 host+path 必须一致且是 https。
 3. 市场地址：publish-market.py 的默认 --base-url、sync-market.py 的默认市场仓，
@@ -59,11 +60,6 @@ def first(pattern: str, text: str, what: str) -> str:
         fail(f"{what}：找不到（模式 {pattern}）")
         return ""
     return match.group(1)
-
-
-def version_key(value: str) -> tuple:
-    parts = value.split("-")[0].split(".")
-    return tuple(int(part) if part.isdigit() else 0 for part in parts)
 
 
 def check_acceptance_gate() -> None:
@@ -130,6 +126,11 @@ def check_versions() -> None:
         # （hostApi 范围 + 符号面 + guard 摘要），不靠版本号硬对齐。
         if not str(value).strip():
             fail(f"ui 插件 {abi} 没有版本号，市场与复用判定都无法工作。")
+        elif not re.fullmatch(r"\d+\.\d+\.\d+", str(value)):
+            fail(
+                f"ui 插件 {abi} 的版本号 {value!r} 不是 major.minor.patch 三段式。"
+                "市场收录、复用判定、bump() 都按三段式版本比较，格式不对会在下游炸开。"
+            )
         if int(ui.get("api") or host_api) < host_api:
             fail(
                 f"ui 插件的接口版本是 {ui.get('api')}，本体接口是 {host_api}。"
