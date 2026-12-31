@@ -42,7 +42,7 @@
 | `javax.servlet` | `4.0.1` | `3.1.0` | **本仓已比上游新**，你说的"4.0"已经达成，无待办 |
 | `org.json` | 运行时用 Android 内建；测试 `org.json:json:20261213` | 同 | 无独立升级空间，无待办 |
 | `ujson` | Chaquopy `install "ujson"`（当前 5.11） | 同 | 硬约束：Chaquopy 17 只收 `--only-binary`，索引最高 5.11。要上 6.1 只能升 Chaquopy 主版本（大迁移） |
-| 27 项 gradle | Gradle 9.6 的 deprecation（"incompatible with Gradle 10"） | 同 | 这是**构建脚本 API 清理**，不是依赖版本；可做，属独立工程，做完才有 Gradle 10 可升 |
+| 27 项 gradle | **已清理**（`2d5af110`，2026-12-31） | 同 | 原记「27 项」是估值；`--warning-mode all` 起底实测 **48 条**，本仓脚本 37 处已改 `propName = value`，余 10 条 = Chaquopy 插件内部 9 + picasso 传递依赖 1，均有根因（SOP 附十六） |
 
 ### #8 `gson ≥ 2.11` 这颗雷
 
@@ -58,7 +58,7 @@
 
 ## 四、建议顺序
 
-1. 27 项 gradle 清理：纯工程、无协议风险，做完解锁 Gradle 10（可单开一批）。
+1. ~~27 项 gradle 清理~~ **已完成**（`2d5af110`）：本仓脚本弃用警告归零（48 → 10 条，剩余全在插件与第三方传递依赖），构建 5m04s、单测 369 例 0 失败、真机 v1.0.53 十四项运行中全绿。升 Gradle 10 只剩两个外部阻塞：Chaquopy 17 的多段式坐标、picasso 2.71828 的 support 传递依赖。
 2. fork Hawk：只在你确实要升 gson 时才值得，否则"钉版本 + 门禁测试"已经够。
 3. #5 / #9：等你愿意接受"某个版本起强制插件同批更新"再动，两者应合批（都要抬 ui 协议）。
 
