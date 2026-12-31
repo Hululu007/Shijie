@@ -1,0 +1,97 @@
+{
+  "version": "1.0.52",
+  "batch": "自欠项收口：界面插件兜底页说清原因并直达市场（前置 A），附带新插件脚手架自检修复",
+  "commit": "7eec39bf（feat/batch-ui-fallback）+ 00478713（fix/batch-scaffold-selftest）",
+  "date": "2026-12-31",
+  "device": "OPPO R11 / Android 13（ROM 报 sdk 36）/ arm64-v8a / 1080x1920 竖屏",
+  "build": "本地 assembleUniversalRelease 12m50s（改文案后增量重打 5m12s）+ testUniversalDebugUnitTest 63 类 365 例 0 失败 + compileUniversalDebugAndroidTestKotlin 1m5s；CI release.yml run 52872208115 success（14m33s，2026-12-31T00:39:30Z 触发），产出 Release v1.0.52",
+  "upstream": {
+    "baseline": "9825154b（与 1.0.51 同一基线，本轮 fetch 无新提交；6471e700 官网改版仍不跟）",
+    "followed": [],
+    "not_followed": [
+      "coil3 3.7.0（钉住 ui 会缺 10 个 compose 符号，需显式协议迁移，维持不跟）",
+      "activity-compose 1.13.1 / lifecycle 2.11.1（同组 compose 符号连带红）",
+      "ujson 6.1（Chaquopy 17 只收 --only-binary，索引最高 5.11）",
+      "gson ≥2.11（R14：匿名 TypeToken 加严会打断 Hawk toList/toSet/toMap）"
+    ]
+  },
+  "scope": {
+    "changed": [
+      "plugins/manager/UiPluginMissingNotice.kt（新增 96 行，host scope）：兜底页提示条，标题「界面插件未就绪」+ 失败原因 + 两个自救按钮；照 PluginUpdateNotice 的样式原语（PluginGlyph / PluginButton / opaquePluginSurface / pluginAmbientGlow / themedShape）",
+      "plugins/manager/UiPluginMissingNotice.kt：uiPluginNoticeReason(failures)——中文原因原样展示；引擎英文原文套中文壳并保留原文（截断包实测 zip END header not found → 「界面插件加载失败（zip END header not found）。请到插件市场重新下载安装」）；无记录时「尚未安装界面插件」",
+      "MainActivity.kt：showFileBrowser() 顶部按 !CapabilityBootstrap.hasCapability(\"ui\") 插入提示条，原因读 CapabilityBootstrap.pluginFailures()[\"ui\"]；按钮走 openPluginManager() / openPluginMarket()",
+      "测试：plugins/manager/UiPluginNoticeTest.kt（新增 53 行，6 例）：中文原样 / trim / 未安装兜底 / 空白兜底 / 其他插件失败不串台 / 英文加壳",
+      "app-mobile/build.gradle versionName 1.0.51→1.0.52；tools/plugin-api/versions.json hostVersion 同步 1.0.52（check-consistency.py 通过）",
+      "tools/new-plugin.py：自检去掉硬编码 extensions.webpages.arm64-v8a == 1.0.1（webpages 早已 1.0.27，main 上 Verify 长期红的唯一真失败），改为「插入后键集合 == 旧集合 ∪ {sampleplug} 且既有条目值不变」；负例 stderr 用 contextlib 静音",
+      "docs/SOP-上游跟踪与发版.md：新增附十三（兜底页为何补、改了什么、真机证据、一处纠正、判据）"
+    ],
+    "deliberately_not_done": [
+      "不自动修复：兜底页只解释原因并给入口，不替用户装插件、不改插件目录",
+      "不写死失败文案：原因永远读 pluginFailures 原文，不做关键词猜测分类",
+      "UI 协议迁移（apis.ui→2）本批不做：落难页先行，迁移等真有 compose 1.13 需求再开"
+    ]
+  },
+  "release": {
+    "changedHostContent": true,
+    "changedPlugins": "ui 两 ABI（1.0.51 → 1.0.52，内容与 1.0.51 同源，随本体版本号归一重签）",
+    "reusedPlugins": "audio / comic / demo / ijk / java / media3 / node / novel / python / quickjs / webpages / zhuiju / nodeprojects（本批零改动，复用已发布包）",
+    "why": "宿主新增兜底页组件与调用点，属宿主 dex 变化；ui 侧无代码改动，仅按「ui 与本体版本号同步」既定口径重签为 1.0.52，避免版本号与宿主错位。",
+    "artifacts": "Release v1.0.52：Shijie_Mobile_1.0.52-universal.apk 17283264B（sha256 9b1c37a093d820940c0eb938eec0a8be770fc4521cf2f362b20d7964c1817fc6）、ui 两 ABI 1.0.52、versions.json（hostVersion 1.0.52）、release.json、market-compatibility.json、mobile-release-state.json、SHA256SUMS"
+  },
+  "checks": [
+    {
+      "id": "c1",
+      "item": "本地构建 + 全量单测 + androidTest 编译",
+      "expected": "assembleUniversalRelease / testUniversalDebugUnitTest / compileUniversalDebugAndroidTestKotlin 全通过，用例数不减",
+      "actual": "BUILD SUCCESSFUL（12m50s，684 tasks；改文案后增量重打 5m12s）；63 类 / 365 例 / 0 失败 / 0 错误（1.0.51 为 62/360，+1 类 +5 例净增，UiPluginNoticeTest 6 例）；compileUniversalDebugAndroidTestKotlin BUILD SUCCESSFUL 1m5s",
+      "pass": true
+    },
+    {
+      "id": "c2",
+      "item": "未安装 ui 时兜底页说清并直达市场（本地包 + 官方 R8 包各一次）",
+      "expected": "文件浏览器顶部出现提示条，标题「界面插件未就绪」+ 原因「尚未安装界面插件」，点「前往插件市场」进市场且能取到界面插件",
+      "actual": "删掉 no_backup/plugins/ui-arm64-v8a.koreplugin 后冷启：提示条如实出现，按钮点中后进「插件市场」，「本体」显示已安装 v1.0.52，「界面」分类里 ui 1.0.51 显示「获取」；官方包（Release 下载、sha256 一致）同样复现",
+      "pass": true
+    },
+    {
+      "id": "c3",
+      "item": "包损坏时兜底页给中文结论并保留引擎原文",
+      "expected": "提示真实失败原因，用户看得懂下一步，同时不丢证据",
+      "actual": "取 ui 1.0.51 前 2MB 截断后推入 plugins：首版直接显示引擎原文「zip END header not found」（暴露问题）→ 加中文壳后复测显示「界面插件加载失败（zip END header not found）。请到插件市场重新下载安装」；单测 engineEnglishReasonGetsAChineseShellButKeepsTheEvidence 固定该映射",
+      "pass": true
+    },
+    {
+      "id": "c4",
+      "item": "正常装齐时不打扰业务界面",
+      "expected": "提示条不出现，首页照旧",
+      "actual": "ui 1.0.51 在位冷启：首页（推荐位、今日剧集精选、热门电影、底部导航）完整渲染；logcat CapabilityBootstrap: Loaded [..., ui, ...] 15 个能力全载入；官方包同结论",
+      "pass": true
+    },
+    {
+      "id": "c5",
+      "item": "旧 ui 兼容性口径纠正（不是「留旧必被拒」）",
+      "expected": "确认兜底页的真实触发面，避免把兼容态误写成拒绝态",
+      "actual": "tools/dev/check-supported-ui.py 对 1.0.52 宿主跑 ui 1.0.17 与 1.0.18：两 ABI 的 UI->host / host->UI / resources / guard 全 ok，verdict PASS；真机把 ui 换成 1.0.18 冷启仍进业务首页。故触发面=未安装/包损坏/签名与 guard 校验失败/协议迁移后装旧 ui",
+      "pass": true
+    },
+    {
+      "id": "c6",
+      "item": "新插件脚手架自检（原 main 上 Verify 长期红的根因）",
+      "expected": "python tools/new-plugin.py --self-test 通过，负例仍被拒绝，main 上 Verify 转绿",
+      "actual": "修复后自检「new-plugin 自测通过」exit 0；--id badid-1 按规则 14 拒绝 exit 1；--id demo 按「已存在」拒绝 exit 1；push 后 Verify run 52872503081 success（16s）",
+      "pass": true
+    },
+    {
+      "id": "c7",
+      "item": "发版链一致性",
+      "expected": "versionName 与 versions.json hostVersion 相等，一致性脚本通过，Release 资产齐全",
+      "actual": "check-consistency.py「一致性检查通过（版本 / Trakt 回调 / 市场地址 / 包名 / 固定 guard / 原生库归档 / 发布开关 / 发布前置 / pyramid 版本）」；Release v1.0.52 资产 7 项齐全；官方 APK 下载后 sha256 与 Release 元数据逐位一致",
+      "pass": true
+    }
+  ],
+  "known_issues": [
+    "兜底页只在 ui 缺失/被拒时出现；ui 装好但运行期崩溃仍走原有崩溃路径，不在本批范围",
+    "验收中遇到的「设备 Dozing/通知栏遮挡导致截图全黑」是设备状态问题，非应用问题，复验前需先 WAKEUP"
+  ],
+  "notes": "本批是自欠项里的前置 A（用户 2026-12-31 点头开工）。剩余自欠项：接口配置条目冷启后消失（未做对照实验）、R16 新增接口是否自动激活（产品口径未定）、audio 读 reading.ui.* 架构尾巴（长期缓跟，触发=上游抽协议层或下次抬 ui 协议）、comic/novel 版本归一（等真实内容变化）、#8 依赖批（无单独可执行项）。"
+}

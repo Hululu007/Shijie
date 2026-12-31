@@ -824,3 +824,10 @@ ui 是出包外分发（`CapabilityBootstrap.java:183` 只从 `noBackupFilesDir/
 1. 兜底页只解释、不自动修复，也不猜原因；原因永远读 `pluginFailures` 原文。
 2. 任何抬 `apis.*` 的批次，先确认这一页在真机上说得清，再谈迁移。
 3. 中英文混杂的失败面一律"中文结论 + 原文括注"，保留证据与可操作性。
+
+### 发版落点（1.0.52）
+
+- 提交：`7eec39bf`（feat/batch-ui-fallback）、`00478713`（fix/batch-scaffold-selftest，main 上 Verify 长期红的唯一真失败）。
+- CI：`release.yml` run 52872208115 success（14m33s），产出 Release `v1.0.52`（APK 17283264B，sha256 `9b1c37a0…`，ui 两 ABI 1.0.52，versions.json hostVersion 1.0.52）。
+- 验收单：`docs/audit/acceptance-1.0.52.json`（7 条检查全 pass），已随 `acceptance.json` 上传 Release。
+- 市场：workflow run 52876783404 success，产出 `market-1.0.52`（APK + ui 双 ABI）。**注意顺序**：市场 sync 有验收门禁，Release 没有 `acceptance.json` 时本次直接 skip，先传验收单再触发。
