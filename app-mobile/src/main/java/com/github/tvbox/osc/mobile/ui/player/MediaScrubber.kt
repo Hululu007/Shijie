@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,8 +32,12 @@ internal fun MediaScrubber(
     val source = remember { MutableInteractionSource() }
     val dragging by source.collectIsDraggedAsState()
     val fraction = pending ?: value.coerceIn(0f, 1f)
+    // material3 1.5 起 Slider 只接受 state 版本；播放时钟推进时把外部值同步回滑块，
+    // 拖动期间 pending 已经是同一个值，不会和用户输入打架。
+    val sliderState = rememberSliderState(fraction, 0, 0f..1f)
+    SideEffect { if (sliderState.value != fraction) sliderState.value = fraction }
     Slider(
-        value = fraction,
+        state = sliderState,
         enabled = enabled,
         onValueChange = { pending = it; onPreview(it) },
         onValueChangeFinished = {

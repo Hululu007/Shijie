@@ -362,8 +362,12 @@ internal fun DramaThinSlider(
         thumbColor = Color.White, activeTrackColor = accent, inactiveTrackColor = inactive,
         activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
     )
+    // material3 1.5 起 Slider 只接受 state 版本：外部 value 变化时同步回滑块，拖动期间两者同一值。
+    val sliderState = rememberSliderState(value, 0, valueRange)
+    SideEffect { if (sliderState.value != value) sliderState.value = value }
     Slider(
-        value = value, onValueChange = onValueChange, modifier = modifier, colors = colors, valueRange = valueRange,
+        state = sliderState,
+        onValueChange = onValueChange, modifier = modifier, colors = colors,
         thumb = { Box(Modifier.size(13.dp).shadow(2.dp, CircleShape).background(Color.White, CircleShape)) },
         track = { state ->
             SliderDefaults.Track(sliderState = state, modifier = Modifier.height(3.dp), colors = colors,
