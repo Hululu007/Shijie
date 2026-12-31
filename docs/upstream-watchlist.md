@@ -4,8 +4,8 @@
 
 ## 当前基线
 
-- `upstream_baseline: 9825154b`（2026-12-30 复核；`09187695`、`e131b6ec`、`fae61c2b` 三条 1.0.39 跟完，`b04609c7`、`9825154b` 两条 1.0.51 跟完，**上游 `main` 当前头即 `9825154b`，已无欠跟提交**）
-- 复核方式：先 `git fetch upstream` 再 `git rev-parse upstream/main`；`H:\up-fresh` 镜像头落后（`9b06ae7`），不能用来判断上游最新状态
+- `upstream_baseline: 2982dacd`（2026-12-31 复核；`09187695`、`e131b6ec`、`fae61c2b` 三条 1.0.39 跟完，`b04609c7`、`9825154b` 两条 1.0.51 跟完。基线之后新增三条：`2982dacd`、`678616c8` 不跟（官网/README），`e5af4bed` 待评估，见下表）
+- 复核方式：`gh api repos/ingriddaleusag-dotcom/Koreplay/commits?per_page=N`（本轮本机代理不可用，`git fetch upstream` 走不通，改用 GitHub API 直连逐条核对）；`H:\up-fresh` 镜像头落后（`9b06ae7`），不能用来判断上游最新状态
 - 注：上游上一次对 `main` 做过强制推送（`+ 2102ad2...9245fc1`），但 `9245fc1` 仍以 `2102ad2` 为祖先，本仓历史未被牵连
 
 ## 基线之后、尚未跟的提交
@@ -16,6 +16,9 @@
 | `658be0f` | 百变 Emby 通透轮播玻璃视差与分区卡片，修滑动卡顿与海报居中黑块 | 已跟（1.0.35，B10） | 只动 `ui/home/rfw/**` 与 `.rfwtxt` 模板。**单独跟它会缺 `RfwGlass.kt`**：它的父链上还有 `49e437a`（竖屏 + 液态玻璃，新增 `RfwGlass.kt` 289 行），两提交必须同批。本批 12 文件 + 模板 + 测试全量按 blob 取，changed 仅 ui 两 ABI。真机验证见 SOP 附七 |
 | `49e437a` | 百变Emby通透风格支持竖屏，升级液态玻璃与深色动态取色 | 已跟（1.0.35，B10） | 与 `658be0f` 同批：新增 `RfwGlass.kt`、改 `RfwMorph/RfwPeek/RfwSkins/RfwWidgets/RfwCarouselScene/RfwSchema/RfwHomeContent` 与模板 381 行。本仓此前停在它的父提交 `f39b168` 状态（32 文件里 28 个字节一致），所以是「快进两提交」而不是「挑着搬」 |
 | `6471e70` | 重构官网页面、院线海报墙、TMDB 详情页 | 不跟 | 只动 `website/**`，与客户端无关 |
+| `678616c8` | 在项目和官网说明页展示下载统计与 Star 增长趋势 | 不跟 | 只动 `README.md` 与 `website/README.md`，与客户端无关 |
+| `2982dacd` | Switch stats cards to custom domain and add PC repo card | 不跟 | 官网统计卡片换自定义域名 + 加 PC 仓库卡，只动站点资源（API 未返回 app 侧文件）；与客户端无关 |
+| `e5af4bed` | 插件市场支持按目录配置异步上报下载次数 | **待评估（B15）** | 只动 market 层 4 文件：`plugins/market/MarketModels.kt`(+1)、`MarketRepository.kt`(+43−3)、`MarketViewModel.kt`(+2)、新增 `MarketStatsTest.kt`(+116)，全在 host scope，不碰 ui 协议、不碰导出面，可直接跟。前置：市场目录 JSON 要能下发上报配置（`market-compatibility.py` / `Shijie-market` 侧字段），否则跟了也只是空转；上线前需确认不会因为上报失败拖慢目录刷新。触发条件=本地市场仓能提供上报端点，或上游后续把该配置写进目录示例 |
 | `2ccb93e` | 移动端按播放返回链接自动打开小说或漫画阅读器 | 已跟（1.0.33） | 扩展侧 15 文件中 12 个此前已随 7576b0c1 落过；本批只补宿主侧三件（DetailUiState.reading / DetailViewModel 的 Read 分支与 readingResume / MobileRoot 覆盖层）。单测 4/4，真机零 Rejected；端到端待真源（无 return novel:// 的站源），见 SOP 附六 |
 
 ## 本轮（39f7256 → 2102ad2，14 提交 / 78 文件 / +5880−1507）分批处置
