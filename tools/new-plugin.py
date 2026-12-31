@@ -27,6 +27,8 @@ versions.json 里登记、首个版本 1.0.0）。这些靠人记，总会漏一
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import shutil
@@ -174,14 +176,21 @@ def self_test() -> int:
             (node.get("versions") or {}) == {abi: "1.0.0" for abi in ABIS},
             f"versions.json 登记不对：{node}",
         )
+        # 「插入不破坏既有条目」按前后对比判，不硬编码某个插件的版本号
+        # （老写法钉 extensions.webpages.arm64-v8a == 1.0.1，webpages 一路升到 1.0.27 后这条恒红）。
+        before_ext = (json.loads((ROOT / VERSIONS_REL).read_text(encoding="utf-8")).get("extensions") or {})
+        after_ext = data.get("extensions") or {}
         check(
-            (data.get("extensions") or {}).get("webpages", {}).get("versions", {}).get("arm64-v8a") == "1.0.1",
-            "插入时破坏了既有条目",
+            set(after_ext) == set(before_ext) | {"sampleplug"},
+            f"插入后 extensions 的键集合被改动：{sorted(after_ext)}",
         )
+        broken = [k for k, v in before_ext.items() if after_ext.get(k) != v]
+        check(not broken, f"插入时破坏了既有条目：{broken}")
 
-        # 重复创建必须拒绝（靠 SystemExit 表达）
+        # 重复创建必须拒绝（靠 SystemExit 表达）；负例的 stderr 静音，免得日志像一次真失败
         try:
-            scaffold(root, "sampleplug", "示例插件", "重复", dry_run=False)
+            with contextlib.redirect_stderr(io.StringIO()):
+                scaffold(root, "sampleplug", "示例插件", "重复", dry_run=False)
         except SystemExit:
             pass
         else:
@@ -189,7 +198,8 @@ def self_test() -> int:
 
         # 非法 id 必须拒绝
         try:
-            scaffold(root, "Bad-Id", "x", "y", dry_run=False)
+            with contextlib.redirect_stderr(io.StringIO()):
+                scaffold(root, "Bad-Id", "x", "y", dry_run=False)
         except SystemExit:
             pass
         else:
