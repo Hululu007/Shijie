@@ -788,3 +788,39 @@ python tools\dev\check-supported-ui.py <某个 universalRelease APK> [--self-tes
 2. 预检 FAIL 且缺口落在钉住 UI 需要的符号上 → 结论只有两条：放弃升级，或者走显式 UI 协议迁移（抬 `apis["ui"]` + 同时重发 ui 包，强制全体更新）。没有第三条「只升宿主」的路。
 3. 预检通过但 CI 仍红 → 差异只可能在「计划阶段的其他判定」（指纹、payload、复用），此时再跑 CI，别反复试依赖。
 
+
+## 附十三：界面插件兜底页（1.0.52）
+
+### 为何补
+
+ui 是出包外分发（`CapabilityBootstrap.java:183` 只从 `noBackupFilesDir/plugins/<id>-<abi>.koreplugin` 装），装完 APK 首启必然先落到宿主文件浏览器。而 `MainActivity.showFileBrowser()` 过去只给一棵文件树（外加可选的更新提示），**被拒原因一个字都不显示**——用户既不知道"业务界面为什么没了"，也不知道下一步去哪。
+
+### 改了什么
+
+- 新增 `app-mobile/src/main/java/com/github/tvbox/osc/mobile/plugins/manager/UiPluginMissingNotice.kt`。放 `plugins/manager/` 是硬要求：`tools/mobile-protection.gradle` 的 `classCapability()` 把 `plugins.*` 判给 host，否则会踩"installer 闭包不得 import ui"的断言。
+- `MainActivity.showFileBrowser()` 顶部按 `!CapabilityBootstrap.hasCapability("ui")` 条件插入提示条，文案取 `CapabilityBootstrap.pluginFailures()["ui"]`；按钮两个：`openPluginMarket()` / `openPluginManager()`。
+- 文案归一（`uiPluginNoticeReason()`）：校验层自己写的中文原样展示；引擎抛的英文原文套中文壳并保留原文——`zip END header not found` → 「界面插件加载失败（zip END header not found）。请到插件市场重新下载安装」。绝不写死某一句原因。
+- 单测 `app-mobile/src/test/java/.../plugins/manager/UiPluginNoticeTest.kt`：5 例，覆盖「中文原样」「trim」「未安装兜底」「空白兜底」「其他插件失败不串台」「英文加壳」。
+
+### 真机证据（1.0.52；`-s f8ebca71`；2026-12-31）
+
+1. 正常装齐（ui 1.0.51）：业务首页正常，提示条不出现；logcat `Loaded [... ui ...]`。
+2. 删掉 ui 文件：提示条「界面插件未就绪 / 尚未安装界面插件」；点「前往插件市场」直达市场，本体显示「已安装 v1.0.52」，「界面」分类里 ui 1.0.51 可直接「获取」。自救闭环完整。
+3. 截断包（取 ui 1.0.51 前 2MB，模拟下载中断）：提示条如实显示引擎原文 `zip END header not found` —— 这正是加中文壳的直接动因。
+
+### 一处纠正（推翻本 SOP 附十/迁移分析里的验收假设）
+
+**"留旧 ui 就会被拒"不成立（未迁移协议时）。** 用 `tools/dev/check-supported-ui.py` 对新宿主跑 ui 1.0.17 / 1.0.18：两 ABI 均 `PASS`（`UI -> host`、`host -> UI`、资源、guard 四项全 ok）；真机把 ui 换成 1.0.18 也能正常进业务首页。所以兜底页的真实触发面是：
+
+- 未安装界面插件；
+- 包损坏（下载中断、拷贝截断）；
+- 签名 / guard / 完整性校验失败；
+- **未来显式协议迁移之后**装旧 ui（`apis["ui"]` 不等即拒）。
+
+验收用例按这四条写，别再用"留个旧 ui 试试"当拒绝态。
+
+### 判据
+
+1. 兜底页只解释、不自动修复，也不猜原因；原因永远读 `pluginFailures` 原文。
+2. 任何抬 `apis.*` 的批次，先确认这一页在真机上说得清，再谈迁移。
+3. 中英文混杂的失败面一律"中文结论 + 原文括注"，保留证据与可操作性。

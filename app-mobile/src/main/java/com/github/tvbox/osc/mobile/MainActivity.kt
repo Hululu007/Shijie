@@ -46,6 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerScreen
 import com.github.tvbox.osc.mobile.plugins.manager.PluginManagerViewModel
 import com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice
+import com.github.tvbox.osc.mobile.plugins.manager.UiPluginMissingNotice
+import com.github.tvbox.osc.mobile.plugins.manager.uiPluginNoticeReason
 import com.github.tvbox.osc.mobile.plugins.market.MarketViewModel
 import com.github.tvbox.osc.mobile.plugins.market.PluginMarketScreen
 import com.github.tvbox.osc.mobile.plugins.manager.files.FileBrowserScreen
@@ -346,6 +348,15 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             }
             ShijieTheme(config) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                // 界面插件缺失/被拒时，这里就是用户能看到的唯一画面，必须说清原因并给自救入口。
+                if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
+                    UiPluginMissingNotice(
+                        reason = uiPluginNoticeReason(com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.pluginFailures()),
+                        onOpenMarket = ::openPluginMarket,
+                        onOpenManager = ::openPluginManager,
+                        modifier = Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
                 if (market.homeUpdates.isNotEmpty()) {
                     PluginUpdateNotice(
                         names = market.homeUpdates.map { it.name }, onOpenMarket = ::openPluginMarket,
